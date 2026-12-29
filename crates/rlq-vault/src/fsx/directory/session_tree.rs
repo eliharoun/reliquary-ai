@@ -39,6 +39,15 @@ impl SessionTree {
         &self.name
     }
 
+    /// Return only an original copy stamp, after matching the current file.
+    #[cfg(target_os = "macos")]
+    pub fn data_stamp(&self, name: &str) -> Result<Stamp> {
+        ensure(!self.removed && !self.incomplete && !self.sealed)?;
+        let stamp = *self.files.get(name).ok_or(INVALID)?;
+        ensure(Stamp::read(&self.root.read_path(name)?)? == stamp)?;
+        Ok(stamp)
+    }
+
     pub fn copy(
         &mut self,
         path: &str,

@@ -7,9 +7,9 @@ use super::*;
 mod quantizer;
 use crate::isolation::{Coverage, Evidence, Method};
 #[cfg(target_os = "macos")]
-pub(crate) use quantizer::check_quantizer;
-#[cfg(target_os = "macos")]
 pub use quantizer::quantizer_probe_exit;
+#[cfg(target_os = "macos")]
+pub(crate) use quantizer::{check_quantizer, check_quantizer_parent};
 use rlq_vault::fsx::ProbeSocket;
 
 #[cfg(any(test, target_os = "linux"))]
@@ -325,7 +325,7 @@ pub(super) fn check(watcher: &Watcher, spec: &Launch, key: &Path) -> io::Result<
             &spec.cwd,
             spec.expected,
             spec.application_offline,
-            false,
+            None,
             || watcher.check(),
         )
     }
@@ -341,9 +341,11 @@ fn exercise(
     #[cfg(target_os = "macos")] cwd: &Path,
     #[cfg(target_os = "macos")] expected: Object,
     #[cfg(target_os = "macos")] application_offline: bool,
-    #[cfg(target_os = "macos")] sizing: bool,
+    #[cfg(target_os = "macos")] sizing_request: Option<&str>,
     #[cfg(target_os = "macos")] mut check: impl FnMut() -> io::Result<()>,
 ) -> io::Result<Evidence> {
+    #[cfg(target_os = "macos")]
+    let sizing = sizing_request.is_some();
     #[cfg(target_os = "linux")]
     let (cwd, expected, application_offline, sizing, check) = (
         &spec.cwd,
@@ -446,6 +448,12 @@ fn exercise(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     #[cfg(target_os = "macos")]
+    let bound = sizing_request.filter(|request| !request.is_empty());
+    #[cfg(target_os = "macos")]
+    if let Some(request) = bound {
+        cmd.env(quantizer::REQUEST, request);
+    }
+    #[cfg(target_os = "macos")]
     let (mut child, method) = (cmd.spawn()?, Method::MacSandbox);
     #[cfg(target_os = "linux")]
     let (mut child, method, channel) =
@@ -518,7 +526,13 @@ fn exercise(
     #[cfg(target_os = "linux")]
     let (unrelated_ipc, resolver_result) = linux::observation(status?.code(), connected)?;
     #[cfg(target_os = "macos")]
-    if status?.code() != Some(i32::from(DENIED)) {
+    if status?.code()
+        != Some(i32::from(if bound.is_some() {
+            quantizer::BOUND
+        } else {
+            DENIED
+        }))
+    {
         return refuse();
     }
     for control in controls {

@@ -1,10 +1,10 @@
 //! Integration harness for the signed inert runtime_selection.py fixture.
-//! No executable permissions, process launch, model input or conversion.
+//! Only the isolation probe runs. The staged tools remain private data.
 #[test]
 #[ignore = "tests/runtime_selection.py supplies a disposable signed tool"]
 fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
     use crate::archive::stored::{Failure::Payload, QuantizerPlan, quantizer_inventory};
-    use rlq_vault::fsx::Directory;
+    use rlq_vault::{disk, fsx::Directory, layout::Vault};
     use std::path::Path;
     fn digest(
         file: std::fs::File,
@@ -36,14 +36,49 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         source,
         manifest,
         program,
+        parent_id,
     ] = args.as_slice()
     else {
         return Err(Payload);
     };
     let base = Path::new(profile);
-    let root = Directory::absolute(Path::new(vault))?;
+    let vault_path = Path::new(vault);
+    let vault = Vault::open(Directory::absolute(vault_path)?)?;
+    let root = vault
+        .root
+        .child("engines")?
+        .child("llama.cpp")?
+        .child(version)?;
     let home = Directory::absolute(base)?;
     let before = home.entries()?;
+    for name in ["splitsizing", "lowsizing"] {
+        let group = vault.models.child(name)?;
+        let entries = group.entries()?;
+        let [(leaf, true)] = entries.as_slice() else {
+            return Err(Payload);
+        };
+        let child = group.child(leaf)?;
+        let checked = disk::inspect(&vault, &home, &child)?;
+        assert!(checked.intact());
+        assert!(checked.sizing_input(&vault, &home, &child).is_err());
+    }
+    let group = vault.models.child("parent")?;
+    let entries = group.entries()?;
+    let [(leaf, true)] = entries.as_slice() else {
+        return Err(Payload);
+    };
+    let model_path = vault_path.join("models/parent").join(leaf);
+    let dir = group.child(leaf)?;
+    let check = disk::inspect(&vault, &home, &dir)?;
+    assert!(check.intact());
+    assert_eq!(&check.pin.model.to_string(), parent_id);
+    let unconfirmed = disk::inspect_unconfirmed(&vault, &dir)?;
+    assert!(
+        super::SizingParent::review(&vault, &home, &dir, &unconfirmed, vault_path, &model_path)
+            .is_err()
+    );
+    let parent = super::SizingParent::review(&vault, &home, &dir, &check, vault_path, &model_path)?;
+    parent.verify()?;
     // Test-only pins come from the fixture builder, outside the installation.
     let pin = || Pin {
         identity: Identity {
@@ -115,12 +150,16 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
                 assert!(matches!(session.verify(), Err(Payload)));
                 session.remove()?;
             }
+            "parent" => {
+                changed()?;
+                assert!(parent.verify().is_err());
+            }
             _ => return Err(Payload),
         }
         assert_eq!(home.entries()?, before);
         return Ok(());
     }
-    assert!(plan.stage(Path::new(vault), || false).is_err());
+    assert!(plan.stage(vault_path, || false).is_err());
     assert!(review()?.stage(base, || true).is_err());
     assert_eq!(home.entries()?, before);
     let current = || -> Result<_, crate::archive::stored::Failure> {
@@ -172,6 +211,10 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
             || Ok(()),
         )
         .map_err(|_| Payload)?;
+        if explicit {
+            session.probe_parent(&parent, || false)?;
+            parent.verify()?;
+        }
         assert!(matches!(session.verify(), Err(super::Authentication)));
         session.verify_data()?;
         if explicit {

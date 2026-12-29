@@ -19,6 +19,8 @@ use uuid::Uuid;
 pub mod assets;
 mod chat;
 pub use chat::ChatInputs;
+mod sizing;
+pub use sizing::SizingInput;
 mod generation_copy;
 pub use generation_copy::{
     GenerationBinding, GenerationCopy, GenerationEvidence, MeasuredRun, ModelTrust, generations,

@@ -124,6 +124,8 @@ On macOS, staging and subsequent verification require offline Developer ID check
 
 The Mac sizing isolation check is a separate engine operation on a verified session. It uses disposable local controls and the trusted application worker. It does not run during an ordinary shrink preview. A successful check neither measures a model nor permits execution. The final sizing process will still need its own isolation with the exact verified images and input.
 
+For the model-specific Mac sizing probe, require a full confirmed scan and exactly one unsplit shrinkable GGUF. Match the signed weight role to the parsed file and reject additional weight formats. An archive may have a null entry point. Any declared entry must identify that exact file. A chat template is unnecessary. Verify the original open file and its named identity, the profile pin, the model snapshot and the vault generation again after the check. The tool release must be in this vault and its verified private copy in this profile.
+
 ### Conversion kit storage
 
 The Mac gallery offers offline storage for missing targets on releases with a stored source. Bind a single native directory selection to the drive, version, target and independently confirmed signer. Require explicit review of the destination, space and signed file list. The worker accepts only its own plan with matching signer confirmation. Both interfaces bind the installed source archive, manifest and signature to their reviewed file identities. A separate inventory check after storage compares the manifest digest with the approved kit. No storage approval authorizes conversion.

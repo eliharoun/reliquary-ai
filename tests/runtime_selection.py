@@ -419,6 +419,15 @@ tasks:
                         stamp += (s.st_size, s.st_mtime_ns, s.st_ctime_ns)
                     entries[path] = stamp
             return entries
+        for slug, files in [
+            ("splitsizing", {f"w-{i+1:05}-of-00002.gguf":gguf(str(i),1,i) for i in range(2)}),
+            ("lowsizing", {"low.gguf":gguf("low",2)}),
+        ]:
+            source = root/slug
+            source.mkdir()
+            for name, body in files.items():
+                (source/name).write_bytes(body)
+            run("add",source,"--yes")
         before_stage = inventory()
         # Synthetic pins are compiled only into the engine unit tests.
         output = subprocess.check_output([
@@ -431,28 +440,32 @@ tasks:
                  "--ignored","--nocapture"]
         def stage_inputs(release):
             origin = root/release
-            return json.dumps([str(vault/"engines/llama.cpp"/release), str(root/"state"),
+            return json.dumps([str(vault.resolve(strict=True)), str((root/"state").resolve(strict=True)),
                                release, target, public, sha(b64decode(public.split(":")[1])),
                                sha((origin/"source.json").read_bytes()),
                                sha((origin/target/"engine.json").read_bytes()),
-                               sha(data["llama-quantize"])])
+                               sha(data["llama-quantize"]), parent_id])
         env = dict(os.environ,RLQ_STAGE_INPUT=stage_inputs(proof["release"]))
         env.pop("RLQ_STAGE_CHANGE",None)
-        assert b"1 passed" in subprocess.check_output(stage,env=env,timeout=60)
+        assert b"1 passed" in subprocess.check_output(stage,env=env,timeout=60,close_fds=True)
         assert inventory() == before_stage
         # Replace an input with identical bytes under a new inode. A fresh
         # check succeeds, but the original reviewed identity must not survive.
         import select
+        sealed, = (vault/"models/parent").glob("*/files/model.gguf")
+        assert sealed.read_bytes() == (parent/"model.gguf").read_bytes()
         for mode, path in [("before", private/"payload/tool.dylib"),
-                           ("after", installed/"leaf.dylib")]:
+                           ("after", installed/"leaf.dylib"),
+                           ("parent", sealed)]:
             with subprocess.Popen(stage, stdin=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  env=dict(env,RLQ_STAGE_CHANGE=mode)) as child:
+                                  env=dict(env,RLQ_STAGE_CHANGE=mode),close_fds=True) as child:
                 try:
                     assert select.select([child.stderr], [], [], 60)[0]
                     assert child.stderr.readline() == b"ready\n"
                     replacement = root/"new-copy"
                     replacement.write_bytes(path.read_bytes())
-                    replacement.chmod(0o600)
+                    replacement.chmod(stat.S_IMODE(path.stat().st_mode))
+                    assert replacement.stat().st_ino != path.stat().st_ino
                     replacement.replace(path)
                     child.communicate(b"changed\n", timeout=60)
                     assert child.returncode == 0
@@ -481,7 +494,7 @@ tasks:
         assert negative["manifest_sha256"] == sha((root/release/target/"engine.json").read_bytes())
         before_invalid = inventory()
         invalid = dict(env,RLQ_STAGE_INPUT=stage_inputs(release),RLQ_STAGE_CHANGE="invalid-library")
-        assert b"1 passed" in subprocess.check_output(stage,env=invalid,timeout=60)
+        assert b"1 passed" in subprocess.check_output(stage,env=invalid,timeout=60,close_fds=True)
         assert inventory() == before_invalid
         quantizer(ready)
         print("Quantizer staging preserved the private profile and vault inventory")

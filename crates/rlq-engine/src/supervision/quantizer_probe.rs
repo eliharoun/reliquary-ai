@@ -44,14 +44,31 @@ pub fn quantizer_probe_exit() -> u8 {
     {
         return 1;
     }
-    network_probe_exit()
+    if network_probe_exit() != DENIED {
+        return 1;
+    }
+    match std::env::var_os(REQUEST) {
+        None => DENIED,
+        Some(request)
+            if request
+                .to_str()
+                .is_some_and(|data| verify_reads(data).is_ok()) =>
+        {
+            BOUND
+        }
+        _ => 1,
+    }
 }
 
 pub(crate) fn check_quantizer(check: impl FnMut() -> io::Result<()>) -> io::Result<()> {
-    run(include_str!("quantizer.sb"), check)
+    run(include_str!("quantizer.sb"), None, check)
 }
 
-fn run(policy: &str, mut check: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+fn run(
+    policy: &str,
+    assets: Option<&[ReadGrant]>,
+    mut check: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
     check()?;
     let worker = rlq_vault::fsx::trusted_worker_path().map_err(|e| e.0)?;
     let mut session = DiagnosticSession::create().map_err(|e| e.0)?;
@@ -67,7 +84,29 @@ fn run(policy: &str, mut check: impl FnMut() -> io::Result<()>) -> io::Result<()
         value.push(path);
         cmd.arg("-D").arg(value);
     }
-    cmd.arg("-p").arg(policy).arg(worker);
+    let mut profile = policy.to_owned();
+    let mut request = String::new();
+    if let Some(files) = assets {
+        request = serde_json::to_string(files)?;
+        if request.len() > MAX_REQUEST {
+            return refuse();
+        }
+        for (index, file) in files.iter().enumerate() {
+            let name = format!("RLQ_ASSET_{index}");
+            let mut assignment = OsString::from(format!("{name}="));
+            assignment.push(&file.path);
+            cmd.arg("-D").arg(assignment);
+            let permissions = if index == 0 {
+                "file-read-data"
+            } else {
+                "file-read-data file-map-executable"
+            };
+            profile.push_str(&format!(
+                "(allow {permissions} (literal (param \"{name}\")))\n"
+            ));
+        }
+    }
+    cmd.arg("-p").arg(profile).arg(worker);
     #[cfg(test)]
     cmd.args([
         "--ignored",
@@ -77,7 +116,7 @@ fn run(policy: &str, mut check: impl FnMut() -> io::Result<()>) -> io::Result<()
     ]);
     #[cfg(not(test))]
     cmd.arg("--quantizer-isolation-probe");
-    exercise(cmd, &cwd, work.identity(), false, true, || {
+    exercise(cmd, &cwd, work.identity(), false, Some(&request), || {
         check()?;
         work.verify().map_err(|e| io::Error::from(e.0))
     })?;
@@ -113,7 +152,117 @@ fn socket_policy_quantizer() -> io::Result<()> {
         "(allow file-write*)",
         "(allow network*)",
     ] {
-        assert!(run(&format!("{policy}\n{extra}"), || Ok(())).is_err());
+        assert!(run(&format!("{policy}\n{extra}"), None, || Ok(())).is_err());
     }
+    Ok(())
+}
+
+use rlq_vault::fsx::Stamp;
+pub(super) const REQUEST: &str = "RLQ_SIZING_READS";
+pub(super) const BOUND: u8 = 74;
+const MAX_REQUEST: usize = 65536;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadGrant {
+    path: PathBuf,
+    stamp_sha256: String,
+}
+
+impl ReadGrant {
+    fn from(path: &Path, stamp: Stamp) -> io::Result<Self> {
+        if !path.is_absolute()
+            || path.canonicalize()?.as_os_str() != path.as_os_str()
+            || stamp.len == 0
+        {
+            return refuse();
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            stamp_sha256: rlq_vault::records::digest(&serde_json::to_vec(&stamp)?),
+        })
+    }
+}
+
+// Called only after sentinel, channel and network denials. No model parsing,
+// mapping, content disclosure, write opens or library loading in this worker.
+fn verify_reads(data: &str) -> io::Result<()> {
+    use rustix::fs::{Mode, OFlags, open};
+    if data.len() > MAX_REQUEST {
+        return refuse();
+    }
+    let files: Vec<ReadGrant> = serde_json::from_str(data)?;
+    if files.is_empty() {
+        return refuse();
+    }
+    for grant in files {
+        if !grant.path.is_absolute()
+            || !blocked(std::fs::read_dir(
+                grant.path.parent().ok_or(io::ErrorKind::InvalidData)?,
+            ))
+        {
+            return refuse();
+        }
+        let mut file = std::fs::File::from(open(
+            &grant.path,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        )?);
+        let stamp = Stamp::read(&file).map_err(|e| e.0)?;
+        if rlq_vault::records::digest(&serde_json::to_vec(&stamp)?) != grant.stamp_sha256 {
+            return refuse();
+        }
+        file.read_exact(&mut [0; 1])?;
+        if Stamp::read(&file).map_err(|e| e.0)? != stamp {
+            return refuse();
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn check_quantizer_parent(
+    model: &Path,
+    stamp: Stamp,
+    libraries: &[(PathBuf, Stamp)],
+    check: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    let mut assets = vec![ReadGrant::from(model, stamp)?];
+    let mut seen = std::collections::BTreeSet::from([(stamp.device, stamp.inode)]);
+    for (path, stamp) in libraries {
+        if !seen.insert((stamp.device, stamp.inode)) {
+            return refuse();
+        }
+        assets.push(ReadGrant::from(path, *stamp)?);
+    }
+    run(include_str!("quantizer.sb"), Some(&assets), check)
+}
+
+#[test]
+#[ignore = "local controls with exact sizing file grants"]
+fn socket_policy_sizing_files() -> Result<(), Box<dyn std::error::Error>> {
+    let mut session = DiagnosticSession::create()?;
+    let root = session.path().join("work");
+    let dir = Directory::absolute(&root)?;
+    let mut model = dir.read_control()?;
+    let mut library = dir.write_control()?;
+    let path = root.join(model.name());
+    let stamp = Stamp::read(&dir.read(model.name())?)?;
+    let lib = (
+        root.join(library.name()),
+        Stamp::read(&dir.read(library.name())?)?,
+    );
+    check_quantizer_parent(&path, stamp, std::slice::from_ref(&lib), || Ok(()))?;
+    let mut changed = stamp;
+    changed.modified.0 = changed.modified.0.saturating_sub(1);
+    assert!(check_quantizer_parent(&path, changed, &[], || Ok(())).is_err());
+    assert!(check_quantizer_parent(&path, stamp, &[(path.clone(), stamp)], || Ok(())).is_err());
+    let mut stale = lib.1;
+    stale.modified.0 = stale.modified.0.saturating_sub(1);
+    assert!(check_quantizer_parent(&path, stamp, &[(lib.0, stale)], || Ok(())).is_err());
+    assert!(verify_reads("[]").is_err());
+    assert!(verify_reads(&" ".repeat(MAX_REQUEST + 1)).is_err());
+    model.remove()?;
+    library.remove()?;
+    session.remove()?;
     Ok(())
 }

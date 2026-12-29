@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Bind Mac sizing probes to the verified GGUF and staged libraries · 29 December 2026
+
+D619 updates vault selection, session stamps, engine supervision and signed fixtures. The initial test exposed the null archive entry case. Signed Apple silicon fixtures now pass for that case and reject unconfirmed, split, low precision and identical-byte replacements. CLI, gallery, shrink tests and 21 socket checks passed. The first workspace run had 32 failures when build artifacts reduced free space below the reserve. After clearing generated compiler objects with no reserve change the full rerun passed 466 with 45 ignored. Build, formatting, Clippy, dependencies, schema, language, policy, diff and Linux x86_64 engine cross-check exited zero. Actual library loading, approved publisher images, real sizing, native Linux, hosted CI, hardware and gates remain pending.
+
 ## 3.6 • Probe the read-only Mac sizing sandbox with disposable controls · 29 December 2026
 
 D618 updates vault file controls, engine supervision, CLI and gallery worker dispatch and tests. On Apple silicon the CLI and gallery handled full and truncated requests correctly. Gallery runtime and cache checks passed. All 20 socket tests passed including cancellation and rejection of permissive profiles. Workspace 466 passed and 44 ignored. Build, formatting, Clippy after two redundant reference fixes, dependencies, schema, language, policy, diff and x86_64 Linux engine cross-check exited zero. Real sizing with approved publisher images and exact model permissions, native Linux tests, hosted CI, hardware and gates remain pending.
