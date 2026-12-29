@@ -18,7 +18,7 @@ def exercise(root):
     desktop = os.environ.get("RLQ_GALLERY_OUTPUT") == "1"
     if desktop:
         from gallery_output import fixture_key
-        seed, sign = fixture_key()
+        seed, sign, _ = fixture_key()
     else:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         signer = Ed25519PrivateKey.generate()

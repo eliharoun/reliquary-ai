@@ -972,7 +972,10 @@ impl Context {
             Some(ShrinkTool::Quantizer(selection))
                 if eligible_precision && matches!(input_kind, ShrinkInput::Gguf) =>
             {
-                (None, Some(conversion::quantizer_proof(&v.root, selection)?))
+                (
+                    None,
+                    Some(conversion::quantizer_proof(&v.root, &local, selection)?),
+                )
             }
             Some(_) => return Err(Fault::Unsupported),
             None => (None, None),

@@ -118,7 +118,7 @@ pub fn review_installed(
     all: bool,
     only: Option<&str>,
 ) -> Result<StoredSelection, Failure> {
-    let (source, items) = installed(root, version, signer, all, only)?;
+    let Installed { source, items, .. } = installed(root, version, signer, all, only, None)?;
     let mut missing_digests = Vec::new();
     if !source.publisher_digest {
         missing_digests.push("source.tar.gz".into());
@@ -145,16 +145,29 @@ pub struct QuantizerInventory {
     /// Unpacked executable and statically imported bundled libraries only.
     pub startup_code_bytes: Option<u64>,
     pub companion_sha256: Option<String>,
+    /// Additional space in the private profile, excluding the reserve.
+    /// A paired target has no single verified cache.
+    pub cache: Option<CacheCost>,
+}
+
+pub struct CacheCost {
+    pub verified: bool,
+    pub peak_bytes: u64,
 }
 
 /// Authenticated archives only. No claims about command options or launch safety.
 pub fn quantizer_inventory(
     root: &Directory,
+    home: &Directory,
     version: &str,
     signer: &str,
     target: &str,
 ) -> Result<QuantizerInventory, Failure> {
-    let (source, items) = installed(root, version, signer, false, Some(target))?;
+    let Installed {
+        source,
+        items,
+        cache,
+    } = installed(root, version, signer, false, Some(target), Some(home))?;
     let main = items.iter().find(|e| e.target == target).ok_or(Payload)?;
     let companion_sha256 = items
         .iter()
@@ -169,7 +182,14 @@ pub fn quantizer_inventory(
             .all(|e| e.static_dependencies == DependencyStatus::Matched),
         startup_code_bytes: main.quantizer_startup_bytes,
         companion_sha256,
+        cache,
     })
+}
+
+struct Installed {
+    source: SourceEvidence,
+    items: Vec<Evidence>,
+    cache: Option<CacheCost>,
 }
 
 fn installed(
@@ -178,7 +198,8 @@ fn installed(
     signer: &str,
     all: bool,
     only: Option<&str>,
-) -> Result<(SourceEvidence, Vec<Evidence>), Failure> {
+    home: Option<&Directory>,
+) -> Result<Installed, Failure> {
     let ids = selection(all, only)?;
     root.require_local_write()?;
     let before = root.entries()?;
@@ -193,6 +214,10 @@ fn installed(
     }
     let mut items = Vec::new();
     let mut observed = Vec::new();
+    // A CUDA runtime and its companion cannot be represented by one
+    // CachePlan. Never report a partial copy as a match for that pair.
+    let single_home = home.filter(|_| ids.len() == 1);
+    let mut cache = None;
     for id in ids {
         let dir = root.child(id)?;
         dir.require_local_write()?;
@@ -200,15 +225,25 @@ fn installed(
             dir.require_private_data(name)?;
         }
         let item = checked(&dir, version, id, signer)?;
-        let e = item.evidence;
+        let e = &item.evidence;
         if e.commit != source.commit
             || !e.recovery_verified
             || closure(&dir.child("payload")?, "", &item.inv, true)? != item.inv.files.len()
         {
             return Err(Payload);
         }
-        items.push(e);
-        observed.push((dir, item.stamps));
+        let (evidence, stamps) = if let Some(home) = single_home {
+            let copy = CachePlan::review_checked(&dir, home, version, signer, item)?;
+            cache = Some(CacheCost {
+                verified: copy.present(),
+                peak_bytes: copy.peak_bytes(),
+            });
+            copy.into_observations()
+        } else {
+            (item.evidence, item.stamps)
+        };
+        items.push(evidence);
+        observed.push((dir, stamps));
     }
     for (dir, files) in observed {
         for (path, stamp) in files {
@@ -225,7 +260,11 @@ fn installed(
         return Err(Payload);
     }
     root.verify()?;
-    Ok((source, items))
+    Ok(Installed {
+        source,
+        items,
+        cache,
+    })
 }
 impl<'a> BundlePlan<'a> {
     pub fn ready_name(&self) -> &str {

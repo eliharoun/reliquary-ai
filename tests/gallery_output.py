@@ -5,7 +5,7 @@ import subprocess
 
 
 def fixture_key():
-    from base64 import urlsafe_b64decode
+    from base64 import urlsafe_b64decode, b64encode
     private = subprocess.check_output(["node", "-e", """
         const {privateKey} = require("node:crypto").generateKeyPairSync("ed25519")
         process.stdout.write(JSON.stringify(privateKey.export({format:"jwk"})))
@@ -14,12 +14,17 @@ def fixture_key():
     def sign(raw):
         return subprocess.check_output(["node", "-e", """
             const {createPrivateKey, sign} = require("node:crypto")
-            const [key, record] = require("node:fs").readFileSync(0, "utf8").split("\\n")
+            const bytes = require("node:fs").readFileSync(0)
+            const separator = bytes.indexOf(10)
+            const key = bytes.subarray(0, separator).toString()
+            const record = bytes.subarray(separator + 1)
             const signer = createPrivateKey({key:JSON.parse(key), format:"jwk"})
-            process.stdout.write(sign(null, Buffer.from(record), signer))
+            process.stdout.write(sign(null, record, signer))
         """], input=private + b"\n" + raw, timeout=15)
 
-    return urlsafe_b64decode(json.loads(private)["d"] + "="), sign
+    jwk = json.loads(private)
+    public = b64encode(urlsafe_b64decode(jwk["x"] + "=")).decode()
+    return urlsafe_b64decode(jwk["d"] + "="), sign, "ed25519:" + public
 
 
 @contextmanager

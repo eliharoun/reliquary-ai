@@ -488,6 +488,9 @@ shrink-required = Estimated memory requirement
 shrink-repair-output = Candidate repair data
 shrink-seal-output = Candidate sealing space including reserve
 shrink-quantizer-inventory = Quantizer files verified. Sizing and execution remain untested. Compression may reduce quality.
+shrink-cache-missing = No private copy of this runtime was found.
+shrink-cache-space = Additional space for a private copy
+shrink-cache-pair = Private cache checking is unavailable for this CUDA pair.
 shrink-tool = No verified quantizer is available. Compression can reduce quality.
     Keep room for both copies and temporary files. The original is unchanged.
 shrink-format = Only one complete F16, BF16 or Q8 GGUF set can be considered.

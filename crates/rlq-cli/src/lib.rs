@@ -969,6 +969,36 @@ fn cache_summary(out: &mut String, item: &Value, flag: &str) {
     }
 }
 
+#[test]
+fn shrink_distinguishes_private_copy_space_from_cuda_pair_limit() {
+    let render = |cached: Option<bool>, peak: Option<u64>, companion: Option<&str>| {
+        let target = if companion.is_some() {
+            "linux-x64-cuda"
+        } else {
+            "linux-x64-cpu"
+        };
+        text(&json!({
+            "eligible_precision":true, "execution":false, "quantizer_verified":false,
+            "quantizer":{"release":"v1.2.3","target":target,
+                "cache_verified":cached, "cache_peak_bytes":peak, "companion_sha256":companion}
+        }))
+    };
+    let missing = render(Some(false), Some(2 << 20), None);
+    let cached = render(Some(true), Some(0), None);
+    let pair = render(None, None, Some(&"a".repeat(64)));
+    assert!(missing.contains(&t("shrink-cache-missing")));
+    assert!(missing.contains(&format!("{}  2.00 MiB", t("shrink-cache-space"))));
+    assert!(cached.contains(&t("cache-match")));
+    assert!(cached.contains(&format!("{}  0 B", t("shrink-cache-space"))));
+    assert!(pair.contains(&t("shrink-cache-pair")));
+    assert!(!pair.contains(&t("shrink-cache-space")));
+    assert!(!pair.contains(&t("shrink-cache-missing")));
+    for output in [&missing, &pair] {
+        assert!(!output.contains(&t("cache-match")));
+        assert!(output.contains(&t("shrink-quantizer-inventory")));
+    }
+}
+
 fn runtime_qualification(out: &mut String, runtime: &Value) {
     let mut line = |key| out.push_str(&format!("\n{}", t(key)));
     match runtime.get("qualification").and_then(Value::as_str) {
@@ -1274,11 +1304,30 @@ fn text(data: &Value) -> String {
         ) {
             lines.push(format!("{version}  {target}"));
         }
-        if let (Some(version), Some(target)) = (
-            data.pointer("/quantizer/release").and_then(Value::as_str),
-            data.pointer("/quantizer/target").and_then(Value::as_str),
-        ) {
-            lines.push(format!("{version}  {target}"));
+        if let Some(tool) = data.get("quantizer") {
+            if let (Some(version), Some(target)) = (
+                tool.get("release").and_then(Value::as_str),
+                tool.get("target").and_then(Value::as_str),
+            ) {
+                lines.push(format!("{}  {}", safe(version), safe(target)));
+            }
+            if tool.get("companion_sha256").is_some_and(Value::is_string) {
+                lines.push(t("shrink-cache-pair"));
+            } else if let (Some(verified), Some(peak)) = (
+                tool.get("cache_verified").and_then(Value::as_bool),
+                tool.get("cache_peak_bytes").and_then(Value::as_u64),
+            ) {
+                lines.push(t(if verified {
+                    "cache-match"
+                } else {
+                    "shrink-cache-missing"
+                }));
+                lines.push(format!(
+                    "{}  {}",
+                    t("shrink-cache-space"),
+                    memory_size(peak)
+                ));
+            }
         }
         for (key, label) in [
             ("original_bytes", "shrink-parent"),

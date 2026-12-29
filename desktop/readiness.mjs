@@ -390,6 +390,7 @@ async function shrinkToolForm(d, model, report, fields, tool, adjust) {
         proof.companion_sha256 ? fact(w.shrinkCompanion, proof.companion_sha256) : null,
         kit ? null : fact(w.runtimeDependencies, proof.imports_matched ? w.dependencies_matched : w.dependencies_unresolved),
         proof.startup_code_bytes ? fact(w.shrinkStartup, bytes(proof.startup_code_bytes)) : null,
+        kit ? null : quantizerCacheView(d, data, proof, key),
         warning(w.shrinkStatic), el('p', 'muted', kit ? w.conversionLimits : w.quantizerLimits)),
       fact(w.machine, fields.on || w.thisMac),
       verified.target ? fact(w.fitContext, verified.target.context) : null,
@@ -404,6 +405,23 @@ async function shrinkToolForm(d, model, report, fields, tool, adjust) {
     check.disabled = selection.value === ''
   }
   show()
+}
+
+function quantizerCacheView(d, inventory, proof, key) {
+  if (proof.cache_verified === null) return el('p', 'quantizerCacheUnknown', w.quantizerCachePair)
+  const row = inventory.engine_versions.find(v => v.version === proof.release)
+  const eligible = proof.imports_matched && row?.directories.includes(proof.target)
+  const manage = button(w.manageEngineCache, () => {
+    if (!eligible || d !== active) return
+    // Keep the selected archive fixed. Any copy or removal needs its own review.
+    engineCacheForm(d, {...row, directories:[proof.target]}, key)
+  }, 'quantizerCacheManage')
+  return el('div', 'quantizerCache',
+    fact(w.runtimeCache, proof.cache_verified ? w.cacheReady : w.quantizerCacheMissing),
+    proof.cache_verified ? null : fact(w.runtimeCacheCost, bytes(proof.cache_peak_bytes)),
+    eligible ? el('p', 'muted', proof.cache_verified ? w.quantizerCacheVerified : w.quantizerCacheCopy) :
+      warning(w.cacheUnsupported),
+    eligible ? manage : null)
 }
 
 // Remember only the installed capacity of this host. Hypothetical settings

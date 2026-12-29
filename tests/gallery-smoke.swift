@@ -1509,6 +1509,47 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--quantizer-cache" {
+    check("""
+      const {key,model,version,target,cached}=JSON.parse(details)
+      await wait(()=>one('.tile'))
+      if(one('.tile').dataset.id!==model)throw Error('wrong original')
+      click('.cover')
+      await wait(()=>one('.shrinkCheck'))
+      click('.shrinkCheck')
+      one('.machine').value='4GB'
+      one('.tokens').value='512'
+      click('dialog .primary')
+      await wait(()=>one('.shrinkTool'))
+      click('.shrinkTool')
+      await wait(()=>one('.toolSelection'))
+      const select=one('.toolSelection')
+      select.selectedIndex=1
+      select.dispatchEvent(new Event('change'))
+      one('.toolKey').value=key
+      one('.toolKey').dispatchEvent(new Event('input'))
+      click('.checkShrinkTool')
+      await wait(()=>one('.quantizerCacheManage'))
+      const result=one('.quantizerCache').innerText
+      if(!result.includes(cached?'Private copy verified':'No private copy on this Mac')||
+         result.includes('Space for a private copy')===cached)throw Error(result)
+      click('.quantizerCacheManage')
+      await wait(()=>one('.engineCacheTarget'))
+      const picker=one('.engineCacheTarget')
+      if(picker.options.length!==1||picker.value!==target||one('.engineCacheKey').value!==key||
+        !one('dialog').innerText.includes(version))throw Error('wrong cache selection')
+      """, arguments: ["details": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0,
+          observedOperations.filter({ $0 == "shrinktool" }).count == 1,
+          !observedOperations.contains("approve")
+        else { print(observedOperations); exit(10) }
+        print("Offline quantizer private cache review passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--shrink-tool" {
     check("""
       const {model,drive,version,target,key,signer,digest,source,python}=JSON.parse(details)

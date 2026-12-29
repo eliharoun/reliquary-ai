@@ -249,6 +249,35 @@ For an eligible GGUF parent, inspect an installed quantizer with
 Use a runtime target such as `macos-arm64-metal`. The JSON report includes
 the executable and inventory digests and whether static import checks
 matched. The tool has not run, so `quantizer_verified` remains false.
+
+### Check the quantizer’s private copy
+
+The quantizer report also checks for a private copy of the selected runtime
+on this computer. Even when you use `--on` to estimate memory for another
+machine, the cache check applies to the computer running Reliquary AI.
+
+| Result | What it means |
+| --- | --- |
+| Verified | `quantizer.cache_verified` is `true`. The files match the signed inventory and `cache_peak_bytes` is zero. |
+| Missing | `cache_verified` is `false`. `cache_peak_bytes` estimates the space for a full copy. Allow an additional 2 GiB of free space. |
+| CUDA pair | The runtime needs a companion package. The check provides neither a cache verdict nor a space estimate for the pair. |
+
+If the copy is missing, keep the vault connected. On a Mac, choose **Manage private cache** from the quantizer report when the library checks match. You can also preview the copy
+from the CLI using the same version, runtime target and independently
+verified public key.
+
+```sh
+rlq --offline engines cache VERSION RUNTIME_ID --verify-key KEY --dry-run
+```
+
+Check the destination, signer fingerprint, file list and space available.
+Follow the [private copy instructions](RUNTIMES.md#manage-private-runtime-copies)
+to approve the copy, then repeat the quantizer check. Unresolved library
+dependencies block copying. A damaged private copy stops the check even
+when the vault copy is intact.
+
+### Estimate a target and compare an output
+
 Check an output folder separately. Its provenance cannot be inferred from
 a quantizer present on the drive.
 

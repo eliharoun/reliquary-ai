@@ -389,9 +389,13 @@ export function shrinkToolMatches(check, {model,content,tool,version,target,sign
         t.repair_at_ceiling_bytes,t.peak_with_reserve_bytes].every(count)) return false
   }
   if (!extendedTargets.includes(target) || target.endsWith('-cudart') ||
-    Object.keys(proof).length !== 9 || typeof proof.imports_matched !== 'boolean' ||
+    Object.keys(proof).length !== 11 || typeof proof.imports_matched !== 'boolean' ||
     !runtimeDigest(proof.executable_sha256)) return false
-  return target.endsWith('-cuda') ? runtimeDigest(proof.companion_sha256) && proof.startup_code_bytes === null :
-    proof.companion_sha256 === null && (proof.startup_code_bytes === null ||
-      (count(proof.startup_code_bytes) && proof.startup_code_bytes > 0))
+  if (target.endsWith('-cuda')) return runtimeDigest(proof.companion_sha256) && proof.startup_code_bytes === null &&
+    proof.cache_verified === null && proof.cache_peak_bytes === null
+  if (proof.companion_sha256 !== null || typeof proof.cache_verified !== 'boolean' ||
+    !count(proof.cache_peak_bytes) || proof.cache_verified !== (proof.cache_peak_bytes === 0)) return false
+  if (!proof.imports_matched) return proof.startup_code_bytes === null
+  return (count(proof.startup_code_bytes) &&
+    proof.startup_code_bytes > 0 && (proof.cache_verified || proof.cache_peak_bytes >= proof.startup_code_bytes))
 }

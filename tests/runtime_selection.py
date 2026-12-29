@@ -1,6 +1,5 @@
 """Signed Mach-O fixtures for selection only. Never execute the programs."""
 from base64 import b64encode
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from engine_add import FIX
 from runtime_inventory import sha, OTHER
 import io
@@ -10,9 +9,7 @@ import subprocess
 import tarfile
 
 
-def exercise(root, vault, run, *, budget=False, generation=False):
-    key = Ed25519PrivateKey.generate()
-    public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
+def signed_tools(root, run, public, signature):
     def build(name, source, *imports):
         output=root/name
         flags=["-dynamiclib",f"-Wl,-install_name,@loader_path/{name}"] if name.endswith(".dylib") else []
@@ -44,7 +41,7 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     def sign(path, record):
         raw = json.dumps(record, sort_keys=True).encode()
         path.write_bytes(raw)
-        path.with_suffix(".json.sig").write_bytes(b64encode(key.sign(b"Reliquary-ai runtime inventory v1\n"+raw)))
+        path.with_suffix(".json.sig").write_bytes(b64encode(signature(b"Reliquary-ai runtime inventory v1\n"+raw)))
 
     def install(version, minimum):
         source = root/version
@@ -62,6 +59,15 @@ def exercise(root, vault, run, *, budget=False, generation=False):
                                   sha256=sha(v)) for k,v in data.items()])
         sign(folder/"engine.json", record)
         run("engines","add",version,"--target",target,"--from",source,"--verify-key",public,"--yes")
+
+    return install, target, (data, roles)
+
+
+def exercise(root, vault, run, *, budget=False, generation=False):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = Ed25519PrivateKey.generate()
+    public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
+    install, target, (data, roles) = signed_tools(root, run, public, key.sign)
 
     def check(*opts, code=0, signer=public, where=vault):
         before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
@@ -302,6 +308,16 @@ tasks:
     result = run("shrink","parent",*opts)
     proof = result["quantizer"]
     assert proof["release"]=="v1.9.0" and proof["target"]==target
+    # v1.10.0 already has a complete private copy, but it cannot satisfy v1.9.0.
+    quantizer_args = ["engines","cache",proof["release"],target,"--verify-key",public]
+    required = run(*quantizer_args,"--dry-run")
+    private = root/"state"/required["destination"].split("/")[-1]
+    assert private != cache and not private.exists()
+    assert b"No private copy of this runtime was found." in plain("shrink","parent",*opts)
+    assert proof["cache_verified"] is False
+    assert type(proof["cache_peak_bytes"]) is int
+    assert proof["cache_peak_bytes"] == required["peak_bytes"] >= required["copy_bytes"] > 0
+    assert private.name not in json.dumps(result) and "cache_key" not in json.dumps(proof)
     assert proof["startup_code_bytes"] == sum(len(data[k]) for k in ("llama-quantize","tool.dylib","leaf.dylib"))
     assert proof["executable_sha256"]==sha(data["llama-quantize"])
     assert proof["manifest_sha256"]==pin["manifest_sha256"] and proof["imports_matched"]
@@ -312,7 +328,6 @@ tasks:
     run("shrink","parent",*opts,"--convert-kit","v1.9.0",code=2)
     run("shrink","parent",*opts,"--check-output",parent,code=2)
     assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
-    program=vault/"engines/llama.cpp/v1.9.0"/target/"payload/llama-quantize"
     gallery = os.environ.get("RLQ_GALLERY_SHRINK") == "1"
     if gallery:
         from gallery_conversion import compare_shrink
@@ -328,7 +343,8 @@ tasks:
                 input="".join(json.dumps(r)+"\n" for r in sequence), text=True, capture_output=True)
             inventory, *lines = result.stdout.splitlines()
             assert len(lines) == len(requests)
-            assert all(value not in "".join(lines)+result.stderr for value in (str(root), public, OTHER))
+            assert all(value not in "".join(lines)+result.stderr for value in
+                       (str(root), public, OTHER, private.name, "cache_key"))
             assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
             models = json.loads(inventory)["result"]["collection"]["models"]
             content = next(m["content_id"] for m in models if m["id"] == parent_id)
@@ -340,11 +356,52 @@ tasks:
         terminal = run("shrink",parent_id,*opts,"--on","3GB","--context","512")
         assert terminal["quantizer"] == proof and terminal["target"]["hypothetical"]
         compare_shrink(checked["result"], terminal, fields, content)
-    program.write_bytes(b"changed")
-    run("shrink","parent",*opts,code=6)
+
+    def snapshot():
+        return {p:(s.st_ino,s.st_mode,s.st_size,s.st_mtime_ns)
+                for p in root.rglob("*") for s in [p.lstat()]}
+
+    def quantizer(expected=None):
+        before = snapshot()
+        preview = run("shrink",parent_id,*opts,"--on","3GB","--context","512",
+                      code=6 if expected is None else 0)
+        if expected is not None:
+            assert preview["quantizer"] == expected
+            assert not preview["execution"] and not preview["quantizer_verified"]
+            assert private.name not in json.dumps(preview)
+        if gallery:
+            content, (reply,) = inspect_gallery(fields)
+            if expected is None:
+                assert reply == {"error":"DAMAGED"}
+            else:
+                compare_shrink(reply["result"], preview, fields, content)
+        assert before == snapshot()
+
+    installed = vault/"engines/llama.cpp"/proof["release"]/target/"payload"
+    run(*quantizer_args,"--yes")
+    ready = dict(proof, cache_verified=True, cache_peak_bytes=0)
+    assert run(*quantizer_args,"--dry-run")["peak_bytes"] == 0
+    assert b"Private cache data matches this signed inventory." in plain("shrink","parent",*opts)
+    quantizer(ready)
+    # Check both sides independently. A good private copy must never mask
+    # changed installed files, and a damaged private copy is not a cache miss.
+    for folder in (private/"payload", installed):
+        for name in ("llama-quantize","tool.dylib","leaf.dylib"):
+            member = folder/name
+            assert member.read_bytes() == data[name] and not member.stat().st_mode & 0o111
+            member.write_bytes(data[name][::-1])
+            quantizer()
+            member.write_bytes(data[name])
+            quantizer(ready)
+    clear = ["engines","clear-cache",*quantizer_args[2:]]
+    removal = run(*clear,"--dry-run")
+    assert removal["destination"] == required["destination"] and removal["permanent"]
+    approval = root/"clear-quantizer-copy.json"
+    approval.write_text(json.dumps(removal))
+    run("--apply-plan",approval,"--yes","--permanently",*clear)
+    assert not private.exists() and cache.is_dir()
+    quantizer(proof)
     if gallery:
-        _, (damaged,) = inspect_gallery(fields)
-        assert damaged == {"error":"DAMAGED"}
-        print("Gallery quantizer check, matching CLI evidence and tamper refusal passed")
+        print("Gallery quantizer cache checks, matching CLI evidence and tamper refusal passed")
     print("Signed quantizer binding, unchanged parent, tool separation and tamper refusal passed")
     print("Offline drill, native static selection, exact pin, numeric ordering, minimum OS, private cache, tamper refusal and no launch passed")

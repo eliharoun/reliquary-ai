@@ -237,6 +237,11 @@ impl<'a> CachePlan<'a> {
         home.verify()?;
         Ok(plan)
     }
+    // Return only the authenticated archive observations. The caller still
+    // checks their stamps after reviewing the private copy.
+    pub(super) fn into_observations(self) -> (Evidence, BTreeMap<String, Stamp>) {
+        (self.evidence, self.originals)
+    }
     pub fn eligible(&self) -> bool {
         self.evidence.static_dependencies == DependencyStatus::Matched
     }

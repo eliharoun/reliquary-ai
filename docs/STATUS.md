@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Verify the selected quantizer’s private copy and report cache space · 29 December 2026
+
+D614 updates the engine, actions schema, CLI, Mac planner, English copy, guides and tests. Signed inert fixtures verified missing and present cache budgets against the separate cache plan. CLI and gallery refused modified installed and cached quantizers and direct and transitive libraries. The native Mac window opened the selected cache controls with no writes in both states. Native smoke, 55 Node tests, 461 workspace tests with 41 ignored, signed runtime selection, gallery cache, conversion and derived parent fixtures, locked builds, formatting, Clippy, schema, policy, language, cargo-deny and diff checks exited 0. No quantizer launched. Paired cache validation, production conversion, hosted CI, hardware and gates remain pending.
+
 ## 3.6 • Check smaller GGUF files and signed derived models in the Mac gallery · 29 December 2026
 
 D613 adds both checks to the Mac planner, action layer, worker, guides and CI. A stale pass for a previous synthetic record correctly stopped inventory. The disposable fixture now drops that pass when replacing the signed record. Folder and saved comparisons matched CLI results, including refusal of damaged and unrelated inputs. Native gallery smoke, 55 Node tests, 460 workspace tests with 41 ignored, gallery, conversion, shrink, derived parent, locked builds, Clippy, formatting, policy, language, schema, cargo-deny and diff checks passed locally. Actual conversion, production quality, hosted CI, hardware and gates remain pending.

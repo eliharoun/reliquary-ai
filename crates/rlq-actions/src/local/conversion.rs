@@ -27,6 +27,7 @@ fn signer(key: &str) -> Result<String> {
 }
 pub(super) fn quantizer_proof(
     root: &Directory,
+    home: &Directory,
     selection: KitSelection<'_>,
 ) -> Result<QuantizerProof> {
     let KitSelection {
@@ -42,8 +43,9 @@ pub(super) fn quantizer_proof(
     if version.identity().device != root.identity().device {
         return Err(Fault::Changed);
     }
-    let proof = rlq_engine::archive::stored::quantizer_inventory(&version, release, key, target)
-        .map_err(fault)?;
+    let proof =
+        rlq_engine::archive::stored::quantizer_inventory(&version, home, release, key, target)
+            .map_err(fault)?;
     version.verify()?;
     Ok(QuantizerProof {
         release: release.to_owned(),
@@ -55,6 +57,8 @@ pub(super) fn quantizer_proof(
         imports_matched: proof.imports_matched,
         startup_code_bytes: proof.startup_code_bytes,
         companion_sha256: proof.companion_sha256,
+        cache_verified: proof.cache.as_ref().map(|c| c.verified),
+        cache_peak_bytes: proof.cache.map(|c| c.peak_bytes),
     })
 }
 pub(super) fn shrink_proof(root: &Directory, selection: KitSelection<'_>) -> Result<KitProof> {

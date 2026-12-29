@@ -8857,6 +8857,20 @@
       },
       "QuantizerProof": {
         "properties": {
+          "cache_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cache_verified": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "companion_sha256": {
             "type": [
               "string",
