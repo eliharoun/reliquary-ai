@@ -517,6 +517,11 @@ The Mac gallery can review the bundled candidates and signed CPU histories on a 
 
 Helper downloads require a separate online request. Use the candidate digest to look up the bundled repository, revision and GGUF. Validate the publisher SHA-256, size, licence and any matching model guide pins before showing a standard Hub plan. Display all selected files and the specific connected destination. Reconfirm the drive and recheck the entire plan on approval. No evaluation evidence is sent to the Hub.
 
+The [CPU trial runner](../evals/ask/README.md#automate-a-cpu-trial-on-a-trusted-unix-host)
+collects three ordered runs per pinned candidate from a separately monitored
+Ollama service. It supplies an unsigned draft only. Independent monitoring,
+review and signature remain mandatory.
+
 The public helper loop and offline evaluation adapter use the same provider
 identity checks as the local CLI. Accept only a look session without delegated
 changes or network tools. Verify the vault generation and all granted locations

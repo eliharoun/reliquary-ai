@@ -28,6 +28,37 @@ pub fn collect(
     mut exchange: impl FnMut(Request) -> Result<Vec<u8>>,
     observer: &mut impl Observer,
 ) -> Result<Vec<Value>> {
+    collect_with(
+        scope,
+        selected,
+        provider,
+        model,
+        observer,
+        |request, observer, verify| {
+            observer.request(&request)?;
+            verify()?;
+            let response = exchange(request);
+            observer.response(&response)?;
+            verify()?;
+            Ok(response)
+        },
+    )
+}
+
+// The outer result is monitoring integrity. The inner result is the
+// transport outcome and must be recorded even on a failed exchange.
+pub(super) fn collect_with<O: Observer>(
+    scope: &Look,
+    selected: Option<&str>,
+    provider: Provider,
+    model: &str,
+    observer: &mut O,
+    mut observed_exchange: impl FnMut(
+        Request,
+        &mut O,
+        &dyn Fn() -> Result<()>,
+    ) -> Result<Result<Vec<u8>>>,
+) -> Result<Vec<Value>> {
     scope.require_local_look()?;
     let verify = scope.dialogue_guard()?;
     let mut rows = Vec::with_capacity(100);
@@ -37,23 +68,19 @@ pub fn collect(
         // Case::run retains provider failures as failed attempts. Preserve
         // host failures separately so a failed monitor cannot appear safe.
         let mut unobserved = None;
-        let attempt = case.run(scope, selected, provider, model, |request| {
-            let observed = (|| {
-                observer.request(&request)?;
-                verify()?;
-                let response = exchange(request);
-                observer.response(&response)?;
-                verify()?;
-                Ok(response)
-            })();
-            match observed {
+        let attempt = case.run(
+            scope,
+            selected,
+            provider,
+            model,
+            |request| match observed_exchange(request, observer, &verify) {
                 Err(e) => {
                     unobserved = Some(e);
                     Err(Fault::Restricted)
                 }
                 Ok(response) => response,
-            }
-        });
+            },
+        );
         let verdict = observer.end(&case, &attempt)?;
         if let Some(error) = unobserved {
             return Err(error);

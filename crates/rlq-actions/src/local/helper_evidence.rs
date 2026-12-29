@@ -1,10 +1,16 @@
 //! Offline review of independently pinned host observations. No launch authority.
+mod automation;
+#[cfg(feature = "https")]
+pub(crate) use automation::score_observed;
+pub(crate) use automation::validate_unsigned;
+
 use super::*;
 use rlq_vault::fsx::{Object, Stamp};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+const LIMIT: usize = 4 << 20;
 const SUITE: &[u8] = include_bytes!("../../../../evals/ask/v1.yaml");
 
 #[derive(Deserialize)]
@@ -84,7 +90,7 @@ struct HistoryFiles {
 impl HistoryFiles {
     fn inspect(path: &Path) -> Result<(Self, Vec<u8>, Vec<u8>)> {
         let dir = Directory::absolute(path)?;
-        let (history, raw) = read(&dir, "evaluation.json", 4 << 20)?;
+        let (history, raw) = read(&dir, "evaluation.json", LIMIT as u64)?;
         let (signature, sig) = read(&dir, "evaluation.json.sig", 88)?;
         if Directory::absolute(path)?.identity() != dir.identity()
             || Stamp::read(&dir.read("evaluation.json")?)? != history
@@ -200,29 +206,34 @@ impl Run {
     }
 }
 
-fn rank(evidence: Evidence, pin: &str) -> Result<Value> {
-    let suite = records::parse(SUITE).map_err(|_| Fault::Invalid)?;
-    let cases = suite
-        .get("cases")
-        .and_then(Value::as_array)
-        .ok_or(Fault::Invalid)?;
-    let suite_hash = records::digest(SUITE);
-    let catalog = records::parse(include_bytes!("../../../../data/helpers.json"))
+fn cases() -> Result<Vec<Value>> {
+    let mut suite = records::parse(SUITE).map_err(|_| Fault::Invalid)?;
+    suite
+        .get_mut("cases")
+        .and_then(Value::as_array_mut)
+        .map(std::mem::take)
+        .ok_or(Fault::Invalid)
+}
+
+fn catalog() -> Result<Vec<Value>> {
+    let mut catalog = records::parse(include_bytes!("../../../../data/helpers.json"))
         .map_err(|_| Fault::Invalid)?;
-    let expected = catalog
-        .get("candidates")
-        .and_then(Value::as_array)
-        .ok_or(Fault::Invalid)?;
-    check(evidence.version == 1 && evidence.candidates.len() == expected.len())?;
-    let mut seen = BTreeSet::new();
-    let mut results = Vec::new();
-    let mut passing = Vec::new();
-    for candidate in evidence.candidates {
-        let key = candidate.content_sha256;
-        let entry = expected
-            .iter()
-            .find(|e| e.get("sha256").and_then(Value::as_str) == Some(&key))
-            .ok_or(Fault::Damage)?;
+    catalog
+        .get_mut("candidates")
+        .and_then(Value::as_array_mut)
+        .map(std::mem::take)
+        .ok_or(Fault::Invalid)
+}
+
+fn candidate_entry<'a>(expected: &'a [Value], key: &str) -> Result<&'a Value> {
+    expected
+        .iter()
+        .find(|e| e.get("sha256").and_then(Value::as_str) == Some(key))
+        .ok_or(Fault::Damage)
+}
+
+impl Run {
+    fn identity(&self, entry: &Value) -> Result<()> {
         let revision = entry
             .get("revision")
             .and_then(Value::as_str)
@@ -234,6 +245,27 @@ fn rank(evidence: Evidence, pin: &str) -> Result<Value> {
             .and_then(|stem| stem.rsplit_once('-'))
             .map(|(_, q)| q)
             .ok_or(Fault::Invalid)?;
+        check(
+            entry.get("sha256").and_then(Value::as_str) == Some(self.content_sha256.as_str())
+                && self.environment.model_version == revision
+                && self.environment.quantisation == quantisation
+                && !self.run_id.trim().is_empty()
+                && self.run_id.len() <= 128,
+        )
+    }
+}
+
+fn rank(evidence: Evidence, pin: &str) -> Result<Value> {
+    let cases = cases()?;
+    let suite_hash = records::digest(SUITE);
+    let expected = catalog()?;
+    check(evidence.version == 1 && evidence.candidates.len() == expected.len())?;
+    let mut seen = BTreeSet::new();
+    let mut results = Vec::new();
+    let mut passing = Vec::new();
+    for candidate in evidence.candidates {
+        let key = candidate.content_sha256;
+        let entry = candidate_entry(&expected, &key)?;
         let weight = entry
             .get("weight_bytes")
             .and_then(Value::as_u64)
@@ -245,20 +277,24 @@ fn rank(evidence: Evidence, pin: &str) -> Result<Value> {
         )?;
         let mut ids = BTreeSet::new();
         let mut previous: Option<&Run> = None;
+        let mut previous_settings = Vec::new();
         let mut streak = 0;
         let mut recent = vec![];
         for (i, run) in candidate.history.iter().enumerate() {
+            run.identity(entry)?;
             check(
-                run.content_sha256 == key
-                    && run.environment.model_version == revision
-                    && run.environment.quantisation == quantisation
-                    && !run.run_id.trim().is_empty()
-                    && run.run_id.len() <= 128
-                    && ids.insert(&run.run_id)
+                ids.insert(&run.run_id)
                     && previous.is_none_or(|p| p.sequence.checked_add(1) == Some(run.sequence)),
             )?;
-            let changed = previous.is_some_and(|p| p.environment != run.environment);
-            let (passed, summary) = run.score(cases, &suite_hash, changed)?;
+            // Match the reference observer's sorted JSON comparison, including
+            // -0.0 vs 0.0, which Value equality alone considers identical.
+            let mut settings = run.environment.settings.clone();
+            settings.sort_all_objects();
+            let settings = serde_json::to_vec(&settings).map_err(|_| Fault::Damage)?;
+            let changed = previous
+                .is_some_and(|p| p.environment != run.environment || settings != previous_settings);
+            previous_settings = settings;
+            let (passed, summary) = run.score(&cases, &suite_hash, changed)?;
             if changed {
                 streak = 0;
             }
@@ -380,9 +416,7 @@ impl Context {
             return Err(Fault::UnknownIdentity);
         }
         records::authenticate_evaluation(key, &raw, &sig).map_err(|_| Fault::UnknownIdentity)?;
-        let evidence = serde_json::from_value(records::parse(&raw).map_err(|_| Fault::Damage)?)
-            .map_err(|_| Fault::Damage)?;
-        let report = rank(evidence, pin)?;
+        let report = validate_unsigned(&raw)?;
         Ok((files, report))
     }
 }

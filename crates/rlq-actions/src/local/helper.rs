@@ -302,7 +302,7 @@ pub(super) fn loaded(provider: &str, model: &str, doc: &Value) -> Result<String>
 }
 
 #[cfg(feature = "https")]
-fn loaded_selection(
+pub(crate) fn loaded_selection(
     provider: &str,
     model: &str,
     doc: &Value,

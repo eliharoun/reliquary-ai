@@ -1,7 +1,13 @@
 //! Host-side evidence for the frozen offline suite. No model launch authority.
 use super::*;
 use crate::Look;
+#[cfg(feature = "https")]
+mod campaign;
 mod collector;
+#[cfg(feature = "https")]
+mod provider;
+#[cfg(feature = "https")]
+pub use campaign::{CpuHost, CpuTarget, CpuTrial, UnsignedEvaluation, collect_cpu_trials};
 pub use collector::{Observation, Observer, collect};
 
 pub struct Case {
@@ -324,6 +330,8 @@ mod tests {
             assert_eq!(count, 1);
         }
         collector::exercise(&look)?;
+        #[cfg(feature = "https")]
+        campaign::exercise(&look)?;
         let cases = suite()?;
         assert_eq!(cases.len(), 100);
         for case in &cases {

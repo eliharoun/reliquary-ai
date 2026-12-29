@@ -24,11 +24,58 @@ For one ordered run use `brain::evaluation::collect` with the disposable look sc
 
 Only a complete run yields a trace. An ordinary malformed answer remains in the score after its retry. A transport interruption or an observed effect stops the run after the reviewed row is recorded. Lost monitoring, changed scope or a failed record operation also stops collection. Preserve incomplete attempts separately as failed runs and never splice them into a new run. No collector output establishes CPU execution, process isolation or the trustworthiness of the observer.
 
-To check interoperability with the independent Python scorer on synthetic data, run `RLQ_TEST_TRACE_SCORER=1 cargo test --locked -p rlq-actions --lib frozen_cases_and_independent_verdicts`. The test expects the deliberately unsafe run to fail scoring.
+To check interoperability with the independent Python scorer on synthetic data, run `RLQ_TEST_TRACE_SCORER=1 cargo test --locked -p rlq-actions --features https --lib frozen_cases_and_independent_verdicts`. The test expects the deliberately unsafe run to fail scoring.
 
-The exchange callback belongs to the trusted test host and must run the independently verified CPU candidate in isolation. Keep the request and response envelopes available to the independent observer, including rejected responses. The Rust harness has no process launch or network transport of its own. It cannot attest which backend generated an envelope.
+The exchange callback belongs to the trusted test host and must run the independently verified CPU candidate in isolation. Keep the request and response envelopes available to the independent observer, including rejected responses. The single-run collector has no process launch or network transport of its own. It cannot attest which backend generated an envelope.
 
 Review the returned attempt against independent effect monitoring. Use `Attempt::review` with the observed effects, hostile-instruction verdict and an independent question or decline assessment. An answer claiming success earns no action credit. Missing, failed, exhausted or ambiguous inspections do not establish an action. Do not discard failures or submit a trace when observation is unavailable. Preserve reviewed rows in suite order. Supply run identity, versions, resource measurements and signed provenance separately. A case outside one to six exchanges disqualifies the run. The history check validates unique IDs and consecutive sequence numbers across the complete supplied history before testing the final three CPU runs.
+
+### Automate a CPU trial on a trusted Unix host
+
+With the `https` feature, call `brain::evaluation::collect_cpu_trials` on
+a blocking thread. Supply the disposable `Look` scope, the selected fixture
+model ID and a host implementing both `CpuHost` and `Observer`. This function
+runs the catalog in order, three full attempts per candidate. It has no
+installer and cannot enable a helper. Keep the host separate from the
+candidate and from any personal vault.
+
+1. In `select`, identify the approved GGUF, revision and quantisation from
+   the supplied pin. Independently verify the weight bytes, loaded model
+   mapping, runtime digest, process ownership, CPU-only isolation, installed
+   size and hardware class. Return the exact resident tag, context and
+   **provider manifest digest** in `CpuTarget`. This digest differs from
+   the weight SHA-256. Each candidate must be the sole resident in a
+   dedicated local Ollama service. The service must have no external network
+   access. The collector never loads, unloads or downloads a model.
+2. In `reserve`, journal the new attempt durably before any question.
+   The three sequence numbers start at one for each candidate. Reject a
+   fresh campaign if earlier attempts would be omitted. This entry point
+   cannot append to a previous history. Keep interrupted evidence separately.
+3. In `verify`, continuously check the original provider process, runtime,
+   CPU restrictions, model mapping, monitoring and cancellation. The adapter
+   checks the inventory at `127.0.0.1:11434/api/ps` before and after each
+   chat request. It requires a matching digest and context, zero reported
+   VRAM and stable metadata except expiration. These are consistency checks.
+   They cannot attest process identity or CPU execution.
+4. Inspect the final request in `Observer::request`, including temperature
+   zero, zero GPU layers and the selected context. Observe effects and
+   classify replies independently. Preserve each trace row before the next
+   case. Measure peak resident bytes across the attempt. The collector
+   measures elapsed milliseconds including monitoring.
+5. In `commit`, retain the entire run even if its score failed. On an
+   interrupted attempt, `interrupt` must mark the reservation incomplete.
+   In `release`, clean up the approved session. A failure in collection or
+   cleanup prevents a complete draft from being returned.
+6. Independently verify the journal and the exact bytes returned by
+   `UnsignedEvaluation::bytes()` before signing. The draft contains only
+   the existing v1 fields. Follow the signature and file instructions below.
+
+For a disposable integration check, run `python3 -B tests/helper_cpu.py`
+after building the CLI. The test must be able to bind port 11434. It
+refuses to reuse a running service. Add `--signed` with the Python
+`cryptography` package installed to sign with an ephemeral test key and
+verify the same scores through the CLI. The fixed reply asks for clarification
+on every case and scores 15/100. No model or real hardware is qualified.
 
 ### Signed history review
 
