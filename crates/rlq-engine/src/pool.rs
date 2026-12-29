@@ -21,6 +21,7 @@ struct Slot {
     last: Instant,
     stopping: bool,
     ready: bool,
+    retired: bool,
 }
 impl Slot {
     fn compatible(&self, r: &Request) -> bool {
@@ -156,6 +157,7 @@ impl Pool {
                     last: now,
                     stopping: false,
                     ready: false,
+                    retired: false,
                 },
             );
             return Decision::Start;
@@ -233,6 +235,7 @@ impl Pool {
             && s.config.id == id
             && s.active.contains(&id)
             && !s.ready
+            && !s.retired
             && !s.stopping
         {
             s.ready = true;
@@ -240,6 +243,18 @@ impl Pool {
         } else {
             false
         }
+    }
+    /// Prevent new work on the instance holding this lease. Preserve every
+    /// active ticket and the full reservation until a confirmed stop. Even a
+    /// late readiness signal from the starter must not reopen the instance.
+    #[cfg(feature = "gateway-http")]
+    pub(crate) fn retire(&mut self, id: u64) -> bool {
+        let Some(slot) = self.slots.values_mut().find(|s| s.active.contains(&id)) else {
+            return false;
+        };
+        slot.ready = false;
+        slot.retired = true;
+        true
     }
     /// Release active leases only after completion or acknowledged cancellation.
     pub fn finish(&mut self, id: u64, now: Instant) {
@@ -250,6 +265,54 @@ impl Pool {
             }
         }
     }
+}
+
+#[cfg(feature = "gateway-http")]
+#[test]
+fn f27_retirement_drains_concurrent_leases_before_replacement() {
+    use Decision::*;
+    let mut pool = Pool::new(10, 2);
+    let now = Instant::now();
+    let request = |id| Request {
+        id,
+        content: "a".into(),
+        runtime: "cpu".into(),
+        context: 512,
+        bytes: 10,
+        parallelism: 3,
+    };
+    assert_eq!(pool.submit(request(1), now), Start);
+    assert!(pool.ready("a", 1));
+    assert_eq!(pool.submit(request(2), now), Serve);
+    assert!(pool.retire(2));
+    assert!(!pool.ready("a", 1));
+    // A third request would fit if the slot were still reusable.
+    assert_eq!(pool.submit(request(3), now), Queued);
+    assert!(!pool.retire(3));
+    assert_eq!(pool.begin_shutdown("a"), Some(false));
+    pool.finish(2, now);
+    assert!(!pool.retire(2));
+    assert_eq!(pool.advance(now), Queued);
+    assert!(!pool.expire_target("a", now));
+    assert!(!pool.stopped("a"));
+    pool.finish(1, now);
+    assert_eq!(pool.advance(now), Stop("a".into()));
+    assert_eq!(pool.advance(now), Queued);
+    pool.uncertain("a");
+    assert_eq!(pool.advance(now), Stop("a".into()));
+    assert!(pool.stopped("a"));
+    assert_eq!(pool.advance(now), Start);
+    assert!(pool.ready("a", 3));
+    assert!(!pool.retire(1));
+    assert!(!pool.retire(2));
+    assert_eq!(pool.submit(request(4), now), Serve);
+    assert!(pool.retire(3));
+    pool.finish(4, now);
+    assert!(!pool.expire_target("a", now));
+    pool.finish(3, now);
+    assert!(pool.expire_target("a", now));
+    assert!(pool.stopped("a"));
+    assert!(pool.drained());
 }
 #[test]
 fn f27_busy_model_does_not_block_a_different_warm_model() {

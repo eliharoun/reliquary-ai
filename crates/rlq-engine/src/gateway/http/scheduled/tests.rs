@@ -45,10 +45,24 @@ impl Supervisor for Fake {
             self.keys.borrow().get(&t.content).map(String::as_str),
             Some(call.upstream_key)
         );
-        self.trace.borrow_mut().push(format!("serve {}", t.content));
-        if call.body.as_ref().and_then(|b| b.get("prompt")?.as_str()) == Some("hold") {
-            self.retain.replace(Some(lease));
+        let prompt = call.body.as_ref().and_then(|b| b.get("prompt")?.as_str());
+        match prompt {
+            Some("lost_runtime") => {
+                self.trace.borrow_mut().push(format!("lost {}", t.content));
+                return Err(Denied::Unavailable);
+            }
+            Some("bad_input") => {
+                self.trace
+                    .borrow_mut()
+                    .push(format!("reject {}", t.content));
+                return Err(Denied::BadRequest);
+            }
+            Some("hold") => {
+                self.retain.replace(Some(lease));
+            }
+            _ => {}
         }
+        self.trace.borrow_mut().push(format!("serve {}", t.content));
         if call
             .body
             .as_ref()
@@ -152,6 +166,46 @@ async fn send(r: &Router<Fake>, model: &str, prompt: &str, status: u16) -> io::R
     assert_eq!(reply.contains("retry-after: 5"), status == 503);
     assert!(!reply.contains(&key));
     Ok(())
+}
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_dispatch_failure_restarts_without_replay() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut r = Router::bind(0, vec![target("a", 1)], 1, 1, None, Fake::default()).await?;
+            send(&r, "a", "bad_input", 400).await?;
+            send(&r, "a", "valid", 200).await?;
+            assert_eq!(
+                *r.supervisor.trace.borrow(),
+                ["start a", "reject a", "serve a"]
+            );
+
+            // A failed dispatch may already have reached the runtime. Only
+            // the next client request can be served on a fresh instance.
+            r.supervisor.trace.borrow_mut().clear();
+            send(&r, "a", "lost_runtime", 503).await?;
+            send(&r, "a", "next", 200).await?;
+            assert_eq!(
+                *r.supervisor.trace.borrow(),
+                ["lost a", "stop a", "start a", "serve a"]
+            );
+
+            // An unconfirmed stop cannot free the slot for another start.
+            r.supervisor.trace.borrow_mut().clear();
+            send(&r, "a", "lost_runtime", 503).await?;
+            r.supervisor.fail_stop.set(true);
+            send(&r, "a", "blocked", 503).await?;
+            assert_eq!(*r.supervisor.trace.borrow(), ["lost a", "stop a"]);
+            send(&r, "a", "retry", 200).await?;
+            assert_eq!(
+                *r.supervisor.trace.borrow(),
+                ["lost a", "stop a", "stop a", "start a", "serve a"]
+            );
+            r.shutdown(Duration::from_secs(1)).await
+        })
 }
 
 #[test]

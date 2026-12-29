@@ -60,6 +60,11 @@ impl Drop for Ticket {
 #[derive(Clone)]
 pub struct Lease(Arc<Ticket>);
 impl Lease {
+    fn retire(&self) {
+        if let Ok(mut state) = lock(&self.0.state) {
+            state.pool.retire(self.id());
+        }
+    }
     pub fn id(&self) -> u64 {
         self.0.id
     }
@@ -241,10 +246,18 @@ impl<S: Supervisor> Router<S> {
             .await
             .map_err(|_| Denied::Unavailable)??;
         self.private_key().ok_or(Denied::Forbidden)?;
-        let body = match self.supervisor.dispatch(t, call, lease.clone()).await? {
-            Reply::Events(b) if events => b,
-            Reply::Json(b) if !events => b,
-            _ => return Err(Denied::Unsupported),
+        let body = match self.supervisor.dispatch(t, call, lease.clone()).await {
+            Ok(Reply::Events(b)) if events => b,
+            Ok(Reply::Json(b)) if !events => b,
+            Err(Denied::Unavailable) => {
+                lease.retire();
+                return Err(Denied::Unavailable);
+            }
+            Err(error) => return Err(error),
+            Ok(_) => {
+                lease.retire();
+                return Err(Denied::Unsupported);
+            }
         };
         // Hyper may finish polling the body while the last bytes are still
         // buffered. Keep this one-request connection charged through flush,
@@ -409,12 +422,13 @@ impl EventPosition {
 // event boundary. Never insert bytes inside split UTF-8, JSON or data lines.
 fn held(body: Body, lease: Lease, events: bool, period: Duration) -> Body {
     Body::from_stream(stream::unfold(
-        (
+        Some((
             body.into_data_stream(),
             lease,
             events.then_some(EventPosition::Boundary),
-        ),
-        move |(mut stream, lease, mut position)| async move {
+        )),
+        move |state| async move {
+            let (mut stream, lease, mut position) = state?;
             let item = if matches!(position, Some(EventPosition::Boundary)) {
                 match timeout(period, stream.next()).await {
                     Ok(item) => item?,
@@ -425,13 +439,19 @@ fn held(body: Body, lease: Lease, events: bool, period: Duration) -> Body {
             };
             match (&mut position, &item) {
                 (Some(pos), Ok(chunk)) => pos.accept(chunk),
-                (_, Err(_)) => position = None,
+                (_, Err(_)) => {
+                    lease.retire();
+                    return Some((item, None));
+                }
                 _ => (),
             }
-            Some((item, (stream, lease, position)))
+            Some((item, Some((stream, lease, position))))
         },
     ))
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod failure;

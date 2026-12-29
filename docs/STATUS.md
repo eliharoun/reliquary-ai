@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.5 • Retire failed runtimes before routing fresh work · 29 December 2026
+
+D647 updates the scheduler, pool, tests and runtime notes. The failing stream regression first observed data after a broken pipe. Both JSON and events now terminate and keep the reservation through delivery. All 26 explicit loopback checks passed locally including rekey, restart without replay and uncertain stop retry. Workspace passed 526 with 56 ignored. Six pool tests, formatting, Clippy, policy, schema, language, dependency and diff checks exited 0. Intel CI and production runtime qualification remain pending.
+
 ## 3.5 • Hold model capacity through the final HTTP write · 29 December 2026
 
 D646 updates the scheduled HTTP gateway, regression tests and runtime notes. The regression failed when an exhausted body let immediate idle expiry stop the model. Both JSON and event cases now retain the reservation against expiry and a queued switch through delivery. All 25 explicit socket tests passed including the supervised gateway. Repeated the live Apple silicon two-client trial with the fixed router and generated weights successfully. Workspace passed 524 with 55 ignored. Builds, formatting, Clippy, dependency checks, policy, schema, language and whitespace checks exited 0. Remote Intel results and production switching qualification remain pending.
@@ -1317,7 +1321,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D646
+### Engineering review through D647
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 

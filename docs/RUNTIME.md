@@ -477,6 +477,12 @@ Dropping a running future revokes access but the owner must still drive
 `shutdown`. Callers driving `serve_one` individually additionally drive idle
 expiry and monitor session access.
 
+If dispatch reports an unavailable runtime, returns the wrong response type
+or the upstream body fails, the router stops assigning work to that instance.
+It never replays the request. Other active replies retain their reservations
+until delivery ends. A subsequent request needs a confirmed stop and a new
+verified start. Rejection of invalid client input alone leaves the model ready.
+
 A queued connection owns a cancellable ticket. A dispatched request keeps its
 lease until the response body, HTTP connection and any supervisor-held work
 have all released it. The encoder can finish consuming the body before the
