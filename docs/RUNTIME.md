@@ -478,7 +478,11 @@ Dropping a running future revokes access but the owner must still drive
 expiry and monitor session access.
 
 A queued connection owns a cancellable ticket. A dispatched request keeps its
-lease until both the response stream and any supervisor-held work release it.
+lease until the response body, HTTP connection and any supervisor-held work
+have all released it. The encoder can finish consuming the body before the
+last JSON or event bytes reach the socket. Retain a separate lease through
+connection completion, disconnect or timeout. This cannot confirm that the
+client application has processed the bytes.
 A supervisor that detaches work must hold its lease until cancellation is
 acknowledged. A failed or interrupted start or stop must be reconciled through
 an idempotent stop before the slot can be reused. Only a still-active

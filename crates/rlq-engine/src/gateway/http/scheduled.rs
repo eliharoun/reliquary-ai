@@ -209,7 +209,11 @@ impl<S: Supervisor> Router<S> {
             decision = lock(&self.state)?.pool.advance_ticket(id, Instant::now());
         }
     }
-    async fn route(&self, call: Dispatch<'_>) -> Result<Reply, Denied> {
+    async fn route(
+        &self,
+        call: Dispatch<'_>,
+        delivery: &std::sync::OnceLock<Lease>,
+    ) -> Result<Reply, Denied> {
         let Some(data) = call.body.as_ref() else {
             let models = self
                 .targets
@@ -242,6 +246,12 @@ impl<S: Supervisor> Router<S> {
             Reply::Json(b) if !events => b,
             _ => return Err(Denied::Unsupported),
         };
+        // Hyper may finish polling the body while the last bytes are still
+        // buffered. Keep this one-request connection charged through flush,
+        // disconnect or timeout, independently of the upstream body lease.
+        delivery
+            .set(lease.clone())
+            .map_err(|_| Denied::Unavailable)?;
         let body = held(body, lease, events, Duration::from_secs(10));
         Ok(if events {
             Reply::Events(body)
@@ -362,10 +372,11 @@ impl<S: Supervisor> Router<S> {
             .values()
             .flat_map(|t| t.routes.iter().map(String::as_str))
             .collect::<Vec<_>>();
+        let delivery = std::sync::OnceLock::new();
         self.listener
             .as_ref()
             .ok_or(io::ErrorKind::PermissionDenied)?
-            .serve_one(&routes, async |call| self.route(call).await)
+            .serve_one(&routes, async |call| self.route(call, &delivery).await)
             .await
     }
 }

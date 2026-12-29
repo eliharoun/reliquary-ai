@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.5 • Hold model capacity through the final HTTP write · 29 December 2026
+
+D646 updates the scheduled HTTP gateway, regression tests and runtime notes. The regression failed when an exhausted body let immediate idle expiry stop the model. Both JSON and event cases now retain the reservation against expiry and a queued switch through delivery. All 25 explicit socket tests passed including the supervised gateway. Repeated the live Apple silicon two-client trial with the fixed router and generated weights successfully. Workspace passed 524 with 55 ignored. Builds, formatting, Clippy, dependency checks, policy, schema, language and whitespace checks exited 0. Remote Intel results and production switching qualification remain pending.
+
 ## 3.5 • Verify a queued two-client switch with live synthetic Ollama models · 29 December 2026
 
 D645 adds a second pinned generated model, scheduled gateway test, gallery and runner controls and runtime documentation. Apple silicon with the pinned sandboxed Ollama 0.35.1 passed the opt-in live trial. A streamed while B queued. B followed confirmed unload and runner exit. Both original weights, vault, profile and provider store survived unchanged. Local CLI, Ask and Mac window checks passed. Workspace passed 524 with 54 ignored. All 24 explicit socket-policy tests passed. Builds, formatting, Clippy, dependency checks, schema, policy, language and diff exited 0. The one-slot trial does not measure RAM or qualify the production supervisor. Gates and Intel CI pending.
@@ -1313,7 +1317,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D645
+### Engineering review through D646
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 

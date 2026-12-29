@@ -49,6 +49,15 @@ impl Supervisor for Fake {
         if call.body.as_ref().and_then(|b| b.get("prompt")?.as_str()) == Some("hold") {
             self.retain.replace(Some(lease));
         }
+        if call
+            .body
+            .as_ref()
+            .and_then(|b| b.get("stream"))
+            .and_then(|s| s.as_bool())
+            == Some(true)
+        {
+            return Ok(Reply::Events(Body::from("data: [DONE]\n\n")));
+        }
         Ok(Reply::Json(Body::from("{}")))
     }
 }
@@ -806,6 +815,82 @@ fn socket_policy_model_list_requires_each_target_grant() -> io::Result<()> {
                 }
                 assert!(r.supervisor.trace.borrow().is_empty());
                 send(&r, "hidden", "", 200).await?;
+            }
+            Ok(())
+        })
+}
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_final_write_keeps_the_model_reserved() -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            for events in [false, true] {
+                let router = Router::bind(
+                    0,
+                    vec![target("a", 1), target("b", 1)],
+                    1,
+                    1,
+                    Some(Duration::ZERO),
+                    Fake::default(),
+                )
+                .await?;
+                let gateway = &router
+                    .listener
+                    .as_ref()
+                    .ok_or(io::ErrorKind::NotConnected)?
+                    .gateway;
+                let key = gateway
+                    .upstream
+                    .get("a")
+                    .ok_or(io::ErrorKind::InvalidInput)?;
+                let call = Dispatch {
+                    route: PATH,
+                    body: Some(serde_json::json!({"model":"a","prompt":"test","stream":events})),
+                    upstream_key: key,
+                };
+                let delivery = std::sync::OnceLock::new();
+                let response = router
+                    .route(call, &delivery)
+                    .await
+                    .map_err(|_| io::ErrorKind::InvalidData)?;
+                let body = match response {
+                    Reply::Json(body) if !events => body,
+                    Reply::Events(body) if events => body,
+                    _ => return Err(io::ErrorKind::InvalidData.into()),
+                };
+                // The HTTP encoder can consume the entire body before the last
+                // socket write completes. Drop even the exhausted body here.
+                let bytes = axum::body::to_bytes(body, 1024)
+                    .await
+                    .map_err(io::Error::other)?;
+                assert!(!bytes.is_empty());
+                assert!(matches!(router.expire_one().await, Ok(false)));
+                let next = router.targets.get("b").ok_or(io::ErrorKind::InvalidInput)?;
+                let other = gateway
+                    .upstream
+                    .get("b")
+                    .ok_or(io::ErrorKind::InvalidInput)?;
+                let mut pending = std::pin::pin!(router.acquire(next, other));
+                assert!(
+                    timeout(Duration::from_millis(50), &mut pending)
+                        .await
+                        .is_err()
+                );
+                assert_eq!(*router.supervisor.trace.borrow(), ["start a", "serve a"]);
+                drop(delivery);
+                let lease = timeout(Duration::from_secs(1), pending)
+                    .await
+                    .map_err(|_| io::ErrorKind::TimedOut)?
+                    .map_err(|_| io::ErrorKind::InvalidData)?;
+                assert_eq!(
+                    *router.supervisor.trace.borrow(),
+                    ["start a", "serve a", "stop a", "start b"]
+                );
+                drop(lease);
+                assert!(matches!(router.expire_one().await, Ok(true)));
             }
             Ok(())
         })
