@@ -81,6 +81,8 @@ enum Purpose {
     Serving,
     Relay,
     Comparison,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    DesktopComparison,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     Conversion,
 }
@@ -92,6 +94,8 @@ impl Purpose {
             Self::Serving => "--runtime-serving-worker",
             Self::Relay => "--runtime-relay-worker",
             Self::Comparison => "--runtime-comparison-worker",
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Self::DesktopComparison => "--runtime-comparison-worker",
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             Self::Conversion => "--quantize-worker",
         }
@@ -111,6 +115,8 @@ impl Purpose {
                 Self::Serving => "gateway.serve-reviewed-client.v1",
                 Self::Relay => "gateway.model-relay.v1",
                 Self::Comparison => "comparison.model-relay.v1",
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+                Self::DesktopComparison => "comparison.desktop-relay.v1",
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 Self::Conversion => "quantizer.convert-and-seal.v1",
             },

@@ -10,11 +10,36 @@ pub(in crate::local) struct Bundle {
 impl Reports {
     // The blind judging view can be saved while the key remains in memory.
     pub fn plan_view(&self, cx: &mut Context) -> Result<Plan> {
+        if cx.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        self.view_plan(cx)
+    }
+    fn view_plan(&self, cx: &mut Context) -> Result<Plan> {
         (self.scope)(cx)?;
         cx.prepare_report(&self.judging, self.blind, &[], &self.scope)
     }
 
     pub fn plan_locked(self, cx: &mut Context, ranking: &[usize]) -> Result<Plan> {
+        if cx.caller != "cli" {
+            return Err(Fault::Restricted);
+        }
+        self.locked_plan(cx, ranking)
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    pub(super) fn native_plan(self, cx: &mut Context, ranking: &[usize]) -> Result<Plan> {
+        if !cx.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        if ranking.is_empty() {
+            self.view_plan(cx)
+        } else {
+            self.locked_plan(cx, ranking)
+        }
+    }
+
+    fn locked_plan(self, cx: &mut Context, ranking: &[usize]) -> Result<Plan> {
         if !self.blind {
             return Err(Fault::Invalid);
         }
@@ -38,7 +63,7 @@ impl Context {
         ranking: &[usize],
         scope: &ReportScope,
     ) -> Result<Plan> {
-        if self.caller != "cli" {
+        if self.caller != "cli" && !self.offline_desktop() {
             return Err(Fault::Restricted);
         }
         let input = Input::SaveComparison {
@@ -69,7 +94,9 @@ impl Context {
     pub(in crate::local) fn report_bundle(&self, input: &Input) -> Result<&Bundle> {
         self.report
             .as_ref()
-            .filter(|bundle| self.caller == "cli" && &bundle.input == input)
+            .filter(|bundle| {
+                (self.caller == "cli" || self.offline_desktop()) && &bundle.input == input
+            })
             .ok_or(Fault::Restricted)
     }
 }

@@ -1582,6 +1582,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
       request["folder"] = path
     }
+    if op == "comparerun" {
+      guard Set(request.keys) == ["op", "drive", "review"],
+        valid("drive", id), valid("review", id) else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     if op == "compare" {
       let fields: Set<String> = ["op", "models", "repeat", "blind"]
       let keys = Set(request.keys)
@@ -1658,7 +1665,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     data.append(10)
     busy = true
-    diagnosticActive = op == "diagnostic" || op == "convertapprove" || op == "servetext"
+    diagnosticActive = ["diagnostic", "convertapprove", "servetext", "comparerun"].contains(op)
     let packet = data
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       do {
@@ -1778,6 +1785,23 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   }
 }
 
+#if RLQ_COMPARISON
+extension ComparisonConsent: NativeConsent {}
+extension DiagnosticDialog {
+  static func comparison(_ mode: ComparisonConsent.Mode) -> Int32 {
+    ComparisonDialog.run(mode, bundled: bundled, labels: asset("locales/en/comparison.json")) {
+      consent, parent, words in
+      let dialog = DiagnosticDialog(consent, parent: parent)
+      guard let reply = dialog.present(words), dialog.valid() else { return nil }
+      return reply
+    }
+  }
+}
+if CommandLine.arguments.count == 2, let argument = CommandLine.arguments.last,
+   let mode = ComparisonConsent.Mode(rawValue: argument) {
+  exit(MainActor.assumeIsolated { DiagnosticDialog.comparison(mode) })
+}
+#endif
 if CommandLine.arguments.dropFirst() == ["--diagnostic-consent"] {
   exit(MainActor.assumeIsolated { DiagnosticDialog.run() })
 }

@@ -293,8 +293,15 @@ enum Request {
         models: String,
         repeat: String,
         blind: String,
+        #[serde(default, deserialize_with = "selected_value")]
         key: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
         version: Option<String>,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Comparerun {
+        drive: String,
+        review: String,
     },
     Packexport {
         folder: String,
@@ -555,6 +562,8 @@ struct Session {
     imported: Option<(String, String, LocalCandidate)>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     conversation: Option<DesktopConversation>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    comparison: Option<DesktopComparison>,
 }
 impl Session {
     fn path(&self, id: &str) -> Result<PathBuf> {
@@ -743,6 +752,8 @@ impl Session {
         let imported = self.imported.take();
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
         let conversation = self.conversation.take();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        let comparison = self.comparison.take();
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
             #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
@@ -1391,9 +1402,47 @@ impl Session {
                     return Err(Fault::Invalid);
                 }
                 let blind = blind.parse::<bool>().map_err(|_| Fault::Invalid)?;
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+                {
+                    let drive = self.selected.as_deref().ok_or(Fault::Missing)?;
+                    let (preview, pending) = DesktopComparison::prepare(
+                        self.connected_context(drive)?,
+                        drive,
+                        &file,
+                        &models,
+                        count,
+                        blind,
+                        runtime,
+                    )?;
+                    self.connected_context(drive)?;
+                    self.comparison = pending;
+                    return Ok(preview);
+                }
+                #[cfg(not(all(
+                    target_os = "macos",
+                    target_arch = "aarch64",
+                    feature = "https"
+                )))]
                 return self
                     .current()?
                     .comparison_preview(&file, &models, count, blind, runtime);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Comparerun { drive, review } => {
+                if !picker_id(&drive) || !picker_id(&review) || drive == review {
+                    return Err(Fault::Invalid);
+                }
+                let pending = comparison.ok_or(Fault::Replay)?;
+                if self.selected.as_deref() != Some(drive.as_str()) {
+                    return Err(Fault::Changed);
+                }
+                self.connected_context(&drive)?;
+                let stop = transfer_cancellation();
+                let saved = pending.run(&drive, &review, &|| {
+                    !stop.load(std::sync::atomic::Ordering::Acquire)
+                })?;
+                self.connected_context(&drive)?;
+                return Ok(json!({"saved":saved}));
             }
             Request::Packexport { folder } => {
                 return self.present(DesktopReview::pack_export(self.current()?, folder.into())?);
@@ -2068,6 +2117,8 @@ pub fn run() -> io::Result<()> {
         imported: None,
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
         conversation: None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        comparison: None,
     };
     #[cfg(feature = "https")]
     signal_hook::flag::register(signal_hook::consts::SIGUSR1, transfer_cancellation())?;
@@ -2098,6 +2149,7 @@ pub fn run() -> io::Result<()> {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
                 {
                     session.conversation = None;
+                    session.comparison = None;
                 }
                 session.emergency = None;
                 session.preferences = None;

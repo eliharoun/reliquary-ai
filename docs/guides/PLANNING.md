@@ -84,6 +84,13 @@ Choose 2–8 distinct models, 1–10 repetitions and up to 100 tasks in a file n
 
 **This build can preview a batch. No bundled runtime is approved to execute it yet.** A signed inventory match alone will still give you “No prompts were sent.” You can keep your YAML and reuse it once a compatible runtime is approved.
 
+On an Apple silicon Mac, **Review on Mac…** appears only when every selected model passes the checks and the exact runtime is approved and cached. Choosing that button opens a separate native window.
+
+1. Check the vault ID, model and runtime digests, settings, number of responses and expiry. Enter the full displayed hash to start. Changing the YAML file or the drive invalidates the review.
+2. Keep the drive attached. **Stop comparison** cancels the run. To retry, choose the file again.
+3. Read the replies and check results in the private results window. **Close without saving** discards the results. **Review saving this view** omits model IDs and timing data from a blind report. To include the model identities, enter all slot numbers in order of preference and choose the ranking option. Replies can still hint at their origin.
+4. Saving requires a second hash. Open the displayed folder under [your local profile](CLI.md#find-your-profile) to read `report.html` or use `report.json`. Both files contain your prompts and the replies. Keep them private.
+
 The offline CLI has a separate review for execution. With an approved runtime in the local cache, replace the example vault path, names, public key and version, then run from an interactive terminal.
 
 ```sh

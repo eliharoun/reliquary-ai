@@ -1564,7 +1564,37 @@ test('a saved diagnostic receipt binds the vault and model, even when arithmetic
     {measured_millitokens_per_second:0},{measured_millitokens_per_second:1e20}]) assert.ok(!valid(change))
   for (const missing of [null,undefined,false,{}]) assert.ok(!diagnosticReceiptMatches(missing,{drive,model}))
 })
-import { comparisonInventoryMatches } from '../desktop/compare.mjs'
+import { comparisonInventoryMatches, comparisonRunFields, comparisonReceiptMatches } from '../desktop/compare.mjs'
+
+test('native comparison uses a single opaque ticket from a complete matching preview', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const review = '0193a000-1111-7000-8000-2222ccdd1234'
+  const models = ['0193a000-1111-7000-8000-3333ccdd1234','0193a000-1111-7000-8000-4444ccdd1234']
+  const fields = {models:JSON.stringify(models),repeat:'2',blind:'true',version:'v1.0.0',key:'public'}
+  const plan = {eligible_count:2,model_count:2,task_count:1,repeat:2,blind:true,execution:false,
+    runtime_verified:false,generations:4,max_output_tokens:320,inventory_match:true,review_id:review}
+  const check = (changes, input = {}, vault = drive) =>
+    comparisonRunFields({...plan,...changes}, {...fields,...input}, vault)
+  assert.deepEqual(check({}),{drive,review})
+  assert.deepEqual(check({blind:false},{blind:'false'}),{drive,review})
+  assert.deepEqual(check({task_count:100,generations:400,max_output_tokens:400*8192}),{drive,review})
+  for (const review_id of [undefined,null,'',review.toUpperCase(),review+' ',drive,...models])
+    assert.equal(check({review_id}),null)
+  for (const change of [{eligible_count:1},{model_count:3},{blind:false},{repeat:1},{execution:true},
+    {task_count:0},{task_count:101},{task_count:1.5},{generations:3},{max_output_tokens:'320'},
+    {max_output_tokens:0},{max_output_tokens:319},{max_output_tokens:8193*4},
+    {inventory_match:false},{runtime_verified:true},{approval:true},{prompt:'private'}, {plan_hash:'hash'}])
+    assert.equal(check(change),null)
+  for (const input of [{key:''},{version:''},{models:'malformed'},{models:null},{blind:true},
+    {repeat:'02'},{models:JSON.stringify([models[1],models[1]])},{models:JSON.stringify([models[1],drive])}])
+    assert.equal(check({},input),null)
+  for (const bad of [review,models[0],'',drive.toUpperCase()]) assert.equal(check({}, {}, bad),null)
+  const {review_id,...preview} = plan
+  assert.equal(comparisonRunFields(preview,fields,drive), null)
+  for (const saved of [true,false]) assert.ok(comparisonReceiptMatches({saved}))
+  for (const reply of [false,null,{}, {saved:'false'},{saved:0},{saved:true,path:'private'},
+    {saved:false,answers:[]},{saved:false,ranking:[2,1]}]) assert.ok(!comparisonReceiptMatches(reply))
+})
 
 test('comparison shows only inventory evidence from an explicitly selected runtime', () => {
   const result = {execution:false, runtime_verified:false}

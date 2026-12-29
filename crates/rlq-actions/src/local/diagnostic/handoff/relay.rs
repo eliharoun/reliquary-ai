@@ -203,10 +203,34 @@ pub(in crate::local) fn open_comparison(
     )
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+pub(in crate::local) fn desktop_open_comparison(
+    cx: &Context,
+    signer: &str,
+    hash: &str,
+    request: &impl serde::Serialize,
+    live: &dyn Fn() -> bool,
+    confirm: impl Fn() -> Result<()>,
+) -> Result<(UnixStream, Handle)> {
+    open_for(
+        Grant {
+            purpose: Purpose::DesktopComparison,
+            cx,
+            signer,
+            hash,
+        },
+        request,
+        live,
+        confirm,
+    )
+}
+
 fn relay_policy(purpose: Purpose, cx: &Context, hash: &str) -> Result<()> {
     match purpose {
         Purpose::Relay => offline_policy(cx, hash),
         Purpose::Comparison if cx.caller == "cli" => offline_policy(cx, hash),
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        Purpose::DesktopComparison if cx.offline_desktop() => offline_policy(cx, hash),
         _ => Err(Fault::Restricted),
     }
 }
@@ -279,6 +303,17 @@ pub(in crate::local) fn authenticate_comparison(
     hash: &str,
 ) -> Result<Watcher> {
     authenticate_for(Purpose::Comparison, socket, cx, signer, parent, hash)
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+pub(in crate::local) fn desktop_authenticate_comparison(
+    socket: UnixStream,
+    cx: &Context,
+    signer: &str,
+    parent: u32,
+    hash: &str,
+) -> Result<Watcher> {
+    authenticate_for(Purpose::DesktopComparison, socket, cx, signer, parent, hash)
 }
 
 fn authenticate_for(
@@ -363,6 +398,20 @@ fn comparison_requires_offline_cli_and_separate_purpose() -> Result<()> {
     cx.caller = "desktop".into();
     relay_policy(Purpose::Relay, &cx, &hash)?;
     refused(&cx)?;
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    {
+        relay_policy(Purpose::DesktopComparison, &cx, &hash)?;
+        assert_ne!(
+            binding(Purpose::DesktopComparison)?,
+            binding(Purpose::Comparison)?
+        );
+        assert!(matches!(
+            desktop_open_comparison(&cx, "unused", &hash, &(), &|| false, || Ok(())),
+            Err(Fault::Cancelled)
+        ));
+        cx.caller = "cli".into();
+        assert!(relay_policy(Purpose::DesktopComparison, &cx, &hash).is_err());
+    }
     cx.caller = "cli".into();
     cx.offline = false;
     refused(&cx)?;

@@ -7,6 +7,8 @@ mod execution;
 mod handoff;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 pub use execution::comparison_worker;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+pub use execution::{DesktopComparison, desktop_comparison_worker};
 mod judge;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod supervised;
@@ -190,7 +192,7 @@ pub trait Runner {
     fn stop(&mut self) -> Result<()>;
 }
 
-fn with_task_file<T>(path: &Path, prepare: impl FnOnce(Tasks) -> Result<T>) -> Result<T> {
+fn with_task_file<T>(path: &Path, prepare: impl FnOnce(Tasks, String) -> Result<T>) -> Result<T> {
     let (dir, leaf) = parent(path)?;
     let file = dir.read(leaf)?;
     let stamp = Stamp::read(&file)?;
@@ -223,7 +225,13 @@ fn with_task_file<T>(path: &Path, prepare: impl FnOnce(Tasks) -> Result<T>) -> R
     };
     let raw = read(&file)?;
     verify()?;
-    let result = prepare(Tasks::parse(&raw)?)?;
+    let ticket = digest(&(
+        "comparison-task-file-v1",
+        dir.identity(),
+        stamp,
+        records::digest(raw.as_bytes()),
+    ))?;
+    let result = prepare(Tasks::parse(&raw)?, ticket)?;
     // Model and runtime scans can be slow. Recheck exact bytes as well as
     // the original open file and directory, even on coarse timestamps.
     if read(&verify()?).map_err(|_| Fault::Changed)? != raw {
@@ -244,7 +252,8 @@ impl Context {
     ) -> Result<Comparison> {
         // Only the CLI may obtain a comparison capable of execution.
         self.validate_runtime_review(runtime.0, Some(runtime.1))?;
-        let (run, found) = self.prepare_comparison(file, models, repeat, blind, Some(runtime))?;
+        let (run, found, _) =
+            self.prepare_comparison(file, models, repeat, blind, Some(runtime))?;
         if found != Some(true) {
             return Err(Fault::Unsupported);
         }
@@ -265,7 +274,7 @@ impl Context {
             Self::validate_runtime_key(key, Some(version))?;
         }
         self.prepare_comparison(file, models, repeat, blind, runtime)
-            .and_then(|(run, inventory)| {
+            .and_then(|(run, inventory, _)| {
                 let mut view = run.preview();
                 if let Some(found) = inventory {
                     view.as_object_mut()
@@ -282,7 +291,7 @@ impl Context {
         repeat: u8,
         blind: bool,
         runtime: Option<(&str, &str)>,
-    ) -> Result<(Comparison, Option<bool>)> {
+    ) -> Result<(Comparison, Option<bool>, String)> {
         if !(1..=10).contains(&repeat) || !(2..=8).contains(&models.len()) {
             return Err(Fault::Invalid);
         }
@@ -293,11 +302,12 @@ impl Context {
                 .map_err(|_| Fault::Storage)?
                 .join(file)
         })?;
-        with_task_file(&path, |tasks| {
+        with_task_file(&path, |tasks, ticket| {
             if tasks.tasks.len() * models.len() * usize::from(repeat) > 1000 {
                 return Err(Fault::Invalid);
             }
-            self.prepare_selected(tasks, models, repeat, blind, runtime)
+            let (run, found) = self.prepare_selected(tasks, models, repeat, blind, runtime)?;
+            Ok((run, found, ticket))
         })
     }
     fn prepare_selected(
@@ -790,15 +800,15 @@ tasks:
         let root = tmp.join(&name);
         let path = root.join("tasks.yaml");
         dir.put_new("tasks.yaml", RAW.as_bytes())?;
-        let replaced = with_task_file(&path, |_| {
+        let replaced = with_task_file(&path, |_, _| {
             std::fs::rename(&path, root.join("old")).map_err(|_| Fault::Storage)?;
             dir.put_new("tasks.yaml", RAW.as_bytes())?;
             Ok(())
         });
-        let rewritten = with_task_file(&path, |_| {
+        let rewritten = with_task_file(&path, |_, _| {
             std::fs::write(&path, RAW.replace("Sample", "Edited")).map_err(|_| Fault::Storage)
         });
-        let moved = with_task_file(&path, |_| {
+        let moved = with_task_file(&path, |_, _| {
             std::fs::rename(&root, tmp.join(format!("{name}-old"))).map_err(|_| Fault::Storage)
         });
         std::fs::remove_dir_all(tmp.join(format!("{name}-old"))).map_err(|_| Fault::Storage)?;

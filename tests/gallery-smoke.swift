@@ -2427,6 +2427,7 @@ func smoke(_ host: Host) {
       document.querySelectorAll('dialog .compareChoice:checked').length!==2)throw Error('comparison cancelled')
     click('.comparePreview')
     await wait(()=>one('.compareResult'))
+    if(one('.compareRun'))throw Error('comparison preview offered unqualified execution')
     const stats=one('.compareResult').textContent
     if(!stats.includes('3200')||!stats.includes('4'))throw Error('comparison counts')
     if(/comparison-private-sentinel|private-example|cedar|dune/i.test(one('dialog').textContent))

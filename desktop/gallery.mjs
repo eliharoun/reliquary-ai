@@ -188,6 +188,10 @@ async function request(op, fields = {}, text = w.working, edit) {
         sheet(w.reviewServing, el('p', '', w.servingStopped), actions(close()))
         return
       }
+      if (op === 'comparerun' && reply.error === 'CANCELLED') {
+        sheet(w.compareTitle, el('p', '', w.compareStopped), actions(close()))
+        return
+      }
       // A stop may race publication. The conversion view offers a fresh
       // inventory check instead of promising resumable download progress.
       if (op === 'convertapprove' && reply.error === 'CANCELLED') return

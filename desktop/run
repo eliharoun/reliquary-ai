@@ -8,7 +8,7 @@ cp desktop/Info.plist "$contents/"
 cp desktop/*.mjs desktop/gallery.css desktop/Reliquary.png "$resources/desktop/"
 cp docs/ui/tokens.json "$resources/docs/ui/"
 cp -R docs/ui/icons docs/ui/covers "$resources/docs/ui/"
-cp locales/en/gallery.json locales/en/diagnostic.json locales/en/serving.json locales/en/sizing.json locales/en/quantize.json "$resources/locales/en/"
+cp locales/en/gallery.json locales/en/diagnostic.json locales/en/serving.json locales/en/comparison.json locales/en/sizing.json locales/en/quantize.json "$resources/locales/en/"
 # Replace executable files by rename. Overwriting a previously launched
 # executable in place can leave macOS using its old code signature.
 stage=$(mktemp -d target/debug/gallery-build.XXXXXXXX)
@@ -27,8 +27,10 @@ if [ ! -f "$resources/Reliquary.icns" ] || [ desktop/Reliquary.png -nt "$resourc
   }
   unlink_icons
 fi
-swiftc -module-cache-path target/swift-cache desktop/Host.swift -o "$stage/ReliquaryGallery"
-# Only this exact native build can ask for diagnostic, serving or conversion approval.
+cp desktop/Host.swift "$stage/main.swift"
+swiftc -module-cache-path target/swift-cache -D RLQ_COMPARISON "$stage/main.swift" desktop/Comparison.swift -o "$stage/ReliquaryGallery"
+unlink "$stage/main.swift"
+# Only this exact native build can ask for runtime or report approval.
 RLQ_NATIVE_CONSENT_SHA256=$(shasum -a 256 "$stage/ReliquaryGallery" | cut -d ' ' -f 1)
 [ "${#RLQ_NATIVE_CONSENT_SHA256}" -eq 64 ]
 RLQ_NATIVE_CONSENT_SHA256="$RLQ_NATIVE_CONSENT_SHA256" cargo build --locked -p rlq-actions --example gallery --features https

@@ -59,6 +59,8 @@ pub use compare::comparison_worker;
 pub use preferences::settings;
 mod compare;
 pub use compare::{Comparison, Measurement, Reports, Runner, Settings, Tasks};
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+pub use compare::{DesktopComparison, desktop_comparison_worker};
 mod clients;
 #[cfg(feature = "https")]
 mod disclosure;

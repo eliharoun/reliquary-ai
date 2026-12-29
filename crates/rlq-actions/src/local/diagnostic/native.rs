@@ -1,5 +1,7 @@
 //! Native consent is never parsed from the gallery's command stream.
 use super::*;
+mod comparison;
+pub(in crate::local) use comparison::{ask_comparison, ask_comparison_save, view_comparison};
 use rlq_engine::supervision::{DiagnosticKey, GalleryOwner};
 use rlq_vault::fsx::ConsentProgram;
 use std::{
@@ -100,6 +102,36 @@ fn ask(review: &DiagnosticReview, live: &dyn Fn() -> bool) -> Result<bool> {
     )
 }
 
+// The sheet watches its stdin pipe for owner loss. Retain the writer while
+// the dialog is open, but never block the owner's cancellation loop if the
+// helper stops reading a large report. Killing the child closes its reader.
+fn write_sheet(
+    child: &mut std::process::Child,
+    input: &mut std::process::ChildStdin,
+    line: &[u8],
+    check: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    check()?;
+    std::thread::scope(|scope| {
+        let writer = std::thread::Builder::new()
+            .spawn_scoped(scope, || input.write_all(line))
+            .map_err(|_| Fault::Restricted)?;
+        while !writer.is_finished() {
+            if let Err(error) = check() {
+                let _ = child.kill();
+                let _ = writer.join();
+                return Err(error);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        writer
+            .join()
+            .map_err(|_| Fault::Restricted)?
+            .map_err(|_| Fault::Restricted)?;
+        check()
+    })
+}
+
 fn sheet(
     argument: &str,
     mut line: Vec<u8>,
@@ -108,16 +140,25 @@ fn sheet(
     authorize: impl FnOnce(&[u8]) -> Result<()>,
 ) -> Result<bool> {
     let program = program()?;
-    if line.len() > 65535 {
+    let limit = if argument == "--comparison-results" {
+        48 << 20
+    } else {
+        65535
+    };
+    if line.len() > limit {
         return Err(Fault::Invalid);
     }
     line.push(b'\n');
-    if !live() {
-        return Err(Fault::Cancelled);
-    }
-    if expired() {
-        return Err(Fault::Expired);
-    }
+    let check = || {
+        if !live() {
+            return Err(Fault::Cancelled);
+        }
+        if expired() {
+            return Err(Fault::Expired);
+        }
+        Ok(())
+    };
+    check()?;
     program.verify()?;
     let mut child = Command::new(program.path())
         .env_clear()
@@ -131,18 +172,15 @@ fn sheet(
     let mut input = child.stdin.take();
     let result = (|| {
         program.verify()?;
-        input
-            .as_mut()
-            .ok_or(Fault::Restricted)?
-            .write_all(&line)
-            .map_err(|_| Fault::Restricted)?;
+        write_sheet(
+            &mut child,
+            input.as_mut().ok_or(Fault::Restricted)?,
+            &line,
+            &check,
+        )?;
+        drop(line);
         loop {
-            if !live() {
-                return Err(Fault::Cancelled);
-            }
-            if expired() {
-                return Err(Fault::Expired);
-            }
+            check()?;
             if let Some(status) = child.try_wait().map_err(|_| Fault::Restricted)? {
                 program.verify()?;
                 let mut bytes = Vec::new();
@@ -159,6 +197,7 @@ fn sheet(
                 if !status.success() {
                     return Err(Fault::Restricted);
                 }
+                check()?;
                 authorize(&bytes)?;
                 return Ok(true);
             }

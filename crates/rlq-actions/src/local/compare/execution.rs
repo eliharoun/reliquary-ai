@@ -10,6 +10,10 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
     time::{Duration, Instant},
 };
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod native;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use native::DesktopComparison;
 mod wire;
 use wire::Wire;
 
@@ -48,8 +52,16 @@ impl Selection {
 }
 
 fn select(cx: &Context, selector: &str, version: &str, key: &str) -> Result<Selection> {
-    cx.validate_runtime_review(key, Some(version))?;
+    if cx.offline_desktop() {
+        records::id(selector).map_err(|_| Fault::Invalid)?;
+        Context::validate_runtime_key(key, Some(version))?;
+    } else {
+        cx.validate_runtime_review(key, Some(version))?;
+    }
     let (vault, dir, model, check) = cx.scan(selector)?;
+    if cx.offline_desktop() && model.id != selector {
+        return Err(Fault::Changed);
+    }
     let local = cx.local(false)?.ok_or(Fault::Changed)?;
     let generation = vault.generation(&cx.vault)?;
     let policy = diagnostic::policy(cx, &vault, &local, &model.id)?;
@@ -179,6 +191,10 @@ struct Active {
     worker: relay::Handle,
     index: u32,
 }
+struct Prepared {
+    comparison: Comparison,
+    pins: BTreeMap<String, Selection>,
+}
 struct Batch<'a> {
     cx: &'a Context,
     comparison: &'a Comparison,
@@ -207,6 +223,17 @@ impl Context {
             return Err(Fault::Cancelled);
         }
         let comparison = self.comparison(file, models, repeat, blind, runtime)?;
+        let prepared = self.qualify_batch(comparison, models, runtime, live)?;
+        self.execute_batch(prepared, runtime, live, None, approve)
+    }
+
+    fn qualify_batch(
+        &self,
+        comparison: Comparison,
+        models: &[String],
+        runtime: (&str, &str),
+        live: &dyn Fn() -> bool,
+    ) -> Result<Prepared> {
         let manifest = (comparison.runtime)()?;
         let mut pins = BTreeMap::new();
         for selector in models {
@@ -222,6 +249,24 @@ impl Context {
                 return Err(Fault::Changed);
             }
         }
+        Ok(Prepared { comparison, pins })
+    }
+    fn execute_batch(
+        &self,
+        prepared: Prepared,
+        runtime: (&str, &str),
+        live: &dyn Fn() -> bool,
+        drive: Option<&str>,
+        approve: impl FnOnce(&Value) -> Result<String>,
+    ) -> Result<Reports> {
+        if !self.offline
+            || self.kit.is_some()
+            || tokio::runtime::Handle::try_current().is_ok()
+            || self.offline_desktop() != drive.is_some()
+        {
+            return Err(Fault::Restricted);
+        }
+        let Prepared { comparison, pins } = prepared;
         let approval = OnceCell::new();
         let mut runner = Batch {
             cx: self,
@@ -235,7 +280,12 @@ impl Context {
         comparison.evaluate(&mut runner, |view| {
             let started = Instant::now();
             let mut view = view.clone();
-            let hash = digest(&("comparison-review-v1", &view, &pins))?;
+            if let Some(vault) = drive {
+                let fields = view.as_object_mut().ok_or(Fault::Invalid)?;
+                fields.insert("vault_id".into(), json!(vault));
+                fields.insert("version".into(), json!(runtime.1));
+            }
+            let hash = digest(&("comparison-review-v1", &self.caller, &view, &pins))?;
             view.as_object_mut()
                 .ok_or(Fault::Invalid)?
                 .insert("plan_hash".into(), json!(hash));
@@ -296,21 +346,23 @@ impl Runner for Batch<'_> {
             max_tokens: settings.max_tokens,
         };
         let proof = request.proof()?;
-        let (socket, worker) = relay::open_comparison(
-            self.cx,
-            &request.pin.signer,
-            &proof,
-            &request,
-            self.live,
-            || {
-                (self.comparison.verify)(content)?;
-                selection.recheck(self.cx)?;
-                if first && started.elapsed() >= Duration::from_secs(1800) {
-                    return Err(Fault::Expired);
-                }
-                request.check_start(Timestamp::now().as_second())
-            },
-        )?;
+        let confirm = || {
+            (self.comparison.verify)(content)?;
+            selection.recheck(self.cx)?;
+            if first && started.elapsed() >= Duration::from_secs(1800) {
+                return Err(Fault::Expired);
+            }
+            request.check_start(Timestamp::now().as_second())
+        };
+        let signer = &request.pin.signer;
+        let (socket, worker) = match self.cx.caller.as_str() {
+            "cli" => relay::open_comparison(self.cx, signer, &proof, &request, self.live, confirm)?,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            "desktop" => relay::desktop_open_comparison(
+                self.cx, signer, &proof, &request, self.live, confirm,
+            )?,
+            _ => return Err(Fault::Restricted),
+        };
         let active = self.active.insert(Active {
             wire: Wire::new(socket)?,
             worker,
@@ -348,17 +400,47 @@ impl Runner for Batch<'_> {
     }
 }
 pub fn comparison_worker() -> u8 {
-    match worker() {
+    match worker(false) {
         Ok(()) => 0,
         Err(error) => error.status().0,
     }
 }
-fn worker() -> Result<()> {
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub fn desktop_comparison_worker() -> u8 {
+    match worker(true) {
+        Ok(()) => 0,
+        Err(f) => f.status().0,
+    }
+}
+fn worker(desktop: bool) -> Result<()> {
     let (socket, request) = relay::channel::<Request>()?;
     let proof = request.proof()?;
-    let cx = Context::new(request.home.clone(), request.vault.clone(), true)?;
-    let watcher =
-        relay::authenticate_comparison(socket, &cx, &request.pin.signer, request.parent, &proof)?;
+    let (cx, watcher) = if desktop {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            let cx = Context::desktop(request.home.clone(), request.vault.clone())?;
+            let watcher = relay::desktop_authenticate_comparison(
+                socket,
+                &cx,
+                &request.pin.signer,
+                request.parent,
+                &proof,
+            )?;
+            (cx, watcher)
+        }
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        return Err(Fault::Restricted);
+    } else {
+        let cx = Context::new(request.home.clone(), request.vault.clone(), true)?;
+        let watcher = relay::authenticate_comparison(
+            socket,
+            &cx,
+            &request.pin.signer,
+            request.parent,
+            &proof,
+        )?;
+        (cx, watcher)
+    };
     request.check_start(Timestamp::now().as_second())?;
     let review = request.check(&cx)?;
     watcher.ensure_owner().map_err(|_| Fault::Cancelled)?;

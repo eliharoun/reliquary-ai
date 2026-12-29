@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import subprocess
 import tempfile
@@ -24,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
             print(json.dumps(dict(op=op, **fields)), file=client.stdin, flush=True)
             while True:
                 reply = json.loads(client.stdout.readline())
-                if op == "compare":
+                if op in ("compare", "comparerun"):
                     assert "event" not in reply
                     assert all(x not in json.dumps(reply) for x in (
                         "private-sentinel", "comparison.yaml", model, willow, content, str(root)
@@ -39,7 +40,8 @@ with tempfile.TemporaryDirectory() as tmp:
             )
             return send("approve", hash=plan["plan_hash"])
 
-        assert send("list")["drives"] == [] and not (root / "home").exists()
+        initial_listing = send("list")
+        assert initial_listing["drives"] == [] and not (root / "home").exists()
         for action in ("rememberfit", "clearfit", "preferences"):
             send(action, error="NOT_FOUND")
         send("chathistory", choice="on", error="NOT_FOUND")
@@ -447,8 +449,32 @@ tasks:
         send("approve", hash=pending["plan_hash"], error="PLAN_USED")
         pinned = dict(comparison, key=KEY, version="v1.0.0", blind="false")
         assert send("compare", **pinned) == dict(summary, blind=False, inventory_match=False)
+        # An inventory preview cannot grant a run. A made-up or reused ID
+        # never invokes the native consent dialog, even with an exact drive.
+        fake = dict(drive=drive, review="0193a000-1111-7000-8000-2222ccdd1234")
+        def unavailable():
+            https = not initial_listing["offline"] or os.environ.get("RELIQUARY_OFFLINE") == "1"
+            supported = platform.system() == "Darwin" and platform.machine() == "arm64" and https
+            send("comparerun", **fake, error="PLAN_USED" if supported else "INVALID_INPUT")
+        unavailable()
+        unavailable()
+        for extra in (dict(review=None), dict(review=drive), dict(review=fake["review"].upper()),
+                      dict(drive="Travel"), dict(file=str(tasks)), dict(models=comparison["models"]),
+                      dict(prompt="private-sentinel"), dict(key=KEY), dict(plan_hash="0"*64),
+                      dict(approve=True), dict(save=True), dict(ranking=[1, 2])):
+            send("comparerun", **dict(fake, **extra), error="INVALID_INPUT")
+        pending = send("priority", model=willow, level="high")
+        send("comparerun", **fake, confirmation="yes", error="INVALID_INPUT")
+        send("approve", hash=pending["plan_hash"], error="PLAN_USED")
+        pending = send("priority", model=willow, level="high")
+        unavailable()
+        send("approve", hash=pending["plan_hash"], error="PLAN_USED")
+        assert send("compare", **pinned) == dict(summary, blind=False, inventory_match=False)
+        send("cancel")
+        unavailable()
         for invalid in (
             dict(file=str(malformed)), dict(file=tasks.name), dict(key=KEY),
+            dict(key=None), dict(version=None), dict(key=None, version=None), dict(review_id=fake["review"]),
             dict(version="v1.0.0"), dict(key=KEY, version="nightly"),
             dict(blind="yes"), dict(blind=True), dict(repeat=2), dict(repeat="+2"),
             dict(repeat="11"), dict(models=[model, willow]), dict(models="not-json"),
