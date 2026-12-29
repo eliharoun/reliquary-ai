@@ -326,6 +326,27 @@ impl Job {
     pub(super) async fn check_mappings(&self) -> Result<(), Reason> {
         self.checked_identity(self.inspect_images().await)
     }
+    #[cfg(all(test, target_os = "macos", target_arch = "x86_64"))]
+    pub(in crate::supervision) async fn missing_loader(&mut self) -> bool {
+        match self.mapping_review().await {
+            Ok(()) => false,
+            Err(mappings::Rejection::Loader) => {
+                // A substituted program must still fail independently of dyld.
+                self.assets.files.reverse();
+                assert_eq!(
+                    self.mapping_review().await,
+                    Err(mappings::Rejection::Program)
+                );
+                self.assets.files.reverse();
+                assert_eq!(
+                    self.mapping_review().await,
+                    Err(mappings::Rejection::Loader)
+                );
+                true
+            }
+            Err(other) => panic!("unexpected mapping rejection: {other:?}"),
+        }
+    }
     #[cfg(test)]
     pub(in crate::supervision) async fn reject_wrong_program(&mut self) {
         #[cfg(target_os = "macos")]

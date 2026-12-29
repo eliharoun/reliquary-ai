@@ -1,5 +1,14 @@
 # Implementation status
 
+## 2.3 • Intel macOS watcher and Python framework isolation · 29 December 2026
+
+[Verify #51](https://github.com/eliharoun/reliquary-ai/actions/runs/52455222309/job/162270719399) at 099cc49 reported Loader in the mapping control, Identity before the rekey case and a framework Python launch denial. D532 changes fixtures only. The production mapping policy, sandbox and workflow matrix are unchanged.
+
+- Reproduced the launch failure before the change on Homebrew Python 3.14.6. The full isolation script then passed with Homebrew 3.14, Xcode Python and local Python 3.12.
+- The ordinary Apple Silicon gateway suite passed all 18 ignored socket tests and the gateway-enabled F25 orphan test. In a disposable source copy, selecting the Intel fixture path on Apple Silicon and removing dyld from the observed set exercised ten missing-loader refusals across the supervised gateway and F25. Both tests passed, including independent wrong-program rejection and replacement key preservation. The ordinary build was restored and the positive suites rerun.
+- Locked workspace tests exited 0 with 381 passed and 39 ignored. Format, policy, schema comparison, workspace and feature Clippy, locked build, portable archive, Homebrew, language, diff and cargo deny checks passed.
+- Intel gateway all-targets cross-Clippy passed. Native Intel execution remains pending. Missing-loader refusal does not qualify forwarding on Intel. Hardware and acceptance gates remain open.
+
 ## 3.8 • Public onboarding and reference guides · 29 December 2026
 
 D531 replaces the long command reference on the front page with separate macOS and CLI walkthroughs. Eight guides retain the detailed procedures. The model download guide now covers both macOS and Linux, with a small pinned SmolLM2 example. Contributor reading order and private rehearsal instructions moved to CONTRIBUTING.md.

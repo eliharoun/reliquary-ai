@@ -9,6 +9,24 @@ import tempfile
 from pathlib import Path
 
 
+def fixture_interpreter():
+    # Framework launchers can exec a second binary. Start that interpreter
+    # directly so the sandbox still grants exactly one program permission.
+    framework = sysconfig.get_config_var("PYTHONFRAMEWORK")
+    if not framework:
+        return str(Path(sys.executable).resolve(strict=True))
+    if framework not in ("Python", "Python3"):
+        raise RuntimeError("Unknown Python framework")
+    prefix = Path(sys.base_prefix).resolve(strict=True)
+    binary = prefix / "Resources/Python.app/Contents/MacOS/Python"
+    if binary.resolve(strict=True) != binary or not binary.is_file():
+        raise RuntimeError("Expected a regular Python framework interpreter")
+    return str(binary)
+
+
+INTERPRETER = fixture_interpreter()
+
+
 def sandbox(profile):
     if isinstance(profile, tuple):
         source, endpoint = profile
@@ -29,7 +47,7 @@ def sandbox(profile):
             extra = ["-D", "TEST_IMAGE="+str(image)]
             source += '(allow file-read-data file-map-executable (literal (param "TEST_IMAGE")))\n'
         return ["/usr/bin/sandbox-exec", "-D", "RLQ_SOCKET="+endpoint,
-                "-D", "RLQ_WORK="+str(work), "-D", "RLQ_PROGRAM="+str(Path(sys.executable).resolve()),
+                "-D", "RLQ_WORK="+str(work), "-D", "RLQ_PROGRAM="+INTERPRETER,
                 "-D", "RLQ_KEY="+str(work.parent/"model"), "-D", "TEST_LIB="+str(prefix/"lib"), *extra,
                 "-p", source]
     return ["/usr/bin/sandbox-exec", "-p", profile]
@@ -43,7 +61,7 @@ def probe(kind, family, profile):
         udp = kind == socket.SOCK_DGRAM
         if not udp:
             listener.listen()
-        cmd = [sys.executable, "-ISB", "-c", """
+        cmd = [INTERPRETER, "-ISB", "-c", """
 import socket, sys
 with socket.socket(socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET,
                    socket.SOCK_DGRAM if sys.argv[3]=="udp" else socket.SOCK_STREAM) as sock:
@@ -75,7 +93,7 @@ def unrelated_ipc(path,profile):
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(path)
         listener.listen()
-        cmd=[sys.executable,"-ISB","-c","""
+        cmd=[INTERPRETER,"-ISB","-c","""
 import socket,sys
 with socket.socket(socket.AF_UNIX) as client:
     client.settimeout(1)
@@ -109,7 +127,7 @@ def inherited(profile):
                 fd=client.fileno()
                 assert fd>2
                 client.set_inheritable(True)
-                cmd=[sys.executable,"-ISB","-c","""
+                cmd=[INTERPRETER,"-ISB","-c","""
 import os,errno,sys
 try:
     os.write(int(sys.argv[1]),b"handle")
@@ -134,7 +152,7 @@ def private_ipc():
         listener.settimeout(2)
         profile=('(version 1)(allow default)(deny network-outbound)'
                  '(allow network-outbound (remote unix-socket (literal "' + path + '")))')
-        subprocess.run(["/usr/bin/sandbox-exec","-p",profile,sys.executable,"-ISB","-c",
+        subprocess.run(["/usr/bin/sandbox-exec","-p",profile,INTERPRETER,"-ISB","-c",
                         "import sys,socket;s=socket.socket(socket.AF_UNIX);s.connect(sys.argv[1]);s.sendall(b'ok')",
                         path],check=True,env={},timeout=5,close_fds=True)
         conn,_=listener.accept()
@@ -160,7 +178,7 @@ def server_ipc():
         (work/"private-link").symlink_to(unrelated)
         path = str(work/"engine.sock")
         profile = (source, path)
-        child = [sys.executable, "-ISB", "-c", """
+        child = [INTERPRETER, "-ISB", "-c", """
 import socket
 from pathlib import Path
 assert Path("../model").read_bytes() == b"unchanged"

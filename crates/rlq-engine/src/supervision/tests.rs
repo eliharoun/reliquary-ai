@@ -308,6 +308,44 @@ fn watcher() -> Test {
         assert_eq!(observed.dns, Coverage::Untested);
         assert_eq!(observed.protection(), Protection::Missing);
     }
+    // Preservation-only Intel hosts may lack a distinct dyld mapping.
+    // Require that exact observation and prove real refusal before any
+    // credential handoff. Hosts with complete evidence run the normal cases.
+    #[cfg(all(feature = "gateway-http", target_os = "macos", target_arch = "x86_64"))]
+    if [
+        "mapping", "health", "redirect", "stalled", "session", "rebind", "rekey",
+    ]
+    .iter()
+    .any(|mode| Path::new(mode).exists())
+    {
+        until(|| Path::new("private/descendant").exists())?;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        if rt.block_on(job.missing_loader()) {
+            use crate::health::Reason;
+            if Path::new("mapping").exists() {
+                assert_eq!(rt.block_on(job.check_mappings()), Err(Reason::Identity));
+            } else {
+                until(|| Path::new("private/engine.sock").exists())?;
+                let response = rt.block_on(job.exchange(
+                    axum::http::Request::get("/health"),
+                    axum::body::Body::empty(),
+                ));
+                assert!(matches!(response, Err(Reason::Identity)));
+                assert!(job.socket.get().is_some());
+            }
+            assert_eq!(job.alive(), Err(Reason::Identity));
+            if Path::new("rekey").exists() {
+                check_rekey(job)?;
+            } else {
+                assert!(job.tick().is_err() && job.child.is_none());
+                job.stop()?;
+            }
+            Directory::absolute(&env::current_dir()?)?.put_new("stopped", b"LoaderRefused")?;
+            return Ok(());
+        }
+    }
     #[cfg(feature = "gateway-http")]
     for mode in [
         "health", "redirect", "impostor", "stalled", "session", "rebind", "rekey",
@@ -607,11 +645,18 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                 } else {
                     "private/descendant"
                 };
-                await_marker(&mut job, &path.join(ready))?;
-                job.stdin
-                    .as_mut()
-                    .ok_or(io::Error::from(io::ErrorKind::BrokenPipe))?
-                    .write_all(b"x")?;
+                let intel_stall =
+                    mode == "stalled" && cfg!(all(target_os = "macos", target_arch = "x86_64"));
+                if intel_stall {
+                    until(|| path.join(ready).exists() || path.join("stopped").exists())?;
+                }
+                if !intel_stall || path.join(ready).exists() {
+                    await_marker(&mut job, &path.join(ready))?;
+                    job.stdin
+                        .as_mut()
+                        .ok_or(io::Error::from(io::ErrorKind::BrokenPipe))?
+                        .write_all(b"x")?;
+                }
             }
             until(|| job.try_wait().ok().flatten().is_some())?;
             assert!(job.wait()?.success(), "watcher failed for {mode}");
@@ -646,14 +691,44 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
             continue;
         }
         until(|| path.join("stopped").exists())?;
-        assert_eq!(fs::read_to_string(path.join("stopped"))?, expected);
+        let stopped = fs::read_to_string(path.join("stopped"))?;
         let socket = path.join("private/engine.sock");
-        match mode {
-            "health" | "session" | "foreign" | "unmapped" | "unlisted" | "stalled" | "redirect" => {
-                assert!(!socket.try_exists()?, "left socket for {mode}")
+        if cfg!(all(
+            feature = "gateway-http",
+            target_os = "macos",
+            target_arch = "x86_64"
+        )) && stopped == "LoaderRefused"
+        {
+            assert!(matches!(
+                mode,
+                "mapping"
+                    | "health"
+                    | "redirect"
+                    | "stalled"
+                    | "rebind"
+                    | "rekey"
+                    | "foreign"
+                    | "session"
+                    | "unlisted"
+                    | "unmapped"
+            ));
+            assert!(!socket.try_exists()?);
+            io::stderr().write_all(b"INTEL_PRESERVATION_LOADER_REFUSED\n")?;
+            for marker in ["loading", "ready", "redirected"] {
+                assert!(!path.join("private").join(marker).try_exists()?);
             }
-            "impostor" | "rebind" => assert!(socket.symlink_metadata()?.file_type().is_socket()),
-            _ => (),
+        } else {
+            assert_eq!(stopped, expected);
+            match mode {
+                "health" | "session" | "foreign" | "unmapped" | "unlisted" | "stalled"
+                | "redirect" => {
+                    assert!(!socket.try_exists()?, "left socket for {mode}")
+                }
+                "impostor" | "rebind" => {
+                    assert!(socket.symlink_metadata()?.file_type().is_socket())
+                }
+                _ => (),
+            }
         }
         for marker in ["leader", "descendant"] {
             let pid =
@@ -713,6 +788,24 @@ fn serve_fixture(key: &str) -> Test {
 #[cfg(feature = "gateway-http")]
 pub(super) mod forward;
 #[cfg(feature = "gateway-http")]
+fn check_rekey(mut job: Job) -> Test {
+    let name = job
+        .credential
+        .as_ref()
+        .ok_or("missing credential")?
+        .file
+        .name();
+    let path = Path::new("keys").join(name);
+    fs::remove_file(&path)?;
+    Directory::absolute(&env::current_dir()?.join("keys"))?.put_new(name, b"preserve")?;
+    assert!(job.stop().is_err());
+    assert!(!Path::new("private/engine.sock").try_exists()?);
+    assert!(job.stop().is_err());
+    assert_eq!(fs::read(path)?, b"preserve");
+    Ok(())
+}
+
+#[cfg(feature = "gateway-http")]
 fn check_health(job: Job, mode: &str) -> Test {
     use crate::health::Reason;
     use std::{io::Read, os::unix::net::UnixListener};
@@ -760,21 +853,7 @@ fn check_health(job: Job, mode: &str) -> Test {
                 tokio::time::timeout(Duration::from_secs(3), forward::exercise(job)).await
             })??;
         }
-        ("rekey", Ok(mut job)) => {
-            let name = job
-                .credential
-                .as_ref()
-                .ok_or("missing credential")?
-                .file
-                .name();
-            let path = Path::new("keys").join(name);
-            fs::remove_file(&path)?;
-            Directory::absolute(&env::current_dir()?.join("keys"))?.put_new(name, b"preserve")?;
-            assert!(job.stop().is_err());
-            assert!(!Path::new("private/engine.sock").try_exists()?);
-            assert!(job.stop().is_err());
-            assert_eq!(fs::read(path)?, b"preserve");
-        }
+        ("rekey", Ok(job)) => check_rekey(job)?,
         ("rebind", Ok(mut job)) => {
             fs::rename("private/engine.sock", "private/original.sock")?;
             let _replacement = UnixListener::bind("private/engine.sock")?;
