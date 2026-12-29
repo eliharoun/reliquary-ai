@@ -402,6 +402,45 @@ impl Review {
         let local = Directory::absolute(&host_path(home)?)?;
         Claim::read(&local, id)?.snapshot(&local, id, false)
     }
+    /// A detached job may outlive its plan. Stopping it requires no new
+    /// network probe or approval and must never renew the original grant.
+    pub fn cancel_job(
+        home: PathBuf,
+        id: &str,
+        confirm: impl FnOnce(&str, &str) -> Result<String>,
+    ) -> Result<Value> {
+        let review = Self::read_request(home, id)?;
+        let local = review.context.local(false)?.ok_or(Fault::Missing)?;
+        let claim = Claim::read(&local, review.id)?;
+        claim.check(&review)?;
+        records::id(&claim.job_id).map_err(|_| Fault::Damage)?;
+        let verify = || {
+            if review.plan().plan_id != id
+                || review.request.scope != review.context.scope_at(Some(&local))?
+            {
+                return Err(Fault::Changed);
+            }
+            local.verify()?;
+            Ok(())
+        };
+        verify()?;
+        let read = |kind| optional(local.agent_read(review.id, kind));
+        match read(AgentRecord::Decision)?.as_deref() {
+            None if Timestamp::now().as_second() <= claim.launch_by
+                || local.worker_running(review.id)? => {}
+            Some(b"applying")
+                if claim.total > 0
+                    && local.worker_running(review.id)?
+                    && read(AgentRecord::TransferGate)?.is_none()
+                    && read(AgentRecord::Outcome)?.is_none() => {}
+            _ => return Err(Fault::Restricted),
+        }
+        if confirm(&claim.caller, &claim.job_id)? != claim.job_id {
+            return Err(Fault::Cancelled);
+        }
+        verify()?;
+        claim.snapshot(&local, review.id, true)
+    }
     pub fn worker(home: PathBuf, input: impl Read) -> Result<()> {
         let mut input = input.take(101);
         let mut id = [0; 36];

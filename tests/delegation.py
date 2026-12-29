@@ -61,10 +61,12 @@ def client(env,drive,*flags,inventory=True):
             p.terminate()
             p.wait(timeout=3)
 
-def approve(env,plan,answer,expected,budget=None,target=None):
+def approve(env,plan,answer,expected,budget=None,target=None,*,cancel_job=None):
+    command = ["approve",plan] if cancel_job is None else ["job",plan,"--cancel"]
+    prompt = b"Type this plan ID" if cancel_job is None else b"Type this job ID"
     m,s=pty.openpty()
     try:
-        with subprocess.Popen([BIN,"approve",plan],env=env,stdin=s,stdout=s,stderr=s) as p:
+        with subprocess.Popen([BIN,*command],env=env,stdin=s,stdout=s,stderr=s) as p:
             try:
                 data=bytearray()
                 deadline=time.monotonic()+10
@@ -74,8 +76,10 @@ def approve(env,plan,answer,expected,budget=None,target=None):
                 while time.monotonic()<deadline:
                     if select.select([m],[],[],.1)[0]:
                         data.extend(os.read(m,4096))
-                        if not sent and b"Type this plan ID" in data:
+                        if not sent and prompt in data:
                             assert plan.encode() in data and (b"mcp.full." if target is not None else b"mcp.save.") in data
+                            if cancel_job is not None:
+                                assert cancel_job.encode() in data
                             os.write(m,answer.encode()+b"\n")
                             sent=True
                         if not targeted and b"Type the displayed confirmation ID" in data:
@@ -89,6 +93,8 @@ def approve(env,plan,answer,expected,budget=None,target=None):
                     elif p.poll() is not None:
                         break
                 assert p.poll()==expected,bytes(data)
+                if cancel_job is not None and expected in (0,130):
+                    assert sent
                 assert targeted==(target is not None),data
                 assert confirmed==(budget is not None),data
                 return bytes(data)

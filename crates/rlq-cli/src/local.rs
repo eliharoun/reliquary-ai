@@ -553,15 +553,26 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     #[cfg(feature = "mcp")]
-    if let Some(Cmd::Job { plan_id }) = &o.command {
+    if let Some(Cmd::Job { plan_id, cancel }) = &o.command {
         *action = "job";
         if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.vault.is_some() {
             return Err(Fault::Invalid);
         }
-        return Ok((
-            0,
-            success("job", Review::inspect_job(home_path()?, plan_id)?, &[]),
-        ));
+        let result = if *cancel {
+            if !interactive {
+                return Err(Fault::Invalid);
+            }
+            Review::cancel_job(home_path()?, plan_id, |caller, job| {
+                emit(true, &t("agent-cancel"))?;
+                emit(true, &safe(caller))?;
+                emit(true, &format!("{}  {}", t("agent-plan-id"), safe(plan_id)))?;
+                emit(true, &format!("{}  {}", t("agent-job-id"), safe(job)))?;
+                line("agent-stop-type")
+            })?
+        } else {
+            Review::inspect_job(home_path()?, plan_id)?
+        };
+        return Ok((0, success("job", result, &[])));
     }
     #[cfg(feature = "mcp")]
     if let Some(Cmd::Approve { plan_id }) = &o.command {

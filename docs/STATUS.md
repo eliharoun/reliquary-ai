@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.1 • Let owners cancel detached jobs from a trusted terminal · 29 December 2026
+
+D546 passed agent_save and delegation fixtures including cancellation after disconnect, refusal of redirected input, copied profiles, wrong IDs and repeat attempts. See [Integrations](guides/INTEGRATIONS.md). Combined D542–D546 checks exited 0 including workspace tests (383 passed, 39 ignored), nine Node tests, gallery and management protocols, formatting, policy, schemas, workspace and feature Clippy, cargo deny, build, portable archive checks, Homebrew syntax, language and diff checks. Native Windows execution and acceptance gates remain pending.
+
 ## 2.1 • Recheck approved offline runtime files through promotion · 29 December 2026
 
 D545 reproduced two stale approval cases including byte-identical replacement. All 17 stored archive tests and both engine_add matrix and interruption trials passed using inert data. No model or runtime execution.

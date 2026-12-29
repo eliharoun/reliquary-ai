@@ -66,6 +66,8 @@ enum Cmd {
     #[cfg(all(unix, feature = "mcp"))]
     Job {
         plan_id: String,
+        #[arg(long)]
+        cancel: bool,
     },
     #[cfg(all(unix, feature = "mcp"))]
     Approve {

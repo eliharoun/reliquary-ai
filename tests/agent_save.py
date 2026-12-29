@@ -170,6 +170,49 @@ def check_client_save(server, level, home, vault, product):
     assert file.read_bytes() == BODY
     assert product("check", file.parents[2].name, "--no-repair")["intact"]
 
+def detached_cancel(root,server):
+    delegation.BIN=BIN
+    drive,home=root/"drive",root/"state"
+    env=dict(HOME=str(root),RELIQUARY_HOME=str(home),
+             RLQ_FIXTURE_PORT=str(server.server_port),RLQ_FIXTURE_CA=(root/"ca.pem").read_text())
+    subprocess.run([BIN,"--vault",drive,"vault","create","--yes"],env=env,capture_output=True,check=True)
+    server.stall=True
+    try:
+        with delegation.client(env,drive,"--level","save","--allow-save",REPO+"@"+REV,
+                               "--disclose-to","huggingface.co") as (call,_):
+            pid=call("plan_save",dict(repo=REPO,revision=REV))["plan_id"]
+            call("request_approval",dict(plan_id=pid))
+            delegation.approve(env,pid,pid,0)
+            job=call("apply_plan",dict(plan_id=pid))["job_id"]
+            assert server.waiting.wait(timeout=12)
+        count=len(server.requests)
+        offline=dict(HOME=str(root),RELIQUARY_HOME=str(home),RELIQUARY_OFFLINE="1")
+        def status():
+            report=subprocess.run([BIN,"job",pid,"--json"],env=offline,
+                                  capture_output=True,timeout=3,check=True)
+            return json.loads(report.stdout)["data"]
+        for flags in ([],["--yes"],["--json"]):
+            refused=subprocess.run([BIN,"job",pid,"--cancel",*flags],env=offline,
+                                   capture_output=True,input=(job+"\n").encode(),timeout=3)
+            assert refused.returncode==2
+        copied=shutil.copytree(home,root/"copy")
+        refused=delegation.approve(dict(offline,RELIQUARY_HOME=str(copied)),pid,job,4,cancel_job=job)
+        assert b"Type this job ID" not in refused
+        delegation.approve(offline,pid,pid,130,cancel_job=job)
+        assert status()["state"]=="applying"
+        delegation.approve(offline,pid,job,0,cancel_job=job)
+        deadline=time.monotonic()+3
+        while (result:=status())["state"]=="cancelling":
+            assert time.monotonic()<deadline
+            time.sleep(.04)
+        assert result["state"]=="cancelled" and result["completed_bytes"]==1,result
+        assert b"Type this job ID" not in delegation.approve(offline,pid,job,10,cancel_job=job)
+        assert json.loads((home/"usage.json").read_text())["spent"]==1
+        assert len(server.requests)==count and not list((drive/"models").glob("*/*"))
+    finally:
+        server.resume.set()
+    print("Detached agent stopped offline by typed job ID after client exit")
+
 def changed_authority(root,server,change):
     delegation.BIN=BIN
     drive,home=root/"drive",root/"state"
@@ -229,6 +272,8 @@ def changed_authority(root,server,change):
     print("Stalled worker stopped with reservation retained:",change)
 
 if __name__=="__main__":
+    with fixture() as (root,s):
+        detached_cancel(root,s)
     for change in ("remove","replace","start","claim","profile"):
         with fixture() as (root,s):
             changed_authority(root,s,change)

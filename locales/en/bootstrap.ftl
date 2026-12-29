@@ -36,6 +36,7 @@ help = Reliquary AI · Local model archives
     ask REQUEST --dry-run      Check helper availability without sending text.
     serve MODEL --for CLIENT --dry-run   Review local routing.
     job PLAN_ID                Check a private agent job after disconnecting.
+    job PLAN_ID --cancel       Stop an agent job in a separate terminal.
     approve PLAN_ID            Review one agent request in a separate terminal.
     mcp --vault PATH           Offline inspection over standard input and output.
                                Add --allow-inventory only for a trusted client.
@@ -576,6 +577,9 @@ agent-approved = Approval recorded. No vault changes have been made.
 agent-apply = Start the approved action once. It can change the vault.
 agent-job = Read progress for this session’s job.
 agent-cancel = Stop during preflight or payload copying. Sealing cannot be stopped.
+agent-plan-id = Plan ID
+agent-job-id = Job ID
+agent-stop-type = Type this job ID to stop the job. Press Enter to leave it running.
 agent-limit = This transfer exceeds the daily limit in bytes (UTC)
 agent-requested = Additional bytes requested
 agent-combined = Combined byte total including active reservations
