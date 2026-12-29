@@ -180,6 +180,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
       if ((op === 'installclient' && edit === clientSetupFailure) ||
+          (op === 'changeclient' && edit === clientChangeFailure) ||
           (op === 'approve' && edit === clientWriteFailure)) return edit(reply)
       if (op === 'servetext' && reply.error === 'SOURCE_RESTRICTED') {
         sheet(w.servingUnavailable, el('p', 'error', w.servingRequirements),
@@ -279,6 +280,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     return reply.result
   } catch {
     if ((op === 'installclient' && edit === clientSetupFailure) ||
+        (op === 'changeclient' && edit === clientChangeFailure) ||
         (op === 'approve' && edit === clientWriteFailure)) return edit({error:'CHECK_INCOMPLETE'})
     if (edit && op === 'approve' && operation?.ollama) return edit({error:'CHECK_INCOMPLETE'})
     if (op === 'runtimeplan') return problem('CHECK_INCOMPLETE', edit, null, false, true)

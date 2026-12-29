@@ -153,6 +153,46 @@ def trial(root, app, window):
             ["--allow-inventory"] if inventory else [])
         check_tools(entry, env, inventory)
 
+    if window:
+        subprocess.run([root / "preview", root, "--client-change"], env=test_env,
+                       timeout=160, check=True)
+    else:
+        with subprocess.Popen([app / "gallery"], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as worker:
+            drive = send("list")["collection"]["id"]
+            for client, change in [("codex","enable"), ("claude-code","disable"),
+                                   ("codex","disconnect"), ("claude-code","disconnect")]:
+                fields = dict(drive=drive, client=client, change=change)
+                original_files = config.read_bytes(), settings.read_bytes()
+                def prepare():
+                    plan = send("changeclient", **fields)
+                    assert plan["client"] == client and plan["change"] == change
+                    assert plan["vault_id"] == drive
+                    return plan["plan_hash"]
+                phrase = change.upper() + " " + client + ("" if change == "disconnect" else " INVENTORY")
+                plan = prepare()
+                send("changeclient", "INVALID_INPUT", **fields, level="save")
+                send("approve", "PLAN_USED", hash=plan, confirmation=phrase)
+                send("approve", "SOURCE_RESTRICTED", hash=prepare(), confirmation=phrase+" ")
+                send("approve", "PLAN_CHANGED", hash=prepare()+"0", confirmation=phrase)
+                plan = prepare()
+                replacement = app / "replacement"
+                shutil.copy2(program, replacement)
+                replacement.replace(program)
+                send("approve", "PLAN_CHANGED", hash=plan, confirmation=phrase)
+                assert (config.read_bytes(),settings.read_bytes()) == original_files
+                plan = prepare()
+                out = send("approve", hash=plan, confirmation=phrase)
+                assert out["change"] == change and out["client"] == client
+                send("approve", "PLAN_USED", hash=plan, confirmation=phrase)
+                if change != "disconnect":
+                    entry = (tomllib.loads(config.read_text())["mcp_servers"]["reliquary"]
+                             if client == "codex" else json.loads(settings.read_text())["mcpServers"]["reliquary"])
+                    check_tools(entry, env, change == "enable")
+            worker.stdin.close()
+            assert worker.wait(timeout=10) == 0
+    assert (config.read_bytes(),settings.read_bytes()) == original
+
 
 if __name__ == "__main__":
     window = sys.argv[1:] == ["--window"]

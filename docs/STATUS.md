@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.2 • Change inventory access and disconnect exact client registrations · 29 December 2026
+
+D668 CLI, Mac gallery, disposable native window and worker checks passed with no real client settings changed. Passed 81 JS tests, formatting, Clippy, policy, schema, language, dependency and diff checks. Two workspace runs timed out in different private channels. All four channel tests passed eight isolated runs, then the CI-style workspace with inherited descriptors closed exited 0 with 592 passed and 65 ignored. Cause of timeouts unconfirmed. Installed-client qualification and gates pending.
+
 ## 4.2 • Connect Codex and Claude Code from the Mac gallery · 29 December 2026
 
 D667 The original bundle lacked rlq. Added a pinned executable, Mac controls, integration guide and CI exercise. Disposable registrations and native Mac installation passed, including startup of each configured command and verification of tools. Corrected a test expecting PLAN_CHANGED instead of NOT_FOUND after detachment. Workspace passed 588 with 65 ignored. Passed 80 JS tests, CLI installer, helper tamper, schema, language, policy, dependency and diff checks. After simplifying a boolean flagged by Clippy, reran formatting, Clippy, focused approvals, final bundle and both registration trials successfully. No personal settings, credentials or client accounts used. Remote CI, hardware and gates remain pending.

@@ -35,6 +35,10 @@ help = Reliquary AI · Local model archives
     copy DRIVE [--model ID]    Back up all sealed models or one selected model.
 
     More commands
+    client CLIENT CHANGE --vault PATH --dry-run
+                               Preview enable, disable or disconnect for
+                               codex or claude-code. Enable and disable
+                               control read-only inventory access.
     mcp --install CLIENT --dry-run   Review a client registration.
     compare FILE --model A --model B [--repeat N] [--blind] --dry-run
                                Review local YAML tasks without sending them.
@@ -813,6 +817,14 @@ client-access = The client will store the local program and vault paths and may 
 client-inventory = This grants access to model IDs, sizes and previews. The client may send this information elsewhere.
 client-empty = No inventory access is granted. The initial tool list will be empty.
 client-version = Tested client version
+client-has-access = Inventory access is currently on.
+client-no-access = Inventory access is currently off.
+client-disconnect = Remove this server entry. Keep all vault files and other settings.
+client-close = Close the client and settings editors first. A running client can keep using an existing connection.
+client-change-type = Type the displayed phrase exactly to update the client. Press Enter to cancel.
+client-enabled = Inventory access enabled. Reopen the client to use it.
+client-disabled = Inventory access disabled. Restart the client to end existing connections.
+client-disconnected = Connection removed. Restart the client to end existing connections.
 ask-target = Local provider
 ask-trust = The provider can keep or forward requests. Use a trusted service.
 ask-inventory = The provider may read archive details and inspection results.

@@ -4,6 +4,47 @@ import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches
 import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
 import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
 import { approvalPageMatches, clientInstallMatches, clientInstallPhrase, clientInstallReceipt } from '../desktop/jobs.mjs'
+import { clientChangeMatches, clientChangePhrase, clientChangeReceipt } from '../desktop/jobs.mjs'
+
+test('existing client edits bind one registered vault, explicit transition and exact scoped receipt', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const planId = drive.replace('1234','abcd')
+  for (const [client,destination] of [['codex','CODEX_HOME/config.toml'],
+    ['claude-code','HOME/.claude.json'],['claude-code','CLAUDE_CONFIG_DIR/.claude.json']]) {
+    for (const [change,before,after,phrase] of [
+      ['enable',false,true,'ENABLE '+client+' INVENTORY'],
+      ['disable',true,false,'DISABLE '+client+' INVENTORY'],
+      ['disconnect',true,null,'DISCONNECT '+client],
+      ['disconnect',false,null,'DISCONNECT '+client],
+    ]) {
+      const fields = {drive,client,change}
+      const plan = {plan_id:planId,vault_id:drive,client,change,inventory_before:before,
+        inventory_after:after,destination,created_at:1700000000,expires_at:1700001800,plan_hash:'a'.repeat(64)}
+      assert.equal(clientChangePhrase(client,change),phrase)
+      assert.ok(clientChangeMatches(plan,fields))
+      assert.ok(!clientInstallMatches(plan,{drive,client,inventory:'false'}))
+      for (const key of Object.keys(plan)) {
+        const partial = {...plan}
+        delete partial[key]
+        assert.ok(!clientChangeMatches(partial,fields),key)
+      }
+      for (const patch of [{vault_id:planId},{plan_id:drive},{plan_hash:'x'}, {created_at:1699999999},
+        {change:'update'},{client:'claude'},{inventory_before:null},{inventory_before:String(before)},
+        {inventory_after:before},{inventory_after:String(after)},{expires_at:1700001801},
+        {destination:client==='codex'?'HOME/.claude.json':'CODEX_HOME/config.toml'},
+        {destination:'/private/profile'},{settings:'private'},{execution:false}])
+        assert.ok(!clientChangeMatches({...plan,...patch},fields))
+      if (change !== 'disconnect') assert.ok(!clientChangeMatches({...plan,inventory_before:after},fields))
+      const receipt = {operation_id:planId,vault_id:drive,client,change,inventory:after}
+      assert.ok(clientChangeReceipt(receipt,plan))
+      for (const patch of [{operation_id:drive},{vault_id:planId},{client:'wrong'},{change:'wrong'},
+        {inventory:before},{inventory:String(after)},{model_id:null},{internal:'private'}])
+        assert.ok(!clientChangeReceipt({...receipt,...patch},plan))
+    }
+  }
+  for (const client of ['','other','claude','codex INVENTORY']) assert.equal(clientChangePhrase(client,'enable'),null)
+  for (const change of ['','install','remove','enable ',null]) assert.equal(clientChangePhrase('codex',change),null)
+})
 
 test('client setup binds one client, user profile, look-only arguments and explicit inventory permission', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234'

@@ -2,6 +2,7 @@
 //! authorised directory. Do not use on media without reliable exclusion.
 mod access;
 mod cache_removal;
+mod client_revision;
 mod contention;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod diagnostic;
@@ -2125,9 +2126,6 @@ impl Directory {
         text: &str,
         authorize: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        let _lock = self.creation_lock()?;
-        self.require_local_write()?;
-        let name = config.name();
         let prior = expected.map(|(s, _)| s.as_str()).unwrap_or_default();
         ensure(text.len() <= 1 << 20 && text.len() > prior.len())?;
         // Require a single insertion. The client adapter separately checks
@@ -2144,6 +2142,20 @@ impl Directory {
         if matches!(config, ClientConfig::Codex) {
             ensure(text.starts_with(prior))?;
         }
+        self.write_client_config(config, profile, expected, text, authorize)
+    }
+
+    fn write_client_config(
+        &self,
+        config: ClientConfig,
+        profile: &std::path::Path,
+        expected: Option<&(String, Stamp)>,
+        text: &str,
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let _lock = self.creation_lock()?;
+        self.require_local_write()?;
+        let name = config.name();
         let previous = if expected.is_some() {
             let file = self.read(name)?;
             Some(ExclusiveFile::acquire(file)?)

@@ -143,6 +143,7 @@ jobs:
           python3 -B tests/mcp.py
           python3 -B tests/delegation.py
           python3 -B tests/client_install.py
+          python3 -B tests/client_changes.py
           python3 -B tests/ask.py
           python3 -B evals/ask/test_score.py
           if [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]; then

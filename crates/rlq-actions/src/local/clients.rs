@@ -1,6 +1,8 @@
 use super::*;
 use rlq_vault::fsx::ClientConfig;
 use serde_json::{Value, json};
+mod change;
+pub use change::ClientChange;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Client {
@@ -245,7 +247,7 @@ fn insert_claude(before: &str, program: &str, args: &[String]) -> Result<String>
     if servers.keys().any(|k| k.eq_ignore_ascii_case("reliquary")) {
         return Err(Fault::Changed);
     }
-    let entry = json!({"type":"stdio","command":program,"args":args,"env":{}});
+    let entry = claude_entry(program, args);
     let (object, member, comma) = if present {
         let raw: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
             serde_json::from_str(before).map_err(|_| Fault::Invalid)?;
@@ -275,6 +277,10 @@ fn insert_claude(before: &str, program: &str, args: &[String]) -> Result<String>
     Ok(proposed)
 }
 
+fn claude_entry(program: &str, args: &[String]) -> Value {
+    json!({"type":"stdio","command":program,"args":args,"env":{}})
+}
+
 pub(super) struct Install {
     config: ClientConfig,
     pub destination: &'static str,
@@ -285,6 +291,7 @@ pub(super) struct Install {
     path: PathBuf,
     original: Option<(String, rlq_vault::fsx::Stamp)>,
     proposed: String,
+    inventory_before: Option<bool>,
 }
 
 #[cfg(target_os = "macos")]
@@ -334,6 +341,10 @@ impl Install {
 }
 impl Context {
     pub(super) fn install_review(&self, r: &Registration) -> Result<Install> {
+        self.client_review(r, None)
+    }
+
+    fn client_review(&self, r: &Registration, revision: Option<change::Change>) -> Result<Install> {
         let (config, variable, default, destination) =
             if r == &Client::Codex.registration(r.inventory) {
                 (
@@ -404,7 +415,7 @@ impl Context {
             separate(&self.home, &path)?;
             destination
         };
-        if pinned.is_some() {
+        if pinned.is_some() || revision.is_some() {
             let leaf = match config {
                 ClientConfig::Codex => "config.toml",
                 ClientConfig::Claude => ".claude.json",
@@ -440,9 +451,16 @@ impl Context {
             return Err(Fault::Invalid);
         }
         let prior = original.as_ref().map(|(text, _)| text.as_str());
-        let proposed = match config {
-            ClientConfig::Codex => append_server(prior.unwrap_or_default(), program, &args)?,
-            ClientConfig::Claude => insert_claude(prior.unwrap_or("{}"), program, &args)?,
+        let (proposed, inventory_before) = if let Some(change) = revision {
+            let (text, before) =
+                change.revise(config, prior.ok_or(Fault::Missing)?, program, &args)?;
+            (text, Some(before))
+        } else {
+            let text = match config {
+                ClientConfig::Codex => append_server(prior.unwrap_or_default(), program, &args)?,
+                ClientConfig::Claude => insert_claude(prior.unwrap_or("{}"), program, &args)?,
+            };
+            (text, None)
         };
         let baseline = digest(&(
             &path,
@@ -476,6 +494,7 @@ impl Context {
             path,
             original,
             proposed,
+            inventory_before,
         })
     }
 }

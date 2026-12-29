@@ -275,6 +275,28 @@ This connects a client to a single vault through MCP. The client can inspect wha
 
 Setup changes the user profile, so the connection can be available across projects. An existing entry is never overwritten. If setup fails, check the profile permissions described above and look for an existing entry before retrying. If you move the app or vault, remove the old entry in the client’s MCP settings and review a new connection.
 
+### Change inventory access or disconnect a client
+
+Close the client and any settings editors. A running client can keep using an existing connection until you restart it.
+
+In the Mac app, open **Drives → Manage → Connect an AI client → Manage an existing connection**. Select the client and choose whether to enable inventory access, disable it or disconnect. Review the current and proposed settings. Type the displayed phrase to confirm, then restart the client.
+
+For a CLI installation, use the same executable and vault that created the connection. These examples preview changes without writing settings.
+
+```sh
+rlq --vault /path/to/vault client codex enable --dry-run
+rlq --vault /path/to/vault client codex disable --dry-run
+rlq --vault /path/to/vault client claude-code disconnect --dry-run
+```
+
+Replace the vault path and use either `codex` or `claude-code`. To apply the change, repeat the command in a terminal without `--dry-run` and enter the exact confirmation. These changes do not accept `--yes`.
+
+- **Enable** allows the client to request read-only inventory details and previews. The client can share information with its service.
+- **Disable** keeps the server entry and returns the client to an empty tool list.
+- **Disconnect** removes only the matching server entry. Your models, vault, other connections and settings files stay in place.
+
+Reliquary AI checks the exact program and vault paths, arguments, permissions and placement of the original entry. If the client rewrote the file, you edited the entry or the program moved, use the client’s own MCP settings to review the connection. If the file changed during approval, start a new review.
+
 ### Preview local client connections
 
 In the Mac app, open a model and choose **Check offline chat readiness**.

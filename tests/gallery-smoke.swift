@@ -77,6 +77,66 @@ func smoke(_ host: Host) {
       }
     }
   }
+  if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--client-change" {
+    check("""
+      click('[data-page=drives]')
+      const select=(selector,value)=>{
+        const field=one(selector)
+        field.value=value
+        field.dispatchEvent(new Event('change'))
+      }
+      for(const [client,change] of [['codex','enable'],['claude-code','disable'],
+          ['codex','disconnect'],['claude-code','disconnect']]){
+        await wait(()=>one('.manageDrive'))
+        click('.manageDrive')
+        click('.connectClient')
+        click('.manageClient')
+        if(!one('.clientChange').disabled || !one('.reviewClient').disabled)throw Error('default action')
+        select('.clientChoice','codex')
+        select('.clientChange','disconnect')
+        select('.clientChoice',client)
+        if(one('.clientChange').value || !one('.reviewClient').disabled)throw Error('retained change')
+        select('.clientChange',change)
+        const disconnect=change==='disconnect'
+        const phrase=change.toUpperCase()+' '+client+(disconnect?'':' INVENTORY')
+        for(const cancel of [true,false]){
+          click('.reviewClient')
+          await wait(()=>one('.clientReview,.clientError'))
+          if(!one('.clientChangeDetails') || !one('.clientReview').innerText.includes(phrase) ||
+            !!one('.approveClient.danger')!==disconnect || document.activeElement!==one('.cancelClient') ||
+            !one('.approveClient').disabled)throw Error(one('dialog').innerText)
+          const type=value=>{
+            const field=one('.clientConfirmation')
+            field.value=value
+            field.dispatchEvent(new Event('input'))
+          }
+          type(phrase+' ')
+          if(!one('.approveClient').disabled)throw Error('inexact change')
+          type(phrase)
+          if(one('.approveClient').disabled)throw Error('exact change refused')
+          if(cancel){
+            click('.cancelClient')
+            await wait(()=>one('.reviewClient'))
+          }else{
+            click('.approveClient')
+            await wait(()=>one('.clientChanged,.clientError'))
+            if(!one('.clientChanged'))throw Error(one('dialog').innerText)
+            click('dialog .actions button')
+            await wait(()=>!one('dialog[open]'))
+          }
+        }
+      }
+      """) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        let change = ["changeclient", "cancel", "changeclient", "approve"]
+        guard host.process.terminationStatus == 0, observedOperations == ["list"] + change + change + change + change
+        else { print(observedOperations); exit(10) }
+        print("Both inventory changes and client disconnects passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--client-install" {
     check("""
       click('[data-page=drives]')

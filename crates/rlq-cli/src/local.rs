@@ -657,6 +657,42 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Err(Fault::Invalid);
     }
     #[cfg(feature = "mcp")]
+    if let Some(Cmd::Client { client, change }) = &o.command {
+        *action = "mcp.change";
+        if o.yes || o.permanently || o.apply_plan.is_some() {
+            return Err(Fault::Invalid);
+        }
+        if !o.dry_run && (!interactive || !io::stdout().is_terminal()) {
+            return Err(Fault::Restricted);
+        }
+        let vault = o.vault.ok_or(Fault::Invalid)?;
+        let review =
+            ClientChange::review(Context::new(home_path()?, vault, true)?, client, change)?;
+        let plan = review.plan();
+        if o.dry_run {
+            return Ok((0, success(action, plan.clone(), &[])));
+        }
+        let hash = plan
+            .get("plan_hash")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Invalid)?
+            .to_owned();
+        let phrase = match change.as_str() {
+            "enable" => format!("ENABLE {client} INVENTORY"),
+            "disable" => format!("DISABLE {client} INVENTORY"),
+            "disconnect" => format!("DISCONNECT {client}"),
+            _ => return Err(Fault::Invalid),
+        };
+        emit(true, &client_change_text(plan))?;
+        emit(true, &phrase)?;
+        let answer = exact_line("client-change-type")?;
+        if answer != phrase {
+            return Err(Fault::Cancelled);
+        }
+        let receipt = review.approve(&hash, &answer)?;
+        return Ok((0, success(action, receipt, &[])));
+    }
+    #[cfg(feature = "mcp")]
     if let Some(Cmd::Jobs { offset } | Cmd::Approvals { offset }) = &o.command {
         let approvals = matches!(o.command, Some(Cmd::Approvals { .. }));
         *action = if approvals { "approvals" } else { "jobs" };
@@ -1053,6 +1089,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         #[cfg(feature = "mcp")]
         Some(
             Cmd::Mcp { .. }
+            | Cmd::Client { .. }
             | Cmd::Jobs { .. }
             | Cmd::Approvals { .. }
             | Cmd::Job { .. }

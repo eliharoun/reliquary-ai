@@ -3,6 +3,35 @@
 const clientID = value => typeof value === 'string' &&
   /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)
 
+function clientPlanScope(p, drive, client) {
+  return clientID(drive) && p?.vault_id === drive && clientID(p.plan_id) && p.plan_id !== drive &&
+    Number.isSafeInteger(p.created_at) && p.created_at > 0 && Number.isSafeInteger(p.expires_at) &&
+    p.expires_at - p.created_at === 1800 && p.expires_at <= 8640000000000 &&
+    typeof p.plan_hash === 'string' && /^[a-f0-9]{64}$/.test(p.plan_hash) &&
+    (client === 'codex' ? p.destination === 'CODEX_HOME/config.toml' :
+      client === 'claude-code' && ['CLAUDE_CONFIG_DIR/.claude.json','HOME/.claude.json'].includes(p.destination))
+}
+
+export function clientChangePhrase(client, change) {
+  if (!['codex','claude-code'].includes(client)) return null
+  if (change === 'disconnect') return 'DISCONNECT ' + client
+  if (change === 'enable' || change === 'disable') return change.toUpperCase() + ' ' + client + ' INVENTORY'
+  return null
+}
+
+export function clientChangeMatches(p, {drive, client, change}) {
+  return !!clientChangePhrase(client,change) && clientPlanScope(p,drive,client) &&
+    Object.keys(p).length === 10 && p.client === client && p.change === change &&
+    typeof p.inventory_before === 'boolean' && (change === 'disconnect' ? p.inventory_after === null :
+      p.inventory_before === (change === 'disable') && p.inventory_after === (change === 'enable'))
+}
+
+export function clientChangeReceipt(out, p) {
+  return clientID(out?.operation_id) && out.operation_id === p?.plan_id &&
+    clientID(out.vault_id) && out.vault_id === p.vault_id && Object.keys(out).length === 5 &&
+    out.client === p.client && out.change === p.change && out.inventory === p.inventory_after
+}
+
 export function clientInstallPhrase(client, inventory) {
   if (!['codex','claude-code'].includes(client) || !['true','false'].includes(inventory)) return null
   return 'INSTALL ' + client + (inventory === 'true' ? ' INVENTORY' : '')
@@ -11,8 +40,8 @@ export function clientInstallPhrase(client, inventory) {
 export function clientInstallMatches(p, {drive, client, inventory}) {
   const codex = client === 'codex', allowed = inventory === 'true'
   const input = p?.input, r = input?.registration
-  if (!clientInstallPhrase(client,inventory) || !clientID(drive) || p?.vault_id !== drive ||
-      !clientID(p.plan_id) || p.plan_id === drive || p.version !== 1 || p.caller !== 'desktop' ||
+  if (!clientInstallPhrase(client,inventory) || !clientPlanScope(p,drive,client) ||
+      p.version !== 1 || p.caller !== 'desktop' ||
       p.effect !== 'change' || p.trust_change !== true || p.disclosure !== true || p.offline !== true ||
       p.permanent !== false || p.execution !== false || p.network !== false ||
       p.copy_bytes !== 0 || p.download_bytes !== 0 || !Array.isArray(p.files) || p.files.length ||
@@ -20,15 +49,11 @@ export function clientInstallMatches(p, {drive, client, inventory}) {
       !Number.isSafeInteger(p.free_bytes) || p.free_bytes < p.peak_bytes + 2 ** 31 ||
       !Number.isInteger(p.device) || p.device < 0 || p.device >= 2 ** 64 ||
       !Number.isInteger(p.directory) || p.directory <= 0 || p.directory >= 2 ** 64 ||
-      !Number.isSafeInteger(p.created_at) || p.created_at <= 0 || !Number.isSafeInteger(p.expires_at) ||
-      p.expires_at - p.created_at !== 1800 || p.expires_at > 8640000000000 ||
-      ![p.private_context,p.baseline,p.plan_hash].every(s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)) ||
+      ![p.private_context,p.baseline].every(s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)) ||
       Object.keys(p).length !== 25 || input?.action !== 'install_client' || Object.keys(input).length !== 2 ||
       r?.adapter_version !== 1 || r.client_scope !== 'user' || r.inventory !== allowed ||
       r.installed !== false || r.execution !== false || r.client !== (codex ? 'codex' : 'claude') ||
-      r.tested_version !== (codex ? '0.138.0' : '2.1.358') || Object.keys(r).length !== 8 ||
-      (codex ? p.destination !== 'CODEX_HOME/config.toml' :
-        !['CLAUDE_CONFIG_DIR/.claude.json','HOME/.claude.json'].includes(p.destination))) return false
+      r.tested_version !== (codex ? '0.138.0' : '2.1.358') || Object.keys(r).length !== 8) return false
   const expected = ['mcp','add',...(codex ? [] : ['--scope','user','--transport','stdio']),
     'reliquary','--','<program>','mcp','--vault','<vault>','--level','look']
   if (allowed) expected.push('--allow-inventory')
@@ -55,27 +80,55 @@ function clientWriteFailure({error}) {
   sheet(w.connectClient, message, el('p', 'muted', safe(error)), actions(close()))
 }
 
-function connectClient(d) {
+function clientChangeFailure({error}) {
+  const message = el('p', 'error clientError', error === 'NOT_FOUND' ? w.clientChangeMissing : w.clientChangeFailed)
+  message.role = 'alert'
+  sheet(w.manageClient, message, el('p', 'muted', safe(error)), actions(close()))
+}
+
+function clientInventoryLabel(value) {
+  return value === null ? w.clientDisconnected : value ? w.clientInventoryOn : w.clientInventoryOff
+}
+
+function clientChangeDetails(p) {
+  return el('div', 'clientChangeDetails',
+    fact(w.clientAction, w.clientChanges[p.change]),
+    fact(w.clientBefore, clientInventoryLabel(p.inventory_before)),
+    fact(w.clientAfter, clientInventoryLabel(p.inventory_after)),
+    p.change === 'disconnect' ? warning(w.clientDisconnectRisk) :
+      p.inventory_after ? warning(w.clientInventoryScope) : el('p', '', w.clientEmpty),
+    warning(w.clientRestart))
+}
+
+function connectClient(d, managing = false) {
   const client = el('select', 'clientChoice', new Option(w.clientChoose, ''),
     new Option(w.clientCodex, 'codex'), new Option(w.clientClaude, 'claude-code'))
   const inventory = el('input', 'clientInventory')
+  const change = el('select', 'clientChange', new Option(w.clientChangeChoose, ''))
+  for (const id of ['enable','disable','disconnect']) change.add(new Option(w.clientChanges[id], id))
+  change.disabled = true
   inventory.type = 'checkbox'
-  inventory.autocomplete = client.autocomplete = 'off'
+  inventory.autocomplete = client.autocomplete = change.autocomplete = 'off'
   const connected = () => drives.includes(d) && !d.trashed && d.free != null
-  const submit = primary(w.reviewClient, async () => {
+  const review = managing ? w.reviewClientChange : w.reviewClient
+  const submit = primary(review, async () => {
     if (busy || !submit.isConnected || submit.disabled || !connected()) return
-    const fields = {drive:d.id, client:client.value, inventory:String(inventory.checked)}
-    const phrase = clientInstallPhrase(fields.client, fields.inventory)
+    const fields = {drive:d.id, client:client.value,
+      ...(managing ? {change:change.value} : {inventory:String(inventory.checked)})}
+    const phrase = managing ? clientChangePhrase(fields.client,fields.change) :
+      clientInstallPhrase(fields.client,fields.inventory)
     if (!phrase) return
-    const p = await request('installclient', fields, w.clientChecking, clientSetupFailure)
+    const failure = managing ? clientChangeFailure : clientSetupFailure
+    const p = await request(managing ? 'changeclient' : 'installclient', fields, w.clientChecking, failure)
     if (p === undefined) return
-    const current = () => connected() && clientInstallMatches(p, fields) &&
+    const matches = managing ? clientChangeMatches : clientInstallMatches
+    const current = () => connected() && matches(p, fields) &&
       p.created_at <= Date.now()/1000 && Date.now()/1000 < p.expires_at
     async function discard(expired) {
       reviewing = false
       const result = await request('cancel', {}, null)
       if (result === undefined) return
-      if (expired || !connected()) return clientSetupFailure({error:'PLAN_CHANGED'})
+      if (expired || !connected()) return failure({error:'PLAN_CHANGED'})
       show()
     }
     if (!current()) return discard(true)
@@ -83,48 +136,65 @@ function connectClient(d) {
     const cancel = button(w.cancel, () => {
       if (!busy && reviewing && cancel.isConnected) return discard(false)
     }, 'cancelClient')
-    const r = p.input.registration
+    const r = p.input?.registration
     const typed = el('input', 'rename clientConfirmation')
     typed.autocomplete = 'off'
     typed.autocapitalize = 'off'
     typed.spellcheck = false
-    const approve = primary(w.approveClient, async () => {
+    const commit = async () => {
       if (busy || !reviewing || !approve.isConnected || approve.disabled || typed.value !== phrase) return
       if (!current()) return discard(true)
       reviewing = false
       approve.disabled = true
       const out = await request('approve', {hash:p.plan_hash,confirmation:typed.value}, w.clientWriting, clientWriteFailure)
       if (out === undefined) return
-      if (!clientInstallReceipt(out,p)) return clientWriteFailure({error:'CHECK_INCOMPLETE'})
-      const receipt = success(w.clientInstalled)
-      receipt.classList.add('clientInstalled')
-      sheet(w.connectClient, receipt, fact(w.clientName, name), fact(w.id, out.vault_id),
+      const valid = managing ? clientChangeReceipt : clientInstallReceipt
+      if (!valid(out,p)) return clientWriteFailure({error:'CHECK_INCOMPLETE'})
+      const receipt = success(managing ? w.clientChanged : w.clientInstalled)
+      receipt.classList.add(managing ? 'clientChanged' : 'clientInstalled')
+      sheet(managing ? w.manageClient : w.connectClient, receipt, fact(w.clientName, name), fact(w.id, out.vault_id),
+        managing ? fact(w.clientAfter, clientInventoryLabel(out.inventory)) : null,
         fact(w.destination, p.destination), fact(w.receipt, out.operation_id),
-        el('p', '', w.clientNext), actions(button(w.done, dismiss)))
-    })
+        el('p', '', managing ? w.clientRestart : w.clientNext), actions(button(w.done, dismiss)))
+    }
+    const approve = fields.change === 'disconnect' ? button(w.clientChanges.disconnect, commit, 'danger confirmAction') :
+      primary(managing ? w.clientChanges[p.change] : w.approveClient, commit)
     const name = fields.client === 'codex' ? w.clientCodex : w.clientClaude
     approve.classList.add('approveClient')
     approve.disabled = true
     typed.oninput = () => { approve.disabled = typed.value !== phrase || !current() }
-    sheet(w.reviewClient, el('section', 'clientReview',
-      fact(w.drive, label(d)), fact(w.id, d.id), fact(w.clientName, name), fact(w.clientTested, r.tested_version),
-      fact(w.destination, p.destination), el('p', '', w.clientScope),
-      el('p', 'muted', w.clientEquivalent), el('pre', 'clientArguments', [r.client,...r.arguments].join(' ')),
-      warning(w.clientPrivacy), r.inventory ? warning(w.clientInventoryScope) : el('p', '', w.clientEmpty),
+    sheet(review, el('section', 'clientReview',
+      fact(w.drive, label(d)), fact(w.id, d.id), fact(w.clientName, name), fact(w.destination, p.destination),
+      managing ? clientChangeDetails(p) : el('div', '',
+        fact(w.clientTested, r.tested_version), el('p', '', w.clientScope),
+        el('p', 'muted', w.clientEquivalent), el('pre', 'clientArguments', [r.client,...r.arguments].join(' ')),
+        warning(w.clientPrivacy), r.inventory ? warning(w.clientInventoryScope) : el('p', '', w.clientEmpty)),
       fact(w.expiry, new Date(p.expires_at * 1000).toLocaleString('en-GB')),
-      el('label', '', format('clientType', {phrase}), typed)),
+      el('label', '', format(managing ? 'clientChangeType' : 'clientType', {phrase}), typed)),
       actions(cancel, approve))
     expireReview(approve,p.expires_at)
     cancel.focus({preventScroll:true})
   })
   submit.classList.add('reviewClient')
   submit.disabled = true
-  client.onchange = () => { inventory.checked = false; submit.disabled = !client.value }
+  change.onchange = () => { submit.disabled = !client.value || !change.value }
+  client.onchange = () => {
+    inventory.checked = false
+    change.value = ''
+    change.disabled = !client.value
+    submit.disabled = managing || !client.value
+  }
   function show() {
+    if (managing) return sheet(w.manageClient, fact(w.drive, label(d)), fact(w.id, d.id),
+      el('p', '', w.clientManageIntro), el('label', 'filterField', w.clientName, client),
+      el('label', 'filterField', w.clientAction, change),
+      actions(button(w.back, () => connectClient(d)), submit))
     sheet(w.connectClient, fact(w.drive, label(d)), fact(w.id, d.id), el('p', '', w.clientIntro),
       el('label', 'filterField', w.clientName, client),
       el('label', 'option', inventory, el('strong', '', w.clientInventory)),
-      el('p', 'muted', w.clientInventoryHint), actions(button(w.back, () => manageDrive(d)), submit))
+      el('p', 'muted', w.clientInventoryHint),
+      button(w.manageClient, () => connectClient(d,true), 'link manageClient', 'arrow'),
+      actions(button(w.back, () => manageDrive(d)), submit))
   }
   show()
 }

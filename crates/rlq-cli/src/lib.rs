@@ -84,6 +84,13 @@ enum Cmd {
         plan_id: String,
     },
     #[cfg(all(unix, feature = "mcp"))]
+    Client {
+        #[arg(value_parser = ["codex", "claude-code"])]
+        client: String,
+        #[arg(value_parser = ["enable", "disable", "disconnect"])]
+        change: String,
+    },
+    #[cfg(all(unix, feature = "mcp"))]
     Mcp {
         #[arg(long)]
         install: Option<String>,
@@ -3003,6 +3010,38 @@ fn conversion_text(data: &Value) -> String {
     lines.join("\n")
 }
 
+fn client_change_text(data: &Value) -> String {
+    let field = |key: &str| safe(data.get(key).and_then(Value::as_str).unwrap_or_default());
+    let mut rows = vec![
+        format!("{}  {}", t("ask-client"), field("client")),
+        format!("{}  {}", t("vault-id"), field("vault_id")),
+    ];
+    if let Some(expiry) = data.get("expires_at").and_then(Value::as_i64) {
+        rows.push(format!("{}  {}", t("destination"), field("destination")));
+        rows.push(t(
+            if data.get("inventory_before") == Some(&Value::Bool(true)) {
+                "client-has-access"
+            } else {
+                "client-no-access"
+            },
+        ));
+        rows.push(t(match field("change").as_str() {
+            "enable" => "client-inventory",
+            "disable" => "client-empty",
+            _ => "client-disconnect",
+        }));
+        rows.push(format!("{}  {expiry}", t("agent-expiry")));
+        rows.push(t("client-close"));
+    } else {
+        rows.push(t(match field("change").as_str() {
+            "enable" => "client-enabled",
+            "disable" => "client-disabled",
+            _ => "client-disconnected",
+        }));
+    }
+    rows.join("\n")
+}
+
 fn output(value: &Value, json: bool, details: bool) -> String {
     if json {
         value.to_string()
@@ -3013,7 +3052,9 @@ fn output(value: &Value, json: bool, details: bool) -> String {
         }
         if let Some(v) = value.get("data") {
             lines.push(
-                if value.get("action").and_then(Value::as_str) == Some("shrink.sizing") {
+                if value.get("action").and_then(Value::as_str) == Some("mcp.change") {
+                    client_change_text(v)
+                } else if value.get("action").and_then(Value::as_str) == Some("shrink.sizing") {
                     sizing_text(v)
                 } else if value.get("action").and_then(Value::as_str) == Some("shrink.convert") {
                     conversion_text(v)

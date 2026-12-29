@@ -330,6 +330,12 @@ enum Request {
         index: Option<String>,
     },
     #[cfg(target_os = "macos")]
+    Changeclient {
+        drive: String,
+        client: String,
+        change: String,
+    },
+    #[cfg(target_os = "macos")]
     Installclient {
         drive: String,
         client: String,
@@ -598,6 +604,8 @@ struct Session {
     drives: Vec<ConnectedVault>,
     selected: Option<String>,
     review: Option<DesktopReview>,
+    #[cfg(target_os = "macos")]
+    client_change: Option<(String, ClientChange)>,
     sizing: Option<SizingReview>,
     conversion: Option<ConversionReview>,
     emergency: Option<DesktopEmergency>,
@@ -805,6 +813,8 @@ impl Session {
     }
     fn handle(&mut self, req: Request) -> Result<Value> {
         let pending = self.review.take();
+        #[cfg(target_os = "macos")]
+        let client_change = self.client_change.take();
         let sizing = self.sizing.take();
         let conversion = self.conversion.take();
         let converting = matches!(&req, Request::Convertreview(_));
@@ -1580,6 +1590,22 @@ impl Session {
                 return self.present(pack.review(self.current()?, index)?);
             }
             #[cfg(target_os = "macos")]
+            Request::Changeclient {
+                drive,
+                client,
+                change,
+            } => {
+                let cx = self.connected_context(&drive)?;
+                let review = ClientChange::review(cx, &client, &change)?;
+                let plan = review.plan().clone();
+                self.connected_context(&drive)?;
+                if plan.get("vault_id").and_then(Value::as_str) != Some(&drive) {
+                    return Err(Fault::Changed);
+                }
+                self.client_change = Some((drive, review));
+                return Ok(plan);
+            }
+            #[cfg(target_os = "macos")]
             Request::Installclient {
                 drive,
                 client,
@@ -2072,6 +2098,12 @@ impl Session {
                 return Ok(review);
             }
             Request::Approve { hash, confirmation } => {
+                #[cfg(target_os = "macos")]
+                if let Some((drive, review)) = client_change {
+                    self.connected_context(&drive)?;
+                    return review
+                        .approve(&hash, confirmation.as_deref().ok_or(Fault::Restricted)?);
+                }
                 if let Some(review) = emergency {
                     return review.approve(&hash, confirmation.as_deref());
                 }
@@ -2363,6 +2395,8 @@ pub fn run() -> io::Result<()> {
         drives: vec![],
         selected: None,
         review: None,
+        #[cfg(target_os = "macos")]
+        client_change: None,
         sizing: None,
         conversion: None,
         emergency: None,
@@ -2399,6 +2433,10 @@ pub fn run() -> io::Result<()> {
             Ok(request) => session.handle(request),
             Err(_) => {
                 session.review = None;
+                #[cfg(target_os = "macos")]
+                {
+                    session.client_change = None;
+                }
                 session.sizing = None;
                 session.conversion = None;
                 session.candidates.clear();

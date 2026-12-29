@@ -67,7 +67,7 @@ mod clients;
 mod disclosure;
 pub(crate) mod helper;
 pub(crate) mod helper_evidence;
-pub use clients::Client;
+pub use clients::{Client, ClientChange};
 #[cfg(feature = "https")]
 pub use disclosure::{Disclosure, ExternalTarget};
 #[cfg(feature = "https")]
