@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Share bounded transaction journal review with the portable vault reader · 29 December 2026
+
+D679 Added Connected::review_phase and shared replay validation. Apple silicon passed the portable inventory suite, mid-replay earlier month replacement and writer-change checks, phase tests and workspace (621 passed, 66 ignored). Formatting, Clippy, policy, dependency, schema, language and diff checks exited 0. Windows MSVC cross-Clippy for vault all targets and the offline CLI and portable tests passed. Portable test cross-check passed. Additional default-feature CLI cross-Clippy stopped in aws-lc-sys because the Windows C headers are absent on this Mac. No native Windows execution or gate attempted. Production Windows writing remains disabled pending access control, no-replace promotion, durability and native verification.
+
 ## 4.1 • Decline pending agent requests offline from the Mac gallery and CLI · 29 December 2026
 
 D678 The original gallery worker rejected the new review. Passed worker, terminal, delegation, MCP and local HTTPS checks including zero further requests after declining a proposed download. Two native walkthroughs timed out after the refusal sequence. Added DOM wakeups under the original wait budget and corrected a reused fixture variable. Final native Mac run passed including cancellation, exact confirmation and refusal record without a grant. Workspace exited 0 with 616 passed and 66 ignored. Passed 90 gallery tests and no-default-feature CLI and gallery checks. Clippy flagged indexing in a new test. Corrected and reran that test, Clippy, formatting and diff checks successfully. Policy, dependency, schema and language checks passed. No real client settings, remote publication or gate changes.

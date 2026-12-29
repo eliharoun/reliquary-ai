@@ -289,53 +289,11 @@ impl Vault {
         retained: Option<Uuid>,
     ) -> Result<Option<Phase>> {
         self.unchanged()?;
-        let journal = &self.journal;
-        let order: &[Phase] = if retained.is_some() {
-            &[Phase::Intent, Phase::Completed]
-        } else {
-            &[
-                Phase::Intent,
-                Phase::Prepared,
-                Phase::Promoted,
-                Phase::Completed,
-            ]
-        };
-        let mut seen = std::collections::BTreeSet::new();
-        let mut previous: Option<(String, usize)> = None;
-        journal.replay_months(|name, e| {
-            if e.operation != job {
-                return Ok(());
-            }
-            let valid_result = match (e.phase, retained) {
-                (Phase::Completed, Some(_)) => {
-                    matches!(e.result.as_str(), "discarded" | "absent")
-                }
-                (Phase::Completed, None) => e.result == "complete",
-                _ => e.result == "pending",
-            };
-            let index = order.iter().position(|p| *p == e.phase).ok_or(INVALID)?;
-            if e.host != host
-                || e.action != action
-                || e.inputs != [retained.unwrap_or(self.id)]
-                || e.summary != action
-                || !valid_result
-                || e.undo.is_some()
-                || e.caller != "cli"
-                || previous
-                    .as_ref()
-                    .is_some_and(|(month, prev)| month == name && *prev >= index)
-                || !seen.insert(index)
-            {
-                return Err(INVALID);
-            }
-            previous = Some((name.to_owned(), index));
-            Ok(())
-        })?;
+        let mut review = crate::fsx::TransactionReview::new(self.id, host, job, action, retained);
+        self.journal
+            .replay_months(|name, e| review.visit(name, e))?;
         self.unchanged()?;
-        if !seen.iter().copied().eq(0..seen.len()) {
-            return Err(INVALID);
-        }
-        Ok(seen.last().and_then(|i| order.get(*i)).copied())
+        review.finish()
     }
 }
 impl Transaction<'_> {

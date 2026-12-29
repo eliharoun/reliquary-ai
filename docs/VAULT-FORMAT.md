@@ -164,6 +164,10 @@ Plan without writes. On approved apply, create an operation ID and durable inten
 
 Each journal event contains time, operation ID, phase, action, short summary, caller (cli, menu, ask, desktop or mcp with sanitised client ID), random host ID, safe inputs, result and undo information. Ignore an incomplete final line for replay, retain it for diagnosis and flag interior corruption. Reconstruct indexable facts from signed seals. Keep raw local settings and private paths out of portable history.
 
+The connected reader can review a CLI publication by host, operation and action. Require a captured journal with at most 1,024 entries, 64 MiB of monthly logs in aggregate and lines of at most 16 KiB. Recheck each open file, its directory entry and the full inventory, including the writer record, before returning a phase. A missing journal or a torn line in the active month prevents this review. Retain a historical torn tail and use only complete lines from that month.
+
+Accept only a contiguous prefix of intent, prepared, promoted and completed. Require append order within each month and reject duplicate phases across all months. A clock change can move a later phase into an earlier monthly file. Bind every matching event to the expected vault input, host, action, caller and result. Review is advisory. It creates no lock or files and cannot authorise a write, establish trust or prove publication without the signed evidence.
+
 ## Local catalogue and lifecycle
 
 Store config.toml and identity.key locally in the OS config directory, drives.json and private history in the data directory, engines in the cache directory. RELIQUARY_HOME isolates all three beneath its root for portability and tests. Use atomic writes, restrictive permissions and local locking. Offer explicit registration and forgetting without erasing a vault. A Look or plan invocation may inspect known paths without persisting observations. Update catalogue on approved actions or explicit registration.

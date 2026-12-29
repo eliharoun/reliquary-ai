@@ -74,49 +74,72 @@ fn inspect(journal: &Directory, report: &mut JournalHealth) -> Result<(), Failur
     Ok(())
 }
 
-#[cfg(unix)]
-impl Directory {
-    fn replay_inventory(&self, events: u8) -> Result<Vec<(String, Stamp)>, Failure> {
-        let invalid = Failure::io(ErrorKind::InvalidData);
-        self.controlled()?;
-        let files = self.journal_stamps()?;
-        let mut remaining = MAX_REPLAY_BYTES;
-        for (name, stamp) in &files {
-            if let Some(month) = name.strip_suffix(".jsonl") {
-                if !valid_month(month) {
-                    return Err(invalid);
-                }
-                remaining = remaining
-                    .checked_sub(stamp.len)
-                    .ok_or(Failure::io(ErrorKind::Unsupported))?;
+fn check_budget(files: &[(String, Stamp)], events: u8) -> Result<(), Failure> {
+    let invalid = Failure::io(ErrorKind::InvalidData);
+    if files.len() > 1024 || !files.is_sorted_by(|a, b| a.0 < b.0) {
+        return Err(invalid);
+    }
+    let mut remaining = MAX_REPLAY_BYTES;
+    for (name, stamp) in files {
+        if let Some(month) = name.strip_suffix(".jsonl") {
+            if !valid_month(month) {
+                return Err(invalid);
             }
+            remaining = remaining
+                .checked_sub(stamp.len)
+                .ok_or(Failure::io(ErrorKind::Unsupported))?;
         }
-        // Leave room for the bounded lines this operation still needs.
-        if remaining < u64::from(events) * 16384 {
+    }
+    // Leave room for the bounded lines this operation still needs.
+    if remaining < u64::from(events) * 16384 {
+        return Err(Failure::io(ErrorKind::Unsupported));
+    }
+    if events != 0 && files.len() == 1024 {
+        let now = jiff::Timestamp::now().to_string();
+        let month = format!("{}.jsonl", now.get(..7).ok_or(invalid)?);
+        if !files.iter().any(|(name, _)| name == &month) {
             return Err(Failure::io(ErrorKind::Unsupported));
         }
-        if events != 0 && files.len() == 1024 {
-            let now = jiff::Timestamp::now().to_string();
-            let month = format!("{}.jsonl", now.get(..7).ok_or(invalid)?);
-            if !files.iter().any(|(name, _)| name == &month) {
-                return Err(Failure::io(ErrorKind::Unsupported));
-            }
-        }
-        Ok(files)
-    }
-    pub(crate) fn require_replay_space(&self, events: u8) -> Result<(), Failure> {
-        self.replay_inventory(events).map(|_| ())
     }
 
-    /// Accumulate observations only. Discard them on any error, including
-    /// a changed month after its own file descriptor has been closed.
+    Ok(())
+}
+
+#[cfg(unix)]
+impl Directory {
+    pub(crate) fn require_replay_space(&self, events: u8) -> Result<(), Failure> {
+        self.controlled()?;
+        check_budget(&self.journal_stamps()?, events)
+    }
+
     pub(crate) fn replay_months(
         &self,
-        mut visit: impl FnMut(&str, super::Event) -> Result<(), Failure>,
+        visit: impl FnMut(&str, super::Event) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
+        self.controlled()?;
+        let files = self.journal_stamps()?;
+        self.replay_captured(&files, visit, || {
+            self.controlled()?;
+            if files != self.journal_stamps()? {
+                return Err(Failure::io(ErrorKind::InvalidData));
+            }
+            Ok(())
+        })
+    }
+}
+
+impl Directory {
+    /// The caller supplies a verified snapshot and must recheck the entire
+    /// inventory afterwards. Discard all observations if either check fails.
+    pub(crate) fn replay_captured(
+        &self,
+        files: &[(String, Stamp)],
+        mut visit: impl FnMut(&str, super::Event) -> Result<(), Failure>,
+        recheck: impl FnOnce() -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        check_budget(files, 0)?;
         let invalid = Failure::io(ErrorKind::InvalidData);
-        let files = self.replay_inventory(0)?;
-        for (name, stamp) in &files {
+        for (name, stamp) in files {
             if !name.ends_with(".jsonl") {
                 continue;
             }
@@ -137,11 +160,7 @@ impl Directory {
                 return Err(invalid);
             }
         }
-        self.controlled()?;
-        if files != self.journal_stamps()? {
-            return Err(invalid);
-        }
-        Ok(())
+        recheck()
     }
 }
 

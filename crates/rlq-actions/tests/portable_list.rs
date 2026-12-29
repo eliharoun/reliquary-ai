@@ -379,3 +379,156 @@ fn portable_recovery_kit_checks_only_signed_bytes() -> Result<(), Box<dyn std::e
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+mod transactions {
+    use super::*;
+    use rlq_vault::{
+        fsx::{Event, Failure, Phase},
+        inventory_unconfirmed,
+    };
+    use uuid::Uuid;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn fixture() -> TestResult<(PathBuf, Event)> {
+        let base = std::env::var_os("RUNNER_TEMP")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        #[cfg(unix)]
+        let base = base.canonicalize()?;
+        let root = base.join(Uuid::now_v7().to_string());
+        fs::create_dir(&root)?;
+        let control = root.join(".reliquary");
+        fs::create_dir(&control)?;
+        fs::create_dir(root.join("models"))?;
+        let sample: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/contracts/recovery-v1.json"))?;
+        let raw = sample
+            .get("vault")
+            .and_then(|v| v.as_str())
+            .ok_or("vault")?;
+        fs::write(control.join("vault.json"), raw)?;
+        let vault: serde_json::Value = serde_json::from_str(raw)?;
+        let id = vault.get("vault_id").and_then(|v| v.as_str()).ok_or("id")?;
+        Ok((
+            root,
+            Event {
+                time: "2020-01-01T00:00:00Z".into(),
+                operation: Uuid::now_v7(),
+                phase: Phase::Intent,
+                host: Uuid::now_v7(),
+                action: "save".into(),
+                summary: "save".into(),
+                caller: "cli".into(),
+                inputs: vec![id.parse()?],
+                result: "pending".into(),
+                undo: None,
+            },
+        ))
+    }
+
+    #[test]
+    fn portable_review_phase_is_read_only() -> TestResult {
+        let (root, mut event) = fixture()?;
+        let control = root.join(".reliquary");
+        let journal = control.join("journal");
+        let (host, job) = (event.host, event.operation);
+        let review = || inventory_unconfirmed(&root)?.review_phase(host, job, "save");
+        assert!(review().is_err());
+        assert!(!journal.exists());
+        fs::create_dir(&journal)?;
+        assert_eq!(review()?, None);
+        assert_eq!(fs::read_dir(&journal)?.count(), 0);
+
+        let first = journal.join(event.month()?);
+        let intent = event.line()?;
+        fs::write(&first, &intent)?;
+        assert_eq!(review()?, Some(Phase::Intent));
+        let held = inventory_unconfirmed(&root)?;
+        assert_eq!(held.review_phase(host, Uuid::now_v7(), "save")?, None);
+        assert!(held.review_phase(Uuid::now_v7(), job, "save").is_err());
+        assert!(held.review_phase(host, job, "copy").is_err());
+        // Same bytes under a different file identity invalidate a captured month.
+        fs::rename(&first, root.join("held"))?;
+        fs::write(&first, &intent)?;
+        assert!(held.review_phase(host, job, "save").is_err());
+        drop(held);
+        assert_eq!(review()?, Some(Phase::Intent));
+
+        // Historical torn tails remain untouched. Empty intervening months need no file.
+        let original = format!("{intent}unfinished");
+        fs::write(&first, &original)?;
+        let held = inventory_unconfirmed(&root)?;
+        event.time = "2020-03-01T00:00:00Z".into();
+        let last = journal.join(event.month()?);
+        let mut lines = String::new();
+        for phase in [Phase::Prepared, Phase::Promoted, Phase::Completed] {
+            event.phase = phase;
+            if phase == Phase::Completed {
+                event.result = "complete".into();
+            }
+            lines.push_str(&event.line()?);
+            fs::write(&last, &lines)?;
+            assert_eq!(review()?, Some(phase));
+        }
+        assert!(held.review_phase(host, job, "save").is_err());
+        drop(held);
+        assert_eq!(fs::read_to_string(&first)?, original);
+        assert_eq!(fs::read_to_string(&last)?, lines);
+        assert_eq!(fs::read_dir(&journal)?.count(), 2);
+        assert_eq!(fs::read_dir(&control)?.count(), 2);
+        assert!(!control.join("lock").exists());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn portable_review_phase_rejects_unreliable_journals() -> TestResult {
+        let (root, mut event) = fixture()?;
+        let journal = root.join(".reliquary/journal");
+        fs::create_dir(&journal)?;
+        let (host, job) = (event.host, event.operation);
+        let review = || inventory_unconfirmed(&root)?.review_phase(host, job, "save");
+        let first = journal.join(event.month()?);
+        let intent = event.line()?;
+        event.phase = Phase::Prepared;
+        let prepared = event.line()?;
+        event.phase = Phase::Promoted;
+        let promoted = event.line()?;
+        event.phase = Phase::Completed;
+        let pending = event.line()?;
+        event.phase = Phase::Intent;
+        event.inputs = vec![Uuid::now_v7()];
+        for bad in [
+            "bad record\n".into(),
+            format!("{intent}{intent}"),
+            format!("{intent}{promoted}"),
+            format!("{prepared}{intent}"),
+            format!("{intent}{prepared}{promoted}{pending}"),
+            event.line()?,
+        ] {
+            fs::write(&first, &bad)?;
+            assert!(review().is_err());
+            assert_eq!(fs::read_to_string(&first)?, bad);
+        }
+        let other = journal.join("2020-02.jsonl");
+        fs::rename(&first, &other)?;
+        fs::write(&other, &intent)?;
+        assert!(review().is_err()); // valid record filed in the wrong month
+        fs::write(&first, &intent)?;
+        let size = (64_u64 << 20) - fs::metadata(&first)?.len() + 1;
+        fs::File::create(&other)?.set_len(size)?;
+        assert_eq!(review(), Err(Failure::io(std::io::ErrorKind::Unsupported)));
+        assert_eq!(fs::metadata(&other)?.len(), size);
+        fs::remove_file(other)?;
+        event.time = jiff::Timestamp::now().to_string();
+        let current = journal.join(event.month()?);
+        fs::write(&current, b"partial")?;
+        assert!(review().is_err());
+        assert_eq!(fs::read(&current)?, b"partial");
+        assert_eq!(fs::read_to_string(first)?, intent);
+        assert!(!root.join(".reliquary/lock").exists());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}

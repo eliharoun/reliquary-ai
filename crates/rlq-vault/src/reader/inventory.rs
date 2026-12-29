@@ -204,6 +204,29 @@ impl RecoveryInventory {
 }
 
 impl Connected {
+    /// Read-only evidence about a CLI transaction in this captured inventory.
+    /// An absent operation differs from a missing or inconsistent journal.
+    /// A reported phase never establishes a seal or authorises a write.
+    pub fn review_phase(
+        &self,
+        host: uuid::Uuid,
+        job: uuid::Uuid,
+        action: &str,
+    ) -> Result<Option<crate::fsx::Phase>> {
+        let mut review = crate::fsx::TransactionReview::new(self.drive.id, host, job, action, None);
+        self.visit_journal(|name, event| review.visit(name, event))?;
+        review.finish()
+    }
+
+    fn visit_journal(
+        &self,
+        visit: impl FnMut(&str, crate::fsx::Event) -> Result<()>,
+    ) -> Result<()> {
+        self.verify()?;
+        let journal = self.drive.journal.as_ref().ok_or(BAD)?;
+        journal.replay_captured(&self.drive.activity, visit, || self.verify())
+    }
+
     /// Visit one model or the complete inventory with a single pair of
     /// generation checks. Discard all estimates if the visit fails.
     pub fn visit_headers<E: From<Failure>>(
@@ -466,4 +489,64 @@ pub fn inventory_unconfirmed(path: &std::path::Path) -> Result<Connected> {
     };
     observed.verify()?;
     Ok(observed)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn portable_replay_rechecks_earlier_months_and_writer() -> Result<()> {
+    use crate::fsx::{Event, Phase};
+    use uuid::Uuid;
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = Uuid::now_v7().to_string();
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let key = root.mkdir("profile")?.identity_key(true)?;
+    let vault = crate::layout::Vault::create(&root, "drive", "Test", &key, b"fixture")?;
+    let mut event = Event {
+        time: "2020-01-01T00:00:00Z".into(),
+        operation: Uuid::now_v7(),
+        phase: Phase::Intent,
+        host: Uuid::now_v7(),
+        action: "save".into(),
+        summary: "save".into(),
+        caller: "cli".into(),
+        inputs: vec![vault.id],
+        result: "pending".into(),
+        undo: None,
+    };
+    let control = root.child("drive")?.child(".reliquary")?;
+    let journal = control.child("journal")?;
+    let first = event.month()?;
+    journal.put_new(&first, event.line()?.as_bytes())?;
+    root.put_new("duplicate", event.line()?.as_bytes())?;
+    event.time = "2020-02-01T00:00:00Z".into();
+    event.phase = Phase::Prepared;
+    let second = event.month()?;
+    journal.put_new(&second, event.line()?.as_bytes())?;
+    let path = tmp.join(name);
+    let drive = path.join("drive");
+    for replace_month in [true, false] {
+        let held = inventory_unconfirmed(&drive)?;
+        assert_eq!(
+            held.review_phase(event.host, event.operation, "save")?,
+            Some(Phase::Prepared)
+        );
+        let mut changed = false;
+        let result = held.visit_journal(|month, _| {
+            if month == second {
+                if replace_month {
+                    std::fs::rename(
+                        path.join("duplicate"),
+                        drive.join(".reliquary/journal").join(&first),
+                    )?;
+                } else {
+                    control.put_new("lock", b"new writer")?;
+                }
+                changed = true;
+            }
+            Ok(())
+        });
+        assert!(changed && result.is_err());
+    }
+    std::fs::remove_dir_all(path)?;
+    Ok(())
 }

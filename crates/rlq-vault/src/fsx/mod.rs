@@ -390,4 +390,8 @@ pub(crate) use windows_read::{Directory, Stamp};
 #[cfg(any(unix, windows))]
 mod journal;
 #[cfg(any(unix, windows))]
+mod transaction_review;
+#[cfg(any(unix, windows))]
 pub use journal::JournalHealth;
+#[cfg(any(unix, windows))]
+pub(crate) use transaction_review::TransactionReview;
