@@ -823,7 +823,36 @@ impl Approval {
     }
 
     #[cfg(unix)]
+    pub(crate) fn desktop_pack_export(plan: &Plan, destination: &str) -> Result<Self> {
+        if !matches!(&plan.input, Input::PackExport { to } if to == destination)
+            || plan.destination != destination
+            || plan.caller != "desktop"
+            || plan.vault_id.is_none()
+            || !plan.offline
+            || plan.network
+            || plan.execution
+            || plan.disclosure
+            || plan.permanent
+            || plan.trust_change
+            || !plan.deletions.is_empty()
+            || plan.copy_bytes == 0
+            || plan.download_bytes != 0
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+
+    #[cfg(unix)]
     pub(crate) fn desktop(plan: &Plan) -> Result<Self> {
+        if matches!(plan.input, Input::PackExport { .. })
+            || (matches!(plan.input, Input::PackSave { .. }) && !plan.network)
+        {
+            return Err(Fault::Restricted);
+        }
         let download = matches!(
             &plan.input,
             Input::Hub {
@@ -834,7 +863,13 @@ impl Approval {
                 alternative: None,
                 ..
             }
-        );
+        ) || matches!(&plan.input, Input::PackSave { pack }
+            if (2..=128).contains(&pack.models.len())
+                && pack.models.len() == plan.pack_items.len()
+                && plan.remote.is_none()
+                && pack.models.iter().zip(&plan.pack_items).all(|(entry, item)|
+                    entry.source == "huggingface" && entry.revision == item.revision
+                    && !entry.files.is_empty() && entry.files.len() == item.selected.len()));
         if plan.caller != "desktop"
             || plan.offline == download
             || plan.network != download

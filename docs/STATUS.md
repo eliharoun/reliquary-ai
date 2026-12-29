@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.3 • Open, review, save and export starter packs in the macOS gallery · 29 December 2026
+
+D558 adds Browse → Starter packs and a user guide. Tests cover changed files and parents, forged fields, export cancellation, exact confirmation, no overwrite, one-entry and full reviews, partial failure after a seal and retry downloading only the missing item. The native macOS window used disposable picker selections and loopback HTTPS. Gallery, protocol, CLI fixtures, Node, Clippy, schemas, formatting, policy, language, packaging, cargo-deny and the workspace checks recorded in D557 passed. Both CLI aliases and the rebuilt app were verified locally. The public pack test used a README only. Manual picker use, hardware, hosted CI and gates remain pending.
+
 ## 3.3 • Keep exported GGUF weight selections when importing packs · 29 December 2026
 
 D557 reproduced a non-default Q8 import failing when a Q4 model was available. Six focused remote tests passed, including single and split GGUF selections and refusal of mixed or changed inputs. Combined D557–D558 workspace tests passed with 390 passed and 39 ignored. The CLI pack batch and public README round trip passed. A family dry run initially refused insufficient disk space and passed after clearing generated debug artifacts with the reserve unchanged.

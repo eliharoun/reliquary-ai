@@ -36,7 +36,7 @@ const catalog = [
 let offline = true,
   browseQuery = '',
   listing = null
-const onlineOps = new Set(['hub', 'recommend', 'direct', 'search', 'repository', 'browse'])
+const onlineOps = new Set(['hub', 'recommend', 'reviewpack', 'direct', 'search', 'repository', 'browse'])
 function interruptButton(checking = false) {
   const stop = button(
     checking ? w.stopCheck : w.stopRequest,
@@ -126,6 +126,7 @@ function sourcePage(title) {
           button(w.wishes + ' · ' + collection.wishes.length, wishes, 'link wishes'),
           button(w.planSpace, () => spacePlan(), 'link spacePlan'),
           button(w.sourceChanges, sourceChanges, 'link sourceChanges'),
+          button(w.starterPacks, starterPacks, 'link starterPacks'),
         )
       : null,
     alert,

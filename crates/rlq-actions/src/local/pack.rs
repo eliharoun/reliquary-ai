@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::BTreeSet;
-const MAX: u64 = 4 << 20;
+pub(super) const MAX: u64 = 4 << 20;
 fn label(x: &str) -> bool {
     !x.is_empty() && x.len() <= 512 && !x.chars().any(char::is_control)
 }
@@ -10,7 +10,7 @@ fn hex(x: &str, n: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 impl StarterPack {
-    fn validate(&self) -> Result<u64> {
+    pub(super) fn validate(&self) -> Result<u64> {
         if self.format != 1
             || !label(&self.name)
             || !label(&self.description)

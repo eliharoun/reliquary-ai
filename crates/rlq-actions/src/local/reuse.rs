@@ -21,7 +21,10 @@ impl Context {
         plan: &mut RemotePlan,
     ) -> Result<()> {
         // Scoped callers retain their separate inventory and transfer grants.
-        if self.caller != "cli" {
+        if self.caller != "cli"
+            && !(self.caller == "desktop"
+                && matches!(request, Input::Hub { expected, .. } if !expected.is_empty()))
+        {
             return Ok(());
         }
         let Input::Hub {

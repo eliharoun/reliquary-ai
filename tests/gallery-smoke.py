@@ -72,6 +72,21 @@ with tempfile.TemporaryDirectory() as tmp:
         (chosen / "weights.bin").write_bytes(b"local smoke test")
         if "RLQ_FIXTURE_PORT" in env:
             from shrink import gguf
+            from https_gate import REPO, REV
+            from hashlib import sha256
+
+            payload = b"desktop source"
+            (root / "example.toml").write_text(f"""
+format = 1
+name = "Local trial"
+description = "Sample archive"
+[[models]]
+source = "huggingface"
+repo = "{REPO}"
+revision = "{REV}"
+variant = "archive"
+files = [{{ path = "file.bin", size = {len(payload)}, sha256 = "{sha256(payload).hexdigest()}" }}]
+""")
 
             chosen = root / "Local"
             repo = chosen / "publisher" / "native-sample"

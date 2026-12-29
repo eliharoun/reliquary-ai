@@ -1,4 +1,6 @@
 use super::*;
+mod packs;
+pub use packs::DesktopPack;
 
 /// Only the worker owns this pair. The view cannot supply a plan or caller.
 pub struct DesktopReview {
@@ -259,6 +261,9 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            Some(destination) if matches!(p.input, Input::PackExport { .. }) => {
+                Approval::desktop_pack_export(p, destination)?
+            }
             Some(destination) if matches!(p.input, Input::Export { .. }) => {
                 Approval::desktop_export(p, destination)?
             }

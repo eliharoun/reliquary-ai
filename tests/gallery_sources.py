@@ -99,18 +99,20 @@ class Source(BaseHTTPRequestHandler):
         elif self.path == metadata_path:
             data = recommendation_metadata(self.server.changed_role)
             self.send_response(200)
-        elif self.path.startswith(f"/api/models/{REPO}/revision/"):
-            sha = "e" * 64 if changed else hashlib.sha256(body).hexdigest()
+        elif self.path.startswith((f"/api/models/{REPO}/revision/", "/api/models/synthetic/other/revision/")):
+            other = self.path.startswith("/api/models/synthetic/other/")
+            drift = other and self.server.pack_changed and len(payloads) > self.server.pack_before
+            sha = "e" * 64 if changed or drift else hashlib.sha256(body).hexdigest()
             data = json.dumps(
                 dict(
-                    id=REPO,
+                    id="synthetic/other" if other else REPO,
                     sha=REV,
                     private=False,
                     gated=False,
                     cardData=dict(license="custom"),
                     siblings=[
                         dict(
-                            rfilename="file.bin",
+                            rfilename="other.bin" if other else "file.bin",
                             size=len(body),
                             lfs=dict(size=len(body), sha256=sha),
                         )
@@ -119,7 +121,7 @@ class Source(BaseHTTPRequestHandler):
             ).encode()
             self.send_response(200)
         else:
-            assert self.path in (f"/{REPO}/resolve/{REV}/file.bin", "/desktop.bin")
+            assert self.path in (f"/{REPO}/resolve/{REV}/file.bin", f"/synthetic/other/resolve/{REV}/other.bin", "/desktop.bin")
             payloads.append(self.path)
             data = body
             if self.headers.get("Range"):
@@ -162,12 +164,13 @@ def trial(root, server):
         [binary], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as worker:
 
-        def send(op, error=None, **fields):
+        def send(op, error=None, expect_sealed=0, **fields):
             print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
             while True:
                 reply = json.loads(worker.stdout.readline())
                 if "event" not in reply:
                     assert reply.get("error") == error, (op, reply)
+                    assert len(reply.get("sealed", [])) == expect_sealed, reply
                     return reply.get("result")
 
         def approve(plan, **kwargs):
@@ -322,6 +325,8 @@ def trial(root, server):
         from gallery_source_checks import exercise
         server.worker = worker
         exercise(send, approve, requests, payloads, server, REPO, REV)
+        import gallery_packs
+        gallery_packs.exercise(send, approve, requests, payloads, server, REPO, REV)
         link = "https://fixture.invalid/desktop.bin"
         before = len(requests)
         send("direct", url=link, **controls, error="INVALID_INPUT")
@@ -394,6 +399,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
     root = Path(tmp).resolve()
     server.socket = tls(root).wrap_socket(server.socket, server_side=True)
     server.changed_role = None
+    server.pack_changed = False
     server.fixture_root = root
     server.source_restricted = False
     server.source_hold = threading.Event()

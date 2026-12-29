@@ -4,7 +4,7 @@ mod conversion;
 mod desktop;
 mod organizer;
 mod vault_trash;
-pub use desktop::DesktopReview;
+pub use desktop::{DesktopPack, DesktopReview};
 #[cfg(feature = "https")]
 pub use desktop::{desktop_repository, desktop_search};
 
@@ -1411,7 +1411,7 @@ impl Context {
                 let mut peak = 0u64;
                 let mut remaining = 16usize << 20;
                 for request in crate::remote::batch(&input)? {
-                    let (_, snapshot, mut details) = resolve(&v, &request, false)?;
+                    let (_, snapshot, mut details) = resolve(&v, &request, self.caller != "cli")?;
                     self.review_reuse(&v, &catalogue, &request, &snapshot, &mut details)?;
                     file_limits::remote(&v.staging, &details)?;
                     if let Input::Family { alias, variant } = &input
@@ -1550,13 +1550,15 @@ impl Context {
             }
             Input::PackExport { to } => {
                 let path = host_path(to.into())?;
-                separate(&path, &self.vault)?;
-                separate(&path, &self.home)?;
                 let (dir, leaf) = parent(&path)?;
                 dir.require_local_write()?;
+                // An occupied leaf is a conflict, not an ancestor directory.
+                // Never publish before checking both protected trees below.
                 if optional(dir.read(leaf))?.is_some() {
                     return Err(Fault::Changed);
                 }
+                separate(&path, &self.vault)?;
+                separate(&path, &self.home)?;
                 let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
                 let export = self.pack_export(&local)?;
                 copy_bytes = export.bytes.len() as u64;
@@ -2609,6 +2611,7 @@ impl Context {
                 let mut file_offset = 0u64;
                 let mut reused = 0u64;
                 for (request, reviewed) in requests.iter().zip(approved) {
+                    rlq_source::hub::poll().map_err(crate::remote::fault)?;
                     let Input::Hub {
                         expected,
                         name,
@@ -2765,6 +2768,7 @@ impl Context {
                             .collect(),
                     })?;
                     tx.verify()?;
+                    rlq_source::hub::poll().map_err(crate::remote::fault)?;
                     tx.record(download_id, Phase::Completed, "download")?;
                     let seal =
                         disk::archive_locked(&tx, &local, &staged.directory, &inv, name, &|_| {
@@ -2784,7 +2788,7 @@ impl Context {
                             )
                             .is_err()
                     {
-                        emit("transfer-retained", None, total);
+                        emit("transfer-retained", None, offset);
                     }
                     if matches!(input, Input::PackSave { .. } | Input::Family { .. }) {
                         // Each sealed entry survives cancellation of a later one.
@@ -2903,7 +2907,8 @@ impl Context {
             Input::PackExport { to } => {
                 let (dest, leaf) = parent(Path::new(to))?;
                 let export = self.pack_export(&local)?;
-                if bound(export.baseline.clone())? != p.baseline
+                if optional(dest.read(leaf))?.is_some()
+                    || bound(export.baseline.clone())? != p.baseline
                     || p.vault_id != Some(export.vault.to_string())
                     || dest.identity().inode != p.directory
                     || dest.identity().device != p.device

@@ -171,6 +171,14 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (operation?.packCount && reply.sealed?.length) {
+        interruptedPack(reply, operation.packCount)
+        return
+      }
+      if (op === 'packexport' && ['INVALID_INPUT', 'UNSUPPORTED'].includes(reply.error)) {
+        sheet(w.exportPack, warning(w.packIneligible), actions(close()))
+        return
+      }
       if (op === 'checksources' && reply.error === 'INVALID_INPUT') {
         sheet(w.sourceChanges, el('p', '', w.sourceScopeLimit), actions(close()))
         return

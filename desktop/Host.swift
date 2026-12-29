@@ -45,6 +45,7 @@ func document() throws -> String {
     \(try read("desktop/artwork.mjs"))
     \(try read("desktop/organize.mjs"))
     \(try read("desktop/sources.mjs"))
+    \(try read("desktop/packs.mjs"))
     \(try read("desktop/readiness.mjs"))
     \(try read("desktop/manage.mjs"))
     \(try read("desktop/gallery.mjs"))
@@ -84,6 +85,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.canCreateDirectories = false
+    return panel.runModal() == .OK ? panel.url?.path : nil
+  }
+  var pickPack: () -> String? = {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
     return panel.runModal() == .OK ? panel.url?.path : nil
   }
   var web: WKWebView!
@@ -167,23 +175,30 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       return
     }
     guard !busy, message.frameInfo.isMainFrame, var request = message.body as? [String: String],
-      let op = request["op"], request["folder"] == nil
+      let op = request["op"], request["folder"] == nil, request["file"] == nil
     else {
       replyHandler(nil, "INVALID_INPUT")
       return
+    }
+    if op == "openpack" {
+      guard request.count == 1, let path = pickPack() else {
+        replyHandler(["result": false], nil)
+        return
+      }
+      request["file"] = path
     }
     if op == "choose" {
       folder = pick()
       replyHandler(["result": folder ?? ""], nil)
       return
     }
-    if ["register", "save", "create", "discoverfolder", "evidence", "verifyrecords"].contains(op) {
+    if ["register", "save", "create", "discoverfolder", "evidence", "verifyrecords", "packexport"].contains(op) {
       guard let chosen = folder else {
         replyHandler(nil, "INVALID_INPUT")
         return
       }
       request["folder"] = chosen
-      if op == "evidence" || op == "verifyrecords" { folder = nil }
+      if ["evidence", "verifyrecords", "packexport"].contains(op) { folder = nil }
       if op == "discoverfolder" {
         request["op"] = "discover"
         folder = nil

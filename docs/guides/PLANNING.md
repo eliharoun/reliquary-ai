@@ -6,6 +6,7 @@ Use these previews before downloading another copy or choosing a smaller file. M
 
 - [Plan storage in the macOS gallery](#plan-storage-in-the-macos-gallery)
 - [Check public sources](#check-public-sources)
+- [Use a starter pack](#use-a-starter-pack)
 - [Planning commands](#planning-commands)
 - [Estimate memory without starting a model](#estimate-memory-without-starting-a-model)
 - [Inspect a smaller model or conversion kit](#inspect-a-smaller-model-or-conversion-kit)
@@ -34,6 +35,25 @@ In **Browse → Source changes**, you can read the last 512 changes recorded in 
 3. Compare the saved revision with the current default. The first confirmed observation sets a baseline. Only later changes enter the history. An uncertain result leaves that baseline intact. A restricted source or missing revision is a reason to check your local backups.
 
 The gallery checks sources only when you request it. A check handles up to 128 distinct repository and revision pairs. A positive result does not guarantee you can download the files.
+
+## Use a starter pack
+
+A starter pack is a TOML file listing exact Hugging Face revisions, files, sizes and SHA-256 checksums. It contains no weights. You can use it to recreate a collection on a second computer that has internet access. For an offline transfer, [make a backup](BACKUPS.md) instead.
+
+### Download from a pack
+
+1. Open the vault that should receive the models. Choose **Browse → Starter packs → Open a pack** and select the TOML file.
+2. Read the list offline. Treat the title and notes as statements by the pack author. Check the repository names before contacting Hugging Face.
+3. Choose **Review just this model** for a single entry in a larger pack, or **Review full pack**. This looks up the selected public revisions anonymously.
+4. Check the licences, destination, included files and space requirements. Approve the download only if the selection matches what you want.
+
+Each model is verified separately. If a later download fails, check your library before retrying. Reopen the same pack and review it again. Reliquary AI can reuse an intact, verified selection in the same vault. It stops if the pinned files no longer match.
+
+### Export a pack
+
+Choose **Browse → Starter packs → Export pack**. Select a writable folder outside the vault and profile. Review the destination and confirm to create **reliquary-pack.toml**. Existing files will not be overwritten.
+
+Export includes the whole vault. It requires 1–128 verified, reproducible Hugging Face selections. A local-only model or a direct download prevents export. Check the repository names and filenames before sharing, especially if they reveal a private project.
 
 ## Planning commands
 

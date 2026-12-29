@@ -60,6 +60,16 @@ enum Request {
         key: Option<String>,
         version: Option<String>,
     },
+    Packexport {
+        folder: String,
+    },
+    Openpack {
+        file: String,
+    },
+    #[cfg(feature = "https")]
+    Reviewpack {
+        index: Option<String>,
+    },
     Sourcehistory {},
     #[cfg(feature = "https")]
     Checksources {},
@@ -175,6 +185,8 @@ struct Session {
     drives: Vec<ConnectedVault>,
     selected: Option<String>,
     review: Option<DesktopReview>,
+    pack: Option<DesktopPack>,
+    sealed: Vec<String>,
     chat_clear: Option<Plan>,
     candidates: Vec<LocalCandidate>,
 }
@@ -272,6 +284,7 @@ impl Session {
     }
     fn handle(&mut self, req: Request) -> Result<Value> {
         let pending = self.review.take();
+        let _opened = self.pack.take();
         let chat = self.chat_clear.take();
         let candidates = std::mem::take(&mut self.candidates);
         let (cx, input) = match req {
@@ -356,6 +369,28 @@ impl Session {
                     _ => return Err(Fault::Invalid),
                 };
                 return Ok(json!(report));
+            }
+            Request::Packexport { folder } => {
+                return self.present(DesktopReview::pack_export(self.current()?, folder.into())?);
+            }
+            Request::Openpack { file } => {
+                let pack = DesktopPack::open(&file)?;
+                let displayed = json!(pack.pack());
+                self.pack = Some(pack);
+                return Ok(displayed);
+            }
+            #[cfg(feature = "https")]
+            Request::Reviewpack { index } => {
+                let pack = _opened.ok_or(Fault::Changed)?;
+                let index = index
+                    .map(|s| {
+                        s.parse::<usize>()
+                            .ok()
+                            .filter(|n| n.to_string() == s)
+                            .ok_or(Fault::Invalid)
+                    })
+                    .transpose()?;
+                return self.present(pack.review(self.current()?, index)?);
             }
             Request::Sourcehistory {} => return Ok(json!(history(&self.home)?.notices)),
             #[cfg(feature = "https")]
@@ -467,7 +502,18 @@ impl Session {
                     return clear_history(&self.home, &plan, grant);
                 }
                 let review = pending.ok_or(Fault::Replay)?;
+                let urls = review
+                    .plan()
+                    .pack_items
+                    .iter()
+                    .map(|item| item.source_url.clone())
+                    .collect::<Vec<_>>();
                 let output = review.approve_typed(&hash, confirmation.as_deref(), |e| {
+                    if e.phase == "entry-sealed"
+                        && let Some(url) = urls.get(self.sealed.len())
+                    {
+                        self.sealed.push(url.clone());
+                    }
                     let message = translate(&e.message_key);
                     let _ = emit(&json!({"event":e,"message":message}));
                 })?;
@@ -565,6 +611,8 @@ pub fn run() -> io::Result<()> {
         drives: vec![],
         selected: None,
         review: None,
+        pack: None,
+        sealed: vec![],
         chat_clear: None,
         candidates: Vec::new(),
     };
@@ -581,16 +629,21 @@ pub fn run() -> io::Result<()> {
         if !line.ends_with(b"\n") {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        session.sealed.clear();
         let response = match serde_json::from_slice(&line) {
             Ok(request) => session.handle(request),
             Err(_) => {
                 session.review = None;
+                session.pack = None;
                 session.chat_clear = None;
                 Err(Fault::Invalid)
             }
         };
         emit(&match response {
             Ok(v) => json!({"result":v}),
+            Err(e) if !session.sealed.is_empty() => json!({
+                "error": e.status().1, "sealed": session.sealed,
+            }),
             Err(
                 e @ Fault::SpaceShortfall {
                     needed_bytes,

@@ -244,6 +244,20 @@ func smoke(_ host: Host) {
         !one('.sourceObservation').textContent.includes('Available'))throw Error('missing observation')
       click('dialog .actions button')
       await wait(()=>!one('dialog[open]'))
+      click('.starterPacks')
+      click('.openPack')
+      await wait(()=>one('.packEntry'))
+      if(!one('dialog').textContent.includes('Local trial')||
+        !one('.packEntry').textContent.includes('synthetic/input'))throw Error('pack contents')
+      click('.reviewPack')
+      await wait(()=>one('.approvePack'))
+      if(!one('dialog').innerText.includes('custom')||!one('dialog').innerText.includes('Reuse on Travel'))throw Error('pack reuse')
+      click('.approvePack')
+      await wait(()=>one('dialog .success'))
+      click('dialog .actions button')
+      await wait(()=>one('.tile')&&!one('dialog[open]'))
+      if(document.querySelectorAll('.tile').length!==5)throw Error('duplicated model')
+      click('[data-page=sources]')
       enter('https://fixture.invalid/desktop.bin')
       click('.sourceFind .primary')
       await wait(()=>one('dialog[open] input[type=url]'))
@@ -644,6 +658,11 @@ final class Resize: NSObject, WKScriptMessageHandlerWithReply {
 host.web.configuration.userContentController.addScriptMessageHandler(
   Resize(), contentWorld: .page, name: "resize")
 var picks = 0
+host.pickPack = {
+  guard CommandLine.arguments.count == 3 else { return nil }
+  return URL(fileURLWithPath: CommandLine.arguments[2]).deletingLastPathComponent()
+    .appendingPathComponent("example.toml").path
+}
 host.pick = {
   picks += 1
   guard CommandLine.arguments.count == 3 else { return nil }
