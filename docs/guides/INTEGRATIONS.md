@@ -155,6 +155,8 @@ For a pinned archive, add `--allow-inventory --allow-save OWNER/REPO@COMMIT --di
 
 In a save session, use `apply_plan` with the approved plan ID to start a pinned archive download, offline check, move to trash, approved folder import or backup copy. Use the returned job ID with `get_job`. Only the originating MCP session can inspect or cancel the job through tools. On Linux and macOS the worker runs in its own process group and can finish after the client disconnects. From a trusted terminal, use `rlq job PLAN_ID` to check its private signed status after disconnecting. The status command never retries an action.
 
+If you lose the plan ID, run `rlq jobs` in the original profile. It reads up to 32 recent claims per page, newest plan IDs first. Each verified row shows the action, state, plan ID and job ID. If another page is available, use the displayed command, such as `rlq jobs --offset 32`. A disconnected vault or an unverifiable record can hide a job. Reconnect the original drive and try again. Listing does not retry jobs or grant the client access to other sessions.
+
 To stop a detached job after the client disconnects, open a separate trusted terminal with the original profile and vault available. Replace `PLAN_ID` with the approved plan ID.
 
 ```sh

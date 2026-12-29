@@ -108,6 +108,13 @@ def trial(root):
     drive=root/"vault"
     home=root/"state"
     env=dict(RELIQUARY_HOME=str(home),HOME=str(root),RELIQUARY_OFFLINE="1",NO_COLOR="1")
+    def jobs(*args,profile=home,plain=False):
+        p=subprocess.run([BIN,"jobs","--plain" if plain else "--json",*args],
+                         env=dict(env,RELIQUARY_HOME=str(profile)),capture_output=True,check=True,timeout=15)
+        for private in (str(root).encode(),b"sentinel",b"mcp.save.",b"mcp.full."):
+            assert private not in p.stdout+p.stderr
+        return p.stdout if plain else json.loads(p.stdout)["data"]
+    assert jobs()==dict(jobs=[],unavailable=0,next_offset=None) and not home.exists()
     source=root/"sentinel-folder"
     source.mkdir()
     (source/"sentinel.txt").write_bytes(b"sentinel")
@@ -158,6 +165,7 @@ def trial(root):
     before=files()
     with client(env,drive,"--level","save") as (call,tools):
         assert not tools["request_approval"]["annotations"]["readOnlyHint"]
+        assert "list_jobs" not in tools and "jobs" not in tools
         plan=call("plan_check",dict(model_id=model))["plan_id"]
         args=dict(plan_id=plan)
         assert files()==before
@@ -166,6 +174,7 @@ def trial(root):
             foreign("request_approval",args,True)
         assert files()==before
         assert call("request_approval",args)["status"]=="awaiting_human"
+        assert all(row["plan_id"]!=plan for row in jobs()["jobs"])
         call("request_approval",args,True)
         for flags in [["--yes"],["--json"],[]]:
             r=subprocess.run([BIN,"approve",plan,*flags],env=env,capture_output=True,stdin=subprocess.DEVNULL)
@@ -320,6 +329,35 @@ def trial(root):
     while time.monotonic()<deadline and inspect() in ("preflight","applying"):
         time.sleep(.05)
     assert inspect()=="succeeded"
+    before=files()
+    report=jobs()
+    latest=next(row for row in report["jobs"] if row["plan_id"]==pid)
+    assert latest==dict(plan_id=pid,job_id=job["job_id"],action="add",state="succeeded")
+    assert report["jobs"]==sorted(report["jobs"],key=lambda row:row["plan_id"],reverse=True)
+    assert report["next_offset"] is None
+    plain=jobs(plain=True)
+    assert pid.encode() in plain and job["job_id"].encode() in plain
+    assert before==files()
+    unavailable_drive=drive.rename(root/"disconnected")
+    try:
+        hidden=jobs()
+        assert not hidden["jobs"] and hidden["unavailable"]>0
+    finally:
+        unavailable_drive.rename(drive)
+    clone=shutil.copytree(home,root/"copied-profile")
+    hidden=jobs(profile=clone)
+    assert not hidden["jobs"] and hidden["unavailable"]>0
+    # Unsigned names can occupy a page. Never return their IDs or lose access to older jobs.
+    fake=[]
+    for n in range(32):
+        path=home/f"agent-ffffffff-ffff-7000-8000-{n:012x}.claimed"
+        shutil.copyfile(home/f"agent-{pid}.claimed",path)
+        path.chmod(0o600)
+        fake.append(path)
+    assert jobs()==dict(jobs=[],unavailable=32,next_offset=32)
+    assert jobs("--offset","32")==report
+    for path in fake:
+        path.unlink()
     assert len(cli("list")["models"])==3
     assert json.loads(ledger.read_text())["spent"]==7+(8<<20)+5
     for raw in [b"",pid.encode()+bytes(64), (home/f"agent-{pid}.claimed").read_bytes(),bytes(4097)]:
@@ -328,6 +366,8 @@ def trial(root):
     assert inspect()=="succeeded"
     outcome=home/f"agent-{pid}.outcome"
     outcome.write_bytes((home/f"agent-{pid}.claimed").read_bytes())
+    damaged=jobs()
+    assert latest not in damaged["jobs"] and damaged["unavailable"]==report["unavailable"]+1
     assert subprocess.run([BIN,"job",pid,"--json"],env=env,capture_output=True).returncode!=0
     # Simulate a crash just before settlement by restoring only the
     # original reservation. Reconciliation must use signed evidence.

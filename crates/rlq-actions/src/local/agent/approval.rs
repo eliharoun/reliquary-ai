@@ -66,6 +66,9 @@ impl Review {
     fn read_request(home: PathBuf, id: &str) -> Result<Self> {
         let id = records::id(id).map_err(|_| Fault::Invalid)?;
         let local = Directory::absolute(&host_path(home.clone())?)?;
+        Self::read_request_at(home, &local, id)
+    }
+    fn read_request_at(home: PathBuf, local: &Directory, id: Uuid) -> Result<Self> {
         let raw = local.agent_read(id, AgentRecord::Request)?;
         let request: Ticket =
             serde_json::from_value(records::parse(&raw).map_err(|_| Fault::Damage)?)
@@ -397,6 +400,66 @@ impl Jobs {
 }
 
 impl Review {
+    fn verify_job_scope(&self, local: &Directory) -> Result<()> {
+        if self.plan().plan_id != self.id.to_string()
+            || self.request.scope != self.context.scope_at(Some(local))?
+        {
+            return Err(Fault::Changed);
+        }
+        local.verify()?;
+        Ok(())
+    }
+    fn job_summary(home: &Path, local: &Directory, id: Uuid) -> Result<Value> {
+        let claim = Claim::read(local, id)?;
+        records::id(&claim.job_id).map_err(|_| Fault::Damage)?;
+        let review = Self::read_request_at(home.to_owned(), local, id)?;
+        claim.check(&review)?;
+        if review.plan().digest()? != claim.hash {
+            return Err(Fault::Changed);
+        }
+        review.verify_job_scope(local)?;
+        let status = claim.snapshot(local, id, false)?;
+        review.verify_job_scope(local)?;
+        let state = status
+            .get("state")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Damage)?;
+        Ok(json!({"plan_id":id.to_string(),"job_id":claim.job_id,
+            "action":review.plan().input.id(),"state":state}))
+    }
+    /// Owner-only discovery. Never pass file names or unverified IDs to the
+    /// caller. Count inaccessible jobs toward the page limit to bound work.
+    pub fn list_jobs(home: PathBuf, offset: usize) -> Result<Value> {
+        const PAGE: usize = 32;
+        let home = host_path(home)?;
+        let Some(local) = optional(Directory::absolute(&home))? else {
+            return Ok(json!({"jobs":[],"unavailable":0,"next_offset":null}));
+        };
+        local.require_local_write()?;
+        let entries = local.entries()?;
+        let mut ids = entries
+            .iter()
+            .rev()
+            .filter_map(|(name, dir)| {
+                if *dir {
+                    return None;
+                }
+                records::id(name.strip_prefix("agent-")?.strip_suffix(".claimed")?).ok()
+            })
+            .skip(offset);
+        let mut jobs = Vec::new();
+        let mut unavailable = 0;
+        for id in ids.by_ref().take(PAGE) {
+            match Self::job_summary(&home, &local, id) {
+                Ok(job) => jobs.push(job),
+                Err(_) => unavailable += 1,
+            }
+        }
+        let next = ids.next().and_then(|_| offset.checked_add(PAGE));
+        local.require_local_write()?;
+        local.verify()?;
+        Ok(json!({"jobs":jobs,"unavailable":unavailable,"next_offset":next}))
+    }
     pub fn inspect_job(home: PathBuf, id: &str) -> Result<Value> {
         let id = records::id(id).map_err(|_| Fault::Invalid)?;
         let local = Directory::absolute(&host_path(home)?)?;
@@ -414,16 +477,7 @@ impl Review {
         let claim = Claim::read(&local, review.id)?;
         claim.check(&review)?;
         records::id(&claim.job_id).map_err(|_| Fault::Damage)?;
-        let verify = || {
-            if review.plan().plan_id != id
-                || review.request.scope != review.context.scope_at(Some(&local))?
-            {
-                return Err(Fault::Changed);
-            }
-            local.verify()?;
-            Ok(())
-        };
-        verify()?;
+        review.verify_job_scope(&local)?;
         let read = |kind| optional(local.agent_read(review.id, kind));
         match read(AgentRecord::Decision)?.as_deref() {
             None if Timestamp::now().as_second() <= claim.launch_by
@@ -438,7 +492,7 @@ impl Review {
         if confirm(&claim.caller, &claim.job_id)? != claim.job_id {
             return Err(Fault::Cancelled);
         }
-        verify()?;
+        review.verify_job_scope(&local)?;
         claim.snapshot(&local, review.id, true)
     }
     pub fn worker(home: PathBuf, input: impl Read) -> Result<()> {

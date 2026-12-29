@@ -35,6 +35,7 @@ help = Reliquary AI · Local model archives
     compare FILE --model A --model B --dry-run    Review local YAML tasks.
     ask REQUEST --dry-run      Check helper availability without sending text.
     serve MODEL --for CLIENT --dry-run   Review local routing.
+    jobs [--offset N]          Find recent agent jobs and their plan IDs.
     job PLAN_ID                Check a private agent job after disconnecting.
     job PLAN_ID --cancel       Stop an agent job in a separate terminal.
     approve PLAN_ID            Review one agent request in a separate terminal.
@@ -585,6 +586,9 @@ agent-job = Read progress for this session’s job.
 agent-cancel = Stop during preflight or payload copying. Sealing cannot be stopped.
 agent-plan-id = Plan ID
 agent-job-id = Job ID
+agent-jobs-empty = No agent jobs found.
+agent-jobs-next = Next page
+agent-jobs-unavailable = Jobs hidden because the vault or records could not be verified
 agent-stop-type = Type this job ID to stop the job. Press Enter to leave it running.
 agent-limit = This transfer exceeds the daily limit in bytes (UTC)
 agent-requested = Additional bytes requested

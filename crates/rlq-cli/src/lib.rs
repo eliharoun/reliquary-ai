@@ -64,6 +64,11 @@ enum PackCommand {
 enum Cmd {
     ClearHistory,
     #[cfg(all(unix, feature = "mcp"))]
+    Jobs {
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    #[cfg(all(unix, feature = "mcp"))]
     Job {
         plan_id: String,
         #[arg(long)]
@@ -975,6 +980,37 @@ fn selected_storage_explains_why_a_copy_was_skipped() {
 }
 
 fn text(data: &Value) -> String {
+    if let Some(jobs) = data.get("jobs").and_then(Value::as_array) {
+        let mut rows = Vec::new();
+        for job in jobs {
+            let field = |key: &str| safe(job.get(key).and_then(Value::as_str).unwrap_or_default());
+            rows.push(format!(
+                "{}  {}  {}  {}",
+                t("agent-plan-id"),
+                field("plan_id"),
+                field("action"),
+                field("state")
+            ));
+            rows.push(format!("{}  {}", t("agent-job-id"), field("job_id")));
+        }
+        if let Some(n) = data
+            .get("unavailable")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0)
+        {
+            rows.push(format!("{}  {n}", t("agent-jobs-unavailable")));
+        }
+        if let Some(offset) = data.get("next_offset").and_then(Value::as_u64) {
+            rows.push(format!(
+                "{}  rlq jobs --offset {offset}",
+                t("agent-jobs-next")
+            ));
+        }
+        if rows.is_empty() {
+            return t("agent-jobs-empty");
+        }
+        return rows.join("\n");
+    }
     if let Some(kits) = data.get("recovery_kits").and_then(Value::as_array) {
         let mut rows = Vec::new();
         for kit in kits {
