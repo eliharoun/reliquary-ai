@@ -52,6 +52,7 @@ func document() throws -> String {
     \(try read("desktop/readiness.mjs"))
     \(try read("desktop/run-check.mjs"))
     \(try read("desktop/provider-check.mjs"))
+    \(try read("desktop/ollama-chat.mjs"))
     \(try read("desktop/manage.mjs"))
     \(try read("desktop/tails.mjs"))
     \(try read("desktop/recovery.mjs"))
@@ -426,6 +427,14 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
+    if op == "ollamachat" || op == "ollamaturn" {
+      let field = op == "ollamachat" ? "confirmation" : "prompt"
+      guard Set(request.keys) == ["op", "id", "drive", "model", field] else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
+    let turnID = op == "ollamaturn" ? request["id"] : nil
     var payload: [String: Any] = request
     if ["fit", "shrink", "runcheck", "providercheck"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
@@ -449,18 +458,51 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       do {
         try input.fileHandleForWriting.write(contentsOf: packet)
         var buffer = Data()
-        while buffer.count < 64 * 1024 * 1024 {
+        var deltaBytes = 0
+        var deltaCount = 0
+        // Allow escaped UTF-8 plus framing, but never queue a whole stream.
+        let frameLimit = (op == "ollamaturn" ? 8 : 64) * 1024 * 1024
+        while buffer.count < frameLimit {
           let chunk = output.fileHandleForReading.availableData
           if chunk.isEmpty { break }
           buffer.append(chunk)
           while let end = buffer.firstIndex(of: 10) {
             let line = buffer.prefix(upTo: end)
+            guard line.count <= frameLimit else { throw CocoaError(.fileReadCorruptFile) }
             let decoded = try JSONSerialization.jsonObject(with: line)
             buffer.removeSubrange(...end)
             guard let response = decoded as? [String: Any] else {
               throw CocoaError(.fileReadCorruptFile)
             }
-            if let event = response["event"] {
+            if let frame = response["delta"] {
+              guard response.count == 1, let turnID, let delta = frame as? [String: String],
+                delta.count == 2, delta["id"] == turnID, let text = delta["text"], !text.isEmpty,
+                deltaCount < 65_536, text.utf8.count <= 1_048_576 - deltaBytes
+              else { throw CocoaError(.fileReadCorruptFile) }
+              deltaCount += 1
+              deltaBytes += text.utf8.count
+              // Only the pipe reader waits. Keep the main queue free for Stop
+              // and require delivery before reading another delta or final result.
+              let finished = DispatchSemaphore(value: 0)
+              let accepted = DispatchSemaphore(value: 0)
+              let deadline = DispatchTime.now() + .seconds(10)
+              DispatchQueue.main.async {
+                guard DispatchTime.now() < deadline else { return }
+                self.web.callAsyncJavaScript(
+                  "return window.ollamaDelta(delta)",
+                  arguments: ["delta": delta], in: nil, in: .page
+                ) { result in
+                  if case .success(let value) = result, value as? Bool == true {
+                    accepted.signal()
+                  }
+                  finished.signal()
+                }
+              }
+              guard finished.wait(timeout: deadline) == .success,
+                accepted.wait(timeout: .now()) == .success
+              else { throw CocoaError(.fileReadCorruptFile) }
+            } else if let event = response["event"] {
+              guard op != "ollamaturn" else { throw CocoaError(.fileReadCorruptFile) }
               DispatchQueue.main.async {
                 self.web.callAsyncJavaScript(
                   "window.progress(event,message)",
@@ -490,6 +532,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
           }
         }
       } catch {}
+      if op == "ollamaturn", process.isRunning {
+        kill(process.processIdentifier, SIGUSR1)
+        try? output.fileHandleForReading.close()
+      }
       try? input.fileHandleForWriting.close()
       DispatchQueue.main.async {
         self.busy = false

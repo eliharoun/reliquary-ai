@@ -611,6 +611,53 @@ test('private cache review binds the original, target, signer, action and destin
 
 import {providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
+import {canChatOllama, ollamaPromptValid, ollamaSessionMatches, ollamaStream} from '../desktop/ollama-chat.mjs'
+
+test('Ollama chat requires its own matched review, exact tested build and fresh per-turn ticket', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const inquiry = {id,address:'127.0.0.1:11434'}
+  const p = {engine:'ollama',weight_match:true,installation_checked:true,tested_cli_version:'0.35.1',import_approved:false}
+  assert.ok(canChatOllama(p,inquiry,false))
+  assert.ok(!canChatOllama(p,inquiry,true))
+  assert.ok(!canChatOllama(p,null,false))
+  assert.ok(!canChatOllama(p,{id,address:'localhost:11434'},false))
+  for (const patch of [{engine:'lmstudio'},{weight_match:null},{weight_match:false},{installation_checked:false},
+    {tested_cli_version:'0.35.2'},{import_approved:true}])
+    assert.ok(!canChatOllama({...p,...patch},inquiry,false))
+  const fields = {drive:'drive',model:'model',context:512,turn:1}
+  const seen = new Set([id])
+  const reply = {id:id.replace('1234','abcd'),vault_id:'drive',model_id:'model',turn:1,context:512,history:false}
+  assert.ok(ollamaSessionMatches(reply,fields,seen))
+  for (const change of [{id},{id:'other'},{model_id:'other'},{vault_id:'other'},{turn:2},{context:513},
+    {history:true},{prompt:'private'}]) assert.ok(!ollamaSessionMatches({...reply,...change},fields,seen))
+  assert.ok(!ollamaSessionMatches({...reply,turn:17},{...fields,turn:17},seen))
+})
+
+test('Ollama prompts are bounded by UTF-8 bytes and deltas are ordered plain text for one turn', () => {
+  assert.ok(ollamaPromptValid('Hi\n\tthere'))
+  assert.ok(ollamaPromptValid('🧪'.repeat(2048)))
+  for (const text of ['', ' \t\n', 'a\r', 'a\0', 'a\u0085', 'a\ud800', '🧪'.repeat(2048)+'!'])
+    assert.ok(!ollamaPromptValid(text))
+  let output = ''
+  const stream = ollamaStream('request', text => { output += text })
+  for (const text of ['<img ', 'src=x>\n', 'test']) assert.ok(stream.accept({id:'request',text}))
+  assert.equal(output,'<img src=x>\ntest')
+  assert.ok(stream.complete())
+  const limit = ollamaStream('request', () => {})
+  assert.ok(!limit.complete())
+  for (let i=0;i<65536;i++) assert.ok(limit.accept({id:'request',text:'x'}))
+  assert.ok(!limit.accept({id:'request',text:'x'}))
+  assert.ok(!limit.complete())
+  const bytes = ollamaStream('request', () => {})
+  assert.ok(bytes.accept({id:'request',text:'🧪'.repeat(262144)}))
+  assert.ok(!bytes.accept({id:'request',text:'!'}))
+  for (const bad of [{id:'other',text:'stale'}, {id:'request',text:''}, {id:'request',text:1},
+    {id:'request',text:'bad',extra:true}, {id:'request',text:'🧪'.repeat(262145)}]) {
+    const check = ollamaStream('request', () => assert.fail())
+    assert.ok(!check.accept(bad))
+    assert.ok(!check.complete())
+  }
+})
 
 test('only a tested, local Ollama estimate can offer a separate import', () => {
   const provider = {engine:'ollama',weight_match:null,installation_checked:true,

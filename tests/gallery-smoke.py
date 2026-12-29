@@ -141,6 +141,10 @@ tasks:
     dispatch = "    let packet = data"
     assert host.count(dispatch) == 1
     host = host.replace(dispatch, "    observedOperations.append(op)\n" + dispatch)
+    if env.get("RLQ_CHAT_SMOKE") == "1":
+        interrupt = '      stop == ["op": "interrupt"], process.isRunning\n    {'
+        assert host.count(interrupt) == 1
+        host = host.replace(interrupt, interrupt + '\n      observedOperations.append("interrupt")')
     if "RLQ_FIXTURE_PORT" in env:
         host = host.replace("target/debug/examples/gallery", "target/fixture-gallery")
     elif "RLQ_SMOKE_BUNDLE" in env:
@@ -242,6 +246,43 @@ tasks:
                 assert not select.select([guard], [], [], 0)[0], "Unexpected Ollama connection"
             assert provider_snapshot() == before_review
             assert not any((store / "blobs").iterdir())
+
+        if env.get("RLQ_CHAT_SMOKE") == "1":
+            if env.get("RELIQUARY_OFFLINE") == "1":
+                raise ValueError("Loopback chat checks conflict with offline mode")
+            from gallery_chat import chat_server
+            from gallery_loaded import write_loaded_ollama
+
+            chat_store = local_chat / "synthetic-ollama"
+            chat_store.mkdir(mode=0o700)
+            row = write_loaded_ollama(chat_store, manifest["id"], originals["model.gguf"], context=512)
+            chat_env = {**env, **environment(local_chat)}
+            chat_env.pop("RELIQUARY_OFFLINE")
+            chat_env.pop("RLQ_FIXTURE_OLLAMA", None)
+            before_chat = provider_snapshot()
+            # The fixed port must belong to this fixture before we open the window.
+            # No real provider, user prompts, import, or model execution.
+            with chat_server(row) as server:
+                server.mode = "native"
+                server.stall_second = True
+                subprocess.run(
+                    [str(root / "preview"), str(output), "--ollama-chat", str(chat_store), manifest["id"]],
+                    env=chat_env, timeout=90, check=True,
+                )
+                assert server.started.is_set() and not server.resume.is_set()
+            messages = [dict(role="user", content="<i>hello</i>")]
+
+            def expected_turns(items):
+                return dict(model=row["model"], stream=True, options=dict(num_ctx=512), messages=items)
+
+            assert server.chats == [
+                expected_turns(messages),
+                expected_turns(messages + [
+                    dict(role="assistant", content="<b>sample</b> ✨ reply"),
+                    dict(role="user", content="second test"),
+                ]),
+            ]
+            assert provider_snapshot() == before_chat
 
         if env.get("RLQ_LOADED_SMOKE") == "1":
             if env.get("RELIQUARY_OFFLINE") == "1":

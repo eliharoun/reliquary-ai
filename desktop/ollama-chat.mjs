@@ -1,0 +1,214 @@
+// Only a fresh provider comparison may open a chat. The worker owns the
+// conversation and rotates its one-use ID after every completed turn.
+const chatTicket = id => typeof id === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
+const chatEncoder = new TextEncoder()
+
+export function canChatOllama(p, inquiry, offline) {
+  return offline === false && p?.engine === 'ollama' && p.weight_match === true &&
+    p.installation_checked === true && p.tested_cli_version === '0.35.1' && p.import_approved === false &&
+    chatTicket(inquiry?.id) && inquiry.address === '127.0.0.1:11434'
+}
+
+export function ollamaSessionMatches(data, {drive, model, context, turn}, seen) {
+  return chatTicket(data?.id) && !seen.has(data.id) && Object.keys(data).length === 6 &&
+    data.vault_id === drive && data.model_id === model && data.history === false &&
+    data.context === context && Number.isSafeInteger(context) && context > 0 &&
+    data.turn === turn && Number.isInteger(turn) && turn >= 0 && turn <= 16
+}
+
+export function ollamaPromptValid(text) {
+  return typeof text === 'string' && text.length <= 8192 && !!text.trim() &&
+    !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cs}]/u.test(text) &&
+    chatEncoder.encode(text).length <= 8192
+}
+
+export function ollamaStream(id, append) {
+  let frames = 0, size = 0, valid = true
+  return {
+    accept(event) {
+      if (!valid || event?.id !== id || Object.keys(event).length !== 2 ||
+        typeof event.text !== 'string' || !event.text || event.text.length > 1048576 ||
+        ++frames > 65536 || (size += chatEncoder.encode(event.text).length) > 1048576) {
+        valid = false
+        return false
+      }
+      append(event.text)
+      return true
+    },
+    complete: () => valid && frames > 0,
+  }
+}
+
+function ollamaChatReview(model, candidate, context, inquiry, cancel) {
+  const drive = active
+  const field = el('input', 'rename ollamaChatConfirmation')
+  field.autocomplete = 'off'
+  field.spellcheck = false
+  const back = button(w.cancel, cancel, 'ollamaChatCancel')
+  const start = primary(w.ollamaChatStart, () => {
+    if (busy || !reviewing || start.disabled || !start.isConnected || field.value !== inquiry.address) return
+    if (offline || active !== drive) return cancel()
+    reviewing = false
+    start.disabled = true
+    openOllamaChat(drive, model, context, inquiry)
+  })
+  start.classList.add('ollamaChatStart')
+  start.disabled = true
+  field.oninput = () => { start.disabled = field.value !== inquiry.address }
+  sheet(w.ollamaChatTitle, el('div', 'ollamaChatReview', modelInfo(model),
+    fact(w.ollamaFolder, candidate.folder), fact(w.item, candidate.item),
+    fact(w.providerAddress, inquiry.address), fact(w.fitContext, context),
+    el('p', '', w.ollamaChatScope), warning(w.ollamaChatDisclosure), el('p', '', w.ollamaChatPrivacy),
+    el('label', '', w.ollamaChatConfirm, field)), actions(back, start))
+  back.focus({preventScroll:true})
+}
+
+let currentOllamaChat
+
+function openOllamaChat(drive, model, context, inquiry) {
+  const bridge = window.webkit.messageHandlers.library
+  const fields = {drive:drive.id, model:model.id}
+  const seen = new Set([inquiry.id])
+  const deadline = Date.now() + 3600000
+  const timer = setTimeout(() => end(w.ollamaExpired), 3600000)
+  let id = inquiry.id, turn = 0, stream, pending = false, ending, closing = false, interrupt
+  const status = el('span', 'ollamaProgress', w.ollamaConnecting)
+  status.role = 'status'
+  const log = el('div', 'ollamaTranscript')
+  log.role = 'log'
+  log.tabIndex = 0
+  log.setAttribute('aria-label', w.ollamaTranscript)
+  log.dataset.empty = w.ollamaEmpty
+  const prompt = el('textarea', 'ollamaPrompt')
+  prompt.rows = 3
+  prompt.placeholder = w.ollamaPrompt
+  prompt.setAttribute('aria-label', w.ollamaPrompt)
+  prompt.setAttribute('aria-describedby', 'ollamaPromptError')
+  prompt.autocomplete = 'off'
+  prompt.autocapitalize = 'off'
+  prompt.setAttribute('autocorrect', 'off')
+  prompt.spellcheck = false
+  const error = el('div', 'error ollamaChatError')
+  error.id = 'ollamaPromptError'
+  error.role = 'alert'
+  const stop = button(w.ollamaStop, () => end(w.ollamaStopped), 'danger ollamaStop')
+  const forget = button(w.ollamaClose, () => end(w.ollamaStopped, true), 'ollamaClose')
+  const send = primary(w.ollamaSend, () => {
+    if (pending || ending || turn >= 16 || !send.isConnected || !ollamaPromptValid(prompt.value)) return
+    if (offline || active !== drive || Date.now() >= deadline) return end(w.ollamaExpired)
+    const text = prompt.value
+    prompt.value = ''
+    log.setAttribute('aria-busy', 'true')
+    bubble('ollamaUser', w.ollamaYou).textContent = text
+    const response = bubble('ollamaAssistant', w.ollama)
+    const content = document.createTextNode('')
+    response.append(content)
+    log.scrollTop = log.scrollHeight
+    stream = ollamaStream(id, delta => {
+      const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 48
+      content.appendData(delta)
+      if (follow) log.scrollTop = log.scrollHeight
+    })
+    exchange({op:'ollamaturn', id, ...fields, prompt:text}, turn + 1)
+  })
+  send.classList.add('ollamaSend')
+  prompt.oninput = () => {
+    const invalid = !!prompt.value && !ollamaPromptValid(prompt.value)
+    error.textContent = invalid ? w.ollamaInvalidPrompt : ''
+    prompt.setAttribute('aria-invalid', String(invalid))
+    send.disabled = pending || !!ending || invalid || !prompt.value
+  }
+  prompt.onkeydown = event => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault()
+      send.click()
+    }
+  }
+  const panel = el('div', 'ollamaOpening',
+    el('div', 'ollamaMeta', el('strong', '', safe(model.name)), status),
+    el('div', 'muted', w.ollamaMemory), log, prompt, error, actions(forget, stop, send))
+  sheet(w.ollamaChatTitle, panel)
+  currentOllamaChat = {
+    close: () => end(w.ollamaStopped, true),
+    delta(event) {
+      if (ending) return true
+      if (pending && stream?.accept(event)) return true
+      end(w.ollamaChatFailed)
+      return false
+    },
+  }
+  exchange({op:'ollamachat', id, ...fields, confirmation:inquiry.address}, 0)
+
+  function bubble(cls, label) {
+    const body = el('div', cls)
+    body.dir = 'auto'
+    log.append(el('section', 'ollamaMessage', el('strong', 'muted', label), body))
+    return body
+  }
+
+  async function exchange(message, next) {
+    pending = busy = true
+    prompt.disabled = send.disabled = true
+    stop.hidden = false
+    send.hidden = true
+    if (next) status.textContent = w.ollamaResponding
+    let reply
+    try {
+      reply = await bridge.postMessage(message)
+    } catch {
+      // Never echo transport errors, prompts or untrusted service messages.
+    }
+    pending = false
+    if (ending) return finish()
+    if (offline || active !== drive || Date.now() >= deadline || reply?.error ||
+      !ollamaSessionMatches(reply?.result, {...fields, context, turn:next}, seen) ||
+      (next && !stream.complete())) return end(w.ollamaChatFailed)
+    stream = null
+    log.setAttribute('aria-busy', 'false')
+    id = reply.result.id
+    seen.add(id)
+    turn = next
+    busy = false
+    panel.className = 'ollamaConversation'
+    stop.hidden = true
+    status.textContent = turn === 16 ? w.ollamaLimit : format('ollamaTurns', {turn})
+    prompt.hidden = send.hidden = turn === 16
+    if (turn < 16) {
+      prompt.disabled = false
+      prompt.focus({preventScroll:true})
+    } else forget.focus({preventScroll:true})
+  }
+
+  function end(reason, close = false) {
+    closing ||= close
+    if (ending) return
+    ending = reason
+    clearTimeout(timer)
+    stream = null
+    prompt.value = ''
+    log.replaceChildren()
+    prompt.disabled = stop.disabled = send.disabled = true
+    status.textContent = w.stopping
+    if (!pending) return finish()
+    // The bridge accepts interrupt during a turn. Cancel must wait for its reply.
+    interrupt = bridge.postMessage({op:'interrupt'}).catch(() => {})
+  }
+
+  async function finish() {
+    busy = true
+    await interrupt
+    try {
+      await bridge.postMessage({op:'cancel'})
+    } catch {
+      ending = w.ollamaChatFailed
+    }
+    currentOllamaChat = null
+    busy = false
+    if (closing) {
+      dialog.replaceChildren()
+      return dismiss()
+    }
+    sheet(w.ollamaChatTitle, el('p', 'ollamaChatEnded', ending), actions(button(w.close, dismiss, 'ollamaClose')))
+  }
+}

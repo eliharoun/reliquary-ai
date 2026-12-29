@@ -216,6 +216,16 @@ An offline comparison with matching weights may produce one private, five-minute
 
 Use only GET /api/ps on 127.0.0.1:11434 for a local Reliquary AI Ollama tag, or GET /api/v1/models on 127.0.0.1:1234 for a single-file LM Studio folder. Send no body or credentials. Ignore proxy settings and reject redirects. The renderer receives only the checked identifiers, context and advisory match status. No service output or loaded-instance ID is retained. This grants no import, execution, chat or isolation authority.
 
+### Mac gallery chat with a loaded Ollama tag
+
+On Apple silicon with HTTPS support, an exact Ollama comparison can be used once for either an inventory inquiry or a separate chat review. The chat review requires typing the service address. It checks the tested CLI and service version, tag, digest and loaded context before accepting a prompt. A completed inventory inquiry cannot open a session. No application, model or browser listener is started by this action.
+
+The worker holds the model selection, trust record stamp, vault generation, private profile, provider folder and file observations. Require the private store before and after service checks. Validate the evidence around every turn, at first visible output and periodically during streaming. Use the single-model gateway and the same restricted Ollama response conversion as terminal chat. Only a clean stop and EOF with successful final checks can advance the conversation. Rotate the single-use ID on each turn. A malformed request, another operation, cancellation or failed check consumes the session. Poll cancellation while waiting for HTTP metadata, headers or chunks without retrying a POST.
+
+Accept a nonblank prompt of at most 8,192 UTF-8 bytes. Permit tab and line feed but reject other controls. Limit the session to one hour, 16 turns and at most 512 KiB of serialized previous turns before submitting another message. Display only bounded plain text through ordered WebKit callbacks. Never save drafts or transcripts. The local service may retain or forward messages.
+
+With the tested CLI present and port 11434 unused, run `python3 -B tests/gallery_chat.py` against the ordinary HTTPS gallery worker. Set `RLQ_CHAT_SMOKE=1` for the native window test. Both use test-owned listeners and synthetic replies. Neither qualifies actual generation.
+
 ### Terminal and browser chat with a loaded Ollama tag
 
 On Apple Silicon with HTTPS enabled and the tested CLI installed, use an interactive terminal. Replace MODEL, STORE and ID with the confirmed model selector, absolute private Ollama models directory and import operation UUID. Check that the service already has this exact local tag loaded with the requested context. Verify the service and store independently.

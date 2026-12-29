@@ -5,7 +5,7 @@ use rlq_source::local_chat;
 use rlq_vault::fsx::Stamp;
 use serde_json::{Value, json};
 
-fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
+pub(in crate::local) fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
     let msg = row.get("message").ok_or(Denied::BadRequest)?;
     if row.get("model").and_then(Value::as_str) != Some(tag)
         || helper::remote(&row)
@@ -32,7 +32,7 @@ fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
     Ok(json!({"choices":[{"delta":{"content":text},"finish_reason":stop}]}))
 }
 
-fn running(id: Uuid, tag: &str, digest: &str, context: u32) -> Result<()> {
+pub(in crate::local) fn running(id: Uuid, tag: &str, digest: &str, context: u32) -> Result<()> {
     if native::service(id, true)?.as_deref() != Some(digest) {
         return Err(Fault::Changed);
     }
@@ -123,6 +123,7 @@ impl Context {
             }
             self.verify_input(&v, &selection)?;
             generation.verify().map_err(|_| Fault::Changed)?;
+            root.require_local_write()?;
             running(id, &tag, &digest, ctx)?;
             if Directory::absolute(&folder)?.identity() != root.identity()
                 || Stamp::read(&dir.read_path(entry)?)? != stamp
@@ -138,6 +139,7 @@ impl Context {
             dir.verify()?;
             self.verify_input(&v, &selection)?;
             generation.verify().map_err(|_| Fault::Changed)?;
+            root.require_local_write()?;
             if cancelled() {
                 return Err(Fault::Cancelled);
             }

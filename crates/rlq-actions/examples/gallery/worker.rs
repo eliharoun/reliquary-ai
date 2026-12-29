@@ -62,6 +62,20 @@ enum Request {
         engine: String,
         confirmation: String,
     },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Ollamachat {
+        id: String,
+        drive: String,
+        model: String,
+        confirmation: String,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Ollamaturn {
+        id: String,
+        drive: String,
+        model: String,
+        prompt: String,
+    },
     Engines {
         drive: String,
         key: Option<String>,
@@ -353,6 +367,8 @@ struct Session {
     candidates: Vec<LocalCandidate>,
     #[cfg(feature = "https")]
     inquiry: Option<DesktopLoaded>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    conversation: Option<DesktopConversation>,
 }
 impl Session {
     fn path(&self, id: &str) -> Result<PathBuf> {
@@ -534,6 +550,8 @@ impl Session {
         let candidates = std::mem::take(&mut self.candidates);
         #[cfg(feature = "https")]
         let inquiry = self.inquiry.take();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        let conversation = self.conversation.take();
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
             Request::Runcheck {
@@ -627,6 +645,49 @@ impl Session {
                 let result = token.check(&cx, &id, &drive, &model, &engine, &confirmation)?;
                 self.active_model_context(&drive, &model)?;
                 return Ok(result);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Ollamachat {
+                id,
+                drive,
+                model,
+                confirmation,
+            } => {
+                let cx = self.active_model_context(&drive, &model)?;
+                let session = inquiry.ok_or(Fault::Replay)?.start_chat(
+                    &cx,
+                    &id,
+                    &drive,
+                    &model,
+                    &confirmation,
+                )?;
+                self.active_model_context(&drive, &model)?;
+                let status = session.status();
+                self.conversation = Some(session);
+                return Ok(status);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Ollamaturn {
+                id,
+                drive,
+                model,
+                prompt,
+            } => {
+                let cx = self.active_model_context(&drive, &model)?;
+                let session = conversation.ok_or(Fault::Replay)?.send(
+                    &cx,
+                    &id,
+                    &drive,
+                    &model,
+                    prompt,
+                    |text| {
+                        emit(&json!({"delta":{"id":id,"text":text}})).map_err(|_| Fault::Cancelled)
+                    },
+                )?;
+                self.active_model_context(&drive, &model)?;
+                let status = session.status();
+                self.conversation = Some(session);
+                return Ok(status);
             }
             Request::Engines { drive, key } => return self.engines(&drive, false, key.as_deref()),
             Request::Checkengines { drive, key } => {
@@ -1250,6 +1311,8 @@ pub fn run() -> io::Result<()> {
         candidates: Vec::new(),
         #[cfg(feature = "https")]
         inquiry: None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        conversation: None,
     };
     #[cfg(feature = "https")]
     signal_hook::flag::register(signal_hook::consts::SIGUSR1, transfer_cancellation())?;
@@ -1273,6 +1336,10 @@ pub fn run() -> io::Result<()> {
                 #[cfg(feature = "https")]
                 {
                     session.inquiry = None;
+                }
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+                {
+                    session.conversation = None;
                 }
                 session.emergency = None;
                 session.preferences = None;

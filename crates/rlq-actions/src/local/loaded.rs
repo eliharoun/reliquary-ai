@@ -6,6 +6,11 @@ use rlq_vault::fsx::Stamp;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod conversation;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use conversation::DesktopConversation;
+
 enum Target {
     Lm {
         publisher: String,
@@ -161,11 +166,14 @@ impl DesktopLoaded {
         }
     }
     fn verify(&self, cx: &Context) -> Result<()> {
-        if disabled() || !cx.offline_desktop() {
-            return Err(Fault::Offline);
-        }
         if self.created.elapsed() >= Duration::from_secs(300) {
             return Err(Fault::Expired);
+        }
+        self.verify_current(cx)
+    }
+    fn verify_current(&self, cx: &Context) -> Result<()> {
+        if disabled() || !cx.offline_desktop() {
+            return Err(Fault::Offline);
         }
         self.profile.verify(cx, &self.binding)?;
         let vault = cx.open()?;

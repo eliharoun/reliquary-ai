@@ -388,6 +388,97 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-chat" {
+    check("""
+      await wait(()=>one('.tile'))
+      const enter=(selector,value)=>{
+        const field=one(selector)
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+      }
+      const openForm=async()=>{
+        click('.cover')
+        click('.providerCheck')
+        await wait(()=>one('.providerSubmit'))
+      }
+      const review=async()=>{
+        if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
+        enter('.providerTokens','512')
+        click('.providerFolder')
+        await wait(()=>one('.providerCandidate'))
+        if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
+        click('.providerCandidate')
+        await wait(()=>one('.providerResults'))
+        if(!one('.providerMatch')||!one('.ollamaChat'))throw Error('matched tested provider required')
+        click('.ollamaChat')
+        await wait(()=>one('.ollamaChatReview'))
+        const text=one('.ollamaChatReview').textContent
+        const address='127.0.0.1:11434'
+        if(!text.includes(modelID)||!text.includes(address)||!text.includes('512')||
+          !text.includes(storePath))throw Error('incomplete chat review')
+        if(document.activeElement!==one('.ollamaChatCancel')||!one('.ollamaChatStart').disabled)
+          throw Error('chat review must default to cancel')
+        enter('.ollamaChatConfirmation',address+'0')
+        if(!one('.ollamaChatStart').disabled)throw Error('wrong endpoint accepted')
+        enter('.ollamaChatConfirmation',address)
+        if(one('.ollamaChatStart').disabled)throw Error('correct endpoint refused')
+      }
+      const start=async()=>{
+        await review()
+        click('.ollamaChatStart')
+        await wait(()=>one('.ollamaConversation')&&!one('.ollamaPrompt').disabled)
+        if(!one('.ollamaSend').disabled||one('.ollamaPrompt').value||one('.ollamaTranscript').textContent)
+          throw Error('new conversation retained an earlier turn')
+      }
+      const closeChat=async()=>{
+        click('.ollamaClose')
+        await wait(()=>!one('dialog[open]'))
+        if(one('.ollamaPrompt')||one('.ollamaTranscript'))throw Error('conversation remained in document')
+      }
+      await openForm()
+      await review()
+      click('.ollamaChatCancel')
+      await wait(()=>one('.providerSubmit'))
+      await start()
+      enter('.ollamaPrompt','draft never submitted')
+      const draft=one('.ollamaPrompt')
+      await closeChat()
+      if(draft.value)throw Error('draft not cleared')
+      await openForm()
+      await start()
+      enter('.ollamaPrompt','   ')
+      if(!one('.ollamaSend').disabled||!one('.ollamaChatError').textContent)
+        throw Error('blank prompt accepted')
+      const question='<i>hello</i>'
+      const response='<b>sample</b> ✨ reply'
+      enter('.ollamaPrompt',question)
+      click('.ollamaSend')
+      await wait(()=>one('.ollamaAssistant')?.textContent===response&&!one('.ollamaPrompt').disabled)
+      const transcript=one('.ollamaTranscript')
+      if(one('.ollamaUser').textContent!==question||transcript.querySelector('b,i')||
+         transcript.textContent.includes('hidden-sentinel'))throw Error('chat text was not rendered literally')
+      enter('.ollamaPrompt','second test')
+      click('.ollamaSend')
+      await wait(()=>document.querySelectorAll('.ollamaAssistant').length===2&&
+        document.querySelectorAll('.ollamaAssistant')[1].textContent===response&&!one('.ollamaStop').hidden)
+      click('.ollamaStop')
+      await wait(()=>one('.ollamaChatEnded'),100)
+      if(transcript.textContent||one('.ollamaPrompt'))throw Error('stopped conversation retained turns')
+      await closeChat()
+      """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 3,
+          observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
+            "discoverfolder", "providercheck", "ollamachat", "cancel",
+            "discoverfolder", "providercheck", "ollamachat", "ollamaturn", "ollamaturn",
+            "interrupt", "cancel"]
+        else { print(observedOperations); exit(10) }
+        print("Ollama review, draft discard, private streaming and Stop passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--ollama-review" {
     check("""
       await wait(()=>one('.tile'))
@@ -1859,6 +1950,10 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-chat" {
+    guard picks <= 3 else { return nil }
+    return CommandLine.arguments[3]
+  }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--ollama-review" {
     guard picks == 1 else { return nil }
     return CommandLine.arguments[3]

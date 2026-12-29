@@ -23,6 +23,8 @@ mod journal;
 mod lmstudio;
 #[cfg(feature = "https")]
 mod loaded;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+pub use loaded::DesktopConversation;
 #[cfg(feature = "https")]
 pub use loaded::DesktopLoaded;
 mod ollama;

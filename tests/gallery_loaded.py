@@ -189,7 +189,17 @@ def exercise(root):
                         preview(engine)
                         send("providerloaded", id=model, drive=drive, model=model, engine=engine,
                              confirmation=address, refuse=True)
+                        send("ollamachat", id=model, drive=drive, model=model, confirmation=address, refuse=True)
+                        send("ollamaturn", id=model, drive=drive, model=model, prompt="private", refuse=True)
                         continue
+                    # No chat may start from another provider or from an
+                    # inventory form that includes a prompt in its approval.
+                    fields = preview(engine)
+                    start = {k: v for k, v in fields.items() if k != "engine"}
+                    if engine == "ollama":
+                        start["prompt"] = "private"
+                    send("ollamachat", refuse=True, **start)
+                    spent(fields)
                     fields = preview(engine)
                     send("cancel")
                     spent(fields)
@@ -244,6 +254,9 @@ def exercise(root):
                     """], input=json.dumps([reply, dict(fields, context=context)]), text=True, check=True, timeout=10)
                     spent(fields)
 
+                    # Even a successful inventory request is never a chat grant.
+                    send("ollamachat", refuse=True, **{k: v for k, v in fields.items() if k != "engine"})
+                    send("ollamaturn", id=fields["id"], drive=drive, model=model, prompt="private", refuse=True)
                     row = rows[engine]
                     failures = [[], [row, row], [dict(row, remote_host="hidden-sentinel")]]
                     if engine == "lmstudio":

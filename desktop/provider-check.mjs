@@ -153,12 +153,15 @@ function showProviderReport(model, {engine, mode, report, inquiry}, candidate, e
     edit()
   }
   const review = () => providerInquiry(model, engine, inputs.context, inquiry, adjust, edit)
+  const chat = candidate && canChatOllama(p, inquiry, offline)
   const offer = !candidate && !inquiry && canImportOllama(p, offline)
   sheet(w.providerCheck, section, warning(w.providerLimit), raw(w.technical, report),
     offer ? el('p', 'muted', w.ollamaChooseHint) : null,
     actions(close(), button(w.adjust, adjust, 'providerAdjust'),
       offer ? button(w.ollamaImport, () => planOllama(model, p, edit), 'ollamaImport') : null,
-      inquiry ? button(w.providerLoaded, review, 'providerLoaded') : null))
+      inquiry ? button(w.providerLoaded, review, 'providerLoaded') : null,
+      chat ? button(w.ollamaChatTitle, () => ollamaChatReview(model, candidate, inputs.context, inquiry, adjust),
+        'ollamaChat') : null))
 }
 
 async function planOllama(model, provider, edit) {

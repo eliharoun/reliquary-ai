@@ -1180,6 +1180,74 @@ dialog .actions {
   cursor: default;
 }
 
+dialog:has(.ollamaConversation, .ollamaOpening) {
+  width: 680px;
+}
+.ollamaMeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 4px;
+}
+.ollamaProgress {
+  color: var(--action);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.ollamaTranscript {
+  height: clamp(120px, 100vh - 420px, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-block: 16px;
+  border-top: 1px solid var(--divider);
+}
+.ollamaTranscript:empty {
+  display: grid;
+  place-items: center;
+  padding-inline: 12%;
+  text-align: center;
+  color: var(--secondary);
+}
+.ollamaConversation .ollamaTranscript:empty::before {
+  content: attr(data-empty);
+}
+.ollamaMessage {
+  padding: 12px 14px;
+  margin: 10px 6px 0 0;
+  border-radius: 12px;
+}
+.ollamaMessage:has(.ollamaUser) {
+  background: var(--selection);
+  margin-left: 9%;
+}
+.ollamaAssistant,
+.ollamaUser {
+  white-space: pre-wrap;
+  line-height: 1.55;
+  margin-top: 4px;
+  user-select: text;
+}
+.ollamaPrompt {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--canvas);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 12px 14px;
+  resize: vertical;
+  max-height: 30vh;
+}
+.ollamaPrompt:focus-visible,
+.ollamaTranscript:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.ollamaConversation [hidden], .ollamaOpening [hidden] {
+  display: none;
+}
 dialog .installSelection {
   font: inherit;
   background: var(--surface);

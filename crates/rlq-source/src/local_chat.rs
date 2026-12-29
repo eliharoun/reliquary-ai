@@ -4,6 +4,42 @@ use reqwest::{Client, header};
 use serde_json::Value;
 use std::time::Duration;
 
+// Keep the original request future and timeout across polls. Recreating the
+// request here could submit the same prompt twice.
+async fn interruptible<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    let mut pending = std::pin::pin!(work);
+    loop {
+        crate::hub::poll()?;
+        if let Ok(result) = tokio::time::timeout(Duration::from_millis(75), pending.as_mut()).await
+        {
+            crate::hub::poll()?;
+            return result;
+        }
+    }
+}
+
+#[test]
+fn cancel_waiting_request_without_restarting_it() -> Result<()> {
+    use std::sync::atomic::Ordering;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|_| Error::Unavailable)?;
+    let flag = crate::hub::cancellation();
+    let mut starts = 0;
+    let result = runtime.block_on(interruptible(async {
+        starts += 1;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        flag.store(true, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Ok(())
+    }));
+    flag.store(false, Ordering::SeqCst);
+    assert_eq!(result, Err(Error::Cancelled));
+    assert_eq!(starts, 1);
+    Ok(())
+}
+
 pub fn exchange(endpoint: &str, body: Option<&Value>) -> Result<Vec<u8>> {
     match (endpoint, body.is_some()) {
         ("http://127.0.0.1:11434/api/ps" | "http://127.0.0.1:1234/api/v1/models", false)
@@ -51,7 +87,7 @@ fn request(endpoint: &str, body: Option<&Value>) -> Result<Vec<u8>> {
         .enable_all()
         .build()
         .map_err(|_| Error::Unavailable)?;
-    rt.block_on(async {
+    rt.block_on(interruptible(async {
         let client = loopback()?;
         let request = match body {
             Some(doc) => client.post(endpoint).json(doc),
@@ -85,7 +121,7 @@ fn request(endpoint: &str, body: Option<&Value>) -> Result<Vec<u8>> {
             out.extend_from_slice(&chunk)
         }
         Ok(out)
-    })
+    }))
 }
 
 /// Ask only about a locally generated probe. Never follow a redirect.
@@ -141,14 +177,14 @@ pub fn ollama_stream(body: &Value) -> Result<OllamaStream> {
         .enable_all()
         .build()
         .map_err(|_| Error::Unavailable)?;
-    let response = runtime.block_on(async {
+    let response = runtime.block_on(interruptible(async {
         loopback()?
             .post(format!("http://127.0.0.1:{}/api/chat", ollama_port()))
             .json(body)
             .send()
             .await
             .map_err(|_| Error::Unavailable)
-    })?;
+    }))?;
     let mut types = response.headers().get_all(header::CONTENT_TYPE).iter();
     if response.status() != reqwest::StatusCode::OK
         || response.headers().contains_key(header::CONTENT_ENCODING)
@@ -178,10 +214,9 @@ impl OllamaStream {
         let mut line = Vec::new();
         loop {
             if self.pending.is_empty() {
-                let Some(chunk) = self
-                    .runtime
-                    .block_on(self.response.chunk())
-                    .map_err(|_| Error::Unavailable)?
+                let Some(chunk) = self.runtime.block_on(interruptible(async {
+                    self.response.chunk().await.map_err(|_| Error::Unavailable)
+                }))?
                 else {
                     return if line.is_empty() {
                         Ok(None)

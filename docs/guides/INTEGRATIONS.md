@@ -134,6 +134,20 @@ Use its actual context length. The service can keep or forward prompts
 and earlier turns even when Reliquary AI history is off. The development
 tests used simulated replies. Live inference is still unqualified.
 
+### Chat in the Mac app
+
+1. Open the saved GGUF in **My models** and choose **Check Ollama or LM Studio**.
+2. Select **Ollama**. Enter the loaded model’s **Context length in tokens**.
+3. Under **Compare with an existing model**, select **Choose folder** and pick the private Ollama models root. Select the entry for your imported tag.
+4. After the weights match, choose **Chat with Ollama**. Check the library path, tag and context. Confirm that you trust the service with each message and the conversation so far. Type `127.0.0.1:11434` and select **Start chat**.
+5. Type a message and select **Send** or press **Command-Return**. Replies appear as plain text. **Stop and clear** interrupts a reply and ends the session. **Close and clear** also discards unsent text.
+
+The Mac app keeps this conversation in memory only, even if history is enabled. Sessions last up to an hour or 16 turns. Each message can use up to 8,192 UTF-8 bytes. A long conversation can reach the size limit sooner. To reconnect or start over, compare the model again. Clearing the window cannot remove data already sent to Ollama.
+
+If you don’t see **Chat with Ollama**, confirm you have the tested Apple silicon build, offline mode is off and you selected a matching Reliquary AI import. If the connection fails, check that the models root is private to your user, the drive is connected and the tag and loaded context still match. The app won’t start Ollama or load the model for you.
+
+### Chat in a terminal or browser
+
 Replace MODEL with the vault model ID and PLAN_ID with the ID in the tag
 returned by the import. Run in a private terminal. Omit `--browser` for
 terminal chat.

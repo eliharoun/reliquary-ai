@@ -85,6 +85,8 @@ document.title = w.brand
 document.body.append(header, main, live, dialog)
 dialog.setAttribute('aria-labelledby', 'sheetTitle')
 let reviewing = false
+window.ollamaDelta = event => currentOllamaChat?.delta(event) ?? false
+window.addEventListener('pagehide', () => currentOllamaChat?.close())
 dialog.oncancel = (e) => {
   e.preventDefault()
   dismiss()
@@ -93,6 +95,7 @@ document.addEventListener('pointerdown', (e) => {
   if (!dialog.open) e.target.closest('button')?.focus({ preventScroll: true })
 })
 async function dismiss() {
+  if (currentOllamaChat) return currentOllamaChat.close()
   if (busy) return
   if (emergencyOpen) {
     emergencyOpen = false

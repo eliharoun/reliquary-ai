@@ -57,6 +57,8 @@ def exercise(root, vault, run, report, data, binary):
             if self.path == "/api/tags" and mode == "remote-tag":
                 row["remote_model"] = "untrusted"
             if self.path == "/api/ps":
+                if mode == "public-store" and requests.count("/api/ps")==2:
+                    store.chmod(0o755)
                 if mode == "revoke" and requests.count("/api/ps")==2:
                     pin.rename(revoked)
                 if mode == "seal" and requests.count("/api/ps")==2:
@@ -196,6 +198,13 @@ def exercise(root, vault, run, report, data, binary):
                 requests.clear()
                 session(address+"\nsecret-prompt\n/quit")
                 assert not chats and requests
+            mode = "public-store"
+            requests.clear()
+            try:
+                session(address+"\nsecret-prompt\n/quit")
+                assert store.stat().st_mode & 0o077 and not chats
+            finally:
+                store.chmod(0o700)
             for mode, target in (("revoke",pin), ("seal",signature)):
                 requests.clear()
                 try:
