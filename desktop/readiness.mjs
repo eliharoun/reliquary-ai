@@ -125,6 +125,7 @@ function drillReview() {
     error.textContent = ''
     const report = await request('drill', fields, w.drillWorking, invalid)
     if (!report) return
+    if (!drillRuntimeMatches(report, fields)) return problem('CHECK_INCOMPLETE')
     const names = new Map(collection.models.map((m) => [m.id, m.name]))
     const rows = report.outcomes.map((row) => {
       const status = w['drill_' + row.status] || w.unknown
@@ -136,6 +137,7 @@ function drillReview() {
         failed ? warning(status) : el('p', '', status),
         row.inputs ? fact(w.fitContext, row.inputs.context) : null,
         row.runtime ? fact(w.runtimeChecked, row.runtime.version) : null,
+        row.runtime ? qualificationView(row.runtime) : null,
       )
       const read = row.drive_read
       if (read) {

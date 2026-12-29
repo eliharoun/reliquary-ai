@@ -966,6 +966,60 @@ fn cache_summary(out: &mut String, item: &Value, flag: &str) {
     }
 }
 
+fn runtime_qualification(out: &mut String, runtime: &Value) {
+    let mut line = |key| out.push_str(&format!("\n{}", t(key)));
+    match runtime.get("qualification").and_then(Value::as_str) {
+        Some("matched") => {
+            line("run-release-matched");
+            if runtime.get("pinned") != Some(&Value::Bool(true)) {
+                line("run-release-auto");
+            }
+            if runtime.get("cache_verified") != Some(&Value::Bool(true)) {
+                line("run-release-no-cache");
+            }
+        }
+        Some("mismatch") => line("run-release-mismatch"),
+        _ => line("run-release-unqualified"),
+    }
+}
+
+#[test]
+fn release_approval_is_separate_from_cache_space_and_past_generation() {
+    let render = |qualification: &str, prepared: bool| {
+        text(&json!({
+            "status":"runtime_checks_pending", "execution":false,
+            "runtime":{"qualification":qualification,"pinned":prepared,
+                "cache_verified":prepared,"cache_peak_bytes":1024,
+                "session_peak_bytes":2048,"local_space_sufficient":prepared,
+                "generated_text":true,"loader_verified":false,"launch_authorized":false}
+        }))
+    };
+    for (status, label) in [
+        ("unqualified", "run-release-unqualified"),
+        ("mismatch", "run-release-mismatch"),
+        ("unknown", "run-release-unqualified"),
+    ] {
+        let report = render(status, true);
+        assert!(report.contains(&t(label)));
+        assert!(report.contains(&t("run-generated-text")));
+        assert!(!report.contains(&t("run-release-matched")));
+    }
+    let missing = render("matched", false);
+    let prepared = render("matched", true);
+    for report in [&missing, &prepared] {
+        assert!(report.contains(&t("run-release-matched")));
+        assert!(report.contains(&t("run-runtime-pending")));
+    }
+    for label in [
+        "run-release-auto",
+        "run-release-no-cache",
+        "session-shortfall",
+    ] {
+        assert!(missing.contains(&t(label)));
+        assert!(!prepared.contains(&t(label)));
+    }
+}
+
 #[test]
 fn selected_storage_explains_why_a_copy_was_skipped() {
     let plan = |confirmed: bool| {
@@ -1554,6 +1608,9 @@ fn text(data: &Value) -> String {
             (Some(v), Some(target)) => format!("{}  {}\n{message}", safe(v), safe(target)),
             _ => message,
         };
+        if let Some(runtime) = data.get("runtime") {
+            runtime_qualification(&mut message, runtime);
+        }
         if let (Some(hash), Some(count), Some(bytes)) = (
             data.pointer("/inputs/inputs_sha256")
                 .and_then(Value::as_str),
@@ -1600,11 +1657,11 @@ fn text(data: &Value) -> String {
             {
                 message.push_str(&format!("\n{}  {required}", t("run-required-libraries")));
             }
+            cache_summary(&mut message, runtime, "cache_verified");
             if runtime.get("generated_text") == Some(&Value::Bool(true)) {
                 message.push_str(&format!("\n{}", t("run-generated-text")));
                 previous_generation(&mut message, runtime);
             }
-            cache_summary(&mut message, runtime, "cache_verified");
         }
         return match data.get("history").and_then(Value::as_bool) {
             Some(flag) => format!("{message}\n{}", history_preference(Some(flag))),

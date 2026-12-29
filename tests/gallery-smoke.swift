@@ -889,11 +889,12 @@ func smoke(_ host: Host) {
         if(expected){
           if(!report.includes(expected+' · macos-arm64-metal')||!report.includes('512')||
              !report.includes('Startup and isolation checks remain pending')||
+             !one('.runtimeQualification')?.textContent.includes('The runtime can’t start.')||
              !report.includes(tag?'Checked the exact version':'Selected automatically'))
             throw Error('incorrect runtime selection')
           click('.runAdjust')
           await wait(()=>one('.runTokens'))
-        }else if(!report.includes('No eligible runtime matched v0.0.1')||report.includes('macos-arm64-metal'))
+        }else if(one('.runtimeQualification')||!report.includes('No eligible runtime matched v0.0.1')||report.includes('macos-arm64-metal'))
           throw Error('missing pin substituted')
       }
       """, arguments: ["modelID": CommandLine.arguments[3], "publicKey": CommandLine.arguments[4]]) {

@@ -8,6 +8,13 @@ export function comparisonFields(ids, repeat, blind, key, version) {
   return fields
 }
 
+export function comparisonInventoryMatches(plan, fields) {
+  if (plan?.execution !== false || plan.runtime_verified !== false ||
+    'qualification' in plan || 'runtime' in plan) return false
+  return fields.key && fields.version ? typeof plan.inventory_match === 'boolean'
+    : !fields.key && !fields.version && !('inventory_match' in plan)
+}
+
 function compareModels() {
   const find = el('input', 'rename')
   find.type = 'search'
@@ -95,6 +102,7 @@ function compareModels() {
     })
     if (plan === false) return show()
     if (!plan) return
+    if (!comparisonInventoryMatches(plan, fields)) return problem('CHECK_INCOMPLETE')
     sheet(w.compareTitle, el('section', 'compareResult',
       el('p', '', w.compareOnly),
       fact(w.compareEligible, format('compareRatio', { count: plan.eligible_count, total: plan.model_count })),
@@ -102,7 +110,7 @@ function compareModels() {
       fact(w.compareResponses, plan.generations), fact(w.compareTokens, plan.max_output_tokens),
       fact(w.compareOrder, plan.blind ? w.compareHidden : w.compareNamed),
       plan.inventory_match == null ? null : plan.inventory_match
-        ? el('p', 'muted', w.drill_runtime_checks_pending) : warning(w.drill_missing_runtime),
+        ? el('p', 'muted', w.compareInventoryOnly) : warning(w.drill_missing_runtime),
       plan.eligible_count < plan.model_count ? warning(w.compareReadiness) : null),
       actions(close(), button(w.adjust, show)))
   }

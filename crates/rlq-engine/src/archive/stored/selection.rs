@@ -110,6 +110,7 @@ pub(crate) fn select_files(
             .and_then(|n| n.checked_add(2 << 30))
             .is_some_and(|n| n <= free);
         let candidate = Candidate {
+            qualification: crate::release::Qualification::Unqualified,
             server_sha256: code.program().digest.clone(),
             library_count: code.libraries().len(),
             required_library_count: code.required_libraries().count(),
@@ -132,6 +133,11 @@ pub(crate) fn select_files(
             previous_generation: None,
             loader_verified: false,
             launch_authorized: false,
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let candidate = Candidate {
+            qualification: crate::supervision::qualification(&candidate),
+            ..candidate
         };
         let code = code.with_cache(cache);
         #[cfg(any(target_os = "linux", target_os = "macos"))]

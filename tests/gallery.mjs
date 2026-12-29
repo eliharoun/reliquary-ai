@@ -951,10 +951,31 @@ test('offline readiness only displays results for the selected model, context an
     cache_verified:true,cache_copy_bytes:0,cache_peak_bytes:0,cache_space_sufficient:true,session_peak_bytes:4096,
     local_space_sufficient:true,manifest_sha256:signer,source_manifest_sha256:signer,server_sha256:signer,
     code_bytes:100,library_count:3,required_library_count:2,generated_text:false,
-    launch_authorized:false,loader_verified:false}
+    launch_authorized:false,loader_verified:false,qualification:'unqualified'}
   const match = {status:'runtime_checks_pending',inputs,runtime}
   const checked = {key:'independent',version,signer}
   assert.ok(valid(match,checked))
+  for (const qualification of ['unqualified','mismatch','matched']) {
+    const runtimeRow = {...runtime,qualification}
+    assert.ok(valid({...match,runtime:runtimeRow},checked))
+    assert.deepEqual(qualificationNotes(runtimeRow),[qualification])
+  }
+  const blocked = {...runtime,qualification:'matched',cache_verified:false,cache_copy_bytes:100,
+    cache_peak_bytes:150,local_space_sufficient:false,cache_space_sufficient:false,pinned:false}
+  assert.ok(valid({...match,runtime:blocked},{key:'independent',signer}))
+  assert.deepEqual(qualificationNotes(blocked),['matched','version','cache','cacheSpace'])
+  assert.deepEqual(qualificationNotes({...blocked,cache_space_sufficient:true}),['matched','version','cache','space'])
+  const drill = {offline:true,capability_passes:0,isolation_verified:false,outcomes:[{...report,...match}]}
+  assert.ok(drillRuntimeMatches(drill,checked))
+  assert.ok(!drillRuntimeMatches(drill,{}))
+  assert.ok(!drillRuntimeMatches(drill,{...checked,version:'v9.9.9'}))
+  for (const qualification of [null,undefined,'ready','__proto__',true,['matched']]) {
+    const changed = {...runtime,qualification}
+    if (qualification === undefined) delete changed.qualification
+    assert.equal(qualificationNotes(changed),null)
+    assert.ok(!valid({...match,runtime:changed},checked))
+    assert.ok(!drillRuntimeMatches({...drill,outcomes:[{...report,...match,runtime:changed}]},checked))
+  }
   assert.equal(valid(match),false)
   for (const change of [{signer:'c'.repeat(64)},{version:'v2.0.0'},{pinned:false},{target:'windows-x64-cpu'},
     {launch_authorized:true},{loader_verified:true},{generated_text:true},{cache_copy_bytes:100},
@@ -968,4 +989,22 @@ test('offline readiness only displays results for the selected model, context an
   assert.ok(valid({...match,drive_read},checked))
   for (const change of [{below_threshold:false},{required_local_bytes:1},{runtime_peak_bytes:0},{local_shortfall_bytes:1}])
     assert.equal(valid({...match,drive_read:{...drive_read,...change}},checked),false)
+})
+
+import { qualificationNotes, drillRuntimeMatches } from '../desktop/run-check.mjs'
+import { comparisonInventoryMatches } from '../desktop/compare.mjs'
+
+test('comparison shows only inventory evidence from an explicitly selected runtime', () => {
+  const result = {execution:false, runtime_verified:false}
+  const pin = {key:'key',version:'v1.0.0'}
+  assert.ok(comparisonInventoryMatches(result,{}))
+  assert.ok(!comparisonInventoryMatches(result,pin))
+  for (const inventory_match of [true,false]) {
+    const plan = {...result,inventory_match}
+    assert.ok(comparisonInventoryMatches(plan,pin))
+    assert.ok(!comparisonInventoryMatches(plan,{}))
+    for (const change of [{execution:true},{runtime_verified:true},{inventory_match:'matched'},
+      {runtime:{qualification:'matched'}},{qualification:'matched'}])
+      assert.ok(!comparisonInventoryMatches({...plan,...change},pin))
+  }
 })

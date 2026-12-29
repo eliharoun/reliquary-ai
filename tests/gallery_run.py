@@ -104,9 +104,18 @@ def exercise(root, runtime=False):
             assert short["status"] == "runtime_checks_pending" and short["inputs"]["context"] == 512
             pin = short["runtime"]
             assert pin["version"] == "v1.9.0" and pin["pinned"] and not pin["cache_verified"]
+            assert pin["qualification"] == "unqualified"
             current = review(key=key)["runtime"]
             assert current["version"] == "v1.10.0" and not current["pinned"] and current["cache_verified"]
+            assert current["qualification"] == "unqualified"
             assert not current["launch_authorized"] and not current["loader_verified"]
+            drill = send("drill", key=key, version="v1.10.0")
+            assert drill["offline"] and not drill["isolation_verified"] and not drill["capability_passes"]
+            candidates = {row["model_id"]: row["runtime"] for row in drill["outcomes"] if "runtime" in row}
+            assert {model, local_id} <= candidates.keys()
+            for candidate in candidates.values():
+                assert candidate["qualification"] == "unqualified"
+                assert candidate["pinned"] and not candidate["launch_authorized"]
             assert review(key=key, version="v0.0.1")["status"] == "missing_runtime"
             send("runcheck", **fields, context=4097, error="INVALID_INPUT")
             send("runcheck", **fields, key=OTHER, error="IDENTITY_UNCONFIRMED")

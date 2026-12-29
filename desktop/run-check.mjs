@@ -1,5 +1,55 @@
 // This read-only report can never authorize a launch, even if a signed
 // measurement exists for the selected model and runtime.
+export function qualificationNotes(runtime) {
+  const verdict = runtime?.qualification
+  if (!['unqualified','mismatch','matched'].includes(verdict)) return null
+  const notes = [verdict]
+  if (verdict === 'matched') {
+    if (!runtime.pinned) notes.push('version')
+    if (!runtime.cache_verified) notes.push('cache')
+    if (!runtime.cache_space_sufficient) notes.push('cacheSpace')
+    else if (!runtime.local_space_sufficient) notes.push('space')
+  }
+  return notes
+}
+
+function qualificationView(runtime) {
+  const notes = qualificationNotes(runtime)
+  if (!notes) return warning(w.runFailed)
+  return el('section', 'runtimeQualification',
+    el('h3', '', w.releaseReview),
+    ...notes.map(key => key === 'matched' ? el('p', '', w.releaseNotes[key]) : warning(w.releaseNotes[key])))
+}
+
+function validRunCandidate(r, version) {
+  const digest = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)
+  const count = n => Number.isSafeInteger(n) && n >= 0
+  const flag = b => typeof b === 'boolean'
+  if (!qualificationNotes(r) || r.pinned !== Boolean(version) ||
+    (version && version !== r.version) || typeof r.version !== 'string' || !/^v(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(r.version) ||
+    !['macos-arm64-metal','linux-x64-cpu','linux-arm64-cpu'].includes(r.target) ||
+    typeof r.commit !== 'string' || !/^[a-f0-9]{40}$/.test(r.commit) || r.loader_verified !== false || r.launch_authorized !== false ||
+    ![r.signer,r.server_sha256,r.source_manifest_sha256,r.manifest_sha256].every(digest) ||
+    ![r.code_bytes,r.library_count,r.required_library_count,r.session_peak_bytes,
+      r.cache_peak_bytes,r.cache_copy_bytes].every(count) || !r.code_bytes ||
+    r.library_count < r.required_library_count || !r.session_peak_bytes ||
+    ![r.local_space_sufficient,r.cache_space_sufficient,r.cache_verified].every(flag) ||
+    r.cache_verified !== (r.cache_copy_bytes === 0) || r.cache_verified !== (r.cache_peak_bytes === 0) ||
+    r.cache_peak_bytes < r.cache_copy_bytes || r.generated_text !== ('previous_generation' in r)) return false
+  const old = r.previous_generation
+  return !r.generated_text || Boolean(old && typeof old.date === 'string' && count(old.visible_tokens) &&
+    count(old.measured_millitokens_per_second) && (!('chat_passed' in old) || flag(old.chat_passed)))
+}
+
+export function drillRuntimeMatches(report, fields) {
+  return report?.offline === true && report.isolation_verified === false && report.capability_passes === 0 &&
+    Array.isArray(report.outcomes) && report.outcomes.every(row => {
+      if (row?.execution !== false || row.history !== false) return false
+      if (row.status !== 'runtime_checks_pending') return !('runtime' in row)
+      return !!fields.key && validRunCandidate(row.runtime, fields.version)
+    })
+}
+
 export function runMatches(result, {drive, model, context, key, version, signer}) {
   const row = result?.report
   const count = n => Number.isSafeInteger(n) && n >= 0
@@ -17,20 +67,7 @@ export function runMatches(result, {drive, model, context, key, version, signer}
   if (status === 'missing_runtime') {
     if ('runtime' in row) return false
   } else {
-    if (!r || !key || !digest(signer) || r.signer !== signer || r.pinned !== Boolean(version) ||
-      (version && version !== r.version) || !/^v(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(r.version) ||
-      !['macos-arm64-metal','linux-x64-cpu','linux-arm64-cpu'].includes(r.target) ||
-      !/^[a-f0-9]{40}$/.test(r.commit) || r.loader_verified !== false || r.launch_authorized !== false ||
-      ![r.server_sha256,r.source_manifest_sha256,r.manifest_sha256].every(digest) ||
-      ![r.code_bytes,r.library_count,r.required_library_count,r.session_peak_bytes,
-        r.cache_peak_bytes,r.cache_copy_bytes].every(count) || !r.code_bytes ||
-      r.library_count < r.required_library_count || !r.session_peak_bytes ||
-      ![r.local_space_sufficient,r.cache_space_sufficient,r.cache_verified].every(flag) ||
-      r.cache_verified !== (r.cache_copy_bytes === 0) || r.cache_verified !== (r.cache_peak_bytes === 0) ||
-      r.cache_peak_bytes < r.cache_copy_bytes || r.generated_text !== ('previous_generation' in r)) return false
-    const old = r.previous_generation
-    if (r.generated_text && (!old || typeof old.date !== 'string' || !count(old.visible_tokens) ||
-      !count(old.measured_millitokens_per_second) || ('chat_passed' in old && !flag(old.chat_passed)))) return false
+    if (!key || !validRunCandidate(r, version) || r.signer !== signer) return false
   }
   if ('drive_read' in row) {
     const peak = r ? r.cache_peak_bytes + r.session_peak_bytes : undefined
@@ -171,12 +208,13 @@ function showRunCheck(drive, model, row, fields, edit) {
     section.append(el('section', 'workItem',
       el('h3', '', r.version + ' · ' + r.target),
       el('p', '', r.pinned ? w.runExact : w.runAutomatic),
+      qualificationView(r),
       fact(w.runtimeCommit, r.commit), fact(w.installSigner, r.signer),
       fact(w.runDependencies, r.required_library_count + ' / ' + r.library_count),
       fact(w.runCode, bytes(r.code_bytes)),
       r.cache_verified ? fact(w.runtimeCache, w.verified) : fact(w.runtimeCacheCost, bytes(r.cache_peak_bytes)),
       fact(w.runSession, bytes(r.session_peak_bytes)),
-      !r.local_space_sufficient ? warning(w.runSpace) : null))
+      !r.local_space_sufficient && r.qualification !== 'matched' ? warning(w.runSpace) : null))
     const previous = r.previous_generation
     if (previous) section.append(el('section', 'workItem',
       el('h3', '', w.runPrevious), el('p', 'muted', w.runHistorical),

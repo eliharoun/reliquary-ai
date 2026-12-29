@@ -1,7 +1,7 @@
 //! Assemble the watcher request from the observed vault and the independent
 //! host policy. Never accept executable paths, cache locations or route lists.
 use super::*;
-use crate::{archive::stored::selection::select_files, isolation::Method};
+use crate::archive::stored::selection::select_files;
 use owner_release::Approved;
 use std::{io::ErrorKind::PermissionDenied as DENY, path::Path};
 
@@ -79,18 +79,12 @@ impl Launch {
         version: &str,
         key: &str,
     ) -> io::Result<Self> {
-        let (target, method) = match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("macos", "aarch64") => ("macos-arm64-metal", Method::MacSandbox),
-            ("linux", arch) if sysinfo::System::distribution_id() == "ubuntu" => {
-                let target = match arch {
-                    "x86_64" => "linux-x64-cpu",
-                    "aarch64" => "linux-arm64-cpu",
-                    _ => return Err(DENY.into()),
-                };
-                (target, Method::Namespace)
-            }
-            _ => return Err(DENY.into()),
-        };
+        if cfg!(target_os = "linux") && sysinfo::System::distribution_id() != "ubuntu" {
+            return Err(DENY.into());
+        }
+        let (target, method) =
+            owner_release::strict_target((std::env::consts::OS, std::env::consts::ARCH))
+                .ok_or(DENY)?;
         let release = Approved::for_host(version, target, &method, false)?;
         Self::prepare_chat(inputs, profile, session, version, key, target, release)
     }

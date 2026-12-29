@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Explain independent release approval in offline runtime checks · 29 December 2026
+
+D598 updates the engine, CLI and gallery reports, locales, schemas, guides and tests. Native Apple silicon gallery, signed worker and CLI fixtures passed unqualified release reporting, exact pin and automatic selection, missing pin, cache reuse and tamper refusal. Seven owner policy and 46 Node tests passed. Workspace passed 434 with 40 ignored. Build, formatting, Clippy for workspace and gateway, policy, schema, language, cargo-deny and diff checks exited 0. The application has no qualified release. No real model ran. Hosted CI, hardware trials and gates remain pending.
+
 ## 2.3 • Bind offline watcher preparation to independent runtime approval · 29 December 2026
 
 D597 updates engine selection, watcher, Cargo metadata, runtime guide, CI and fixtures. The sandbox prevented two subprocess checks. Concurrent builds later hit the 2 GiB reserve. After clearing generated compiler objects, reruns with local process permissions and unchanged reserve passed 432 workspace tests with 40 ignored, 104 engine tests with 28 ignored, the opt-in Apple silicon signed handoff and all 19 socket tests. The inert handoff exercised rejection without approval, an incorrect digest, replaced model pins and swapped session directories. Format, Clippy for workspace and gateway, build, policy, schema, language, cargo-deny and diff checks exited 0. Gateway tests compiled for Intel Mac and both Linux architectures. No release is qualified, no fixture server was executed by the signed handoff and no real inference ran. Client wiring, live publisher and loader checks, interruption trials, hosted CI and all acceptance gates remain pending.

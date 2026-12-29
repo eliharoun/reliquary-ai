@@ -286,9 +286,19 @@ pub struct PreviousGeneration {
     pub chat_passed: Option<bool>,
 }
 
+/// Comparison with the application release pins, independent of local setup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Qualification {
+    Unqualified,
+    Mismatch,
+    Matched,
+}
+
 /// Static evidence for the requested host only. This is never a launch token.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct Candidate {
+    pub qualification: Qualification,
     pub server_sha256: String,
     pub library_count: usize,
     pub required_library_count: usize,

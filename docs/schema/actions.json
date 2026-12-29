@@ -1224,6 +1224,9 @@
               }
             ]
           },
+          "qualification": {
+            "$ref": "#/$defs/Qualification"
+          },
           "required_library_count": {
             "format": "uint",
             "minimum": 0,
@@ -1251,6 +1254,7 @@
           }
         },
         "required": [
+          "qualification",
           "server_sha256",
           "library_count",
           "required_library_count",
@@ -1475,6 +1479,15 @@
           "missing",
           "partial",
           "enforced"
+        ],
+        "type": "string"
+      },
+      "Qualification": {
+        "description": "Comparison with the application release pins, independent of local setup.",
+        "enum": [
+          "unqualified",
+          "mismatch",
+          "matched"
         ],
         "type": "string"
       },
@@ -7519,6 +7532,9 @@
               }
             ]
           },
+          "qualification": {
+            "$ref": "#/$defs/Qualification"
+          },
           "required_library_count": {
             "format": "uint",
             "minimum": 0,
@@ -7546,6 +7562,7 @@
           }
         },
         "required": [
+          "qualification",
           "server_sha256",
           "library_count",
           "required_library_count",
@@ -7736,6 +7753,15 @@
           "import_approved"
         ],
         "type": "object"
+      },
+      "Qualification": {
+        "description": "Comparison with the application release pins, independent of local setup.",
+        "enum": [
+          "unqualified",
+          "mismatch",
+          "matched"
+        ],
+        "type": "string"
       },
       "RunStatus": {
         "enum": [
@@ -7968,6 +7994,9 @@
               }
             ]
           },
+          "qualification": {
+            "$ref": "#/$defs/Qualification"
+          },
           "required_library_count": {
             "format": "uint",
             "minimum": 0,
@@ -7995,6 +8024,7 @@
           }
         },
         "required": [
+          "qualification",
           "server_sha256",
           "library_count",
           "required_library_count",
@@ -8144,6 +8174,15 @@
           "measured_millitokens_per_second"
         ],
         "type": "object"
+      },
+      "Qualification": {
+        "description": "Comparison with the application release pins, independent of local setup.",
+        "enum": [
+          "unqualified",
+          "mismatch",
+          "matched"
+        ],
+        "type": "string"
       },
       "RunStatus": {
         "enum": [

@@ -1,8 +1,10 @@
 //! Independent owner input. Never deserialize this from a candidate,
 //! portable records, the model, or the cache.
 use super::valid_key;
-use crate::{isolation::Method, release::Candidate};
-#[cfg(any(test, feature = "gateway-http"))]
+use crate::{
+    isolation::Method,
+    release::{Candidate, Qualification},
+};
 use std::io;
 
 pub(super) struct Approved {
@@ -17,6 +19,43 @@ pub(super) struct Approved {
     method: Method,
 }
 
+// Qualification describes the signed release only. It grants no capability.
+// The watcher obtains its own independent approval and repeats the comparison.
+pub(crate) fn qualification(current: &Candidate) -> Qualification {
+    classify(
+        current,
+        (std::env::consts::OS, std::env::consts::ARCH),
+        Approved::qualified(),
+    )
+}
+
+pub(super) fn strict_target(host: (&str, &str)) -> Option<(&'static str, Method)> {
+    match host {
+        ("macos", "aarch64") => Some(("macos-arm64-metal", Method::MacSandbox)),
+        ("linux", "x86_64") => Some(("linux-x64-cpu", Method::Namespace)),
+        ("linux", "aarch64") => Some(("linux-arm64-cpu", Method::Namespace)),
+        _ => None,
+    }
+}
+
+fn classify(
+    current: &Candidate,
+    host: (&str, &str),
+    releases: impl Iterator<Item = Approved>,
+) -> Qualification {
+    let Some((target, method)) = strict_target(host) else {
+        return Qualification::Unqualified;
+    };
+    if target != current.target {
+        return Qualification::Unqualified;
+    }
+    match Approved::select(releases, host, &current.version, target, &method, false) {
+        Err(_) => Qualification::Unqualified,
+        Ok(pin) if pin.same_release(current) => Qualification::Matched,
+        Ok(_) => Qualification::Mismatch,
+    }
+}
+
 pub(super) fn valid_team(team: &str) -> bool {
     team.len() == 10
         && team
@@ -24,7 +63,6 @@ pub(super) fn valid_team(team: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
-#[cfg(any(test, feature = "gateway-http"))]
 impl Approved {
     // Only independently reviewed releases may be compiled into this table.
     // No runtime is qualified yet. Never fall back to the installed inventory.
@@ -32,6 +70,7 @@ impl Approved {
         std::iter::empty()
     }
 
+    #[cfg(any(test, feature = "gateway-http"))]
     pub(super) fn for_host(
         version: &str,
         target: &str,
@@ -99,7 +138,11 @@ impl Approved {
             && observed == &self.method
             && current.cache_verified
             && current.pinned
-            && self.version == current.version
+            && self.same_release(current)
+    }
+
+    fn same_release(&self, current: &Candidate) -> bool {
+        self.version == current.version
             && self.commit == current.commit
             && self.target == current.target
             && self.signer == current.signer
@@ -336,6 +379,7 @@ fn mac_review_requires_an_exact_metal_release_and_sandbox() {
 #[cfg(test)]
 fn fixture_candidate() -> Candidate {
     Candidate {
+        qualification: Qualification::Unqualified,
         version: "v1.2.3".into(),
         target: "linux-x64-cpu".into(),
         signer: "1".repeat(64),
@@ -436,4 +480,55 @@ fn owner_team_is_mandatory_on_mac_and_absent_on_linux() {
         #[cfg(target_os = "macos")]
         assert!(approved.developer_team().is_err());
     }
+}
+
+#[test]
+fn qualification_is_independent_of_readiness_and_history() {
+    use Qualification::*;
+    let linux = ("linux", "x86_64");
+    let mut row = fixture_candidate();
+    let review =
+        |current: &Candidate| classify(current, linux, std::iter::once(Approved::fixture()));
+    assert_eq!(qualification(&row), Unqualified);
+    assert_eq!(review(&row), Matched);
+    assert_eq!(
+        classify(
+            &row,
+            linux,
+            [Approved::fixture(), Approved::fixture()].into_iter()
+        ),
+        Unqualified
+    );
+    assert_eq!(
+        classify(
+            &row,
+            ("macos", "x86_64"),
+            std::iter::once(Approved::fixture())
+        ),
+        Unqualified
+    );
+    row.generated_text = true;
+    row.cache_verified = false;
+    row.pinned = false;
+    row.local_space_sufficient = false;
+    assert_eq!(review(&row), Matched);
+    assert!(!Approved::fixture().preflight(&row, linux, false));
+    for field in 0..5 {
+        let mut changed = row.clone();
+        changed.qualification = Matched;
+        match field {
+            0 => changed.signer = "9".repeat(64),
+            1 => changed.manifest_sha256 = "9".repeat(64),
+            2 => changed.source_manifest_sha256 = "9".repeat(64),
+            3 => changed.server_sha256 = "9".repeat(64),
+            _ => changed.commit = "9".repeat(40),
+        }
+        assert_eq!(review(&changed), Mismatch);
+        assert!(!Approved::fixture().same_release(&changed));
+    }
+    row.version = "v1.2.4".into();
+    assert_eq!(review(&row), Unqualified);
+    row.version = "v1.2.3".into();
+    row.target = "linux-x64-cuda".into();
+    assert_eq!(review(&row), Unqualified);
 }

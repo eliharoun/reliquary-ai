@@ -68,6 +68,9 @@ def exercise(root, vault, run, *, budget=False, generation=False):
         assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
         if code == 0:
             assert not result["execution"] and not result["history"]
+            if "runtime" in result:
+                assert result["runtime"]["qualification"] == "unqualified"
+                assert not result["runtime"]["launch_authorized"]
         return result
 
     def drill(*opts, signer=public, where=vault):
@@ -78,6 +81,9 @@ def exercise(root, vault, run, *, budget=False, generation=False):
         assert report["offline"] and not report["isolation_verified"] and report["capability_passes"]==0
         row, = report["outcomes"]
         assert not row["execution"] and not row["history"]
+        if "runtime" in row:
+            assert row["runtime"]["qualification"] == "unqualified"
+            assert not row["runtime"]["launch_authorized"]
         return row
 
     if generation:
@@ -182,22 +188,34 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     assert chosen["cache_peak_bytes"] == plan["peak_bytes"] > 0
     assert chosen["session_peak_bytes"] > chosen["code_bytes"] and chosen["local_space_sufficient"]
     assert chosen["cache_copy_bytes"] == plan["copy_bytes"] > 0
-    def human_cache(message):
-        reply=subprocess.run(["target/debug/reliquary","--offline","--vault",vault,"run","sample",
-                              "--verify-key",public,"--dry-run"],capture_output=True,timeout=30,
+    def plain(*args, code=0):
+        before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        reply=subprocess.run(["target/debug/reliquary","--offline","--plain","--vault",vault,*args],
+                             capture_output=True,timeout=30,
                              env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state")))
-        assert reply.returncode==0 and message in reply.stdout,reply.returncode
-        assert chosen["server_sha256"].encode() in reply.stdout and b"leaf.dylib" not in reply.stdout
-        assert b"Additional temporary space per session" in reply.stdout
-        assert b"Required server libraries  2" in reply.stdout
-        assert b"Signed libraries  3" in reply.stdout and str(chosen["code_bytes"]).encode() in reply.stdout
-        assert public.encode() not in reply.stdout+reply.stderr and str(root).encode() not in reply.stdout
+        assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+        assert reply.returncode == code, reply.returncode
+        output = reply.stdout + reply.stderr
+        assert public.encode() not in output and str(root).encode() not in output
+        return reply.stderr if code else reply.stdout
+
+    blocked = b"Launch is blocked. Reliquary AI could not identify a single independently approved release"
+
+    def human_cache(message):
+        output = plain("run","sample","--verify-key",public,"--dry-run")
+        assert message in output and blocked in output
+        assert chosen["server_sha256"].encode() in output and b"leaf.dylib" not in output
+        assert b"Additional temporary space per session" in output
+        assert b"Required server libraries  2" in output
+        assert b"Signed libraries  3" in output and str(chosen["code_bytes"]).encode() in output
     human_cache(b"Estimated space for a private cache copy")
     run(*cache_args, "--yes")
     human_cache(b"Private cache data matches this signed inventory.")
     cached = check()["runtime"]
     assert cached == dict(chosen, cache_verified=True, cache_peak_bytes=0, cache_copy_bytes=0)
     assert drill()["runtime"] == cached
+    output = plain("check","--drill","--verify-key",public,"--engine-version",chosen["version"],code=6)
+    assert blocked in output and b"Private cache data matches this signed inventory." in output
     cache = root/"state"/plan["destination"].split("/")[-1]
     payload = cache/"payload"/"llama-server"
     cached_lib=cache/"payload"/"leaf.dylib"
@@ -260,6 +278,11 @@ tasks:
                        [public, str(root), "sample", "archive", "private-sentinel", pin["manifest_sha256"]])
             return result["inventory_match"]
     assert compare("v1.9.0") is True
+    preview = plain("compare",tasks,"--blind","--dry-run","--model","sample","--model","archive",
+                    "--runtime-key",public,"--engine-version","v1.9.0")
+    assert b"This check alone does not authorize launch." in preview
+    assert b"No prompts were sent." in preview and b"private-sentinel" not in preview
+    assert pin["manifest_sha256"].encode() not in preview
     assert compare("v2.0.0") is False
     compare("v1.10.0",code=6)
     mixed = run("check","--drill","--verify-key",public,code=6)

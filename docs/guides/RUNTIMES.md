@@ -96,6 +96,20 @@ rlq --offline run MODEL --verify-key KEY --engine-version v1.2.3 --dry-run
 
 An eligible model can return `runtime_checks_pending` with the selected version, target, commit and inventory digests. The preview checks Apple Silicon Metal or a native Ubuntu CPU target. An explicit pin never falls back. A missing target or higher minimum OS can exclude a version. Damaged data or a failed signature stops selection. No program is launched. Loader, operating system trust and isolation checks are still required.
 
+### Why a signed runtime can still be blocked
+
+A signature confirms that the files match the inventory signed by the key you supplied. Reliquary AI separately checks whether this build approves that release for your computer. **This preview has no approved releases.** Downloading the files again, copying them to the cache or supplying a different key cannot add an approval.
+
+The Mac gallery and CLI show this result when they find a signed runtime. In JSON, look for `runtime.qualification` in the run preview or in each model’s drill result.
+
+| Value | Meaning |
+| --- | --- |
+| `unqualified` | Reliquary AI could not find a unique approval for this version and platform. Keep the runtime disabled. |
+| `mismatch` | The signer, commit, inventories or server differs from the approved release. Stop and verify the source of your files. |
+| `matched` | The release matches the approval. Exact version selection, a verified private cache, free space, loading and isolation checks are still required. |
+
+A previous successful run never changes this result.
+
 For a text model that passes the preliminary checks, the preview and offline drill show the context in tokens, the number of verified weight files, their total size and a SHA-256 for the ordered list. This digest covers the signed file names, lengths and hashes across all shards. The individual paths stay private. The preview also hashes the primary GGUF’s embedded chat template without displaying or running it.
 
 When you supply a runtime verification key, an explicit version takes priority. Otherwise a matching signed record of generated text can select a previously working release ahead of a newer one. Reliquary AI checks the installed files again. The JSON field `generated_text` refers to historical evidence only. When a record matches, `run --dry-run` and `check --drill` show when it ran, the visible token count, measured tokens per second and whether the previous arithmetic check passed. In JSON, `runtime.previous_generation` reports speed in thousandths of a token per second. Older records can omit `chat_passed`. The private watcher can finalize signed measurements after shutdown. The public CLI still cannot launch a trusted runtime or record a live run.

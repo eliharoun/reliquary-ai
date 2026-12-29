@@ -96,6 +96,7 @@ mod linux_files;
 #[cfg(any(test, target_os = "linux"))]
 mod namespace;
 mod owner_release;
+pub(crate) use owner_release::qualification;
 #[cfg(feature = "gateway-http")]
 mod prepare;
 #[cfg(target_os = "linux")]
