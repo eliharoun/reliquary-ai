@@ -2,9 +2,21 @@
 //! pending removal ticket can authorize only its own remaining staging tree.
 use super::*;
 
+enum Maintenance {
+    Repair,
+    Remove {
+        release_retention: bool,
+    },
+    Cache {
+        target: String,
+        clear: bool,
+        finish_removal: bool,
+    },
+}
+
 impl DesktopReview {
     pub fn repair_engine(context: Context, version: String, key: String) -> Result<Self> {
-        Self::installed_engine(context, version, key, None)
+        Self::installed_engine(context, version, key, Maintenance::Repair)
     }
 
     pub fn remove_engine(
@@ -13,14 +25,49 @@ impl DesktopReview {
         key: String,
         release_retention: bool,
     ) -> Result<Self> {
-        Self::installed_engine(context, version, key, Some(release_retention))
+        Self::installed_engine(
+            context,
+            version,
+            key,
+            Maintenance::Remove { release_retention },
+        )
+    }
+
+    /// Copy verified data to this profile or approve clearing one selected
+    /// copy. This never authorizes loading or launching engine code.
+    pub fn cache_engine(
+        context: Context,
+        version: String,
+        target: String,
+        key: String,
+        clear: bool,
+        finish_removal: bool,
+    ) -> Result<Self> {
+        if (finish_removal && !clear)
+            || !rlq_engine::release::STANDARD
+                .iter()
+                .chain(rlq_engine::release::EXTRA)
+                .any(|(id, _)| *id == target)
+        {
+            return Err(Fault::Invalid);
+        }
+        Self::installed_engine(
+            context,
+            version,
+            key,
+            Maintenance::Cache {
+                target,
+                clear,
+                finish_removal,
+            },
+        )
     }
 
     fn installed_engine(
         mut context: Context,
         version: String,
         key: String,
-        removal: Option<bool>,
+        action: Maintenance,
     ) -> Result<Self> {
         if !context.offline_desktop()
             || context.engine_source.is_some()
@@ -42,13 +89,28 @@ impl DesktopReview {
                 .as_bytes(),
         );
         context.engine_key = Some(key);
-        let input = match removal {
-            Some(release_retention) => Input::RemoveEngine {
+        let input = match action {
+            Maintenance::Cache {
+                target,
+                clear,
+                finish_removal,
+            } => {
+                context.local(false)?.ok_or(Fault::Missing)?;
+                Input::CacheEngine {
+                    version,
+                    target,
+                    signer,
+                    initialize: false,
+                    clear,
+                    finish_removal,
+                }
+            }
+            Maintenance::Remove { release_retention } => Input::RemoveEngine {
                 version,
                 signer,
                 release_retention,
             },
-            None => Input::RepairEngine {
+            Maintenance::Repair => Input::RepairEngine {
                 version,
                 signer,
                 recovery_sha256: None,
@@ -58,10 +120,13 @@ impl DesktopReview {
         let plan = context.plan(input)?;
         generation.verify_vault(&vault, &context.vault)?;
         profile.verify(&context, &binding)?;
-        if removal.is_some() {
-            plan.confirmation()?;
-        } else if !plan.is_desktop_engine_repair() {
-            return Err(Fault::Restricted);
+        match plan.input {
+            Input::RemoveEngine { .. } | Input::CacheEngine { clear: true, .. } => {
+                plan.confirmation()?;
+            }
+            Input::CacheEngine { .. } if plan.is_engine_cache() => {}
+            Input::RepairEngine { .. } if plan.is_desktop_engine_repair() => {}
+            _ => return Err(Fault::Restricted),
         }
         Ok(Self { context, plan })
     }

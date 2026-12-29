@@ -59,6 +59,7 @@ func document() throws -> String {
     \(try read("desktop/install.mjs"))
     \(try read("desktop/engine-repair.mjs"))
     \(try read("desktop/engine-remove.mjs"))
+    \(try read("desktop/engine-cache.mjs"))
     \(try read("desktop/history.mjs"))
     \(try read("desktop/undo.mjs"))
     \(try read("desktop/preferences.mjs"))
@@ -263,10 +264,11 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     var pickedPath: String?
     var selectedEngine: [String: String]?
     let runtimeSigner: String?
-    if ["enginefolder", "repairengine", "removeengine"].contains(op) {
+    if ["enginefolder", "repairengine", "removeengine", "cacheengine"].contains(op) {
       var fields: Set<String> = ["op", "drive", "key", "version"]
       if op == "enginefolder" { fields.insert("selection") }
       if op == "removeengine" { fields.insert("retention") }
+      if op == "cacheengine" { fields.formUnion(["target", "mode"]) }
       guard Set(request.keys) == fields,
         let key = request["key"], key.hasPrefix("ed25519:"),
         let bytes = Data(base64Encoded: String(key.dropFirst(8))), bytes.count == 32,

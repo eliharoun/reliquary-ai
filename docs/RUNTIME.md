@@ -13,6 +13,8 @@ Begin only after Gate 1. Keep engine acquisition, verification, execution and ev
 
 ### Private cache creation and reuse
 
+The Mac gallery uses the connected drive and an existing private profile. A dedicated offline review binds the drive, exact installed target, version, independently supplied signer and action. Creation and reuse require the signer fingerprint. Both removal actions require typing the complete operation ID from the current review. The renderer checks the destination and expected cost against the action before offering approval. A cache remains a private data copy and confers no authority to execute the payload.
+
 Bind the copy to the reviewed source file stamps, including the signed inventory and signature. Revalidate the named vault, local profile, lock and approval time bounds during copying. Check the original stamps and the pending tree again before the exclusive rename. Recheck the source stamps and final cache before reporting either creation or reuse. Leave failed partial copies separate.
 
 ### Interrupted private cache removal

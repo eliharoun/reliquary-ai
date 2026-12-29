@@ -75,7 +75,15 @@ impl Context {
             return Err(Fault::Invalid);
         };
         if self.caller != "cli"
-            || !rlq_engine::release::stable_tag(version)
+            && (!self.offline_desktop()
+                || self.desktop_engine_action.as_deref() != Some(input)
+                || self.engine_evidence.is_some()
+                || self.engine_source.is_some()
+                || *initialize)
+        {
+            return Err(Fault::Restricted);
+        }
+        if !rlq_engine::release::stable_tag(version)
             || (*finish_removal && (!*clear || *initialize))
             || !rlq_vault::paths::component(target)
         {

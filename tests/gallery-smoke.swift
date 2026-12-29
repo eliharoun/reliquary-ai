@@ -828,6 +828,71 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5,
+    ["--cache-copy", "--cache-finish", "--cache-clear"].contains(CommandLine.arguments[2])
+  {
+    check(openRuntimes + """
+
+      const {key,version,target,digest}=JSON.parse(installation)
+      if(!one('.runtimeOnline').disabled || !one('dialog').innerText.includes(version))
+        throw Error('expected offline runtime for caching')
+      click('.manageEngineCache')
+      await wait(()=>one('.engineCacheTarget'))
+      const selection=one('.engineCacheTarget')
+      selection.value=target
+      selection.dispatchEvent(new Event('change'))
+      if(selection.value!==target)throw Error('cache target unavailable')
+      one('.engineCacheKey').value=key
+      one('.engineCacheKey').dispatchEvent(new Event('input'))
+      click({'--cache-copy':'.previewCacheCopy','--cache-finish':'.previewCacheFinish',
+             '--cache-clear':'.previewCacheClear'}[mode])
+      await wait(()=>one('.approveEngineCache'))
+      const review=one('dialog').innerText
+      if(!review.includes(version) || !review.includes(target))throw Error('missing cache review scope')
+      const approve=one('.approveEngineCache')
+      const field=one('.cacheConfirmation')
+      if(mode==='--cache-copy'){
+        if(field || approve.disabled)throw Error('unexpected cache copy approval')
+      }else{
+        const id=one('.cacheOperationId').textContent
+        if(!id || field.value!=='' || !approve.disabled)throw Error('missing cache deletion confirmation')
+        for(const value of [version,id.slice(1),id,'',id]){
+          field.value=value
+          field.dispatchEvent(new Event('input'))
+          if(approve.disabled!==(value!==id))throw Error('expected exact cache operation ID')
+        }
+      }
+      if(choice==='cancel'){
+        click('.cancelEngineCache')
+        await wait(()=>one('.engineCacheKey') && !one('.approveEngineCache'))
+      }else{
+        if(choice!=='approve')throw Error('unexpected cache decision')
+        click('.approveEngineCache')
+        await wait(()=>one('.engineCacheDone'))
+        click('.verifyCached')
+        await wait(()=>one('.runtimeChecked'))
+        const report=one('dialog').innerText
+        const status=mode==='--cache-clear'?'Space for a private copy':'Private cache'
+        for(const item of [version,target,digest,status,'No programs were run.']){
+          if(!report.includes(item))throw Error('missing cache report detail '+item)
+        }
+        if(report.includes(key))throw Error('key retained after cache operation')
+      }
+      """, arguments: [
+        "mode": CommandLine.arguments[2], "choice": CommandLine.arguments[3],
+        "installation": CommandLine.arguments[4],
+      ]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0,
+          observedOperations.filter({ $0 == "approve" }).count == (CommandLine.arguments[3] == "approve" ? 1 : 0),
+          !observedOperations.contains("checkengines")
+        else { exit(10) }
+        print("Offline runtime cache passed", CommandLine.arguments[2], CommandLine.arguments[3])
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--runtime-online" {
     let env = ProcessInfo.processInfo.environment
     guard env["RLQ_RUNTIME_SMOKE"] == "1", env["RELIQUARY_OFFLINE"] != "1" else { exit(10) }

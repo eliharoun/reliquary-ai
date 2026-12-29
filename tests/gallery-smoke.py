@@ -428,7 +428,7 @@ tasks:
         assert {row["target"]: row["damaged_blocks"] for row in damage} == {target: 2, "source": 1}
         assert all(row["repairable"] for row in damage)
 
-        def cancel_then_approve(operation):
+        def cancel_then_approve(operation, fixture, info):
             before = originals_snapshot(fixture / "vault", fixture / "local")
             for choice in ("cancel", "approve"):
                 subprocess.run(
@@ -438,7 +438,7 @@ tasks:
                 if choice == "cancel":
                     assert originals_snapshot(fixture / "vault", fixture / "local") == before
 
-        cancel_then_approve("--repair-runtime")
+        cancel_then_approve("--repair-runtime", fixture, info)
         assert installed_hashes() == intact and not server.stat().st_mode & 0o111
         assert all(row["intact"] for row in cli(fixture, *repair)["engine_damage"])
         log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
@@ -457,7 +457,7 @@ tasks:
         )
         assert originals_snapshot(fixture / "vault", fixture / "local") == before
         state.unlink()
-        cancel_then_approve("--remove-runtime")
+        cancel_then_approve("--remove-runtime", fixture, info)
         assert originals_snapshot(disconnected) == originals
         assert not installed.exists() and not installed.is_symlink()
         remaining = cli(fixture, "engines", "list")
@@ -466,6 +466,53 @@ tasks:
         catalogue = json.loads((fixture / "local/drives.json").read_bytes())
         assert "engine_recovery" not in catalogue and "engine_removals" not in catalogue
         assert catalogue["history"][:-1] == log and catalogue["history"][-1][1] == "engines.remove"
+
+        from gallery_cache import TARGET, VERSION, signed_runtime as cache_fixture
+
+        fixture = root / "runtime-cache"
+        fixture.mkdir()
+        cli(fixture, "vault", "create", "--yes")
+        vault = fixture / "vault"
+        local = fixture / "local"
+        public = cache_fixture(vault)
+        directory = vault / "engines/llama.cpp" / VERSION / TARGET
+        digest = sha256((directory / "engine.json").read_bytes()).hexdigest()
+        info = dict(key=public, version=VERSION, target=TARGET, digest=digest)
+        args = (VERSION, TARGET, "--verify-key", public)
+        plan = cli(fixture, "engines", "cache", *args, "--dry-run")
+        assert plan["destination"].startswith("RELIQUARY_HOME/engine-cache-")
+        cache = local / Path(plan["destination"]).name
+        before_cache = originals_snapshot(vault)
+        cancel_then_approve("--cache-copy", fixture, info)
+        assert {p.relative_to(cache) for p in cache.rglob("*") if p.is_file()} == {
+            p.relative_to(directory) for p in directory.rglob("*") if p.is_file()
+        }
+        for path in [cache, *cache.rglob("*")]:
+            assert not path.is_symlink() and not path.stat().st_mode & 0o077
+            if path.is_file():
+                assert not path.stat().st_mode & 0o111
+                assert path.read_bytes() == (directory / path.relative_to(cache)).read_bytes()
+        assert cli(fixture, "engines", "cache", *args, "--dry-run")["copy_bytes"] == 0
+
+        # Simulate retirement followed by a crash after the first unlink.
+        # The fresh live copy must survive completion of the pending removal.
+        pending = local / (".removing-" + cache.name)
+        cache.rename(pending)
+        (pending / "engine.json").unlink()
+        cli(fixture, "engines", "cache", *args, "--yes")
+        live_copy = originals_snapshot(cache)
+        cancel_then_approve("--cache-finish", fixture, info)
+        assert not pending.exists() and originals_snapshot(cache) == live_copy
+        cancel_then_approve("--cache-clear", fixture, info)
+        assert not cache.exists() and not list(local.glob(".engine-*.partial"))
+        assert originals_snapshot(vault) == before_cache
+        entry, = cli(fixture, "engines", "list", "--verify-key", public)["engine_versions"]
+        inventory, = entry["inventories"]
+        assert not inventory["cache_present"] and not inventory["execution"]
+        history = json.loads((local / "drives.json").read_bytes())["history"]
+        assert [row[1] for row in history] == [
+            "vault.create", "engines.cache", "engines.cache", "engines.clear-cache", "engines.clear-cache",
+        ]
 
         if env.get("RLQ_RUNTIME_SMOKE") == "1":
             if env.get("RELIQUARY_OFFLINE") == "1":

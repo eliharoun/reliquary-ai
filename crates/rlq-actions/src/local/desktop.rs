@@ -417,7 +417,9 @@ impl DesktopReview {
             confirmation
                 if matches!(
                     p.input,
-                    Input::AddEngine { .. } | Input::RepairEngine { .. }
+                    Input::AddEngine { .. }
+                        | Input::RepairEngine { .. }
+                        | Input::CacheEngine { clear: false, .. }
                 ) =>
             {
                 Approval::desktop_engine(p, confirmation)?
@@ -449,6 +451,7 @@ impl DesktopReview {
                     p.input,
                     Input::PurgeVault { .. }
                         | Input::RemoveEngine { .. }
+                        | Input::CacheEngine { clear: true, .. }
                         | Input::EmptyTrash { model: Some(_) }
                         | Input::FinishDeletion { .. }
                         | Input::DiscardTails { .. }

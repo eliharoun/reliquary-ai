@@ -772,6 +772,81 @@ impl Plan {
             && self.copy_bytes == 0
             && self.remote.is_none()
     }
+    pub(crate) fn is_engine_cache(&self) -> bool {
+        let Input::CacheEngine {
+            version,
+            target,
+            signer,
+            initialize,
+            clear,
+            finish_removal,
+        } = &self.input
+        else {
+            return false;
+        };
+        // CacheRemoval authenticates the exact remaining suffix in unlink
+        // order. Only the retired directory may have no files left.
+        let prefix = if *finish_removal {
+            "RELIQUARY_HOME/.removing-engine-cache-"
+        } else {
+            "RELIQUARY_HOME/engine-cache-"
+        };
+        let caller =
+            self.caller == "cli" || (self.caller == "desktop" && self.offline && !initialize);
+        let costs = if *clear {
+            !initialize
+                && self.effect == Effect::Permanent
+                && self.copy_bytes == 0
+                && self.peak_bytes == 0
+        } else {
+            !finish_removal
+                && self.effect == Effect::Costly
+                && ((self.copy_bytes == 0 && self.peak_bytes == 0)
+                    || (self.copy_bytes > 0
+                        && self.peak_bytes >= self.copy_bytes
+                        && self
+                            .files
+                            .iter()
+                            .try_fold(0u64, |sum, f| sum.checked_add(f.size))
+                            == Some(self.copy_bytes)))
+        };
+        caller
+            && costs
+            && *clear == self.permanent
+            && self
+                .destination
+                .strip_prefix(prefix)
+                .is_some_and(|key| crate::validate_identity_digest(key).is_ok())
+            && rlq_engine::release::stable_tag(version)
+            && rlq_engine::release::STANDARD
+                .iter()
+                .chain(rlq_engine::release::EXTRA)
+                .any(|(id, _)| *id == target)
+            && crate::validate_identity_digest(signer).is_ok()
+            && self.vault_id.is_some()
+            && !self.network
+            && !self.execution
+            && !self.disclosure
+            && !self.trust_change
+            && self.deletions.is_empty()
+            && self.inverse.is_none()
+            && self.kit.is_none()
+            && self.download_bytes == 0
+            && self.engine_damage.is_empty()
+            && self.pack_items.is_empty()
+            && self.batch.is_empty()
+            && self.remote.is_none()
+            && (*finish_removal
+                || matches!(self.files.as_slice(),[a,b,_,..] if a.path == "engine.json" && b.path == "engine.json.sig"))
+            && self.files.iter().all(|f| {
+                crate::validate_identity_digest(&f.sha256).is_ok()
+                    && (matches!(f.path.as_str(), "engine.json" | "engine.json.sig")
+                        || f.path
+                            .strip_prefix("payload/")
+                            .is_some_and(|name| name.split('/').all(rlq_vault::paths::component)))
+            })
+    }
+
     pub fn confirmation(&self) -> Result<&str> {
         if let Input::PurgeVault { vault } = &self.input {
             if !matches!(self.caller.as_str(), "cli" | "desktop")
@@ -868,13 +943,11 @@ impl Plan {
             }
             return Ok(version);
         }
-        if matches!(
-            self.input,
-            Input::ClearHistory | Input::CacheEngine { clear: true, .. }
-        ) && (self.caller == "cli"
-            || (self.caller == "desktop" && self.input == Input::ClearHistory))
-            && self.deletions.is_empty()
-            && !self.files.is_empty()
+        if (matches!(self.input, Input::CacheEngine { clear: true, .. }) && self.is_engine_cache())
+            || (self.input == Input::ClearHistory
+                && matches!(self.caller.as_str(), "cli" | "desktop")
+                && self.deletions.is_empty()
+                && !self.files.is_empty())
         {
             records::id(&self.plan_id).map_err(|_| Fault::Invalid)?;
             return Ok(&self.plan_id);
@@ -1086,6 +1159,13 @@ impl Approval {
     #[cfg(unix)]
     pub(crate) fn desktop_engine(plan: &Plan, typed: Option<&str>) -> Result<Self> {
         match &plan.input {
+            Input::CacheEngine {
+                signer,
+                clear: false,
+                ..
+            } if plan.caller == "desktop"
+                && typed == Some(signer.as_str())
+                && plan.is_engine_cache() => {}
             Input::AddEngine { signer, .. }
                 if typed == Some(signer.as_str()) && plan.is_desktop_engine() => {}
             Input::RepairEngine { signer, .. }
@@ -1111,6 +1191,7 @@ impl Approval {
                     | Input::AddEngine { .. }
                     | Input::RepairEngine { .. }
                     | Input::RemoveEngine { .. }
+                    | Input::CacheEngine { .. }
                     | Input::PackExport { .. }
                     | Input::ExportTails { .. }
                     | Input::DiscardTails { .. }

@@ -507,4 +507,103 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn desktop_engine_cache_requires_eligible_signed_target_and_network_isolation() -> Result<()> {
+        let (root, _) = installed_engine()?;
+        let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+        let cache = |cx, name: &str, clear, finish| {
+            DesktopReview::cache_engine(cx, VERSION.into(), name.into(), KEY.into(), clear, finish)
+        };
+        let mut cli = Context::new(root.join("private"), root.join("vault"), true)?;
+        let input =
+            cli.select_engine_cache(VERSION.into(), TARGET.into(), KEY.into(), false, false)?;
+        assert!(matches!(
+            desktop()?.plan(input.clone()),
+            Err(Fault::Restricted)
+        ));
+        assert!(matches!(
+            DesktopReview::prepare(desktop()?, input.clone()),
+            Err(Fault::Restricted)
+        ));
+        assert!(
+            desktop()?
+                .select_engine_cache(VERSION.into(), TARGET.into(), KEY.into(), false, false)
+                .is_err()
+        );
+        assert!(matches!(
+            cache(cli, TARGET, false, false),
+            Err(Fault::Restricted)
+        ));
+        let mut online = desktop()?;
+        online.offline = false;
+        assert!(matches!(
+            cache(online, TARGET, false, false),
+            Err(Fault::Restricted)
+        ));
+        for name in ["", "MACOS-ARM64-METAL", "../macos-arm64-metal", "unknown"] {
+            assert!(matches!(
+                cache(desktop()?, name, false, false),
+                Err(Fault::Invalid)
+            ));
+        }
+        assert!(matches!(
+            cache(desktop()?, TARGET, false, true),
+            Err(Fault::Invalid)
+        ));
+        // The signed inert fixture is not a runnable Mach-O image. Both
+        // callers must reject it before any private copy or cleanup.
+        assert!(matches!(
+            cache(desktop()?, TARGET, false, false),
+            Err(Fault::Unsupported)
+        ));
+        assert!(matches!(
+            cache(desktop()?, TARGET, true, true),
+            Err(Fault::Unsupported)
+        ));
+        let key = records::digest(b"cache approval test");
+        let mut p = desktop()?.plan(Input::Register)?;
+        p.input = input;
+        p.destination = format!("RELIQUARY_HOME/engine-cache-{key}");
+        p.effect = Effect::Costly;
+        p.copy_bytes = 0;
+        p.peak_bytes = 0;
+        p.files = ["engine.json", "engine.json.sig", "payload/license"]
+            .map(|path| Selection {
+                path: path.into(),
+                size: 1,
+                sha256: key.clone(),
+            })
+            .to_vec();
+        let Input::CacheEngine { signer, .. } = p.input.clone() else {
+            return Err(Fault::Invalid);
+        };
+        assert!(Approval::desktop(&p).is_err());
+        assert!(Approval::desktop_engine(&p, None).is_err());
+        assert!(Approval::desktop_engine(&p, Some(KEY)).is_err());
+        Approval::desktop_engine(&p, Some(&signer))?;
+        p.effect = Effect::Permanent;
+        p.permanent = true;
+        if let Input::CacheEngine { clear, .. } = &mut p.input {
+            *clear = true;
+        }
+        assert!(Approval::desktop_engine(&p, Some(&signer)).is_err());
+        assert!(Approval::permanent(&p, &signer).is_err());
+        Approval::permanent(&p, &p.plan_id)?;
+        p.files.clear();
+        for caller in ["cli", "desktop"] {
+            p.caller = caller.into();
+            let mut finish = p.clone();
+            assert!(finish.confirmation().is_err());
+            if let Input::CacheEngine { finish_removal, .. } = &mut finish.input {
+                *finish_removal = true;
+            }
+            assert!(finish.confirmation().is_err());
+            finish.destination = format!("RELIQUARY_HOME/.removing-engine-cache-{key}");
+            assert_eq!(finish.confirmation()?, finish.plan_id);
+            finish.destination.push_str("/other");
+            assert!(finish.confirmation().is_err());
+        }
+        std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+    }
 }

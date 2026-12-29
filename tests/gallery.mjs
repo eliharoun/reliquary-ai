@@ -545,3 +545,43 @@ test('runtime removal requires a bound permanent review and fresh, explicit rete
   assert.ok(engineRemovalMatches({...staged,files:[]},pending))
   assert.equal(engineRemovalMatches({...staged,destination:staged.destination+'/extra'},pending),false)
 })
+
+import {engineCacheMatches} from '../desktop/engine-cache.mjs'
+
+test('private cache review binds the original, target, signer, action and destination', () => {
+  const signer = 'a'.repeat(64), version = 'v1.2.3', drive = 'vault', target = 'macos-arm64-metal'
+  const fields = {drive,version,signer,target,mode:'copy'}
+  const input = {action:'cache_engine',version,signer,target,initialize:false,clear:false}
+  const paths = ['engine.json','engine.json.sig','payload/bin/llama-server']
+  const files = paths.map(path => ({path,sha256:'b'.repeat(64),size:10}))
+  const p = {input,files,vault_id:drive,caller:'desktop',effect:'costly',offline:true,
+    network:false,execution:false,permanent:false,trust_change:false,disclosure:false,
+    copy_bytes:30,download_bytes:0,peak_bytes:40,free_bytes:1024,expires_at:1900000000,
+    plan_id:'00000000-0000-7000-a000-000000000001',plan_hash:'c'.repeat(64),
+    destination:'RELIQUARY_HOME/engine-cache-'+'d'.repeat(64)}
+  assert.ok(engineCacheMatches(p,fields))
+  const reuse = {...p,copy_bytes:0,peak_bytes:0}
+  assert.ok(engineCacheMatches(reuse,fields))
+  for (const change of [{caller:'cli'},{vault_id:'other'},{offline:false},{execution:true},
+    {permanent:true},{network:true},{trust_change:true},{disclosure:true},{effect:'permanent'},
+    {copy_bytes:20},{copy_bytes:0},{download_bytes:1},{peak_bytes:29},{destination:p.destination+'/other'},
+    {files:[]},{files:[...files,files[0]]},{files:files.slice(1)},{files:files.slice(0,2)},
+    {files:files.map(f=>({...f,path:'payload/../bad'}))},{deletions:[{}]}])
+    assert.equal(engineCacheMatches({...p,...change},fields),false)
+  for (const change of [{initialize:true},{action:'remove_engine'},{clear:true},{finish_removal:true},
+    {target:'linux-x64-cpu'},{signer:'b'.repeat(64)},{version:'v1.2.4'}])
+    assert.equal(engineCacheMatches({...p,input:{...input,...change}},fields),false)
+  const clear = {...reuse,effect:'permanent',permanent:true,input:{...input,clear:true}}
+  const remove = {...fields,mode:'clear'}
+  assert.ok(engineCacheMatches(clear,remove))
+  assert.equal(engineCacheMatches({...clear,files:[]},remove),false)
+  assert.equal(engineCacheMatches(clear,fields),false)
+  const finish = {...clear,input:{...clear.input,finish_removal:true},
+    destination:'RELIQUARY_HOME/.removing-engine-cache-'+'d'.repeat(64)}
+  const pending = {...fields,mode:'finish'}
+  assert.ok(engineCacheMatches({...finish,files:files.slice(1)},pending))
+  assert.ok(engineCacheMatches({...finish,files:[]},pending))
+  assert.equal(engineCacheMatches(finish,remove),false)
+  assert.equal(engineCacheMatches({...finish,destination:clear.destination},pending),false)
+  assert.equal(engineCacheMatches({...finish,files:[{...files[0],path:'other'}]},pending),false)
+})

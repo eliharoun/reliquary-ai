@@ -179,6 +179,10 @@ async function request(op, fields = {}, text = w.working, edit) {
         reopenSettings()
         return
       }
+      if (edit && op === 'cacheengine' && reply.error !== 'NOT_ENOUGH_SPACE') {
+        edit(reply)
+        return
+      }
       if (edit && (op === 'removeengine' || op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' ||
         (op === 'copy' && fields.donors && reply.error !== 'NOT_ENOUGH_SPACE'))) {
         edit(reply)

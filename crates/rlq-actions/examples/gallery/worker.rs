@@ -54,6 +54,13 @@ enum Request {
         key: String,
         retention: String,
     },
+    Cacheengine {
+        drive: String,
+        version: String,
+        target: String,
+        key: String,
+        mode: String,
+    },
     Kits {
         drive: String,
     },
@@ -534,6 +541,29 @@ impl Session {
                 )?;
                 return self.present_for_drive(&drive, review);
             }
+            Request::Cacheengine {
+                drive,
+                version,
+                target,
+                key,
+                mode,
+            } => {
+                let (clear, finish) = match mode.as_str() {
+                    "copy" => (false, false),
+                    "clear" => (true, false),
+                    "finish" => (true, true),
+                    _ => return Err(Fault::Invalid),
+                };
+                let review = DesktopReview::cache_engine(
+                    self.connected_context(&drive)?,
+                    version,
+                    target,
+                    key,
+                    clear,
+                    finish,
+                )?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Kits { drive } => return self.kits(&drive, None),
             Request::Verifykit { drive, id, key } => return self.kits(&drive, Some((&id, &key))),
             Request::Addkit { drive, folder, key } => {
@@ -890,6 +920,7 @@ impl Session {
                         | Input::AddEngine { .. }
                         | Input::RepairEngine { .. }
                         | Input::RemoveEngine { .. }
+                        | Input::CacheEngine { .. }
                 ) {
                     let id = review.plan().vault_id.as_deref().ok_or(Fault::Changed)?;
                     self.connected_context(id)?;

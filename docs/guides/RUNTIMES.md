@@ -14,6 +14,7 @@ These advanced commands are for people with independently verified runtime mater
 - [Store a conversion kit offline](#store-a-conversion-kit-offline)
 - [Repair a stored runtime version](#repair-a-stored-runtime-version)
 - [Prepare a second computer for offline runtime recovery](#prepare-a-second-computer-for-offline-runtime-recovery)
+- [Manage private runtime copies](#manage-private-runtime-copies)
 - [Remove an installed runtime](#remove-an-installed-runtime)
 - [Verify portable programs](#verify-portable-programs)
 
@@ -347,6 +348,43 @@ Run `cargo test --locked -p rlq-engine f25_orphan_prevention` to exercise
 cancellation, leader exit, parent loss and cleanup. The test invokes the
 four private helper cases itself. It does not run a model or prove that a
 child is confined against leaving its group.
+
+## Manage private runtime copies
+
+When a drive is slow, you can prepare a private copy of one runtime
+platform on this computer. The copy takes space on the computer and
+stays there after you disconnect the drive. It contains no model weights.
+The files have no execute permission. Preparing them does not start a
+model or make the runtime trusted.
+
+**Keep the original drive connected for every step.** Remove unwanted
+private copies before deleting the original runtime. The app needs that
+original to verify which files it can safely remove.
+
+### In the Mac app
+
+1. Go to **Drives → Manage → Local runtimes**. Find the version and
+   choose **Manage private cache**.
+2. Select the exact platform and enter the independently verified public
+   key. Choose **Review private copy** to check the files and required
+   libraries. If the checks fail, keep the original and any private copy
+   in place.
+3. Check the signing fingerprint, destination, file list and space needed
+   on this computer. Choose **Create private copy**. If a matching copy
+   exists, **Recheck existing copy** verifies it without copying again.
+4. After the receipt appears, choose **Verify stored files**. The app
+   checks every stored version on this drive with the same key.
+
+To free space, choose **Review cache removal**. Check the file list and
+enter the full confirmation ID. **Permanently remove private copy** skips
+Trash. Your models and the original runtime remain on the drive.
+
+If removal stopped, choose **Check interrupted removal**. Review the
+remaining files or empty folders and type the new confirmation ID.
+**Finish permanent cache removal** leaves any newer active copy alone.
+If there is no pending removal, review the active copy instead.
+
+### From the command line
 
 To prepare a private data copy, substitute the exact version and target from
 the listing and the independently obtained key. Use a private directory for
