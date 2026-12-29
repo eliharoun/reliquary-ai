@@ -182,5 +182,5 @@ jobs:
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           for name in rlq reliquary rlq-recover; do
             observed=$(env -i "target/$target/release/$name" --version)
-            test "$observed" = "Reliquary-ai $version"
+            test "$observed" = "Reliquary AI $version"
           done

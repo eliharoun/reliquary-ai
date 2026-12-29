@@ -87,7 +87,7 @@ impl Client {
                 let mut args = vec!["-m".to_owned(), slug.to_owned()];
                 for setting in [
                     "model_provider=\"reliquary\"".to_owned(),
-                    "model_providers.reliquary.name=\"Reliquary-ai\"".to_owned(),
+                    "model_providers.reliquary.name=\"Reliquary AI\"".to_owned(),
                     format!("model_providers.reliquary.base_url=\"{origin}/v1/\""),
                     "model_providers.reliquary.wire_api=\"responses\"".into(),
                     "model_providers.reliquary.env_key=\"RELIQUARY_API_KEY\"".into(),

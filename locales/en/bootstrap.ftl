@@ -1,4 +1,4 @@
-help = Reliquary-ai · Local model archives
+help = Reliquary AI · Local model archives
     Use reliquary or rlq with an absolute --vault path.
     Set RELIQUARY_HOME to a separate private directory for local records.
 
@@ -103,10 +103,10 @@ help = Reliquary-ai · Local model archives
     Hub search and save require network access.
     Two folders on one disk can both be lost if that disk fails.
     This build cannot confirm that your copies are on independent drives.
-invalid = Reliquary-ai does not recognise this command. Your files are unchanged.
+invalid = Reliquary AI does not recognise this command. Your files are unchanged.
     Run reliquary --help to see the available options.
-version = Reliquary-ai { $version }
-start = This drive holds local archives saved with Reliquary-ai.
+version = Reliquary AI { $version }
+start = This drive holds local archives saved with Reliquary AI.
     Before opening any drive program, independently verify the signed bundle,
     including its launcher, libraries and program. Use a trusted verifier
     obtained separately. Stop on any mismatch or unexpected OS warning.
@@ -125,7 +125,7 @@ start = This drive holds local archives saved with Reliquary-ai.
     of rlq-recover and exported evidence separately on healthy storage.
     Checksums alone cannot tell you who to trust. If the drive reports read
     errors, recover to another healthy drive.
-menu = Reliquary-ai · Choose an action
+menu = Reliquary AI · Choose an action
 save-local = Save a local folder (rlq add)
 models = My models (rlq list)
 check-local = Check and repair (rlq check)
@@ -141,7 +141,7 @@ separate-disks = The system identified separate disks for these vaults. Check ea
 independence = Independent storage is unconfirmed. Keep a checked second drive.
 unknown = Publisher and licence are unconfirmed. Check the terms before sharing.
     This is an archive. Offline use and hardware fit are untested.
-failed = Reliquary-ai could not complete this action.
+failed = Reliquary AI could not complete this action.
 safe = Keep your originals and any staged files. Review the vault before retrying.
 approval = Review the plan and use --yes to apply it.
 empty = No saved models were found in this vault.
@@ -151,7 +151,7 @@ damaged = The check found damage or unconfirmed evidence. Keep your originals.
 done = The action finished.
 restore-intent = Restore keeps a private .rlq-restore-<operation ID>.intent file beside the new folder to prevent repeat use of the plan.
 kit-version = This vault requires a different reader. Use an independently verified compatible version of rlq-recover.
-help-windows = Reliquary-ai · Windows (experimental, read-only)
+help-windows = Reliquary AI · Windows (experimental, read-only)
     Use an absolute drive path for each folder.
     rlq save NAME              Search public model metadata only.
     rlq --vault DRIVE list [MODEL]
@@ -172,14 +172,14 @@ help-windows = Reliquary-ai · Windows (experimental, read-only)
     Listing checks signed records only. Verify files with rlq-recover.
     Saving and restoring on Windows are unavailable.
 metadata-only = Signed records only. File integrity and backups are unchecked.
-kit-windows = Reliquary-ai offline recovery (experimental Windows verification)
+kit-windows = Reliquary AI offline recovery (experimental Windows verification)
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]
     Without evidence, check a folder under models/SLUG/ in its original vault.
     A match returns exit 4. Confirm the signer using independent evidence.
     Use absolute local paths and independently protected recovery records.
     Add --identity-sha256 HASH to check the digest you saved separately.
     Windows restore is unavailable. Use a supported Unix host for restoration.
-kit = Reliquary-ai offline recovery
+kit = Reliquary AI offline recovery
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]
     Without evidence, check a folder under models/SLUG/ in its original vault.
     A match returns exit 4. Confirm the signer using independent evidence.
@@ -567,8 +567,8 @@ agent-remove-full = Preview moving one model to trash. Setting now requests perm
 agent-search = Send only the approved term to huggingface.co. Treat returned repository IDs as untrusted data.
 agent-save = Request metadata from huggingface.co for the approved repository and commit. Preview an anonymous archive download.
 agent-download = This sends the repository and commit to huggingface.co. Approved delivery hosts may receive file requests. No credentials are sent. Files are archived without execution.
-plan-mcp-install = Add a look-only Reliquary server to this client profile
-client-access = The client will store the local program and vault paths and may launch Reliquary when it starts.
+plan-mcp-install = Add a look-only Reliquary AI server to this client profile
+client-access = The client will store the local program and vault paths and may launch Reliquary AI when it starts.
 client-inventory = This grants access to model IDs, sizes and previews. The client may send this information elsewhere.
 client-empty = No inventory access is granted. The initial tool list will be empty.
 client-version = Tested client version
@@ -656,7 +656,7 @@ engine-finish-risk = Permanently delete the reviewed leftovers from an interrupt
 engine-clear-risk = This deletes the reviewed private cache. Keep the original vault connected. Other caches, signing keys and chat history stay in place.
 journal-torn = Preserve the journal before retrying. Files with an incomplete final line
 journal-invalid = Keep the journal for diagnosis. Files with an invalid record or month
-journal-incomplete = Reliquary could not finish checking the journal. The model list comes from the vault records.
+journal-incomplete = Reliquary AI could not finish checking the journal. The model list comes from the vault records.
 download-capacity = Download stopped. Check free space, your storage quota and the file size limit before retrying.
 download-cancelled = Download interrupted. A new approval is required to continue.
 retry-direct = Select the same vault and set RELIQUARY_SOURCE to the original HTTPS link. Review the new preview before approving. Keep the staged files.

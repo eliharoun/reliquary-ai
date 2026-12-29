@@ -1,9 +1,21 @@
 import AppKit
 import WebKit
 
+// The development bundle loads only its own resources. Standalone smoke hosts
+// use the checkout so they can substitute disposable test assets.
+let bundled = Bundle.main.bundleURL.pathExtension == "app"
+let assetRoot =
+  bundled
+  ? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources")
+  : URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+
+func asset(_ path: String) -> URL { assetRoot.appendingPathComponent(path) }
+
 // Only repository assets enter the document. No file URL access or web server.
 func document() throws -> String {
-  func read(_ path: String) throws -> String { try String(contentsOfFile: path, encoding: .utf8) }
+  func read(_ path: String) throws -> String {
+    try String(contentsOf: asset(path), encoding: .utf8)
+  }
   var icons = [String: String]()
   var covers = [String: String]()
   for name in [
@@ -13,7 +25,7 @@ func document() throws -> String {
     icons[name] = try read("docs/ui/icons/\(name).svg")
   }
   for name in ["cedar", "dune", "luna", "estuary"] {
-    if let bytes = try? Data(contentsOf: URL(fileURLWithPath: "docs/ui/covers/\(name).png")) {
+    if let bytes = try? Data(contentsOf: asset("docs/ui/covers/\(name).png")) {
       covers[name] = "data:image/png;base64," + bytes.base64EncodedString()
     }
   }
@@ -75,11 +87,32 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   var web: WKWebView!
   var window: NSWindow!
   func start() throws {
-    if let icon = NSImage(contentsOfFile: "desktop/Reliquary.png") {
+    struct MenuLabels: Decodable {
+      let brand, aboutApp, hideApp, quitApp: String
+    }
+    let labels = try JSONDecoder().decode(
+      MenuLabels.self, from: Data(contentsOf: asset("locales/en/gallery.json")))
+    let brand = labels.brand
+    let menuBar = NSMenu()
+    let appMenu = NSMenu(title: brand)
+    menuBar.addItem(withTitle: brand, action: nil, keyEquivalent: "").submenu = appMenu
+    appMenu.addItem(
+      withTitle: labels.aboutApp, action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+      keyEquivalent: "")
+    appMenu.addItem(.separator())
+    appMenu.addItem(
+      withTitle: labels.hideApp, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(
+      withTitle: labels.quitApp, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    NSApp.mainMenu = menuBar
+    if let icon = NSImage(contentsOf: asset("desktop/Reliquary.png")) {
       NSApp.applicationIconImage = icon
       NSApp.dockTile.display()
     }
-    process.executableURL = URL(fileURLWithPath: "target/debug/examples/gallery")
+    process.executableURL =
+      bundled
+      ? Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/gallery")
+      : URL(fileURLWithPath: "target/debug/examples/gallery")
     process.standardInput = input
     process.standardOutput = output
     try process.run()
@@ -96,7 +129,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     )
     window.delegate = self
     window.contentMinSize = NSSize(width: 340, height: 400)
-    window.title = "Reliquary-ai"
+    window.title = brand
     window.contentView = web
     window.center()
     web.loadHTMLString(try document(), baseURL: nil)
@@ -207,6 +240,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   }
 }
 
+if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
+  ProcessInfo.processInfo.processName = name
+}
 let app = NSApplication.shared
 let host = Host()
 app.delegate = host

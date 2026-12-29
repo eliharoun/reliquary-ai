@@ -1,6 +1,6 @@
-# Reliquary-ai gallery for macOS
+# Reliquary AI gallery for macOS
 
-From the repository root, run `./desktop/run` with Rust, Cargo and Apple's Swift compiler installed. The launcher builds the locked worker and AppKit host under `target/debug`. The first build may need cached crates or a package download. The running preview uses local assets and private pipes. It opens no listening ports. The host executable is named `ReliquaryGallery` to keep the `reliquary` CLI separate on case-insensitive volumes.
+From the repository root, run `./desktop/run` with Rust, Cargo and Apple's Swift compiler installed. The launcher builds the locked worker and AppKit host under `target/debug`. The first build may need cached crates or a package download. The running preview uses local assets and private pipes. It opens no listening ports. The launcher produces `target/debug/Reliquary AI.app`. Its internal executable stays separate from the `reliquary` CLI on case-insensitive volumes. Rebuild with `./desktop/run` after changes. This local development bundle is for local testing. It has not been signed for distribution or notarized.
 
 **The preview can change real files after approval.** It reads registrations in the CLI's default home or the absolute physical path in `RELIQUARY_HOME`. Select drives in the window. The preview does not use the CLI's `--vault` flag or `RELIQUARY_VAULT` environment variable.
 
@@ -22,6 +22,8 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **Import folder** opens the native folder picker. Review the archive name, paths, costs, personal files and selected contents. Editing the name requires a new plan. Cancel before approval or wait for the receipt after approving. Local writes have no mid-operation Stop control.
 - **Make a backup** requires an explicit destination. Review whether the action would create, verify, repair or reconcile. **Check both copies** separately reads both sides. The gallery treats remembered copies as unconfirmed. Only a current verification report can confirm independent storage.
 - **Check and repair** starts with read-only inspection. The report identifies missing, truncated, oversized or changed payload files. It displays three paths first, with up to 29 more under disclosure and a count for any remaining files. It also names problems with records, signatures, checksums, indexes or recovery data. If both indexes fail, the report explains why block counts are unknown. If the scan permits an in-place repair preview, review it separately. You can also select a donor and a different spare. Recovery requires a new copy at the destination. Check the result separately. Never use real data for fault tests.
+
+See the [display name inventory](../docs/DISPLAY-NAME.md) for the macOS app, gallery, command line, archives, integrations and installers.
 
 ## Implementation
 

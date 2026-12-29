@@ -154,7 +154,7 @@ f.run_test
         assert not installed.is_symlink() and hashlib.file_digest(installed.open("rb"), "sha256").hexdigest() == digest
         if filename in BINARIES:
             version = subprocess.check_output([installed, "--version"], env={}, cwd=root, timeout=10)
-            assert version.decode().strip() == f"Reliquary-ai {VERSION}"
+            assert version.decode().strip() == f"Reliquary AI {VERSION}"
     if not api:
         command("test", name)
         command("uninstall", "--formula", name)

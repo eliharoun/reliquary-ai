@@ -66,7 +66,7 @@ def formula(records, *, local_target=None):
               ' + "\\n#{opt_libexec}/rlq\\n"', "  end", "", "  test do"]
     lines += ['    %w[rlq reliquary rlq-recover].each do |name|',
               '      output = IO.popen([(libexec/name).to_s, "--version"], &:read)',
-              '      raise unless $?.success? && output.strip == "Reliquary-ai #{version}"',
+              '      raise unless $?.success? && output.strip == "Reliquary AI #{version}"',
               '    end']
     return "\n".join(lines + ["  end", "end", ""])
 

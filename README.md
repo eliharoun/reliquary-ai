@@ -1,10 +1,10 @@
-# Reliquary-ai
+# Reliquary AI
 
 This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stages 1–4 have development work in place. All four acceptance gates remain open. Keep your originals and use disposable copies for testing. Native Windows writes and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
 
 Start with [Download and store Qwen, DeepSeek and other public models](docs/MODEL-DOWNLOADS.md).
 
-On macOS, launch the [optional desktop gallery](desktop/README.md) with `./desktop/run`. Open **Browse** for the bundled catalog. **Search Hugging Face** looks up a name, and **Browse online** shows popular or recently updated repositories without requiring a query. Start with disposable copies. Saving, copying and repairing use real vault actions after review.
+On macOS, launch the [optional desktop gallery](desktop/README.md) with `./desktop/run`. To build without opening a window, use `./desktop/run --build-only`. The local app is `target/debug/Reliquary AI.app`. Open **Browse** for the bundled catalog. **Search Hugging Face** looks up a name, and **Browse online** shows popular or recently updated repositories without requiring a query. Start with disposable copies. Saving, copying and repairing use real vault actions after review.
 
 Use `rlq vault list` to see remembered locations without selecting a vault.
 On Unix, `--vault` takes precedence over `RELIQUARY_VAULT`. With neither set,
@@ -36,7 +36,7 @@ Use `settings set port default` to clear the override. A command's explicit
 `serve --port` wins over the saved value. The setting affects routing previews.
 It never starts a server, changes the bind address or selects a remote service.
 
-Chat history defaults to off. Preview a change with `rlq settings set history on --dry-run`. Use `off` to disable it or `default` to remove the override. `rlq run MODEL --no-history --dry-run` shows the one-session override without changing settings. This preference covers Reliquary-ai on this computer. Other providers may keep their own records. Changing this preference does not erase saved chats or start a model.
+Chat history defaults to off. Preview a change with `rlq settings set history on --dry-run`. Use `off` to disable it or `default` to remove the override. `rlq run MODEL --no-history --dry-run` shows the one-session override without changing settings. This preference covers Reliquary AI on this computer. Other providers may keep their own records. Changing this preference does not erase saved chats or start a model.
 
 The terminal chat adapter only saves when history was enabled at session start and you explicitly approve `/save`. Each save includes completed prompts and visible answers in a private plain-text JSON file under `RELIQUARY_HOME/chat-history`. The adapter has been tested with synthetic replies. Live chat still needs a verified runtime.
 
@@ -292,7 +292,7 @@ Keep the same private profile and vault connected during an MCP session. If you 
 
 Keep untrusted agents confined to the stdio channel. An agent with shell, terminal or private home access could impersonate the operator. On Unix, adding `--level save --allow-inventory` lets the session retain up to 32 previews and submit a signed private request with `request_approval`. In a separate trusted terminal, run `rlq approve PLAN_ID` and review the displayed caller, vault and effects. Enter the exact ID to record a single approval. Press Enter to cancel. Approval alone makes no vault changes.
 
-On a default Unix build, start `rlq mcp --vault /absolute/test/vault --level look` through a trusted stdio client. By default the tool list is empty. Adding `--allow-inventory` discloses confirmed IDs, counts, sizes, estimates and protection warnings to that client. The `plan_check`, `plan_shrink` and `plan_remove` tools may read an entire confirmed model to calculate a preview. Preview IDs are temporary and cannot approve or apply changes. Client software may transmit those results elsewhere. Look sessions cannot apply changes or execute models. Network access is off by default. `rlq mcp --install codex --vault /absolute/test/vault --dry-run` previews the look-only registration and leaves client configuration unchanged. Review the proposed entry before removing `--dry-run`. The installer requires an existing private Codex profile (`CODEX_HOME` or `~/.codex`) and a trusted local Reliquary executable. It appends the tested server entry to config.toml after approval and refuses to overwrite an existing entry. The profile must be owned by you with mode 0700 and any existing settings file must be private. Close other settings editors first. Codex will know the program and vault paths. Grant `--allow-inventory` only if the client may read those results.
+On a default Unix build, start `rlq mcp --vault /absolute/test/vault --level look` through a trusted stdio client. By default the tool list is empty. Adding `--allow-inventory` discloses confirmed IDs, counts, sizes, estimates and protection warnings to that client. The `plan_check`, `plan_shrink` and `plan_remove` tools may read an entire confirmed model to calculate a preview. Preview IDs are temporary and cannot approve or apply changes. Client software may transmit those results elsewhere. Look sessions cannot apply changes or execute models. Network access is off by default. `rlq mcp --install codex --vault /absolute/test/vault --dry-run` previews the look-only registration and leaves client configuration unchanged. Review the proposed entry before removing `--dry-run`. The installer requires an existing private Codex profile (`CODEX_HOME` or `~/.codex`) and a trusted local Reliquary AI executable. It appends the tested server entry to config.toml after approval and refuses to overwrite an existing entry. The profile must be owned by you with mode 0700 and any existing settings file must be private. Close other settings editors first. Codex will know the program and vault paths. Grant `--allow-inventory` only if the client may read those results.
 
 With inventory permission, `plan_set` accepts a size such as `250GB` and comma-separated uses such as `code,writing`. It returns coverage gaps and aggregate space estimates without file names, model IDs or repositories. Remaining bytes subtract the reserve, proposed backups and new models. A reserve shortfall means the capacity is too small even before adding data. Engine space is unknown and the separate-device estimate is independent. This preview never selects a drive, even with `--copy-to`.
 
@@ -318,7 +318,7 @@ See the [usability exercise](docs/USABILITY.md) and [helper evaluation guide](ev
 
 ## Archive files from Hugging Face
 
-Search by name without creating a vault. For a curated name, Reliquary requests public metadata for two pinned repositories on Hugging Face. Other names send the search term to the Hub. Search does not use your token or download weights.
+Search by name without creating a vault. For a curated name, Reliquary AI requests public metadata for two pinned repositories on Hugging Face. Other names send the search term to the Hub. Search does not use your token or download weights.
 
 | Name | Chat selection | Original publisher |
 | --- | --- | --- |
@@ -644,7 +644,7 @@ An eligible model can return `runtime_checks_pending` with the selected version,
 
 For a text model that passes the preliminary checks, the preview and offline drill show the context in tokens, the number of verified weight files, their total size and a SHA-256 for the ordered list. This digest covers the signed file names, lengths and hashes across all shards. The individual paths stay private. The preview also hashes the primary GGUF’s embedded chat template without displaying or running it.
 
-When you supply a runtime verification key, an explicit version takes priority. Otherwise a matching signed record of generated text can select a previously working release ahead of a newer one. Reliquary checks the installed files again. The JSON field `generated_text` refers to historical evidence only. When a record matches, `run --dry-run` and `check --drill` show when it ran, the visible token count, measured tokens per second and whether the previous arithmetic check passed. In JSON, `runtime.previous_generation` reports speed in thousandths of a token per second. Older records can omit `chat_passed`. The private watcher can finalize signed measurements after shutdown. The public CLI still cannot launch a trusted runtime or record a live run.
+When you supply a runtime verification key, an explicit version takes priority. Otherwise a matching signed record of generated text can select a previously working release ahead of a newer one. Reliquary AI checks the installed files again. The JSON field `generated_text` refers to historical evidence only. When a record matches, `run --dry-run` and `check --drill` show when it ran, the visible token count, measured tokens per second and whether the previous arithmetic check passed. In JSON, `runtime.previous_generation` reports speed in thousandths of a token per second. Older records can omit `chat_passed`. The private watcher can finalize signed measurements after shutdown. The public CLI still cannot launch a trusted runtime or record a live run.
 
 When copying a model to a new vault under the same signing identity, review the signed run details included in the plan. They can include dates, context, memory class and speed. The copy excludes chat messages and preserves any existing destination state. The destination must verify the signed model acceptance and its own installed runtime before copied evidence can affect selection. A selected engine also shows its server SHA-256, signed library count and combined code size. “Required server libraries” counts the subset the server must load at startup, including indirect dependencies. The preview does not launch the engine.
 
@@ -928,7 +928,7 @@ Keep the installation profile, signing key and vault in place throughout removal
 
 For a confirmed, intact single-file chat GGUF that fits this host, preview
 the weight storage required by a provider. With no folder specified,
-Reliquary skips the provider weight scan. To compare bytes, choose the exact
+Reliquary AI skips the provider weight scan. To compare bytes, choose the exact
 external model folder for LM Studio or the models root and relative
 manifest for Ollama.
 
@@ -957,7 +957,7 @@ the folder it uses. Only proceed if you trust it with the full model.
 
 Choose one intact, confirmed single-file chat GGUF that fits the host.
 Set `STORE` to the absolute models root and replace `MODEL` with its
-Reliquary ID. Check the destination tag, copy size and peak storage before
+Reliquary AI model ID. Check the destination tag, copy size and peak storage before
 approving. The dry run makes no connection.
 
 ```sh
@@ -971,7 +971,7 @@ after checking whether the service can see it. A mismatch stops the import.
 This helps detect a wrong folder, even for an empty collection. It cannot
 authenticate the listener. A crash may leave the temporary blob behind.
 
-Reliquary then sends a verified private copy to Ollama. The original
+Reliquary AI then sends a verified private copy to Ollama. The original
 stays in the vault. The result names the new `reliquary/<plan-id>` tag
 after matching the tag digest to the stored manifest and checking the
 blobs and original. A failed or interrupted import can leave provider data. Check the tag before making a
@@ -982,7 +982,7 @@ fresh plan. Offline mode refuses this command. No inference runs.
 On the same supported build, independently verify the local service,
 disable cloud forwarding and load the exact imported tag in Ollama first.
 Use its actual context length. The service can keep or forward prompts
-and earlier turns even when Reliquary history is off. The development
+and earlier turns even when Reliquary AI history is off. The development
 tests used simulated replies. Live inference is still unqualified.
 
 Replace MODEL with the vault model ID and PLAN_ID with the ID in the tag
@@ -1142,7 +1142,7 @@ entries cannot confirm that a separate backup is healthy.
 ### Preserve extra bytes before recovery
 
 If a full check reports extra bytes, keep the originals. Preview a private
-export outside the vault and Reliquary home. Choose a new folder under a
+export outside the vault and Reliquary AI home. Choose a new folder under a
 private directory you control.
 
 ```sh
@@ -1461,7 +1461,7 @@ rlq ask "Which saved models fit?" --with ollama --local-model demo:latest --disc
 rlq ask "What is a GGUF file?" --with lmstudio --local-model owner/demo --disclose-to 127.0.0.1:1234 --dry-run
 ```
 
-Replace the example identifiers. Removing `--dry-run` sends the request to the selected local port. The provider can log or forward it. Disable cloud features and verify the listener first. Reliquary checks the [Ollama running models](https://docs.ollama.com/api/ps) or [LM Studio loaded instances](https://lmstudio.ai/docs/developer/rest/list) before each prompt and after each response. Remote-service fields anywhere in the provider inventory or reply, conflicting model names and malformed provider envelopes stop the dialogue. The check applies to structured fields, leaving ordinary answer text alone. A change in the selected model, vault generation, private profile or approved inspection location also stops the dialogue. Start a new request after resolving the change. The model checks rely on the provider's own report. No credential, proxy, redirect or automatic fallback is used. Offline mode refuses this connection.
+Replace the example identifiers. Removing `--dry-run` sends the request to the selected local port. The provider can log or forward it. Disable cloud features and verify the listener first. Reliquary AI checks the [Ollama running models](https://docs.ollama.com/api/ps) or [LM Studio loaded instances](https://lmstudio.ai/docs/developer/rest/list) before each prompt and after each response. Remote-service fields anywhere in the provider inventory or reply, conflicting model names and malformed provider envelopes stop the dialogue. The check applies to structured fields, leaving ordinary answer text alone. A change in the selected model, vault generation, private profile or approved inspection location also stops the dialogue. Start a new request after resolving the change. The model checks rely on the provider's own report. No credential, proxy, redirect or automatic fallback is used. Offline mode refuses this connection.
 
 Only add `--allow-inventory` to share read-only details of the selected vault, including identifiers, sizes, fit estimates and change previews. Previews can read an entire model. Replies are untrusted text. No model reply can approve a change. Installed provider qualification remains pending.
 

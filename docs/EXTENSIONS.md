@@ -299,7 +299,7 @@ The current preview targets text-only Claude Code 2.1.358 and 2.1.153 sessions. 
 ```text
 codex -m <slug>
   -c model_provider="reliquary"
-  -c model_providers.reliquary.name="Reliquary-ai"
+  -c model_providers.reliquary.name="Reliquary AI"
   -c model_providers.reliquary.base_url="http://127.0.0.1:8642/v1/"
   -c model_providers.reliquary.wire_api="responses"
   -c model_providers.reliquary.env_key="RELIQUARY_API_KEY"

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.8 • Reliquary AI display name · 29 December 2026
+
+The [display name inventory](DISPLAY-NAME.md) lists current surfaces, compatibility exceptions and verification. Build the development bundle with `./desktop/run --build-only`. The macOS app carries the worker and UI resources so it can reopen a registered library outside the checkout. This is a local development build. No installer or release was published.
+
 ## 3.8 • Live gallery storage retest · 29 December 2026
 
 The macOS gallery downloaded the original SmolLM2 135M Instruct selection from HuggingFaceTB at `12fd25f77366fa6b3b4b768ec3050bf629380bac` into a fresh disposable vault. The native test used the normal HTTPS worker, automated the folder selection, reviewed the pinned plan and approved 272,503,171 bytes. The receipt, library, read-only check and Safetensors header view succeeded. Reopening offline repeated the file check and header view. The CLI also reported an intact seal, two valid indexes, zero missing or damaged blocks and no unexpected files. Independent comparison with pinned repository metadata matched one SHA-256 and 12 Git object IDs.
@@ -2325,3 +2329,7 @@ After 2e351f2, Browse opens locally. Explicit search and online browsing use sep
 ### 3.8 Detect embedded templates and retire verified gallery transfers
 
 The new native live retest above used the normal HTTPS worker. Nine Node tests and native loopback TLS flows passed, including interrupted download preservation, Hub and direct cleanup and refusal of unexpected members. The initial workspace run timed out in f25_orphan_prevention. The unchanged test passed in isolation and in the full rerun. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (381 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Hardware and all four acceptance gates remain pending.
+
+### 3.8 Use Reliquary AI on user-facing surfaces and bundle the macOS gallery
+
+The native tests verified the running app name, menu, window, WebKit title and visible header. A temporary copy of the bundle launched outside the checkout and verified the live SmolLM2 vault offline. Display name tests checked all three CLI executables, a fresh vault, the creator in its model record and generated Windows installer XML. MCP initialization, nine Node tests, native local and loopback TLS workflows, Swift compilation with warnings denied, plist validation and worker checks exited 0. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (381 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Native Windows installer operation, distribution signing, hardware and all four gates remain pending.

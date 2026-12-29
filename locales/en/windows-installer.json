@@ -1,5 +1,6 @@
 {
-  "manufacturer": "Reliquary-ai contributors",
-  "occupied": "The installation folder already exists. Check the folder before installing Reliquary-ai.",
-  "feature": "Reliquary-ai commands and recovery files"
+  "product": "Reliquary AI",
+  "manufacturer": "Reliquary AI contributors",
+  "occupied": "The installation folder already exists. Check the folder before installing Reliquary AI.",
+  "feature": "Reliquary AI commands and recovery files"
 }

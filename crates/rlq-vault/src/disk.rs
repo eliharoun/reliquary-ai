@@ -1133,7 +1133,7 @@ pub fn archive_reviewed(
     "files":files,"total_bytes":plan.total()?,"model":{"format":"unknown"},
     "capabilities":{"chat":chat,"vision":"unknown"},"missing":missing,
     "repair":{"format":"rlq-rs-1","index_sha256":index_hash,"recovery_sha256":hex_digest(seal.recovery_hash)},
-    "content_id":content,"made_by":"Reliquary-ai 0.1.0"
+    "content_id":content,"made_by":concat!("Reliquary AI ",env!("CARGO_PKG_VERSION"))
     });
     let raw = serde_json::to_vec(&record).map_err(|_| BAD)?;
     tx.verify()?;

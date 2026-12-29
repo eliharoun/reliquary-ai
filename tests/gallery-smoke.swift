@@ -1,5 +1,10 @@
 // Compiled only by gallery-smoke.py with an isolated profile and fixtures.
 func smoke(_ host: Host) {
+  guard host.window.title == "Reliquary AI",
+    let menu = NSApp.mainMenu?.items.first?.submenu,
+    menu.items.first?.title == "About Reliquary AI",
+    menu.items.last?.title == "Quit Reliquary AI"
+  else { exit(6) }
   let web = host.web!
   let dir = URL(fileURLWithPath: CommandLine.arguments[1])
   func check(_ body: String, _ next: @escaping () -> Void) {
@@ -15,6 +20,8 @@ func smoke(_ host: Host) {
           throw Error(String(f)+' '+(document.querySelector('dialog')?.innerText??'')+' '+window.smokeIssue)
       }
       const one=s=>document.querySelector(s)
+      await wait(()=>one('.brand'))
+      if(document.title!=='Reliquary AI'||one('.brand').innerText.trim()!=='Reliquary AI')throw Error('app name '+document.title+' '+one('.brand').innerText)
       const click=s=>one(s).click()
       \(body)
       return true

@@ -92,7 +92,7 @@ def definition(folder, data):
         root,
         "Product",
         Id=guid("product"),
-        Name=folder,
+        Name=LABELS["product"],
         Manufacturer=LABELS["manufacturer"],
         Language="1033",
         Version=dist.VERSION,
@@ -168,6 +168,7 @@ def inspect(msi, folder, data):
         "Upgrade",
     ):
         require(not rows(name))
+    require(dict(rows("Property"))["ProductName"] == LABELS["product"])
     require(rows("AppSearch") == [["RLQOCCUPIED", "Existing"]])
     require(
         rows("DrLocator") == [["Existing", "", "[ProgramFiles64Folder]" + folder, "0"]]

@@ -61,7 +61,7 @@ The independent tool inspects a model path, checks exact content, accepts separa
 Generate through locales. Keep Stage 1 text limited to shipped functionality. The following is a template. Fill in actual target and licence information rather than promising unavailable files.
 
 ```text
-This drive holds AI models saved with Reliquary-ai.
+This drive holds AI models saved with Reliquary AI.
 
 FIND YOUR FILES
 Open models, choose the model and version, then open files.

@@ -17,7 +17,7 @@ fn f36_r09_r11_r12_aliases_are_private_and_identical() -> std::io::Result<()> {
             assert_eq!(output.status.code(), Some(code));
             let bytes = [output.stdout, output.stderr].concat();
             let message = String::from_utf8_lossy(&bytes);
-            assert!(message.contains("Reliquary-ai"));
+            assert!(message.contains("Reliquary AI"));
             assert!(!message.contains("secret-sentinel"));
             assert!(message.lines().all(|line| line.len() <= 80));
             if let Some(old) = previous {

@@ -126,7 +126,7 @@ The JSON snippets illustrate field types. Angle-bracket strings stand for comput
     "index_sha256": "<index-sha256>"
   },
   "content_id": "<sha256-of-SHA256SUMS>",
-  "made_by": "Reliquary-ai 0.1.0"
+  "made_by": "Reliquary AI 0.1.0"
 }
 ```
 

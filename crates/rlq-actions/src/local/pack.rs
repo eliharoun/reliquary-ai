@@ -143,7 +143,7 @@ impl Context {
         let mut observations = vec![];
         let mut pack = StarterPack {
             format: 1,
-            name: "Reliquary-ai".into(),
+            name: "Reliquary AI".into(),
             description: crate::locale::fixed_english("pack-description").ok_or(Fault::Invalid)?,
             models: vec![],
         };

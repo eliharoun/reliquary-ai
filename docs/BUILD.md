@@ -35,7 +35,7 @@ Complete tasks in the listed order. Each task owns code, automated tests, integr
 | 2.8 | Supply launchers, clean-host open flow and updated manual startup instructions. |
 | 2.9 | Add hardware-change notification, capability-specific proof, complete offline drill and reports. |
 
-**Gate 2.** A vault prepared on one OS must start a supported chat on another clean OS with no network, empty caches and no Reliquary-ai installation. Rotate destination systems across Windows, Apple Silicon and Linux. Test Intel Mac preservation separately. Show a support matrix for enforced and unenforced isolation. A successful disconnected start never grants unsupported isolation proof.
+**Gate 2.** A vault prepared on one OS must start a supported chat on another clean OS with no network, empty caches and no Reliquary AI installation. Rotate destination systems across Windows, Apple Silicon and Linux. Test Intel Mac preservation separately. Show a support matrix for enforced and unenforced isolation. A successful disconnected start never grants unsupported isolation proof.
 
 ## Stages 3–5
 

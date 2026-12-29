@@ -52,6 +52,7 @@ def exercise(root):
                 init=request("initialize",{"protocolVersion":"2025-11-25","capabilities":{},
                     "clientInfo":{"name":"full","version":"1"}},1)
                 assert "result" in init,init
+                assert init["result"]["serverInfo"]["title"]=="Reliquary AI"
                 request("notifications/initialized",{})
                 tools=request("tools/list",{},2)["result"]["tools"]
                 assert all(t["annotations"]["readOnlyHint"] and not t["annotations"]["destructiveHint"] for t in tools)

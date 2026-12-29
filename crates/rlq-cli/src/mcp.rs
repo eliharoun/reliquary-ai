@@ -11,7 +11,10 @@ struct Session {
 }
 impl ServerHandler for Session {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let mut config = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
+        config.server_info.title = Some("Reliquary AI".into());
+        config.server_info.version = env!("CARGO_PKG_VERSION").into();
+        config
     }
     async fn list_tools(
         &self,

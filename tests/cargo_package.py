@@ -77,7 +77,7 @@ def install(work, env):
                        os.fsencode(Path.home())+b"/", os.fsencode(work)+b"/"):
             assert marker not in content
         actual = subprocess.check_output([binary, "--version"], cwd=work, env={}, timeout=15)
-        assert actual.decode().strip() == f"Reliquary-ai {VERSION}"
+        assert actual.decode().strip() == f"Reliquary AI {VERSION}"
         return hashlib.sha256(content).digest()
 
     prefix = work/"clean"

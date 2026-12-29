@@ -1,4 +1,4 @@
-# Reliquary-ai · Cover gallery
+# Reliquary AI · Cover gallery
 
 Design handoff · 28 December 2026 · repository reference cf1611d · design only
 
