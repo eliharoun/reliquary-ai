@@ -282,3 +282,33 @@ test('extra bytes need the original confirmed model and separate export or disca
     assert.ok(!match({ ...write, ...change }, '/private/output'))
   }
 })
+
+import { rescueMatches, recoveryOptions } from '../desktop/recovery.mjs'
+
+test('recovery orders remembered copies first and reserves a different connected spare', () => {
+  const drive = (id) => ({ id, path: '/' + id, free: 0 })
+  const [a,b,c,d] = ['a','b','c','d'].map(drive)
+  const choices = [a,d,b,c,{ ...drive('e'), free: null },{ ...drive('f'), trashed: true }]
+  assert.deepEqual(recoveryOptions(choices, a.id, ['c', 'b']), [b,c,d])
+  assert.deepEqual(recoveryOptions(choices, a.id, [], [b,c]), [d])
+})
+
+test('rescue approval binds the ordered donors to a new copy on the selected spare', () => {
+  const vault = (id) => ({ id, path: '/' + id })
+  const [a,b,c,d] = ['a','b','c','d'].map(vault)
+  const plan = {
+    input: { action: 'copy', model: 'm', from: ['/b','/c'], to: '/d' },
+    backup: { mode: 'create', source_vault: 'a', content_id: 'content' },
+    vault_id: 'd', destination: '/d', caller: 'desktop', offline: true, permanent: false,
+    network: false, execution: false, disclosure: false, trust_change: false,
+  }
+  const matches = (extra, donors = [b,c]) =>
+    rescueMatches({ ...plan, ...extra }, { id: 'm', content_id: 'content' }, a, d, donors)
+  assert.ok(matches({}))
+  for (const donors of [[], [b], [b,b], [c,b], [a,b], [b,d], Array(33).fill(c)])
+    assert.ok(!matches({}, donors))
+  for (const change of [{ vault_id: 'b' }, { destination: '/a' }, { network: true },
+    { permanent: true }, { caller: 'cli' }, { input: { ...plan.input, model: 'other' } },
+    { backup: { ...plan.backup, mode: 'repair' } }, { backup: { ...plan.backup, source_vault: 'c' } },
+    { backup: { ...plan.backup, content_id: 'other' } }]) assert.ok(!matches(change))
+})

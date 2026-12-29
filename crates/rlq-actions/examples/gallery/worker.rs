@@ -7,6 +7,21 @@ use std::{
     path::PathBuf,
 };
 
+fn picker_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|value| {
+        value.get_version_num() == 7
+            && value.get_variant() == uuid::Variant::RFC4122
+            && value.to_string() == id
+    })
+}
+
+// Omission means ordinary copy. A malformed selection must never fall back to it.
+fn selected_text<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
@@ -217,7 +232,10 @@ enum Request {
     Copy {
         model: String,
         target: String,
+        #[serde(default, deserialize_with = "selected_text")]
         donor: Option<String>,
+        #[serde(default, deserialize_with = "selected_text")]
+        donors: Option<String>,
     },
     Inspect {
         model: String,
@@ -450,15 +468,7 @@ impl Session {
                 let models: Vec<String> =
                     serde_json::from_str(&models).map_err(|_| Fault::Invalid)?;
                 // Only accept stable picker IDs. CLI name selectors are not desktop selections.
-                if !file.is_absolute()
-                    || !models.iter().all(|id| {
-                        uuid::Uuid::parse_str(id).is_ok_and(|value| {
-                            value.get_version_num() == 7
-                                && value.get_variant() == uuid::Variant::RFC4122
-                                && value.to_string() == *id
-                        })
-                    })
-                {
+                if !file.is_absolute() || !models.iter().all(|id| picker_id(id)) {
                     return Err(Fault::Invalid);
                 }
                 let runtime = match (key.as_deref(), version.as_deref()) {
@@ -770,7 +780,30 @@ impl Session {
                 model,
                 target,
                 donor,
+                donors,
             } => {
+                let ids = if let Some(raw) = donors {
+                    if donor.is_some() || !picker_id(&model) || !picker_id(&target) {
+                        return Err(Fault::Invalid);
+                    }
+                    let ids: Vec<String> =
+                        serde_json::from_str(&raw).map_err(|_| Fault::Invalid)?;
+                    if !(1..=32).contains(&ids.len()) {
+                        return Err(Fault::Invalid);
+                    }
+                    ids
+                } else {
+                    donor.into_iter().collect()
+                };
+                if !ids.is_empty() {
+                    let source = self.selected.as_ref().ok_or(Fault::Missing)?;
+                    let mut distinct = std::collections::BTreeSet::from([source, &target]);
+                    if source == &target
+                        || ids.iter().any(|id| !picker_id(id) || !distinct.insert(id))
+                    {
+                        return Err(Fault::Invalid);
+                    }
+                }
                 let path = |id: String| {
                     self.path(&id)?
                         .into_os_string()
@@ -782,7 +815,7 @@ impl Session {
                     Input::Copy {
                         model,
                         to: path(target)?,
-                        from: donor.map(path).transpose()?.into_iter().collect(),
+                        from: ids.into_iter().map(path).collect::<Result<_>>()?,
                     },
                 )
             }
@@ -862,6 +895,11 @@ pub fn run() -> io::Result<()> {
             }),
             Err(Fault::ContextExceeded(limit)) => json!({
                 "error":Fault::Invalid.status().1, "context_exceeded":limit
+            }),
+            Err(Fault::RepairDeficit(windows)) => json!({
+                "error":Fault::Damage.status().1,
+                "deficit":windows.iter().map(|row| row.blocks).sum::<u64>(),
+                "deficit_windows":windows
             }),
             Err(e) => json!({"error":e.status().1}),
         })?;

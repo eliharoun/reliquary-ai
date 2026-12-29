@@ -152,6 +152,15 @@ Inspect again and review a fresh plan before retrying.
 
 Choose an existing healthy destination vault on separate physical storage with no copy of this model. Keep the source and donors connected and unchanged. Use the local profile that knows their identities. The destination must share the source signing identity.
 
+**On Mac**
+
+1. In **My models**, select the damaged model and choose **Check files**. If the report shows damage, choose **Recover to a spare**.
+2. Select up to 32 connected backup vaults in the order you want them read. Each needs one confirmed matching copy. A previously recorded location is a hint. The app checks the files again.
+3. Select **Choose a spare**, pick the separate destination, then select **Review recovery**. If a repair window needs more blocks, use **Change backups** to add another copy. Your earlier selections stay checked.
+4. Check the backup order, spare path and vault ID before approving. The receipt shows how much was read from each side and how many blocks were reconstructed. Choose **Check both copies** and inspect the new copy separately. The source will still show its original damage.
+
+**From the command line**
+
 ```sh
 rlq --vault /path/to/source check MODEL --from /path/to/donor --restore-to /path/to/healthy --dry-run
 ```

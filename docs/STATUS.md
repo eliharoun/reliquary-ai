@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Recover a model from multiple backup vaults in the Mac gallery · 29 December 2026
+
+D575 Updated the gallery, worker, recovery guide and CI. The disposable Mac fixture needed both damaged backups. Each alone lacked one block. Recovery reconstructed two blocks, matched the original payload exactly and preserved the source and both donors. Native gallery tests including cancellation, worker refusal and replay checks, multi_rescue, rescue_seal, gallery and 18 Node tests passed. The locked workspace exited 0 with 404 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Hosted CI, physical recovery tests, Windows writes and gates remain pending.
+
 ## 1.5 • Save and remove extra file bytes from the Mac recovery report · 29 December 2026
 
 D574 adds Check files actions, a recovery guide and CI. The previous worker rejected exporttails. Initial fixture tests hit the 2 GiB reserve. After cleaning generated debug outputs all nine desktop Rust tests passed. The CLI and worker tested six files, hashes, changed bytes and output parents, approval reuse, locking, bad retained data and final integrity. Native Mac tests exported and removed two suffixes, checked cancellation, consent withdrawal, wrong ID, exact manifest and exported bytes, original preservation and a full check. Gallery, interrupted deletion and 16 Node tests passed. Locked workspace exited 0 with 404 passed and 40 ignored. Formatting, Clippy including a no-default-feature MSVC actions cross-check, policy, language, schema, cargo-deny and diff checks passed. Native Windows, hosted CI, physical failures and gates remain pending.

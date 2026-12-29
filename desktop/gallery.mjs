@@ -175,6 +175,10 @@ async function request(op, fields = {}, text = w.working, edit) {
         reopenSettings()
         return
       }
+      if (op === 'copy' && fields.donors && edit && reply.error !== 'NOT_ENOUGH_SPACE') {
+        edit(reply)
+        return
+      }
       if (op === 'undo' && reply.error === 'NOT_FOUND') {
         sheet(w.undoChange, el('p', 'undoEmpty', w.undoEmpty), actions(close()))
         return
@@ -776,7 +780,7 @@ async function inspect(m) {
     extra ? tailOptions(m) : issue ? el('p', '', scan.repair_candidate ? w.repairRisk : w.noRepair) : null,
     button(w.verify, () => destinations(m, 'verify'), 'link'),
     m.confirmed ? button(w.evidence, () => exportRecords(m), 'link exportRecords') : null,
-    issue ? button(w.restore, () => destinations(m, 'donor'), 'link') : null,
+    issue ? button(w.restore, () => recoveryDonors(m), 'link recoverModel') : null,
     actions(
       close(),
       !extra && scan.repair_candidate
@@ -788,15 +792,16 @@ async function inspect(m) {
 function backupSource(m) {
   return m ? modelInfo(m) : el('div', '', fact(w.source, driveInfo(active)), el('p', '', w.batchScope))
 }
-function destinations(m, kind = 'backup', donor) {
-  const options = drives.filter((d) => d.free != null && d !== active && d !== donor)
+function destinations(m, kind = 'backup', donors) {
+  const options = recoveryOptions(drives, active.id, [], donors)
   let choice
   const selected = primary(
-    kind === 'verify' ? (m ? w.verify : w.verifyAll) : kind === 'donor' ? w.spare : w.reviewCopy,
+    kind === 'verify' ? (m ? w.verify : w.verifyAll) : donors ? w.reviewRecovery : w.reviewCopy,
     () => {
       if (choice) proceed(choice)
     },
   )
+  if (donors) selected.classList.add('reviewRecovery')
   selected.disabled = true
   const group = el('div', '')
   group.role = 'radiogroup'
@@ -805,6 +810,8 @@ function destinations(m, kind = 'backup', donor) {
     const radio = el('input', '')
     radio.type = 'radio'
     radio.name = 'destination'
+    radio.value = d.id
+    if (donors) radio.classList.add('spareChoice')
     radio.onchange = () => {
       choice = d
       selected.disabled = false
@@ -825,21 +832,23 @@ function destinations(m, kind = 'backup', donor) {
   }
   const proceed = (d) => {
     if (kind === 'verify') return verifyReview(m, d)
-    if (kind === 'donor') return destinations(m, 'spare', d)
     if (!m) return plan('copyall', { target: d.id }, null, d)
-    plan('copy', { model: m.id, target: d.id, ...(donor ? { donor: donor.id } : {}) }, m, d, donor)
+    const fields = { model: m.id, target: d.id }
+    if (donors) fields.donors = JSON.stringify(donors.map((item) => item.id))
+    plan('copy', fields, m, d, donors)
   }
   sheet(
     m ? w[kind] : kind === 'verify' ? w.verifyAll : w.backupAll,
     backupSource(m),
-    donor ? fact(w.donor, driveInfo(donor)) : null,
+    ...donorFacts(donors || []),
     options.length
-      ? el('p', '', kind === 'backup' ? w.pickHint : w.pick)
+      ? el('p', '', donors ? w.spareHelp : kind === 'backup' ? w.pickHint : w.pick)
       : el('div', 'empty', icon('drive'), el('h3', '', w.noChoice), el('p', 'muted', w.connect)),
     el('p', 'muted', w.reviewRead),
     group,
     actions(
       close(),
+      donors ? button(w.editDonors, () => recoveryDonors(m, donors), 'editDonors') : null,
       options.length
         ? selected
         : button(
@@ -1014,9 +1023,14 @@ async function choose(op) {
     })
   show()
 }
-async function plan(op, fields, m, d, donor, edit) {
-  const p = await request(op, fields, w.pending, edit ? () => edit(fields.name ?? '') : null)
+async function plan(op, fields, m, d, donors, edit) {
+  const retry = donors ? (reply) => recoveryProblem(m, donors, reply) : edit ? () => edit(fields.name ?? '') : null
+  const p = await request(op, fields, w.pending, retry)
   if (!p) return
+  if (donors && !rescueMatches(p, m, active, d, donors)) {
+    await request('cancel', {}, null)
+    return problem('PLAN_CHANGED')
+  }
   reviewing = true
   const exporting = op === 'evidence'
   const saving = ['save', 'hub', 'recommend', 'direct', 'import'].includes(op)
@@ -1030,13 +1044,13 @@ async function plan(op, fields, m, d, donor, edit) {
   const missing = remote?.missing.filter((key) => key !== 'template' || !pendingTemplate)
   const b = p.backup
   const batch = p.batch
-  const title = batch ? format('batchReview', { count: batch.length }) :
+  const title = donors ? format('recoveryReview', { name: m.name, drive: label(d) }) : batch ? format('batchReview', { count: batch.length }) :
     b?.mode === 'create'
       ? format('whereCopy', { name: m.name, drive: label(d) })
       : b
         ? w['copy_' + b.mode]
         : w[op + 'Review'] || w[op]
-  const caption = batch ? w.batchApply : p.network
+  const caption = donors ? format('recoverOn', { drive: label(d) }) : batch ? w.batchApply : p.network
     ? format(remote?.reuse ? 'reuseOn' : 'downloadTo', { drive: label(saveDrive) })
     : saving
       ? format('start', { drive: label(active) })
@@ -1087,7 +1101,7 @@ async function plan(op, fields, m, d, donor, edit) {
         })
     }
     sheet(
-      batch ? w.batchDone : saving
+      donors ? format('recoveredOn', { drive: label(d) }) : batch ? w.batchDone : saving
         ? format('savedOk', { drive: label(saveDrive) })
         : b?.mode === 'create'
           ? format('copiedOk', { drive: label(d) })
@@ -1100,7 +1114,8 @@ async function plan(op, fields, m, d, donor, edit) {
       exporting ? fact(w.identityDigest, out.identity_sha256) : null,
       exporting ? el('p', 'recordReminder', w.keepReference) : null,
       retained ? warning(retained) : null,
-      b || batch ? el('p', '', w.copyDone) : null,
+      donors ? rescueStats(out) : null,
+      b || batch ? el('p', '', donors ? w.checkRecovered : w.copyDone) : null,
       raw(w.technical, out),
       actions(button(w.done, dismiss), b || batch ? primary(batch ? w.verifyAll : w.verify, () => verifyReview(m, d)) : null),
     )
@@ -1159,7 +1174,7 @@ async function plan(op, fields, m, d, donor, edit) {
     p.input.between ? fact(w.downloadHours, p.input.between) : null,
     p.input.between ? el('p', 'muted', w.windowHint) : null,
     d ? fact(w.drive, label(d)) : saving ? fact(w.drive, label(active)) : null,
-    donor ? fact(w.donor, driveInfo(donor)) : null,
+    ...donorFacts(donors || []),
     fact(w.destination, p.destination),
     p.vault_id ? fact(w.id, p.vault_id) : null,
     saving || exporting ? fact(w.fileCount, op === 'direct' ? 1 : plannedFiles.length) : null,
@@ -1167,6 +1182,7 @@ async function plan(op, fields, m, d, donor, edit) {
     fact(w.peak, bytes(p.peak_bytes)),
     fact(w.available, bytes(p.free_bytes)),
     el('p', 'muted', w.reserve + ' ' + (p.network ? w.remoteReview : w.local)),
+    donors ? el('p', '', w.recoveryScope) : null,
     b ? warning(b.same_volume || b.shared_backing_detected ? w.same : w.uncertain) : null,
     op === 'repair' || ['repair', 'reconcile'].includes(b?.mode) ? warning(w.repairRisk) : null,
     saving && !p.network ? warning(w.personal + ' ' + w.archive) : null,

@@ -224,6 +224,46 @@ tasks:
             ("recovery.export-tails", drive), ("recovery.discard-tails", drive),
         ]
 
+        fixture = root / "rescue"
+        fixture.mkdir()
+        drives = {
+            name: cli(fixture, "vault", "create", "--yes", drive=name)["vault_id"]
+            for name in ("a", "b", "c", "d")
+        }
+        cli(fixture, "settings", "set", "default-vault", "current", "--yes", drive="a")
+        source = fixture / "sample"
+        source.mkdir()
+        block = 65536
+        payload = b"".join(bytes([i + 1]) * block for i in range(32))
+        (source / "weights").write_bytes(payload)
+        model = cli(fixture, "add", source, "--yes", drive="a")["model_id"]
+        for name in ("b", "c"):
+            cli(fixture, "copy", fixture / name, "--model", model, "--yes", drive="a")
+        # Each donor supplies a different missing block. Parity covers only the other two.
+        damage = {"a": (0, 1, 2, 3), "b": (1, 2, 3, 4), "c": (0, 2, 3, 4)}
+        for name, missing in damage.items():
+            archive, = (fixture / name / "models/sample").iterdir()
+            with (archive / "files/weights").open("r+b") as stream:
+                for index in missing:
+                    stream.seek(index * block)
+                    stream.write(bytes(block))
+
+        def originals_snapshot():
+            return {
+                path: (path.stat().st_mtime_ns, sha256(path.read_bytes()).digest() if path.is_file() else None)
+                for name in damage for path in (fixture / name).rglob("*")
+            }
+
+        before_rescue = originals_snapshot()
+        subprocess.run(
+            [str(root / "preview"), str(output), "--rescue", model, json.dumps(drives)],
+            env={**env, **environment(fixture)}, timeout=90, check=True,
+        )
+        assert originals_snapshot() == before_rescue
+        assert cli(fixture, "check", model, "--no-repair", drive="d")["intact"]
+        recovered, = (fixture / "d/models/sample").iterdir()
+        assert (recovered / "files/weights").read_bytes() == (source / "weights").read_bytes() == payload
+
         # A fresh process must be able to read remembered history with no mounted vault.
         catalogue = root / "home" / "drives.json"
         before = catalogue.read_bytes()

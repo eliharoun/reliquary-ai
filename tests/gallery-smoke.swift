@@ -448,6 +448,71 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--rescue" {
+    check("""
+      const drives=JSON.parse(vaultIDs)
+      const donor=id=>Array.from(document.querySelectorAll('.donorChoice')).find(box=>box.value===id)
+      const chooseDestination=async()=>{
+        const used=Array.from(document.querySelectorAll('.donorChoice:checked'),box=>box.value)
+        click('.chooseSpare')
+        await wait(()=>one('.spareChoice'))
+        const options=Array.from(document.querySelectorAll('.spareChoice'))
+        if(options.some(box=>box.value===drives.a || used.includes(box.value)))
+          throw Error('source or donor offered as spare')
+        const spare=options.find(box=>box.value===drives.d)
+        if(!spare || spare.type!=='radio')throw Error('missing spare')
+        if(one('.spareChoice:checked') || !one('.reviewRecovery').disabled)throw Error('implicit spare choice')
+        spare.click()
+        click('.reviewRecovery')
+      }
+      const review=async first=>{
+        await wait(()=>one('.tile'))
+        if(one('.tile').dataset.id!==modelID)throw Error('wrong rescue model')
+        click('.cover')
+        click('dialog .primary')
+        await wait(()=>one('.recoverModel'))
+        click('.recoverModel')
+        await wait(()=>one('.donorChoice'))
+        if(donor(drives.a) || one('.donorChoice:checked') || !one('.chooseSpare').disabled)
+          throw Error('implicit donor choice')
+        if(donor(drives.b)?.type!=='checkbox' || donor(drives.c)?.type!=='checkbox')
+          throw Error('missing donor checkboxes')
+        donor(drives.b).click()
+        if(first){
+          await chooseDestination()
+          await wait(()=>one('.deficitWindow'))
+          if(one('.deficitWindow bdi').textContent!=='1')throw Error('missing one-block deficit')
+          click('.editDonors')
+          await wait(()=>one('.donorChoice'))
+          if(!donor(drives.b).checked || donor(drives.c).checked)throw Error('lost donor choice')
+        }
+        donor(drives.c).click()
+        if(!donor(drives.d).disabled)throw Error('last spare can be selected as donor')
+        await chooseDestination()
+        await wait(()=>one('.donorFact') && !one('.spareChoice') && one('dialog .actions .primary'))
+        const facts=Array.from(document.querySelectorAll('.donorFact'),row=>row.innerText)
+        if(facts.length!==2 || !facts[0].includes(drives.b) || !facts[1].includes(drives.c))
+          throw Error('incorrect reviewed donors')
+        if(!one('dialog').innerText.includes(drives.d))throw Error('incorrect reviewed spare')
+      }
+      await review(true)
+      click('dialog .actions button:first-child')
+      await wait(()=>!one('dialog[open]'))
+      await review(false)
+      click('dialog .actions .primary')
+      await wait(()=>one('dialog .rescueStats'))
+      const stats=Array.from(document.querySelectorAll('.rescueStats bdi'),cell=>cell.textContent)
+      if(stats.join('|')!=='19 MB|196.6 KB|2')throw Error('unexpected recovery receipt '+stats)
+      await done()
+      """, arguments: ["modelID": CommandLine.arguments[3], "vaultIDs": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0 else { exit(4) }
+        print("Two-donor recovery to a spare vault passed")
+        exit(0)
+    }
+    return
+  }
   let inspectHistory = """
     const inspectHistory=async(count,operation)=>{
       click('.driveHistory')
