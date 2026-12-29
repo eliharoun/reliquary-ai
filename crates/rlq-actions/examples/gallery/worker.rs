@@ -348,6 +348,12 @@ enum Request {
     Reviewpack {
         index: Option<String>,
     },
+    #[cfg(feature = "https")]
+    Disclosure {
+        drive: String,
+        provider: String,
+        inventory: String,
+    },
     #[cfg(target_os = "macos")]
     Changeclient {
         drive: String,
@@ -1662,6 +1668,22 @@ impl Session {
                     })
                     .transpose()?;
                 return self.present(pack.review(self.current()?, index)?);
+            }
+            #[cfg(feature = "https")]
+            Request::Disclosure {
+                drive,
+                provider,
+                inventory,
+            } => {
+                let inventory = inventory.parse::<bool>().map_err(|_| Fault::Invalid)?;
+                let report = self
+                    .connected_context(&drive)?
+                    .desktop_disclosure(&provider, inventory)?;
+                self.connected_context(&drive)?;
+                if report.get("vault_id").and_then(Value::as_str) != Some(&drive) {
+                    return Err(Fault::Changed);
+                }
+                return Ok(report);
             }
             #[cfg(target_os = "macos")]
             Request::Changeclient {

@@ -142,12 +142,17 @@ pub fn reply_schema() -> Value {
     json!(schemars::schema_for!(Reply))
 }
 pub fn ask_status(prompt: &str, provider: Option<&str>) -> Result<Value> {
-    let provider = provider.unwrap_or("vault");
+    if clean_field(prompt).trim().is_empty() {
+        return Err(Fault::Invalid);
+    }
+    provider_status(provider.unwrap_or("vault"))
+}
+
+pub(crate) fn provider_status(provider: &str) -> Result<Value> {
     if !matches!(
         provider,
         "vault" | "ollama" | "lmstudio" | "claude" | "codex"
-    ) || clean_field(prompt).trim().is_empty()
-    {
+    ) {
         return Err(Fault::Invalid);
     }
     Ok(

@@ -98,6 +98,55 @@ impl ExternalTarget<'_> {
 }
 
 impl Context {
+    /// An offline explanation only. The local scope never leaves this call
+    /// and no prompt, client process or permission token is involved.
+    pub fn desktop_disclosure(&self, provider: &str, inventory: bool) -> Result<Value> {
+        const INVENTORY: &[&str] = &[
+            "list_models",
+            "list_drives",
+            "check_fit",
+            "plan_check",
+            "plan_remove",
+            "plan_set",
+            "plan_shrink",
+        ];
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        let selected = client(provider)?;
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let vault = self.open()?;
+        let generation = vault.generation(&self.vault)?;
+        let drive = ConnectedVault::inspect(&self.raw_catalogue()?, &vault.id.to_string())?;
+        let scope = Look::new(self.home.clone(), self.vault.clone(), inventory)?.bind_helper()?;
+        let permitted = scope
+            .helper_specs()
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect::<Vec<_>>();
+        let expected = if inventory { INVENTORY } else { &[] };
+        if permitted.as_slice() != expected {
+            return Err(Fault::Restricted);
+        }
+        let mut view = self.disclosure_preview(
+            crate::ask::provider_status(provider)?,
+            selected,
+            inventory,
+            &permitted,
+        )?;
+        if drive.confirm(&self.home)? != self.vault {
+            return Err(Fault::Changed);
+        }
+        generation.verify().map_err(|_| Fault::Changed)?;
+        profile.verify(self, &binding)?;
+        scope.verify_scope()?;
+        view.as_object_mut()
+            .ok_or(Fault::Invalid)?
+            .insert("vault_id".into(), json!(drive.id));
+        Ok(view)
+    }
+
     pub fn external_preview(
         &self,
         provider: &str,
@@ -105,7 +154,7 @@ impl Context {
         permissions: AskScope<'_>,
     ) -> Result<Value> {
         let selected = client(provider)?;
-        let mut view = crate::ask_status(prompt, Some(provider))?;
+        let view = crate::ask_status(prompt, Some(provider))?;
         let inventory = permissions.inventory;
         let scope = self.helper_scope(permissions)?;
         let permitted = scope
@@ -113,6 +162,18 @@ impl Context {
             .into_iter()
             .map(|tool| tool.name)
             .collect::<Vec<_>>();
+        let view = self.disclosure_preview(view, selected, inventory, &permitted)?;
+        scope.verify_scope()?;
+        Ok(view)
+    }
+
+    fn disclosure_preview(
+        &self,
+        mut view: Value,
+        selected: Client,
+        inventory: bool,
+        permitted: &[&str],
+    ) -> Result<Value> {
         let fields = view.as_object_mut().ok_or(Fault::Invalid)?;
         fields.insert("external".into(), json!(true));
         fields.insert("client_version".into(), json!(disclosure_version(selected)));
@@ -122,7 +183,6 @@ impl Context {
         fields.insert("recipient".into(), Value::Null);
         fields.insert("max_turns".into(), json!(brain::MAX_TURNS));
         fields.insert("review_each_turn".into(), json!(true));
-        scope.verify_scope()?;
         Ok(view)
     }
 
@@ -215,4 +275,101 @@ impl Context {
             reply,
         )
     }
+}
+
+#[test]
+fn desktop_disclosure_matches_only_basic_offline_cli_previews() -> Result<()> {
+    let temp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = Uuid::now_v7().to_string();
+    Directory::absolute(&temp)?.mkdir(&name)?;
+    let root = temp.join(name);
+    let home = root.join("private");
+    let vault = root.join("vault");
+    let desktop = || Context::desktop(home.clone(), vault.clone());
+    let cli = Context::new(home.clone(), vault.clone(), true)?;
+    assert_eq!(
+        cli.desktop_disclosure("codex", false),
+        Err(Fault::Restricted)
+    );
+    let mut online = desktop()?;
+    online.offline = false;
+    assert_eq!(
+        online.desktop_disclosure("claude", true),
+        Err(Fault::Restricted)
+    );
+    let cx = desktop()?;
+    for invalid in [
+        "claude-code",
+        "ollama",
+        "lmstudio",
+        "vault",
+        "/bin/sh",
+        "codex ",
+    ] {
+        assert_eq!(cx.desktop_disclosure(invalid, true), Err(Fault::Invalid));
+    }
+    assert!(!home.exists() && !vault.exists());
+    let create = DesktopReview::prepare(
+        desktop()?,
+        Input::Create {
+            name: "Private".into(),
+        },
+    )?;
+    let hash = create.plan().plan_hash.clone();
+    let id = create.approve(&hash, |_| {})?.vault_id;
+    let local = Directory::absolute(&home)?;
+    let before = local.entries()?;
+    let stamp = rlq_vault::fsx::Stamp::read(&local.read("drives.json")?)?;
+    let generation = cx.open()?.generation(&vault)?;
+    for provider in ["codex", "claude"] {
+        for inventory in [false, true] {
+            let permissions = || AskScope {
+                inventory,
+                log: false,
+                job: None,
+                cached_save: None,
+                destination: None,
+                source: None,
+            };
+            assert!(matches!(
+                cx.helper_scope(permissions()),
+                Err(Fault::Restricted)
+            ));
+            assert_eq!(
+                cx.external_preview(provider, "private question", permissions()),
+                Err(Fault::Restricted)
+            );
+            let mut expected = cli.external_preview(provider, "private question", permissions())?;
+            expected
+                .as_object_mut()
+                .ok_or(Fault::Invalid)?
+                .insert("vault_id".into(), json!(id));
+            let view = cx.desktop_disclosure(provider, inventory)?;
+            assert_eq!(view, expected);
+            assert_eq!(
+                view.get("permitted")
+                    .and_then(Value::as_array)
+                    .map(Vec::len),
+                Some(if inventory { 7 } else { 0 })
+            );
+            assert_eq!(view.get("recipient"), Some(&Value::Null));
+            for field in ["execution", "disclosed", "qualified"] {
+                assert_eq!(view.get(field), Some(&Value::Bool(false)));
+            }
+            let text = view.to_string();
+            assert!(
+                !text.contains("private question")
+                    && !text.contains(root.to_str().ok_or(Fault::Invalid)?)
+            );
+        }
+    }
+    assert_eq!(local.entries()?, before);
+    assert_eq!(
+        rlq_vault::fsx::Stamp::read(&local.read("drives.json")?)?,
+        stamp
+    );
+    generation.verify()?;
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }

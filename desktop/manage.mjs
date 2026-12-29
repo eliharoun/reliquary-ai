@@ -18,6 +18,7 @@ function manageDrive(d) {
       connected && !d.trashed ? button(w.helpers, () => helpers(d), 'helpers', 'layers') : null,
       !d.trashed && connected ? button(w.recoveryKits, () => recoveryKits(d), 'recoveryKits', 'layers') : null,
       !d.trashed && connected ? button(w.connectClient, () => connectClient(d), 'connectClient', 'arrow') : null,
+      !d.trashed && connected ? button(w.clientDisclosure, () => clientDisclosure(d), 'clientDisclosure', 'arrow') : null,
       !d.trashed && connected && !current
         ? button(
             w.openManage,

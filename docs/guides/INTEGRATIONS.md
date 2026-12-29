@@ -473,7 +473,13 @@ comparison, optional local AI judging and saving a report.
 
 ## Review an external helper
 
-Use a sample question for a preview. A shell can retain command arguments.
+On Mac, open **Drives → Manage → Preview AI data sharing** for a connected vault. Choose **Codex** or **Claude Code** and select **Preview sharing**. You don’t need to enter a question or install a client.
+
+Leave inventory off to see the question-only scope. To see which checks could reveal your model IDs, sizes or storage estimates, include read-only inventory checks in the preview. Changing clients clears this choice. A removal preview only describes a possible change. It cannot remove a model.
+
+The preview works offline and grants no permissions. It shows the version used for the disclosure review and a six-turn limit. The recipient is unknown, so delivery is disabled. Each request and retry would require separate approval. [Connecting an MCP client](#connect-a-client-from-the-mac-gallery) is a separate decision.
+
+For a CLI preview, use a sample question. A shell can retain command arguments.
 
 ```sh
 rlq --offline ask "What is a GGUF file?" --with claude --dry-run

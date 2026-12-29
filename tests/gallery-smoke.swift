@@ -132,6 +132,57 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--disclosure" {
+    check("""
+      const views=JSON.parse(cases)
+      click('[data-page=drives]')
+      await wait(()=>one('.manageDrive'))
+      click('.manageDrive')
+      click('.clientDisclosure')
+      for(const view of views){
+        const provider=one('.disclosureProvider')
+        const inventory=one('.disclosureInventory')
+        if(!provider||provider.value||inventory.checked||!inventory.disabled||!one('.reviewDisclosure').disabled)
+          throw Error('unexpected default scope')
+        if(one('dialog textarea,dialog input:not([type=checkbox])'))throw Error('prompt input in preview')
+        const choose=value=>{
+          provider.value=value
+          provider.dispatchEvent(new Event('change'))
+        }
+        choose(view.provider==='codex'?'claude':'codex')
+        inventory.click()
+        if(!inventory.checked)throw Error('inventory unavailable')
+        choose(view.provider)
+        if(inventory.checked||inventory.disabled||one('.reviewDisclosure').disabled)
+          throw Error('scope survived a client change')
+        if(view.inventory)inventory.click()
+        click('.reviewDisclosure')
+        await wait(()=>one('.disclosureResult'))
+        const text=one('.disclosureResult').innerText
+        if(!text.includes(view.client_version)||!text.includes('The recipient is unknown.')||
+           !text.includes('Nothing was sent')||!text.includes('Maximum conversation turns')||
+           !text.includes(String(view.max_turns)))throw Error('missing sharing boundaries')
+        if(one('dialog .primary,dialog input,dialog textarea')||
+           ['private-sentinel','prompt-sentinel','model-sentinel','/travel','get_log','apply_plan'].some(v=>text.includes(v)))
+          throw Error('unexpected disclosure or live action')
+        const rows=Array.from(document.querySelectorAll('.disclosureTool'))
+        if(rows.length!==view.permitted.length||view.permitted.some((tool,i)=>!rows[i].textContent.includes(tool)))
+          throw Error('wrong tool list')
+        if(view!==views.at(-1))click('.adjustDisclosure')
+      }
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      """, arguments: ["cases": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0,
+          observedOperations == ["list"] + Array(repeating: "disclosure", count: 4)
+        else { print(observedOperations); exit(10) }
+        print("Native local disclosure scope and adjustment passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--transfer-usage" {
     check("""
       const expected = JSON.parse(summary)

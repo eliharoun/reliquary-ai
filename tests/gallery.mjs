@@ -36,6 +36,37 @@ test('drill export binds the displayed result and a fresh folder in the selected
     assert.ok(!drillSavedMatches({...receipt,...patch},plan))
 })
 import { validAlternative, webPlanMatches } from '../desktop/library.mjs'
+import { disclosureMatches } from '../desktop/jobs.mjs'
+
+test('external helper previews stay offline, unqualified, and limited to the exact selected inspection scope', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const tools = ['list_models','list_drives','check_fit','plan_check','plan_remove','plan_set','plan_shrink']
+  for (const [provider,version] of [['codex','0.138.0'],['claude','2.1.153']]) {
+    for (const inventory of [true,false]) {
+      const fields = {drive,provider,inventory:String(inventory)}
+      const result = {vault_id:drive,provider,client_version:version,inventory,
+        alternatives:['ollama','lmstudio'],permitted:inventory ? tools : [],
+        qualified:false,disclosed:false,execution:false,external:true,offline:true,
+        recipient:null,max_turns:6,review_each_turn:true}
+      assert.ok(disclosureMatches(result,fields))
+      for (const key of Object.keys(result)) {
+        const copy = {...result}
+        delete copy[key]
+        assert.ok(!disclosureMatches(copy,fields),key)
+      }
+      for (const extra of [{vault_id:drive.replace('1234','abcd')},{provider:'other'},{client_version:'2.1.358'},
+        {execution:true},{qualified:true},{external:false},{disclosed:true},{offline:false},{recipient:'unknown'},
+        {inventory:!inventory},{inventory:String(inventory)},{max_turns:7},{review_each_turn:false},
+        {prompt:'sample'},{alternatives:['ollama']},{alternatives:['ollama','lmstudio','codex']},
+        {permitted:inventory ? [] : tools},{permitted:tools.slice().reverse()},
+        {permitted:[...tools,'get_log']},{permitted:[...tools.slice(0,-1),'apply_plan']},
+        {permitted:[...tools.slice(0,-1),'list_drives']}])
+        assert.ok(!disclosureMatches({...result,...extra},fields))
+      for (const extra of [{provider:'claude-code'},{inventory},{inventory:'yes'},{drive:'abc'},{prompt:'test'}])
+        assert.ok(!disclosureMatches(result,{...fields,...extra}))
+    }
+  }
+})
 
 test('a missing public file requires its own review, URL binding and web archive receipt', () => {
   const drive = {id:'0193a000-1111-7000-8000-1111ccdd1234',path:'/vault'}

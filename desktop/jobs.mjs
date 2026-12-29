@@ -199,6 +199,65 @@ function connectClient(d, managing = false) {
   show()
 }
 
+// A hypothetical external Ask has a separate version and permission scope
+// from client installation. The renderer supplies no prompt or recipient.
+const disclosureTools = ['list_models','list_drives','check_fit','plan_check','plan_remove','plan_set','plan_shrink']
+
+export function disclosureMatches(result, fields) {
+  const version = fields?.provider === 'codex' ? '0.138.0' : fields?.provider === 'claude' ? '2.1.153' : null
+  if (!version || !clientID(fields.drive) || Object.keys(fields).length !== 3 ||
+      !['true','false'].includes(fields.inventory)) return false
+  const inventory = fields.inventory === 'true'
+  const exact = (a,b) => Array.isArray(a) && a.length === b.length && b.every((s,i) => a[i] === s)
+  return result?.vault_id === fields.drive && Object.keys(result).length === 14 &&
+    result.provider === fields.provider && result.client_version === version && result.external === true &&
+    result.offline === true && result.disclosed === false && result.qualified === false &&
+    result.execution === false && result.inventory === inventory && result.recipient === null &&
+    result.max_turns === 6 && result.review_each_turn === true &&
+    exact(result.alternatives,['ollama','lmstudio']) && exact(result.permitted,inventory ? disclosureTools : [])
+}
+
+function clientDisclosure(d) {
+  const provider = el('select', 'disclosureProvider', new Option(w.clientChoose, ''),
+    new Option(w.clientCodex, 'codex'), new Option(w.clientClaude, 'claude'))
+  const inventory = el('input', 'disclosureInventory')
+  inventory.type = 'checkbox'
+  provider.autocomplete = inventory.autocomplete = 'off'
+  const connected = () => drives.includes(d) && !d.trashed && d.free != null
+  const review = primary(w.reviewDisclosure, async () => {
+    if (busy || !review.isConnected || review.disabled || !connected()) return
+    const fields = {drive:d.id,provider:provider.value,inventory:String(inventory.checked)}
+    if (!['codex','claude'].includes(fields.provider)) return
+    const result = await request('disclosure', fields)
+    if (result === undefined) return
+    if (!connected() || !disclosureMatches(result,fields)) return problem('CHECK_INCOMPLETE')
+    sheet(w.clientDisclosure,
+      el('section','disclosureResult',
+        el('p','',w.disclosureOffline), fact(w.drive,label(d)), fact(w.id,d.id),
+        fact(w.clientName, result.provider === 'codex' ? w.clientCodex : w.clientClaude),
+        fact(w.disclosureVersion,result.client_version), warning(w.disclosureRecipient),
+        fact(w.disclosureTurns,result.max_turns), el('p','',w.disclosureReview),
+        el('h3','',w.disclosureScope),
+        el('p','muted',result.inventory ? w.disclosureData : w.disclosureQuestion),
+        ...result.permitted.map(id => el('section','workItem disclosureTool',
+          fact(w.disclosureTools[id],id))),
+        el('p','muted',w.disclosureLimits)),
+      actions(close(),button(w.adjust, () => clientDisclosure(d), 'adjustDisclosure')))
+  })
+  review.classList.add('reviewDisclosure')
+  inventory.disabled = review.disabled = true
+  provider.onchange = () => {
+    inventory.checked = false
+    inventory.disabled = review.disabled = !provider.value
+  }
+  sheet(w.clientDisclosure, fact(w.drive,label(d)), fact(w.id,d.id),
+    el('p','',w.disclosureIntro),
+    el('label','filterField',w.clientName,provider),
+    el('label','option',inventory,el('strong','',w.disclosureInventory)),
+    el('p','muted',w.disclosureLocal),
+    actions(button(w.back, () => manageDrive(d)),review))
+}
+
 // Only signed job summaries reach this list. Read detailed status on demand.
 async function agentJobs(offset = 0) {
   reviewing = false
