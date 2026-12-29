@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -378,6 +379,53 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (
             payload.read_bytes() == b"two" and not send("inspect", model=model)["issue"]
         )
+        # Both backups live on the source disk. Check the whole set in one
+        # observation so independently verified vaults cannot be double counted.
+        selected = dict(drive=drive, targets=json.dumps([spare, other]))
+        def verify_set(**fields):
+            before = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in root.rglob("*")}
+            result = send("verifybackups", **dict(selected, **fields))
+            assert before == {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in root.rglob("*")}
+            assert str(root) not in json.dumps(result)
+            return result
+
+        pending = send("priority", model=willow, level="high")
+        group = verify_set()
+        send("approve", hash=pending["plan_hash"], error="PLAN_USED")
+        assert group == verify_set(model="")
+        assert group["source_vault"] == drive and group["backup_vault"] == spare
+        second, = group["additional_backups"]
+        assert second["backup_vault"] == other
+        for peer in (group, second):
+            assert peer["same_volume"] and not peer["independence_confirmed"]
+            assert all(row["source"] == "verified" for row in peer["backup_checks"])
+        assert {row["model_id"]: row["backup"] for row in group["backup_checks"]} == {
+            model: "verified", willow: "missing"}
+        assert all(row["backup"] == "verified" for row in second["backup_checks"])
+        assert sorted(c["verified_vaults"] for c in group["copy_counts"]) == [2, 3]
+        assert all(c["independent_copies"] == 1 and c["at_risk"] for c in group["copy_counts"])
+        assert verify_set(targets=json.dumps([other])) == send("verifyall", target=other)
+        assert verify_set(model=model, targets=json.dumps([other])) == send("verify", model=model, target=other)
+        assert verify_set(targets=json.dumps([other, spare]))["backup_vault"] == other
+
+        unknown = [f"0193a000-1111-7000-8000-{i:012d}" for i in range(9)]
+        for invalid in [dict(model=None), dict(model="cedar"), dict(model=model.upper() + " "),
+                        dict(drive="Travel"), dict(target=other), dict(approve=True),
+                        dict(targets=[other]), dict(targets="not-json")]:
+            send("verifybackups", **dict(selected, **invalid), error="INVALID_INPUT")
+        for ids in [[], [other, other], [drive], [other, drive], [1], [None],
+                    [str(archive)], [unknown[0].upper()], unknown]:
+            send("verifybackups", drive=drive, targets=json.dumps(ids), error="INVALID_INPUT")
+        send("verifybackups", drive=other, targets=json.dumps([spare]), error="PLAN_CHANGED")
+        send("verifybackups", drive=drive, targets=json.dumps(unknown[:8]), error="NOT_FOUND")
+        send("verifybackups", **selected, model=unknown[0], error="NOT_FOUND")
+        archive.rename(moved)
+        send("verifybackups", **selected, error="NOT_FOUND")
+        shutil.copytree(moved, archive)
+        send("verifybackups", **selected, error="PLAN_CHANGED")
+        archive.rename(root / "Detached copy")
+        moved.rename(archive)
+        assert verify_set() == group
         send("destroy", model=model, error="INVALID_INPUT")
         from shrink import gguf
 
@@ -509,6 +557,9 @@ tasks:
         approve(send("updatewish", repo="example/other"))
         approve(send("priority", model=model, level="high"))
         approve(send("copies", model=model, count="3"))
+        count, = verify_set(model=model)["copy_counts"]
+        assert count["model_ids"] == [model] and count["copy_goal"] == 3
+        assert count["verified_vaults"] == 3 and count["goal_shortfall"] == 2
         approve(send("copies", model=model))
         approve(send("priority", model=model, level="normal"))
         approve(send("remove", model=model))

@@ -122,6 +122,79 @@ export function inspectAllCurrent(scope, held) {
   }) && !remaining.size
 }
 
+// The first backup is flattened into the report. All peers must describe
+// the same source snapshot in the exact order requested by the owner.
+export function backupSummary(report, targets, modelId) {
+  if (!savedID(report?.source_vault) || !Array.isArray(targets) ||
+      targets.length < 1 || targets.length > 8 || !Array.from(targets).every(savedID) ||
+      new Set([report.source_vault, ...targets]).size !== targets.length + 1 ||
+      (modelId !== null && !savedID(modelId)) || !Array.isArray(report.copy_counts) ||
+      !report.copy_counts.length) return null
+  const { source_vault, additional_backups, copy_counts: counts, ...first } = report
+  if (targets.length === 1 ? Object.hasOwn(report, 'additional_backups') :
+      !Array.isArray(additional_backups) || additional_backups.length !== targets.length - 1) return null
+  const peers = [first, ...(additional_backups || [])]
+  const states = new Set(['verified', 'missing', 'damaged', 'unconfirmed', 'unavailable'])
+  const positions = new Map()
+  for (const [i, peer] of peers.entries()) {
+    if (peer?.backup_vault !== targets[i] || Object.keys(peer).length !== 5 ||
+        !Array.isArray(peer.backup_checks) || !peer.backup_checks.length ||
+        (i > 0 && peer.backup_checks.length !== positions.size)) return null
+    const { same_volume: same, shared_backing_detected: shared, independence_confirmed: separate } = peer
+    if (![same,shared,separate].every(value => typeof value === 'boolean') ||
+        (same && !shared) || (shared && separate)) return null
+    const offline = peer.backup_checks[0]?.backup === 'offline'
+    if (offline && (same || shared || separate)) return null
+    for (const [j, row] of peer.backup_checks.entries()) {
+      if (!savedID(row?.model_id) || Object.keys(row).length !== 3 ||
+          !states.has(row.source) || (offline ? row.backup !== 'offline' : !states.has(row.backup)) ||
+          (modelId !== null && row.model_id !== modelId)) return null
+      if (i === 0) {
+        if (positions.has(row.model_id)) return null
+        positions.set(row.model_id, j)
+      } else if (positions.get(row.model_id) !== j || first.backup_checks[j].source !== row.source) return null
+    }
+  }
+
+  // Count vaults, not model IDs. Two copies with identical contents on
+  // one vault contribute at most once, even if only one copy is intact.
+  let previous = ''
+  const independentBySet = new Map()
+  for (const count of counts) {
+    if (typeof count?.content_id !== 'string' || !/^[a-f0-9]{64}$/.test(count.content_id) ||
+        count.content_id <= previous || Object.keys(count).length !== 7 ||
+        !Array.isArray(count.model_ids) || !count.model_ids.length) return null
+    previous = count.content_id
+    let last = -1
+    let verified = 0
+    for (const id of count.model_ids) {
+      const index = positions.get(id)
+      if (index === undefined || index <= last) return null
+      positions.delete(id)
+      last = index
+      if (first.backup_checks[index].source === 'verified') verified |= 1
+      for (const [i, peer] of peers.entries())
+        if (peer.backup_checks[index].backup === 'verified') verified |= 2 << i
+    }
+    // The report gives edges from the source only. Two peers confirmed
+    // separate from it may still share a disk with each other.
+    const source = (verified & 1) !== 0
+    const copies = peers.filter((_, i) => verified & (2 << i))
+    const same = copies.filter(peer => peer.same_volume).length
+    const separate = copies.filter(peer => peer.independence_confirmed).length
+    const total = Number(source) + copies.length
+    const minimum = source && separate ? 2 : Number(total > 0)
+    const maximum = Math.max(copies.length - Math.max(0, same - 1), source ? 1 + separate : 0)
+    const { independent_copies: n, copy_goal: goal, goal_shortfall: shortfall } = count
+    if (count.verified_vaults !== total || !Number.isInteger(n) || n < minimum || n > maximum ||
+        count.at_risk !== (n <= 1) || (independentBySet.has(verified) && independentBySet.get(verified) !== n) ||
+        (goal === null ? shortfall !== null : !Number.isInteger(goal) || goal < 1 ||
+         goal > 0xffffffff || shortfall !== Math.max(0, goal - n))) return null
+    independentBySet.set(verified, n)
+  }
+  return positions.size ? null : { peers, counts }
+}
+
 function inspectAllReview() {
   const drive = active
   const held = collection

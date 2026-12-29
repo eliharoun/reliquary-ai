@@ -1,7 +1,96 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel } from '../desktop/library.mjs'
-import { inspectAllScope, inspectAllResults, inspectAllCurrent } from '../desktop/library.mjs'
+import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
+
+test('backup verification binds the ordered vaults, source states and exact single-model request', () => {
+  const id = i => '0193a000-1111-7000-8000-1111ccdd123' + i
+  const model = id(9)
+  const targets = [id(1),id(2)]
+  const peer = (vault, backup) => ({
+    backup_vault:vault, same_volume:false, shared_backing_detected:false, independence_confirmed:false,
+    backup_checks:[{model_id:model, source:'verified', backup}],
+  })
+  const a = {...peer(targets[0],'verified'), independence_confirmed:true}
+  const b = peer(targets[1],'offline')
+  const count = {content_id:'a'.repeat(64), model_ids:[model], verified_vaults:2, independent_copies:2,
+    at_risk:false, copy_goal:3, goal_shortfall:1}
+  const single = {...a, source_vault:id(0), copy_counts:[count]}
+  const report = {...single, additional_backups:[b]}
+  assert.deepEqual(backupSummary(report,targets,model), {peers:[a,b],counts:[count]})
+  assert.deepEqual(backupSummary(single,[targets[0]],model), {peers:[a],counts:[count]})
+  const eight = [...targets,...Array.from({length:6},(_,i)=>id(i+3))]
+  assert.equal(backupSummary({...single,additional_backups:eight.slice(1).map(t=>peer(t,'missing'))},eight,null).peers.length,8)
+  for (const ids of [null,[],[id(1)],[...targets].reverse(),[id(1),id(1)],[id(0),id(1)], [...eight,id(9)]])
+    assert.equal(backupSummary(report,ids,model),null)
+  for (const bad of [id(8),undefined,model.toUpperCase(),'name'])
+    assert.equal(backupSummary(report,targets,bad),null)
+  for (const change of [{source_vault:id(1)}, {source_vault:'drive'}, {additional_backups:null},
+    {additional_backups:[]}, {additional_backups:[b,b]}, {additional_backups:[null]},
+    {same_volume:true}, {shared_backing_detected:true}, {independence_confirmed:false},
+    {backup_vault:id(3)}, {backup_checks:[]}, {backup_checks:[null]}, {copy_counts:[]}, {copy_counts:[null]},
+    {copy_counts:[count,count]}, {path:'private'}, {backup_checks:[...a.backup_checks,...a.backup_checks]}])
+    assert.equal(backupSummary({...report,...change},targets,model),null)
+  for (const change of [{same_volume:null}, {independence_confirmed:true}, {shared_backing_detected:true},
+    {backup_checks:[]},{backup_vault:targets[0]}, {extra:true}])
+    assert.equal(backupSummary({...report,additional_backups:[{...b,...change}]},targets,model), null)
+  for (const change of [{model_id:id(8)}, {source:'damaged'}, {source:'offline'}, {backup:'invalid'}, {other:true}]) {
+    const bad = {...b,backup_checks:[{...b.backup_checks[0],...change}]}
+    assert.equal(backupSummary({...report,additional_backups:[bad]},targets,null),null)
+  }
+  for (const change of [{model_ids:[]},{model_ids:[model,model]}, {model_ids:[id(8)]}, {content_id:'A'.repeat(64)},
+    {verified_vaults:3}, {independent_copies:3}, {independent_copies:1,at_risk:true,goal_shortfall:2},
+    {at_risk:true}, {goal_shortfall:0}, {copy_goal:0}, {copy_goal:2.5}, {copy_goal:null},
+    {copy_goal:2**32,goal_shortfall:2**32-2}, {independent_copies:'2'}, {details:'leak'}])
+    assert.equal(backupSummary({...report,copy_counts:[{...count,...change}]},targets,model),null)
+})
+
+test('whole-vault backup coverage groups copies and bounds independence without assuming peer separation', () => {
+  const id = i => '0193a000-1111-7000-8000-1111ccdd123' + i
+  const targets = [id(1),id(2)]
+  const peer = vault => ({
+    backup_vault:vault, same_volume:false, shared_backing_detected:false, independence_confirmed:true,
+    backup_checks:[
+      {model_id:id(4),source:'damaged',backup:'verified'},
+      {model_id:id(5),source:'unconfirmed',backup:'missing'},
+      {model_id:id(3),source:'verified',backup:vault === id(1) ? 'unavailable' : 'verified'},
+    ],
+  })
+  const counts = [
+    {model_ids:[id(4),id(3)],content_id:'a'.repeat(64),verified_vaults:3,independent_copies:2,
+      at_risk:false,copy_goal:1,goal_shortfall:0},
+    {model_ids:[id(5)],content_id:'b'.repeat(64),verified_vaults:0,independent_copies:0,
+      at_risk:true,copy_goal:null,goal_shortfall:null},
+  ]
+  const report = {source_vault:id(0), ...peer(id(1)), additional_backups:[peer(id(2))], copy_counts:counts}
+  const parse = r => backupSummary(r,targets,null)
+  assert.deepEqual(parse(report),{peers:targets.map(peer),counts})
+  assert.equal(backupSummary(report,targets,id(4)),null)
+  for (const change of [
+    r => r.copy_counts.pop(),
+    r => r.copy_counts.reverse(),
+    r => r.copy_counts[0].model_ids.reverse(),
+    r => r.copy_counts[0].model_ids.push(id(5)),
+    r => r.additional_backups[0].backup_checks.reverse(),
+    r => r.additional_backups[0].backup_checks.pop(),
+    r => { r.additional_backups[0].backup_checks[1].backup='offline' },
+    r => { r.copy_counts[1].verified_vaults=1 },
+    r => { r.copy_counts[1].independent_copies=1 },
+    r => { r.copy_counts[0].verified_vaults=4 },
+  ]) {
+    const wrong = structuredClone(report)
+    change(wrong)
+    assert.equal(parse(wrong),null)
+  }
+  const shared = structuredClone(report)
+  for (const p of [shared,...shared.additional_backups])
+    Object.assign(p, {same_volume:true,shared_backing_detected:true,independence_confirmed:false})
+  assert.equal(parse(shared),null)
+  Object.assign(shared.copy_counts[0], {independent_copies:1,at_risk:true})
+  assert.ok(parse(shared))
+  counts[0].independent_copies = 3
+  assert.ok(parse(report))
+})
 
 test('a vault check covers every saved copy, grouping problems first without merging IDs', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234'

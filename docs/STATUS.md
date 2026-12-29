@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Verify up to eight backup vaults together in the Mac gallery · 29 December 2026
+
+D660 adds multi-vault verification for one model or a whole collection. On Apple silicon the native walkthrough checked five models against two destinations, including five missing copies, shared storage and a three-copy goal with two still needed. Worker protocol, 73 JavaScript tests, workspace (575 passed, 65 ignored), bundle and helper tamper, offline builds, formatting, Clippy, dependency, schema, policy, language and diff checks exited 0. Separate physical drives, remote CI and acceptance gates remain pending.
+
 ## 4.7 • Offer a separate local judge for CLI and gallery comparisons · 29 December 2026
 
 D659 adds an optional local judge with independent consent. Local checks passed including 575 workspace tests (65 ignored), 71 JS tests, 124 native validation cases, 17 AppKit trials, sealed handoff, CLI, gallery walkthrough, bundle checks, formatting, Clippy, policy, schema, language and cargo deny. No real inference or hardware qualification was performed.

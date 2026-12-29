@@ -69,7 +69,9 @@ To copy every saved model, open your source vault and go to **Drives → Manage 
 
 ## Verify both copies
 
-Choose **Check all backups** after copying or from **Drives → Manage** on the source vault. Select the backup vault. The report lists the result for each pair and whether both vaults share storage.
+For one model, open it and choose **Check backups**. For the entire source vault, choose **Drives → Manage → Check all backups**. Select up to eight connected backup vaults and review the drives before starting. Checking from a copy receipt checks just the destination you used.
+
+Compare **Independent copies** with your **Copy goal**. For example, if three vaults verify but two share a disk, you have at most two independent copies. Check each destination below the counts for missing files, damage or uncertain disk separation. Only the selected vaults and source contribute to this report.
 
 To check a backup now, find the destination ID with `rlq vault list`. Run
 `rlq list MODEL --verify-backup VAULT_ID` from the source vault. Omit MODEL

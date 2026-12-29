@@ -2805,6 +2805,58 @@ func smoke(_ host: Host) {
     if(!one('dialog .success').innerText.includes('5 of 5'))throw Error('batch verification')
     await done()
     const vaultId=archive().innerText.match(/[a-f0-9-]{36}/)[0]
+    // Create a second destination with no copies. All three folders live on
+    // the same disposable volume, so two verified vaults count as one disk.
+    const sourceId=travel().innerText.match(/[a-f0-9-]{36}/)[0]
+    click('main .actions .primary')
+    await wait(()=>one('dialog .rename'))
+    one('dialog .rename').value='Spare'
+    click('dialog .primary')
+    await wait(()=>one('dialog details')&&one('dialog .primary'))
+    click('dialog .primary')
+    await done()
+    await wait(()=>one('.empty')&&!one('dialog[open]'))
+    click('[data-page=drives]')
+    const spare=Array.from(document.querySelectorAll('.driveRow')).find(d=>d.innerText.includes('Spare'))
+    const spareId=spare.innerText.match(/[a-f0-9-]{36}/)[0]
+    travel().querySelector('button').click()
+    await wait(()=>renamed()&&!one('dialog[open]'))
+    renamed().click()
+    const settings=Array.from(document.querySelectorAll('dialog button')).find(b=>b.textContent.trim()==='Backup settings')
+    if(!settings)throw Error('missing copy goal settings')
+    settings.click()
+    one('dialog input[type=number]').value='3'
+    click('dialog .primary')
+    await review()
+    click('[data-page=drives]')
+    travel().querySelector('.manageDrive').click()
+    click('.verifyAll')
+    const targets=Array.from(document.querySelectorAll('dialog input[type=checkbox][name=target]'))
+    if(targets.length!==2||targets.some(box=>box.checked)||!one('dialog .primary').disabled)
+      throw Error('multi-target selection must be explicit')
+    for(const id of [vaultId,spareId]){
+      const box=targets.find(box=>box.value===id)
+      if(!box)throw Error('missing registered verification target')
+      box.click()
+    }
+    if(targets.some(box=>!box.checked)||one('dialog .primary').disabled)throw Error('multi-target selection')
+    click('dialog .primary')
+    if(![vaultId,spareId].every(id=>one('dialog').textContent.includes(id)))
+      throw Error('verification review omitted destination')
+    click('dialog .primary')
+    await wait(()=>document.querySelectorAll('dialog .backupRow').length===10)
+    const pairs=Array.from(document.querySelectorAll('dialog .backupRow'))
+    const counts=Array.from(document.querySelectorAll('dialog .copyCount'))
+    if(pairs.filter(row=>row.innerText.includes('Missing')).length!==5||
+       !one('dialog').innerText.includes('Shared storage')||counts.length!==5)
+      throw Error('multi-target verification mixed results')
+    const copyFact=(row,label)=>Array.from(row.querySelectorAll('.fact'))
+      .find(f=>f.querySelector('span')?.textContent===label)?.querySelector('bdi')?.textContent
+    if(!counts.every(row=>copyFact(row,'Verified vaults')==='2'&&copyFact(row,'Independent copies')==='1')||
+       counts.filter(row=>copyFact(row,'Copy goal')==='3'&&copyFact(row,'Additional copies needed')==='2').length!==1)
+      throw Error('shared storage incorrectly counted toward copy goal')
+    click('dialog .actions button')
+    await wait(()=>!one('dialog[open]'))
     manage()
     visibleButton('.trashVault')
     visibleButton('.forget')
@@ -2832,13 +2884,13 @@ func smoke(_ host: Host) {
     type(vaultId)
     await review()
     if(archive())throw Error('vault remains')
-    click('.manageDrive')
+    Array.from(document.querySelectorAll('.driveRow')).find(d=>d.innerText.includes(sourceId)).querySelector('.manageDrive').click()
     click('.trashVault')
     await wait(()=>one('.confirmAction'))
     click('dialog details summary')
     await wait(()=>one('dialog pre')?.innerText.includes('.DS_Store'))
     await review()
-    click('.manageDrive')
+    Array.from(document.querySelectorAll('.driveRow')).find(d=>d.innerText.includes(sourceId)).querySelector('.manageDrive').click()
     click('.restoreVault')
     await review()
     """

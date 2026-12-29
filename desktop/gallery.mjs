@@ -834,7 +834,7 @@ function details(m) {
       : null,
     warning(format('consequence', { drive: label(active) })),
     button(w.backup, () => destinations(m), 'link'),
-    button(w.verify, () => destinations(m, 'verify'), 'link'),
+    button(w.checkBackups, () => destinations(m, 'verify'), 'link'),
     m.confirmed ? button(w.evidence, () => exportRecords(m), 'link exportRecords') : null,
     el('p', 'muted', w.checkRead),
     actions(
@@ -870,7 +870,7 @@ async function inspect(m) {
     ...(!issue ? runtimeLinks(m) : []),
     issue ? el('p', '', w.readOnlyCheck) : null,
     extra ? tailOptions(m) : issue ? el('p', '', scan.repair_candidate ? w.repairRisk : w.noRepair) : null,
-    button(w.verify, () => destinations(m, 'verify'), 'link'),
+    button(w.checkBackups, () => destinations(m, 'verify'), 'link'),
     m.confirmed ? button(w.evidence, () => exportRecords(m), 'link exportRecords') : null,
     issue ? button(w.restore, () => recoveryDonors(m), 'link recoverModel') : null,
     actions(
@@ -886,27 +886,38 @@ function backupSource(m) {
 }
 function destinations(m, kind = 'backup', donors) {
   const options = recoveryOptions(drives, active.id, [], donors)
-  let choice
+  const multiple = kind === 'verify'
+  const chosen = () => options.filter((_, i) => inputs[i].checked)
+  const inputs = []
+  const tally = el('p', 'muted', format('backupTally', { count: 0 }))
+  tally.role = 'status'
   const selected = primary(
-    kind === 'verify' ? (m ? w.verify : w.verifyAll) : donors ? w.reviewRecovery : w.reviewCopy,
+    multiple ? (m ? w.checkBackups : w.verifyAll) : donors ? w.reviewRecovery : w.reviewCopy,
     () => {
-      if (choice) proceed(choice)
+      const targets = chosen()
+      if (multiple && targets.length && targets.length <= 8) verifyReview(m, targets)
+      else if (!multiple && targets.length === 1) proceed(targets[0])
     },
   )
   if (donors) selected.classList.add('reviewRecovery')
   selected.disabled = true
   const group = el('div', '')
-  group.role = 'radiogroup'
+  group.role = multiple ? 'group' : 'radiogroup'
   group.setAttribute('aria-label', w.destination)
   for (const d of options) {
     const radio = el('input', '')
-    radio.type = 'radio'
-    radio.name = 'destination'
+    inputs.push(radio)
+    radio.type = multiple ? 'checkbox' : 'radio'
+    radio.name = multiple ? 'target' : 'destination'
     radio.value = d.id
     if (donors) radio.classList.add('spareChoice')
     radio.onchange = () => {
-      choice = d
-      selected.disabled = false
+      const count = chosen().length
+      selected.disabled = !count || count > (multiple ? 8 : 1)
+      if (multiple) {
+        tally.textContent = format('backupTally', { count })
+        for (const input of inputs) input.disabled = !input.checked && count >= 8
+      }
     }
     group.append(
       el(
@@ -923,14 +934,13 @@ function destinations(m, kind = 'backup', donors) {
     )
   }
   const proceed = (d) => {
-    if (kind === 'verify') return verifyReview(m, d)
     if (!m) return plan('copyall', { target: d.id }, null, d)
     const fields = { model: m.id, target: d.id }
     if (donors) fields.donors = JSON.stringify(donors.map((item) => item.id))
     plan('copy', fields, m, d, donors)
   }
   sheet(
-    m ? w[kind] : kind === 'verify' ? w.verifyAll : w.backupAll,
+    multiple ? (m ? w.checkBackups : w.verifyAll) : m ? w[kind] : w.backupAll,
     backupSource(m),
     ...donorFacts(donors || []),
     options.length
@@ -938,6 +948,7 @@ function destinations(m, kind = 'backup', donors) {
       : el('div', 'empty', icon('drive'), el('h3', '', w.noChoice), el('p', 'muted', w.connect)),
     el('p', 'muted', w.reviewRead),
     group,
+    multiple && options.length ? tally : null,
     actions(
       close(),
       donors ? button(w.editDonors, () => recoveryDonors(m, donors), 'editDonors') : null,
@@ -954,68 +965,63 @@ function destinations(m, kind = 'backup', donors) {
     ),
   )
 }
-function verifyReview(m, d) {
+function verifyReview(m, selection) {
+  const destinations = Array.isArray(selection) ? selection : [selection]
+  const title = !m ? w.verifyAll : destinations.length === 1 ? w.verify : w.checkBackups
+  const drive = active.id
+  const targets = destinations.map((d) => d.id)
+  const models = new Map((m ? [m] : collection.models).map((item) => [item.id, item]))
   sheet(
-    m ? w.verify : w.verifyAll,
+    title,
     backupSource(m),
-    fact(w.destination, driveInfo(d)),
+    ...destinations.map((d) => fact(w.destination, driveInfo(d))),
     el('p', '', m ? w.readBoth : w.batchRead),
     actions(
       close(),
-      primary(m ? w.verify : w.verifyAll, async () => {
-        if (!m) return verifyAll(d)
-        const r = await request('verify', { model: m.id, target: d.id }, w.backupWorking)
+      primary(title, async () => {
+        const fields = { drive, targets: JSON.stringify(targets) }
+        if (m) fields.model = m.id
+        const r = await request('verifybackups', fields, w.backupWorking)
         if (!r) return
-        const row = r.backup_checks.find((c) => c.model_id === m.id)
-        const count = r.copy_counts.find((c) => c.content_id === m.content_id)
-        sheet(
-          w.report,
-          modelInfo(m),
-          fact(w.destination, driveInfo(d)),
-          row?.source === 'verified' && row.backup === 'verified'
-            ? success(w.both)
-            : warning(w.notBoth),
-          fact(w.source, w[row?.source] || w.unknown),
-          fact(w.target, w[row?.backup] || w.unknown),
-          fact(w.count, count?.verified_vaults ?? w.unknown),
-          fact(w.separate, count?.independent_copies ?? w.unknown),
-          r.same_volume || r.shared_backing_detected
-            ? warning(w.same)
-            : r.independence_confirmed
-              ? el('p', '', w.independent)
-              : warning(w.uncertain),
-          count?.at_risk ? warning(w.risk) : null,
-          raw(w.technical, r),
-          actions(close()),
-        )
+        const summary = backupSummary(r, targets, m?.id ?? null)
+        if (!summary || r.source_vault !== drive || active?.id !== drive ||
+            summary.peers[0].backup_checks.length !== models.size ||
+            summary.counts.some((c) => c.model_ids.some((id) => models.get(id)?.content_id !== c.content_id)))
+          return problem('CHECK_INCOMPLETE')
+        const counts = summary.counts.map((c) => el(
+          'section', 'copyCount',
+          el('h3', '', c.model_ids.map((id) => safe(models.get(id).name)).join(' · ')),
+          ...c.model_ids.map((id) => fact(w.identity, id)),
+          fact(w.count, c.verified_vaults),
+          fact(w.separate, c.independent_copies),
+          c.copy_goal == null ? null : fact(w.goal, c.copy_goal),
+          c.goal_shortfall == null ? null : fact(w.moreCopies, c.goal_shortfall),
+          c.at_risk ? warning(w.driveRisk) : c.goal_shortfall ? warning(w.belowGoal) : null,
+        ))
+        const results = summary.peers.map((peer, i) => {
+          const rows = peer.backup_checks
+          const passed = rows.filter((c) => c.source === 'verified' && c.backup === 'verified').length
+          const result = format('batchResult', { passed, total: rows.length })
+          return el(
+            'section', 'backupPeer',
+            fact(w.destination, driveInfo(destinations[i])),
+            passed === rows.length ? success(result) : warning(result),
+            peer.same_volume || peer.shared_backing_detected
+              ? warning(w.same)
+              : peer.independence_confirmed ? el('p', '', w.independent) : warning(w.uncertain),
+            ...rows.map((c) => el(
+              'section', 'backupRow',
+              el('h3', '', safe(models.get(c.model_id).name)),
+              fact(w.identity, c.model_id),
+              fact(w.source, w[c.source] || w.unknown),
+              fact(w.target, w[c.backup] || w.unknown),
+            )),
+          )
+        })
+        sheet(w.report, m ? modelInfo(m) : fact(w.source, driveInfo(active)),
+          el('p', 'muted', w.countScope), ...counts, ...results, raw(w.technical, r), actions(close()))
       }),
     ),
-  )
-}
-async function verifyAll(d) {
-  const r = await request('verifyall', { target: d.id }, w.backupWorking)
-  if (!r) return
-  const names = new Map(collection.models.map((m) => [m.id, m.name]))
-  const rows = r.backup_checks
-  const passed = rows.filter((c) => c.source === 'verified' && c.backup === 'verified').length
-  const result = format('batchResult', { passed, total: rows.length })
-  sheet(
-    w.report,
-    fact(w.source, driveInfo(active)),
-    fact(w.destination, driveInfo(d)),
-    passed && passed === rows.length ? success(result) : warning(result),
-    r.same_volume || r.shared_backing_detected
-      ? warning(w.same)
-      : r.independence_confirmed ? el('p', '', w.independent) : warning(w.uncertain),
-    ...rows.map((c) => el(
-      'section', 'backupRow',
-      el('h3', '', safe(names.get(c.model_id) || c.model_id)),
-      fact(w.identity, c.model_id),
-      fact(w.source, w[c.source] || w.unknown),
-      fact(w.target, w[c.backup] || w.unknown),
-    )),
-    raw(w.technical, r),
-    actions(close()),
   )
 }
 function exportRecords(m) {

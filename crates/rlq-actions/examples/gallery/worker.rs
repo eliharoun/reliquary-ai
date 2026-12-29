@@ -525,6 +525,12 @@ enum Request {
     Verifyall {
         target: String,
     },
+    Verifybackups {
+        drive: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        model: Option<String>,
+        targets: String,
+    },
     Copy {
         model: String,
         target: String,
@@ -2024,6 +2030,43 @@ impl Session {
             Request::Verifyall { target } => {
                 self.path(&target)?;
                 return Ok(json!(self.current()?.verify_backup(None, &target)?));
+            }
+            Request::Verifybackups {
+                drive,
+                model,
+                targets,
+            } => {
+                let model = model.as_deref().filter(|id| !id.is_empty());
+                let targets: Vec<String> =
+                    serde_json::from_str(&targets).map_err(|_| Fault::Invalid)?;
+                let mut distinct = std::collections::BTreeSet::from([&drive]);
+                if !picker_id(&drive)
+                    || model.is_some_and(|id| !picker_id(id))
+                    || !(1..=8).contains(&targets.len())
+                    || targets
+                        .iter()
+                        .any(|id| !picker_id(id) || !distinct.insert(id))
+                {
+                    return Err(Fault::Invalid);
+                }
+                if self.selected.as_deref() != Some(&drive) {
+                    return Err(Fault::Changed);
+                }
+                // Keep the exact connected roots shown to the user. Even a
+                // byte-identical replacement needs a new drive selection.
+                let connected = || -> Result<Context> {
+                    let source = self.connected_context(&drive)?;
+                    for id in &targets {
+                        self.connected_context(id)?;
+                    }
+                    Ok(source)
+                };
+                let report = connected()?.verify_backups(model, &targets)?;
+                connected()?;
+                if report.source_vault != drive {
+                    return Err(Fault::Changed);
+                }
+                return Ok(json!(report));
             }
             Request::Copy {
                 model,
