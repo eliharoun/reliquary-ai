@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Exercise Windows exclusive files and lock lifetime · 29 December 2026
+
+D537 passed cross-target Windows MSVC Clippy for all rlq-vault targets, format and policy. Native Windows tests are pending. Product writes remain disabled pending safe ACL and promotion support.
+
 ## 2.1 • Revalidate saved runtime download plans before contacting the publisher · 29 December 2026
 
 D536 passed the engine fetch fixture including changed partial refusal. Combined D533–D536 checks passed locally including formatting, policy, schemas, Clippy, build, packaging checks, language checks, cargo deny and workspace tests (382 passed, 39 ignored). No runtime was executed or release gate closed.

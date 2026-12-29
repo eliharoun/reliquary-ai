@@ -549,3 +549,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D534 2026-12-29 | 1.6 | Keep completed siblings in the bounded batch while retrying interrupted ranges. Honor denials first and commit only complete batches. |
 | D535 2026-12-29 | 1.8 | Bind confirmation to the selected destination and digest. Warn about shared or unknown physical drives and require explicit disclosure permission. Distinguish offline integrity from independent trust. |
 | D536 2026-12-29 | 2.1 | Bind saved approvals to stage and target directory identities and private file observations including partials. Recheck during transfer and audit. Require fresh review of older plans and retain independent publisher checks. |
+| D537 2026-12-29 | 1.4 | Test Windows handle primitives with disposable bytes separately from the product write policy. Require exclusive creation, synced readback, identity rechecks and contention across processes. |

@@ -348,6 +348,25 @@ impl Directory {
 }
 
 #[cfg(test)]
+mod writer_tests;
+
+#[cfg(test)]
+fn test_root(path: &Path) -> Result<Directory> {
+    // The temporary path need not satisfy the product's drive spelling
+    // policy. Only the test root is trusted, all edges use product opens.
+    let handle = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let (id, _) = info(&handle, true)?;
+    Ok(Directory {
+        file: Arc::new(handle),
+        parents: Vec::new(),
+        ids: vec![id],
+    })
+}
+
+#[cfg(test)]
 #[test]
 fn held_windows_directories_require_every_original_edge() -> Result<()> {
     use std::fs;
@@ -358,18 +377,7 @@ fn held_windows_directories_require_every_original_edge() -> Result<()> {
         fs::create_dir_all(&leaf)?;
         fs::write(leaf.join("file"), b"fixture")?;
     }
-    // The temporary path need not satisfy the product's drive spelling
-    // policy. Only the test root is trusted, all edges use product opens.
-    let handle = OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&path)?;
-    let (id, _) = info(&handle, true)?;
-    let root = Directory {
-        file: Arc::new(handle),
-        parents: Vec::new(),
-        ids: vec![id],
-    };
+    let root = test_root(&path)?;
     let mut leaf = root.relative("old/leaf", false)?;
     assert!(leaf.read("file").is_ok());
     assert_eq!(
