@@ -66,6 +66,8 @@ enum Request {
     },
     #[cfg(feature = "https")]
     Providerloaded {
+        #[serde(default, deserialize_with = "selected_value")]
+        followup: Option<String>,
         id: String,
         drive: String,
         model: String,
@@ -811,6 +813,7 @@ impl Session {
             }
             #[cfg(feature = "https")]
             Request::Providerloaded {
+                followup,
                 id,
                 drive,
                 model,
@@ -819,6 +822,26 @@ impl Session {
             } => {
                 let token = inquiry.ok_or(Fault::Replay)?;
                 let cx = self.active_model_context(&drive, &model)?;
+                if let Some(request) = followup {
+                    if request != "ollama" || engine != "ollama" {
+                        return Err(Fault::Invalid);
+                    }
+                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                    {
+                        let (next, result) = token.check_ollama_for_review(
+                            &cx,
+                            &id,
+                            &drive,
+                            &model,
+                            &confirmation,
+                        )?;
+                        self.active_model_context(&drive, &model)?;
+                        self.inquiry = Some(next);
+                        return Ok(result);
+                    }
+                    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+                    return Err(Fault::Unsupported);
+                }
                 let result = token.check(&cx, &id, &drive, &model, &engine, &confirmation)?;
                 self.active_model_context(&drive, &model)?;
                 return Ok(result);

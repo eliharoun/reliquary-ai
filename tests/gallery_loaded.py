@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import time
 import tempfile
 import threading
 from uuid import UUID
@@ -15,6 +17,7 @@ from local_chat import weights
 
 
 ENDPOINTS = {"lmstudio": (1234, "/api/v1/models"), "ollama": (11434, "/api/ps")}
+CHAT_CHECKS = ("/api/version", "/api/tags", "/api/ps")
 
 
 def lm_row(folder, context=4096):
@@ -55,13 +58,15 @@ def inventory_server(engine, row):
             self.server.calls.append(self.path)
             forbidden = ("Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key",
                          "Content-Length", "Transfer-Encoding")
-            if self.path != path or self.headers.get("Host") != address or any(h in self.headers for h in forbidden):
+            allowed = CHAT_CHECKS if engine == "ollama" and self.server.chat_check else (path,)
+            if self.path not in allowed or self.headers.get("Host") != address or any(h in self.headers for h in forbidden):
                 self.server.calls.append("unexpected request")
                 self.send_error(400)
                 return
             if self.server.during:
                 self.server.during()
-            payload = json.dumps(dict(models=self.server.rows)).encode()
+            doc = dict(version="0.35.1") if self.path == "/api/version" else dict(models=self.server.rows)
+            payload = json.dumps(doc).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -76,6 +81,7 @@ def inventory_server(engine, row):
         server.calls = []
         server.rows = [row]
         server.during = None
+        server.chat_check = False
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -83,10 +89,11 @@ def inventory_server(engine, row):
         finally:
             server.shutdown()
             thread.join()
-            assert all(call == path for call in server.calls), "Unexpected provider traffic"
+            allowed = CHAT_CHECKS if engine == "ollama" else (path,)
+            assert all(call in allowed for call in server.calls), "Unexpected provider traffic"
 
 
-def exercise(root):
+def exercise(root, expiry=False):
     vault, state = root / "vault", root / "state"
     env = dict(HOME=str(root), RELIQUARY_HOME=str(state))
 
@@ -113,6 +120,7 @@ def exercise(root):
     weight = folder / "sample.gguf"
     weight.write_bytes(payload)
     ollama = root / "ollama"
+    ollama.mkdir(mode=0o700)
     context = 512
     stores = {"lmstudio": lm, "ollama": ollama}
     rows = {"lmstudio": lm_row(folder, context),
@@ -134,7 +142,9 @@ def exercise(root):
             ) as worker:
                 def send(op, *, refuse=False, contact=None, mutation=False, **fields):
                     before, expected = snapshot(), traffic()
-                    if contact:
+                    if contact == "chat":
+                        expected["ollama"].extend(CHAT_CHECKS)
+                    elif contact:
                         expected[contact].append(ENDPOINTS[contact][1])
                     print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
                     line = worker.stdout.readline()
@@ -156,6 +166,12 @@ def exercise(root):
                 listing = send("list", drive=drive)
                 assert listing["offline"] is offline and listing["collection"]["id"] == drive
 
+                def fresh(identifier):
+                    assert UUID(identifier).version == 7 and str(UUID(identifier)) == identifier
+                    assert identifier not in seen
+                    seen.add(identifier)
+                    return identifier
+
                 def preview(engine, *, match=True, eligible=True):
                     port, _ = ENDPOINTS[engine]
                     found = send("discover", kind=engine, folder=str(stores[engine]))
@@ -170,15 +186,94 @@ def exercise(root):
                         return None
                     offer = result["inquiry"]
                     address = f"127.0.0.1:{port}"
-                    identifier = offer["id"]
                     assert set(offer) == {"id", "address"} and offer["address"] == address
-                    assert UUID(identifier).version == 7 and str(UUID(identifier)) == identifier
-                    assert identifier not in seen
-                    seen.add(identifier)
-                    return dict(id=identifier, drive=drive, model=model, engine=engine, confirmation=address)
+                    return dict(id=fresh(offer["id"]), drive=drive, model=model, engine=engine, confirmation=address)
 
                 def spent(fields):
                     assert send("providerloaded", refuse=True, **fields) == "PLAN_USED"
+
+                def followup(engine, tested):
+                    for invalid in (None, True, "memory", "", "Ollama"):
+                        fields = preview(engine)
+                        send("providerloaded", followup=invalid, refuse=True, **fields)
+                        spent(fields)
+                    if expiry and engine == "ollama" and tested != "0.35.1":
+                        raise RuntimeError("The expiry check requires the tested Ollama CLI")
+                    if engine != "ollama" or tested != "0.35.1":
+                        fields = preview(engine)
+                        send("providerloaded", followup="ollama", refuse=True, **fields)
+                        spent(fields)
+                        return
+
+                    def offer(delay=0):
+                        fields = preview(engine)
+                        if delay:
+                            time.sleep(delay)
+                        reply = send("providerloaded", contact=engine, followup="ollama", **fields)
+                        identifier = fresh(reply["inquiry"]["id"])
+                        assert reply == dict(id=fields["id"], vault_id=drive, model_id=model,
+                                             engine=engine, context=context, history=False, execution=False,
+                                             inventory_match=True, inquiry=dict(id=identifier, address=fields["confirmation"]))
+                        return fields, dict(id=identifier, drive=drive, model=model)
+
+                    if expiry:
+                        # Wait past the original five minutes, but less than five
+                        # minutes after the inventory check. Never alter the clock.
+                        old, new = offer(delay=45)
+                        time.sleep(260)
+                        assert send("ollamachat", **new, confirmation=old["confirmation"],
+                                    refuse=True) == "PLAN_EXPIRED"
+                        spent(dict(old, **new))
+                        print("Original five-minute review expired without a service request", flush=True)
+                    old, new = offer()
+                    send("providerloaded", followup="ollama", refuse=True, **old)
+                    spent(dict(old, **new))
+                    for flags in ({}, {"followup": "ollama"}):
+                        old, new = offer()
+                        # A follow-up cannot be exchanged for another inventory token.
+                        send("providerloaded", **dict(old, **new), **flags, refuse=True)
+                        spent(dict(old, **new))
+                    old, new = offer()
+                    send("cancel")
+                    send("ollamachat", **new, confirmation=old["confirmation"], refuse=True)
+                    for op, extra in (("ollamamemory", dict(action="load")),
+                                      ("ollamaask", dict(scope="inventory", prompt="private")),
+                                      ("ollamaturn", dict(prompt="private"))):
+                        old, new = offer()
+                        if op != "ollamaturn":
+                            extra["confirmation"] = old["confirmation"]
+                        send(op, **new, **extra, refuse=True)
+                        spent(dict(old, **new))
+                    old, new = offer()
+                    send("ollamachat", **new, confirmation="yes", refuse=True)
+                    old, new = offer()
+                    held = pin.rename(root / "held-provider-pin")
+                    try:
+                        send("ollamachat", **new, confirmation=old["confirmation"], refuse=True)
+                    finally:
+                        held.rename(pin)
+                    spent(dict(old, **new))
+                    old, new = offer()
+                    local.chat_check = True
+                    try:
+                        state = send("ollamamemory", **new, action="load",
+                                     confirmation="LOAD " + old["confirmation"], contact="chat")
+                    finally:
+                        local.chat_check = False
+                    assert state == dict(id=new["id"], vault_id=drive, model_id=model, context=context,
+                                         history=False, changed=False, loaded=True,
+                                         inquiry=dict(id=fresh(state["inquiry"]["id"]), address=old["confirmation"]))
+                    send("cancel")
+                    old, new = offer()
+                    local.chat_check = True
+                    try:
+                        chat = send("ollamachat", **new, confirmation=old["confirmation"], contact="chat")
+                    finally:
+                        local.chat_check = False
+                    assert chat == dict(id=fresh(chat["id"]), vault_id=drive, model_id=model,
+                                        context=context, turn=0, history=False)
+                    send("cancel")
+                    send("ollamachat", **new, confirmation=old["confirmation"], refuse=True)
 
                 for engine, server in servers.items():
                     port, _ = ENDPOINTS[engine]
@@ -189,11 +284,14 @@ def exercise(root):
                         preview(engine)
                         send("providerloaded", id=model, drive=drive, model=model, engine=engine,
                              confirmation=address, refuse=True)
+                        send("providerloaded", id=model, drive=drive, model=model, engine=engine,
+                             confirmation=address, followup="ollama", refuse=True)
                         send("ollamachat", id=model, drive=drive, model=model, confirmation=address, refuse=True)
                         send("ollamamemory", id=model, drive=drive, model=model, action="load",
                              confirmation="LOAD " + address, refuse=True)
                         send("ollamaturn", id=model, drive=drive, model=model, prompt="private", refuse=True)
                         continue
+                    followup(engine, unchecked["report"]["provider"].get("tested_cli_version"))
                     # No chat may start from another provider or from an
                     # inventory form that includes a prompt in its approval.
                     fields = preview(engine)
@@ -336,5 +434,5 @@ def exercise(root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        exercise(Path(tmp).resolve())
+        exercise(Path(tmp).resolve(), expiry=sys.argv[1:] == ["--expiry"])
     print("Gallery inventory-only requests, consent, revocation, metadata refusal and replay passed")

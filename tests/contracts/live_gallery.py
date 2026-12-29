@@ -170,7 +170,12 @@ def exercise(root, vault, models, port, model, item, server, own):
             offer = change(inquiry(review), "load")
             loaded, = inventory("/api/ps")
             assert exact(loaded) and loaded["context_length"] == 512
-            chat = send("ollamachat", **binding, id=offer, confirmation=address)
+            checked = send("providerloaded", **binding, id=offer, engine="ollama",
+                           followup="ollama", confirmation=address)
+            assert checked == dict(**status, id=offer, engine="ollama", inventory_match=True,
+                                   execution=False, inquiry=checked["inquiry"])
+            own(server)
+            chat = send("ollamachat", **binding, id=inquiry(checked), confirmation=address)
             assert chat == dict(**status, id=fresh(chat["id"]), turn=0)
             turn = send("ollamaturn", **binding, id=chat["id"], prompt="hello")
             assert turn == dict(**status, id=fresh(turn["id"]), turn=1)
@@ -209,4 +214,4 @@ def exercise(root, vault, models, port, model, item, server, own):
     subprocess.run([root / "preview", root, "--ollama-live", models, model],
                    env=env, check=True, timeout=100)
     assert inventory("/api/ps") == [] and snapshot() == before
-    print("Isolated gallery load, streamed A, chat end and confirmed unload passed without history")
+    print("Isolated gallery load, inventory review, streamed A, chat end and confirmed unload passed without history")

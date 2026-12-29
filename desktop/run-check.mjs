@@ -109,8 +109,14 @@ export function diagnosticReceiptMatches(result, {drive, model}) {
     typeof result.chat_passed === 'boolean'
 }
 
-export function providerLoadedMatches(reply, {id, drive, model, engine, context}) {
-  return isInquiryId(id) && reply?.id === id && Object.keys(reply).length === 8 &&
+export function providerLoadedMatches(reply, {id, drive, model, engine, context, followup}) {
+  if (followup !== undefined) {
+    const next = reply?.inquiry
+    if (engine !== 'ollama' || followup !== 'ollama' || !isInquiryId(next?.id) ||
+      [id,drive,model].includes(next.id) || next.address !== '127.0.0.1:11434' || Object.keys(next).length !== 2)
+      return false
+  }
+  return isInquiryId(id) && reply?.id === id && Object.keys(reply).length === (followup ? 9 : 8) &&
     !!drive && reply.vault_id === drive && !!model && reply.model_id === model &&
     ['ollama','lmstudio'].includes(engine) && reply.engine === engine &&
     Number.isSafeInteger(context) && context > 0 && reply.context === context &&

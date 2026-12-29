@@ -725,6 +725,7 @@
   "providerConfirm": "Request inventory",
   "providerWorking": "Checking the running app’s inventory…",
   "providerInventoryMatch": "The app reported matching model metadata.",
+  "providerFollowup": "You can review another action for this Ollama model. Each action needs its own confirmation.",
   "providerNoChat": "Reliquary AI sent no chat and saved no conversation.",
   "providerInventoryFailed": "Couldn’t confirm matching metadata from the running app. Check the app and its local service settings, then compare the model again.",
   "providerLimit": "No files were imported or linked. Neither app was started. Loading and chat compatibility remain untested.",

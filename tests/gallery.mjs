@@ -1253,6 +1253,32 @@ test('running app inventory is bound to the matched comparison and exact loopbac
   }
 })
 
+test('only an explicitly requested Ollama continuation may issue a fresh inventory review', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const drive = id.replace('1234','abcd'), model = id.replace('1234','1111')
+  const fields = {drive,model,id,engine:'ollama',context:512}
+  const request = {...fields,followup:'ollama'}
+  const report = {id,vault_id:drive,model_id:model,engine:'ollama',context:512,
+    inventory_match:true,execution:false,history:false}
+  const inquiry = {id:id.replace('1234','efab'),address:'127.0.0.1:11434'}
+  const reply = {...report,inquiry}
+  assert.ok(providerLoadedMatches(reply,request))
+  assert.ok(!providerLoadedMatches(report,request))
+  assert.ok(!providerLoadedMatches(reply,fields))
+  assert.ok(!providerLoadedMatches({...reply,engine:'lmstudio'},{...request,engine:'lmstudio'}))
+  for (const followup of [null,true,'','lmstudio','chat']) {
+    assert.ok(!providerLoadedMatches(reply,{...fields,followup}))
+    assert.ok(!providerLoadedMatches(report,{...fields,followup}))
+  }
+  for (const bad of [null, {}, {...inquiry,id}, {...inquiry,id:model}, {...inquiry,id:drive},
+    {...inquiry,id:'wrong'}, {...inquiry,address:'localhost:11434'}, {...inquiry,address:'127.0.0.1:1234'},
+    {...inquiry,confirmation:inquiry.address}])
+    assert.ok(!providerLoadedMatches({...reply,inquiry:bad},request))
+  for (const patch of [{loaded:true},{id:inquiry.id},{model_id:drive},{context:1024},
+    {execution:true},{inventory_match:false},{history:true},{confirmation:inquiry.address}])
+    assert.ok(!providerLoadedMatches({...reply,...patch},request))
+})
+
 test('provider previews bind the selected library entry, mode, copy size and drive requirement', () => {
   const fields = {model:'id', drive:'vault', engine:'ollama', mode:'copy', context:'512'}
   const inputs = {context:512,weight_files:1,weight_bytes:123,inputs_sha256:'a'.repeat(64),template_sha256:'b'.repeat(64)}

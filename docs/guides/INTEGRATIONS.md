@@ -67,6 +67,8 @@ After [comparing the local weights](#compare-a-provider-weight-without-importing
 
 If the option is missing, check that offline mode is off, the weights match and the selected library entry meets the requirements above. The choice expires after five minutes or when you cancel, change the selection or try to use it. Repeat the comparison to try again.
 
+On Apple silicon with a matching Ollama 0.35.1 import, you can choose **Manage Ollama memory**, **Ask Ollama** or **Chat with Ollama** directly from the result. Confirm the new action separately. You have the remainder of the original five minutes to continue. Closing the result or choosing **Change selection** clears the selection. For LM Studio, the check ends at the inventory report.
+
 A successful response describes what the service reports. It cannot prove which bytes are loaded, where the model runs or whether chat works. Reliquary AI does not start a provider, load a model or open a chat during this check.
 
 ## Check what LM Studio reports as loaded
@@ -151,7 +153,7 @@ On the same supported build, independently verify the local service,
 disable cloud forwarding and [load the exact imported tag](#load-or-unload-an-ollama-import) first.
 Use its actual context length. The service can keep or forward prompts
 and earlier turns even when Reliquary AI history is off. The development
-tests used simulated replies. Live inference is still unqualified.
+tests used scripted replies and a generated two-layer model with the signed Ollama service. Representative open-weight inference is still unqualified.
 
 ### Chat in the Mac app
 

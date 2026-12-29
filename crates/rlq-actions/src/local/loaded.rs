@@ -95,6 +95,9 @@ pub struct DesktopLoaded {
     path: PathBuf,
     weights: WeightObservation,
     target: Target,
+    inventory_used: bool,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    tested_ollama: bool,
 }
 
 fn disabled() -> bool {
@@ -153,6 +156,11 @@ impl Context {
             path: choice.folder.clone().into(),
             weights: observed.ok_or(Fault::Changed)?,
             target,
+            inventory_used: false,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            tested_ollama: report.provider.as_ref().is_some_and(|p| {
+                p.installation_checked && p.tested_cli_version.as_deref() == Some("0.35.1")
+            }),
         };
         token.verify(self)?;
         Ok((report, Some(token)))
@@ -211,6 +219,50 @@ impl DesktopLoaded {
         engine: &str,
         confirmation: &str,
     ) -> Result<Value> {
+        self.inventory(cx, id, drive, model, engine, confirmation)
+    }
+
+    /// Carry forward only the original local comparison. The inventory
+    /// decision is spent and the new ID inherits its original deadline.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub fn check_ollama_for_review(
+        mut self,
+        cx: &Context,
+        id: &str,
+        drive: &str,
+        model: &str,
+        confirmation: &str,
+    ) -> Result<(Self, Value)> {
+        use rlq_engine::provider::{Mode, tested_cli};
+        if !self.tested_ollama
+            || !matches!(self.target, Target::Ollama { .. })
+            || ollama::port() != 11434
+            || tested_cli(Mode::Ollama) != Some("0.35.1")
+        {
+            return Err(Fault::Restricted);
+        }
+        let mut report = self.inventory(cx, id, drive, model, "ollama", confirmation)?;
+        self.inventory_used = true;
+        self.id = Uuid::now_v7().to_string();
+        report.as_object_mut().ok_or(Fault::Invalid)?.insert(
+            "inquiry".into(),
+            json!({"id":self.id,"address":self.address()}),
+        );
+        Ok((self, report))
+    }
+
+    fn inventory(
+        &self,
+        cx: &Context,
+        id: &str,
+        drive: &str,
+        model: &str,
+        engine: &str,
+        confirmation: &str,
+    ) -> Result<Value> {
+        if self.inventory_used {
+            return Err(Fault::Replay);
+        }
         let (expected, endpoint) = match self.target {
             Target::Lm { .. } => ("lmstudio", "http://127.0.0.1:1234/api/v1/models"),
             Target::Ollama { .. } => ("ollama", "http://127.0.0.1:11434/api/ps"),

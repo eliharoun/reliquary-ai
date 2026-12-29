@@ -21,6 +21,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 - **My models → Open a model → Check offline chat readiness** [checks the saved model](../docs/guides/RUNTIMES.md#check-the-runtime-for-a-model) at an optional context length. You can also check a signed runtime. This reads local files without starting the model or recording a chat.
 - **My models → Open a model → Check Ollama or LM Studio** [estimates storage or compares a local library entry](../docs/guides/INTEGRATIONS.md#compare-a-provider-weight-without-importing-it). The comparison stays offline. After an eligible match, you can [request the running app’s model list](../docs/guides/INTEGRATIONS.md#ask-a-running-app-for-its-model-list) with a separate confirmation. Neither provider starts during comparison.
 - **Ollama → Estimate space → Choose Ollama models folder** lets you [review and import a verified chat GGUF](../docs/guides/INTEGRATIONS.md#import-into-local-ollama) on Apple silicon with the tested CLI. Start your trusted service separately. Review the new tag and peak space before typing the service address. An import leaves your vault copy in place.
+- **Ollama → Check the running app’s inventory** lets you continue from a matching import to memory management, Ask or chat without choosing the folder again. Confirm each action separately before the original five-minute review expires.
 - **Ollama → Compare with an existing model → Manage Ollama memory** lets you [load or unload a matching import](../docs/guides/INTEGRATIONS.md#load-or-unload-an-ollama-import). Loading and chatting require separate confirmation. Unloading leaves the files on disk.
 - **Ollama → Compare with an existing model → Ask Ollama** lets you [ask the loaded model one question](../docs/guides/INTEGRATIONS.md#ask-one-question-in-the-mac-gallery). Inventory access starts off. You can allow read-only checks for that question and see which checks ran.
 - **Ollama → Compare with an existing model → Chat with Ollama** opens a [memory-only conversation](../docs/guides/INTEGRATIONS.md#chat-in-the-mac-app) with a matching, already loaded import. Confirm the local address before sending messages. Stop or close to clear this window. The service may keep what it received.
@@ -84,6 +85,8 @@ RLQ_FINISH_SMOKE=1 python3 tests/gallery-smoke.py "$(mktemp -d)/screens"
 ```
 
 For the optional inventory checks, use a Mac where ports 1234 and 11434 are free. Run `python3 -B tests/gallery_loaded.py` for the worker and `RLQ_LOADED_SMOKE=1 python3 -B tests/gallery-smoke.py "$(mktemp -d)/screens"` for the LM Studio window check. The fixtures bind their own loopback listeners before launching the client. An occupied port stops that test.
+
+On Apple silicon with the tested Ollama CLI, add `--expiry` to the worker test to check that a successful inventory inquiry does not extend the original five-minute deadline. This test takes just over five minutes. Set `RLQ_CHAT_SMOKE=1` on the native suite to check that continuing to chat requires a fresh confirmation without a second folder selection.
 
 The deletion tests use a Rust test process to interrupt an approved removal
 inside a temporary vault. The window test checks cancellation, exact model ID

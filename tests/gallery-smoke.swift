@@ -656,6 +656,7 @@ func smoke(_ host: Host) {
         click('.providerCheck')
         await wait(()=>one('.providerSubmit'))
       }
+      let reviews=0
       const review=async()=>{
         if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
         enter('.providerTokens','512')
@@ -665,10 +666,21 @@ func smoke(_ host: Host) {
         click('.providerCandidate')
         await wait(()=>one('.providerResults'))
         if(!one('.providerMatch')||!one('.ollamaChat'))throw Error('matched tested provider required')
+        const address='127.0.0.1:11434'
+        if(++reviews<=2){
+          click('.providerLoaded')
+          await wait(()=>one('.providerInquiry'))
+          const sent=one('.providerConfirmation')
+          enter('.providerConfirmation',address)
+          click('.providerConfirm')
+          await wait(()=>one('.providerInventoryMatch'))
+          if(sent.value||!one('.providerFollowup')||!one('.ollamaMemoryManage')||!one('.ollamaAsk')||
+             one('.providerLoaded')||one('.ollamaConversation'))throw Error('incorrect inventory transition')
+        }
         click('.ollamaChat')
         await wait(()=>one('.ollamaChatReview'))
+        if(one('.ollamaChatConfirmation').value)throw Error('inventory consent carried over')
         const text=one('.ollamaChatReview').textContent
-        const address='127.0.0.1:11434'
         if(!text.includes(modelID)||!text.includes(address)||!text.includes('512')||
           !text.includes(storePath))throw Error('incomplete chat review')
         if(document.activeElement!==one('.ollamaChatCancel')||!one('.ollamaChatStart').disabled)
@@ -734,8 +746,8 @@ func smoke(_ host: Host) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 4,
-          observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
-            "discoverfolder", "providercheck", "ollamachat", "cancel",
+          observedOperations == ["list", "discoverfolder", "providercheck", "providerloaded", "cancel",
+            "discoverfolder", "providercheck", "providerloaded", "ollamachat", "cancel",
             "discoverfolder", "providercheck", "ollamachat", "ollamaend", "cancel",
             "discoverfolder", "providercheck", "ollamachat", "ollamaturn", "ollamaturn",
             "interrupt", "cancel"]
@@ -879,6 +891,8 @@ func smoke(_ host: Host) {
         if(one('.providerConfirm').disabled)throw Error('refused exact endpoint')
         click('.providerConfirm')
         await wait(()=>one('.providerInventoryMatch'))
+        if(one('.providerFollowup')||one('.ollamaMemoryManage')||one('.ollamaAsk')||one('.ollamaChat'))
+          throw Error('LM Studio inventory offered an Ollama operation')
         click('.providerAdjust')
         await wait(()=>one('.providerSubmit'))
       }

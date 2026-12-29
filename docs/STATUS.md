@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Continue from a matched Ollama inventory to a separately confirmed action · 29 December 2026
+
+D629 updates provider actions, gallery worker and views, English messages, guides and tests. Scripted worker and Mac window tests passed fresh confirmation, cancellation, pin changes, no repeat inventory and LM Studio separation. The real-time expiry test refused chat without a service request after five minutes. The initial signed Ollama run stopped at the occupied port check. After the port became available, the isolated generated model passed inventory, streamed chat, CLI, Chrome history controls, Ask, native memory controls and unload. Original weight and provider were unchanged. Locked workspace passed 472 with 45 ignored. All 62 Node tests, native gallery suite, Intel Mac HTTPS gallery cross-check, builds, formatting, Clippy, dependencies, schemas, policy, language and diff checks exited 0. Representative open-weight inference, native Intel testing, remote CI, hardware and all gates remain pending.
+
 ## 4.6 • Review and save pinned helper candidates from the Mac gallery · 29 December 2026
 
 D628 updates the desktop action, worker, gallery, English messages, guides and tests. The first fixture stopped at the 2 GiB reserve with 4.2 GiB free. After removing only generated Cargo dependency artifacts, the isolated HTTPS and native Mac tests passed, including refusal of changed weights, licence and card. The separate live Mac test approved the pinned Qwen3.5-2B GGUF and card (1,280,899,899 bytes total) on a disposable drive. The receipt, native inventory, independent SHA-256 of 1,280,835,840 weight bytes and offline CLI entry verification passed. The temporary vault was removed. No inference or Gemma transfer. The locked workspace passed 472 with 45 ignored. All 61 Node tests, native regression suite, both signed history suites, builds, format, Clippy including gateway and HTTPS, dependency checks, schema, policy, language and diff checks exited 0. Remote CI, real CPU evaluations, runtime qualification, hardware checks and all gates remain pending.
@@ -1245,14 +1249,14 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D628
+### Engineering review through D629
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
 | Area | Available for local testing | What would demonstrate completion |
 | --- | --- | --- |
 | 1 • Safe vault | Browse, download, resume, verify, back up and recover models. The Mac gallery handles interrupted changes and recovery records. | Rehearse a clean install and independent recovery on separate drives, including interrupted writes and fault trials on the supported systems. |
-| 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. | Verify a representative open-weight chat model. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
+| 2 • Run offline | Check memory, inspect signed runtimes and review offline readiness. The Mac gallery supports verified Ollama imports, load, chat and unload. A matching inventory check can lead to a separate confirmation without repeating folder selection. | Verify a representative open-weight chat model. Obtain independently approved runtime material for bundled generation, then verify offline operation and recovery on each target. |
 | 3 • Simpler use | Plan storage, manage packs and transfer settings, and inspect conversion tools, matrices and candidate outputs offline. | Finish bounded sizing, conversion and sealing with verified tools. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
 | 4 • Agents | Inspect and stop jobs, review provider metadata, ask a loaded local model, save pinned helper candidates and [review signed helper evaluations](guides/INTEGRATIONS.md#review-signed-helper-evaluations) and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 

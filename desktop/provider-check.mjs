@@ -153,19 +153,23 @@ function showProviderReport(model, {engine, mode, report, inquiry}, candidate, e
     }
     edit()
   }
-  const review = () => providerInquiry(model, engine, inputs.context, inquiry, adjust, edit)
-  const chat = candidate && canChatOllama(p, inquiry, offline)
+  const chat = candidate && engine === 'ollama' && canChatOllama(p, inquiry, offline)
+  const review = () => providerInquiry(model, engine, inputs.context, inquiry, adjust, edit, chat ? candidate : null)
   const offer = !candidate && !inquiry && canImportOllama(p, offline)
   sheet(w.providerCheck, section, warning(w.providerLimit), raw(w.technical, report),
     offer ? el('p', 'muted', w.ollamaChooseHint) : null,
     actions(close(), button(w.adjust, adjust, 'providerAdjust'),
       offer ? button(w.ollamaImport, () => planOllama(model, report, edit), 'ollamaImport') : null,
       inquiry ? button(w.providerLoaded, review, 'providerLoaded') : null,
-      chat ? button(w.ollamaManage, () => ollamaMemoryReview(model, candidate, inputs.context, inquiry, adjust),
-        'ollamaMemoryManage') : null,
-      chat ? ollamaAskButton(model, candidate, inputs.context, inquiry, adjust) : null,
-      chat ? button(w.ollamaChatTitle, () => ollamaChatReview(model, candidate, inputs.context, inquiry, adjust),
-        'ollamaChat') : null))
+      ...(chat ? ollamaReviewButtons(model, candidate, inputs.context, inquiry, adjust) : [])))
+}
+
+function ollamaReviewButtons(model, candidate, context, inquiry, cancel) {
+  return [
+    button(w.ollamaManage, () => ollamaMemoryReview(model, candidate, context, inquiry, cancel), 'ollamaMemoryManage'),
+    ollamaAskButton(model, candidate, context, inquiry, cancel),
+    button(w.ollamaChatTitle, () => ollamaChatReview(model, candidate, context, inquiry, cancel), 'ollamaChat'),
+  ]
 }
 
 async function planOllama(model, {provider, inputs}, edit) {
@@ -265,7 +269,7 @@ async function reviewImportedOllama(drive, model, folder, tag, inputs, edit) {
   })
 }
 
-function providerInquiry(model, engine, context, {id, address}, cancel, edit) {
+function providerInquiry(model, engine, context, {id, address}, cancel, edit, candidate) {
   const drive = active
   const endpoint = engine === 'ollama' ? '/api/ps' : '/api/v1/models'
   const details = () => el('div', '', modelInfo(model), fact(w.providerEngine, w[engine]),
@@ -280,14 +284,27 @@ function providerInquiry(model, engine, context, {id, address}, cancel, edit) {
     reviewing = false
     submit.disabled = true
     const fields = {id, drive:drive.id, model:model.id, engine, confirmation:field.value}
-    const adjust = () => actions(close(), button(w.adjust, edit, 'providerAdjust'))
+    field.value = ''
+    if (candidate) fields.followup = 'ollama'
+    let rejected = false
     const reply = await request('providerloaded', fields, w.providerWorking, failure => {
-      sheet(w.providerLoaded, warning(w.providerInventoryFailed), el('p', 'muted', safe(failure.error)), adjust())
+      rejected = true
+      sheet(w.providerLoaded, warning(w.providerInventoryFailed), el('p', 'muted', safe(failure.error)),
+        actions(close(), button(w.adjust, edit, 'providerAdjust')))
     })
-    if (reply === undefined) return
-    if (active !== drive || !providerLoadedMatches(reply, {...fields, context})) return problem('CHECK_INCOMPLETE')
+    if (rejected) return
+    if (offline || active !== drive || !providerLoadedMatches(reply, {...fields, context})) {
+      await request('cancel', {}, null)
+      return problem('CHECK_INCOMPLETE')
+    }
+    // The inventory approval is spent. Only the renewed inquiry can open
+    // another review, and the user must confirm the new operation separately.
+    reviewing = !!reply.inquiry
     sheet(w.providerLoaded, el('strong', 'providerInventoryMatch', w.providerInventoryMatch), details(),
-      warning(w.providerAdvisory), el('p', 'muted', w.providerNoChat), adjust())
+      warning(w.providerAdvisory), el('p', 'muted', w.providerNoChat),
+      reviewing ? el('p', 'providerFollowup', w.providerFollowup) : null,
+      actions(close(), button(w.adjust, reviewing ? cancel : edit, 'providerAdjust'),
+        ...(reviewing ? ollamaReviewButtons(model, candidate, context, reply.inquiry, cancel) : [])))
   })
   submit.classList.add('providerConfirm')
   submit.disabled = true

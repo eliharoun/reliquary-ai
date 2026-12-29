@@ -248,6 +248,8 @@ An offline comparison with matching weights may produce one private, five-minute
 
 Use only GET /api/ps on 127.0.0.1:11434 for a local Reliquary AI Ollama tag, or GET /api/v1/models on 127.0.0.1:1234 for a single-file LM Studio folder. Send no body or credentials. Ignore proxy settings and reject redirects. The renderer receives only the checked identifiers, context and advisory match status. No service output or loaded-instance ID is retained. This grants no import, execution, chat or isolation authority.
 
+For an eligible Ollama import on Apple silicon, the gallery can request a follow-up review with the inventory check. Confirm the tested CLI at comparison and request time. After a match rotate the one-use ID, retain the original deadline and local observations, and refuse any further inventory check on that selection. Each memory, Ask or chat action requires its own confirmation and revalidates the selection and service independently. Never offer this continuation for LM Studio.
+
 ### Mac gallery Ollama memory controls
 
 An exact comparison on Apple silicon can also be consumed by a single load or unload. No operation is preselected. Bind the typed operation and address, profile, vault generation, pin, model, private store, manifest, referenced files and context. Require the tested client, the same service version, the local tag and matching digest. Reject ambiguous aliases, remote metadata, conflicting names and mismatched loaded contexts before changing memory.
