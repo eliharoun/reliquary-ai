@@ -138,7 +138,17 @@ impl io::Write for PrivateDigest {
         Ok(())
     }
 }
+fn matrix_error(error: rlq_model::Error) -> Failure {
+    match error {
+        rlq_model::Error::Io(kind) => Failure::io(kind),
+        _ => BAD,
+    }
+}
+
 impl SizingMatrix {
+    pub fn bytes(&self) -> u64 {
+        self.stamp.len
+    }
     pub fn private_bytes(&self) -> u64 {
         self.private_bytes
     }
@@ -157,12 +167,8 @@ impl SizingMatrix {
         let parent = dir.read_path(&input.path)?;
         ensure(Stamp::read(&parent)? == input.stamp)?;
         let mut private = PrivateDigest::default();
-        let summary = rlq_model::write_private_imatrix(&parent, &file, &mut private).map_err(
-            |e| match e {
-                rlq_model::Error::Io(kind) => Failure::io(kind),
-                _ => BAD,
-            },
-        )?;
+        let summary =
+            rlq_model::write_private_imatrix(&parent, &file, &mut private).map_err(matrix_error)?;
         let digest = checked_digest(file.try_clone()?, stamp)?;
         ensure(Stamp::read(&parent)? == input.stamp)?;
         let observed = Self {
@@ -180,12 +186,46 @@ impl SizingMatrix {
         Ok(observed)
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
+    /// Reproduce only the reviewed projection in a fresh session. The
+    /// original file and its location stay outside the worker interface.
+    #[cfg(target_os = "macos")]
+    pub fn stage_private(
+        &self,
+        home: &Directory,
+        dir: &Directory,
+        input: &SizingInput,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<crate::fsx::SessionTree> {
+        ensure(!cancelled() && input.digest == self.model)?;
+        self.verify()?;
+        let parent = dir.read_path(&input.path)?;
+        let source = self.folder.read(Self::NAME)?;
+        ensure(Stamp::read(&parent)? == input.stamp && Stamp::read(&source)? == self.stamp)?;
+        let (unit, free) = home.available()?;
+        crate::fsx::space([self.private_bytes, unit], unit, free, false)
+            .map_err(|_| Failure::io(io::ErrorKind::StorageFull))?;
+        ensure(!cancelled())?;
+        let mut tree = crate::fsx::SessionTree::new(home)?;
+        tree.private_matrix(
+            self.private_bytes,
+            &self.private_sha256,
+            &mut cancelled,
+            |out| {
+                let summary = rlq_model::write_private_imatrix(&parent, &source, out)
+                    .map_err(matrix_error)?;
+                ensure(summary == self.summary)
+            },
+        )?;
+        ensure(
+            !cancelled()
+                && Stamp::read(&parent)? == input.stamp
+                && Stamp::read(&dir.read_path(&input.path)?)? == input.stamp
+                && Stamp::read(&source)? == self.stamp,
+        )?;
+        self.verify()?;
+        Ok(tree)
     }
-    pub fn stamp(&self) -> Stamp {
-        self.stamp
-    }
+
     pub fn digest(&self) -> &str {
         &self.digest
     }

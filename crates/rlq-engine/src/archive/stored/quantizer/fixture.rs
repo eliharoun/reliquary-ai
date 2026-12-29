@@ -4,6 +4,7 @@
 #[ignore = "tests/runtime_selection.py supplies a disposable signed tool"]
 fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
     use crate::archive::stored::{Failure::Payload, QuantizerPlan, quantizer_inventory};
+    use base64::prelude::*;
     use rlq_vault::{disk, fsx::Directory, layout::Vault};
     use std::path::Path;
     fn digest(
@@ -40,6 +41,8 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         folder,
         expected_model,
         expected_matrix,
+        private_digest,
+        private_base64,
     ] = args.as_slice()
     else {
         return Err(Payload);
@@ -170,11 +173,17 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
                 changed()?;
                 assert!(parent.verify().is_err());
                 assert!(pair.verify().is_err());
+                assert!(pair.stage_private(base, || false).is_err());
             }
             "matrix" => {
+                let private = pair.stage_private(base, || false)?;
+                private.verify()?;
                 changed()?;
                 parent.verify()?;
                 assert!(pair.verify().is_err());
+                assert!(private.verify().is_err());
+                private.remove()?;
+                assert!(pair.stage_private(base, || false).is_err());
                 parent
                     .bind_matrix(folder, expected_model, expected_matrix)?
                     .verify()?;
@@ -186,6 +195,9 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
     }
     assert!(plan.stage(vault_path, || false).is_err());
     assert!(review()?.stage(base, || true).is_err());
+    assert!(pair.stage_private(vault_path, || false).is_err());
+    assert!(pair.stage_private(folder, || false).is_err());
+    assert!(pair.stage_private(base, || true).is_err());
     assert_eq!(home.entries()?, before);
     let current = || -> Result<_, crate::archive::stored::Failure> {
         let mut items = home
@@ -200,6 +212,53 @@ fn signed_quantizer_stage() -> Result<(), crate::archive::stored::Failure> {
         }
         home.child(&name).map_err(Into::into)
     };
+    // Interrupt after the private tree exists. A cancelled copy cannot be
+    // returned to a caller or left behind for the next review.
+    let mut stopped = false;
+    assert!(
+        pair.stage_private(base, || {
+            stopped = current().is_ok();
+            stopped
+        })
+        .is_err()
+    );
+    assert!(stopped);
+    assert_eq!(home.entries()?, before);
+    assert_ne!(private_digest, expected_matrix);
+    for explicit in [true, false] {
+        use std::io::Read;
+        let private = pair.stage_private(base, || false)?;
+        private.verify()?;
+        assert_eq!(private.path, base.join(private.tree.name()));
+        let staged = current()?;
+        let name = "imatrix.gguf";
+        assert_eq!(staged.entries()?, [(name.to_owned(), false)]);
+        staged.require_private_data(name)?;
+        let (grant, stamp) = private.asset()?;
+        assert_eq!(grant, private.path.join(name));
+        assert_ne!(grant, folder.join(name));
+        assert_eq!(stamp, rlq_vault::fsx::Stamp::read(&staged.read(name)?)?);
+        let mut data = Vec::new();
+        staged
+            .read(name)?
+            .take(4096)
+            .read_to_end(&mut data)
+            .map_err(|_| Payload)?;
+        assert_eq!(&BASE64_STANDARD.encode(&data), private_base64);
+        assert_eq!(&rlq_vault::records::digest(&data), private_digest);
+        let expected = std::collections::BTreeMap::from([(
+            name.to_owned(),
+            (data.len() as u64, private_digest.clone()),
+        )]);
+        private.tree.verify_data(&private.path, &expected)?;
+        if explicit {
+            private.remove()?;
+        } else {
+            drop(private);
+        }
+        assert_eq!(home.entries()?, before);
+        pair.verify()?;
+    }
     // Interrupt a partially copied tree, independent of chunk sizes.
     let mut interrupted = false;
     let attempt = review()?.stage(base, || {

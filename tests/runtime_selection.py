@@ -152,14 +152,15 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     from generation_history import exercise as history_trial
     history_trial(root,vault,auto,pin,check,drill,public)
     # A matching runtime cannot stand in for the missing evaluated weights.
-    from helper_evidence import candidate, catalogue, domain, key as observer, public as observer_key
+    from helper_fixture import observations
+    from helper_evidence import domain, key as observer, public as observer_key
     evaluation = root/"evaluation"
     evaluation.mkdir(mode=0o700)
-    histories = list(map(candidate, catalogue))
-    for history in histories:
+    observed = observations()
+    for history in observed["candidates"]:
         for attempt in history["history"]:
             attempt["environment"]["runtime_digest"] = chosen["manifest_sha256"]
-    raw = json.dumps(dict(version=1,candidates=histories)).encode()
+    raw = json.dumps(observed).encode()
     for name, record_bytes in [("evaluation.json",raw), ("evaluation.json.sig",b64encode(observer.sign(domain+raw)))]:
         file=evaluation/name
         file.write_bytes(record_bytes)
@@ -432,7 +433,10 @@ tasks:
         matrix_dir = root/"calibration"
         matrix_dir.mkdir()
         calibration = matrix_dir/"imatrix.gguf"
-        calibration.write_bytes(matrix("example",width=32))
+        original_matrix = matrix("example",width=32,dataset="secret-corpus/"*20)
+        sanitized = matrix("example",width=32,dataset="x")
+        assert len(sanitized) < len(original_matrix)
+        calibration.write_bytes(original_matrix)
         before_stage = inventory()
         # Synthetic pins are compiled only into the engine unit tests.
         output = subprocess.check_output([
@@ -450,11 +454,13 @@ tasks:
                                sha((origin/"source.json").read_bytes()),
                                sha((origin/target/"engine.json").read_bytes()),
                                sha(data["llama-quantize"]), parent_id, str(matrix_dir.resolve(strict=True)),
-                               sha((parent/"model.gguf").read_bytes()),sha(calibration.read_bytes())])
+                               sha((parent/"model.gguf").read_bytes()),sha(calibration.read_bytes()),
+                               sha(sanitized),b64encode(sanitized).decode()])
         env = dict(os.environ,RLQ_STAGE_INPUT=stage_inputs(proof["release"]))
         env.pop("RLQ_STAGE_CHANGE",None)
         assert b"1 passed" in subprocess.check_output(stage,env=env,timeout=60,close_fds=True)
         assert inventory() == before_stage
+        assert list(matrix_dir.iterdir()) == [calibration] and calibration.read_bytes() == original_matrix
         # Replace an input with identical bytes under a new inode. A fresh
         # check succeeds, but the original reviewed identity must not survive.
         import select
@@ -479,6 +485,7 @@ tasks:
                     if child.poll() is None:
                         child.kill()
             assert not list((root/"state").glob("session-*"))
+            assert list(matrix_dir.iterdir()) == [calibration] and calibration.read_bytes() == original_matrix
             quantizer(ready)
         # Change only inert data after platform signing and before inventory
         # signing. File digests and the startup dependency graph still match.

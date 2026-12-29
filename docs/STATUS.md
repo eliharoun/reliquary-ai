@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Stage only the private calibration matrix for Mac sizing checks · 29 December 2026
+
+D632 updates vault sizing, session storage, the engine isolation probe, the matrix action and fixtures. The initial build caught the removed matrix stamp accessor. The action now requests only the original byte count. A stale helper import stopped the first signed test. After switching to the shared fixture, the signed Mac run matched the independent 448-byte projection from 736 original bytes, rejected replaced inputs and preserved the profile and vault inventory. Both sandbox socket checks, partial cleanup and cancellation tests, CLI and gallery comparisons, builds, formatting, Clippy, dependency, policy, schema, language and diff checks passed with exit 0. Locked workspace passed 478 with 45 ignored. No quantizer or model executed. Approved release, sizing execution, conversion, sealing, remote CI, hardware trials and gates remain pending.
+
 ## 3.6 • Preview a private calibration matrix without dataset names · 29 December 2026
 
 D631 updates the matrix reader, vault sizing, action schema, CLI, Mac gallery, English messages, guides and fixtures. Exact bytes matched independent references across multiple alignments and dataset names. Malformed inputs and short writes failed closed. The CLI refused the projected hash as original evidence. Worker and native Mac checks passed the private preview without changing files. Locked workspace passed 476 with 45 ignored. All 63 Node tests, build, formatting, Clippy, dependency, schema, language, policy and diff checks exited 0. Private session staging of the projection, verified sizing, conversion, sealing, remote CI, hardware trials and gates remain pending.
@@ -1257,7 +1261,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D631
+### Engineering review through D632
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 

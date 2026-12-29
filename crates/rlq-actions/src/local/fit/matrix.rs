@@ -118,7 +118,7 @@ pub(super) fn review(
             model_sha256: input.digest.clone(),
             hashes_matched: expected.is_some(),
             sha256: observed.digest().to_owned(),
-            bytes: observed.stamp().len,
+            bytes: observed.bytes(),
             entries: summary.entries,
             matched_tensors: summary.matched_tensors,
             chunk_count: summary.chunk_count,

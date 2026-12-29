@@ -1,6 +1,8 @@
 //! A disposable, private copy. Only a reviewed session server may temporarily gain owner execute permission.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod lease;
+#[cfg(target_os = "macos")]
+mod matrix;
 use super::*;
 use std::collections::BTreeMap;
 

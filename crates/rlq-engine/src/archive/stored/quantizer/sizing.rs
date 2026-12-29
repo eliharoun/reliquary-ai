@@ -23,7 +23,59 @@ pub struct SizingPair<'p, 'a> {
     parent: &'p SizingParent<'a>,
     matrix: SizingMatrix,
 }
-impl SizingPair<'_, '_> {
+const MATRIX: &str = "imatrix.gguf";
+
+/// An independently tracked data tree. Never extend the tool inventory
+/// with a calibration file or give the worker the original folder.
+pub(super) struct PrivateMatrix<'s, 'p, 'a> {
+    pair: &'s SizingPair<'p, 'a>,
+    pub(super) tree: SessionTree,
+    pub(super) path: PathBuf,
+}
+impl PrivateMatrix<'_, '_, '_> {
+    pub(super) fn verify(&self) -> Result<(), Failure> {
+        self.pair.verify()?;
+        self.tree.verify(&self.path)?;
+        if self.tree.data_stamp(MATRIX)?.len != self.pair.matrix.private_bytes() {
+            return Err(Payload);
+        }
+        Ok(())
+    }
+    pub(super) fn asset(&self) -> Result<(PathBuf, Stamp), Failure> {
+        self.verify()?;
+        Ok((self.path.join(MATRIX), self.tree.data_stamp(MATRIX)?))
+    }
+    pub(super) fn remove(mut self) -> Result<(), Failure> {
+        self.tree.remove()?;
+        Ok(())
+    }
+}
+impl<'p, 'a> SizingPair<'p, 'a> {
+    pub(super) fn stage_private(
+        &self,
+        base: &Path,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<PrivateMatrix<'_, 'p, 'a>, Failure> {
+        let parent = self.parent;
+        if cancelled() || Directory::absolute(base)?.identity() != parent.local.identity() {
+            return Err(Payload);
+        }
+        self.verify()?;
+        let tree =
+            self.matrix
+                .stage_private(parent.local, parent.dir, &parent.input, &mut cancelled)?;
+        let staged = PrivateMatrix {
+            pair: self,
+            path: base.join(tree.name()),
+            tree,
+        };
+        staged.verify()?;
+        if cancelled() {
+            return Err(Payload);
+        }
+        Ok(staged)
+    }
+
     pub fn verify(&self) -> Result<(), Failure> {
         self.parent.verify()?;
         self.matrix.verify()?;
@@ -154,12 +206,11 @@ impl QuantizerSession<'_> {
             return Err(Payload);
         }
         parent.verify()?;
-        let matrix = if let Some(pair) = pair {
+        let private = if let Some(pair) = pair {
             if !std::ptr::eq(parent, pair.parent) {
                 return Err(Payload);
             }
-            pair.matrix.verify()?;
-            Some((pair.matrix.path(), pair.matrix.stamp()))
+            Some(pair.stage_private(self.path.parent().ok_or(Payload)?, &mut cancelled)?)
         } else {
             None
         };
@@ -176,10 +227,11 @@ impl QuantizerSession<'_> {
         if libraries.len() + 1 != self.plan.selection.files.len() {
             return Err(Payload);
         }
-        crate::supervision::check_quantizer_parent(
+        let asset = private.as_ref().map(PrivateMatrix::asset).transpose()?;
+        let probe = crate::supervision::check_quantizer_parent(
             &parent.path,
             parent.input.stamp,
-            matrix,
+            asset.as_ref().map(|(path, stamp)| (path.as_path(), *stamp)),
             &libraries,
             || {
                 if cancelled() {
@@ -188,18 +240,22 @@ impl QuantizerSession<'_> {
                 parent
                     .held()
                     .map_err(|_| std::io::ErrorKind::PermissionDenied)?;
-                if let Some(pair) = pair {
-                    pair.matrix.verify_held().map_err(|e| e.0)?;
+                if let Some(copy) = &private {
+                    copy.pair.matrix.verify_held().map_err(|e| e.0)?;
+                    copy.tree.verify(&copy.path).map_err(|e| e.0)?;
                 }
                 self.tree
                     .verify(&self.path)
                     .map_err(|e| std::io::Error::from(e.0))
             },
         )
-        .map_err(|_| Payload)?;
-        if let Some(pair) = pair {
-            pair.matrix.verify()?;
+        .map_err(|_| Payload);
+        if let Some(copy) = private {
+            let verified = copy.verify();
+            copy.remove()?;
+            verified?;
         }
+        probe?;
         parent.verify()
     }
 }
