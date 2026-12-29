@@ -110,6 +110,7 @@ impl Context {
         }
         if purge {
             let s = saved.ok_or(Fault::Changed)?;
+            let entries = tree.ticket_entries(&root, local.local_id(false)?, Some(&s.entries))?;
             if (!s.purging && entries.len() != s.entries.len())
                 || entries.iter().any(|(k, v)| s.entries.get(k) != Some(v))
             {
@@ -204,7 +205,8 @@ impl Context {
             }
             let tx = v.guarded_writer(local.local_id(false)?, &authority)?;
             let mut before = r.tree.entries()?;
-            let entries = r.root.vault_tree()?.entries()?;
+            let locked_tree = r.root.vault_tree()?;
+            let entries = locked_tree.entries()?;
             let mut after = entries.clone();
             for map in [&mut before, &mut after] {
                 map.remove(".reliquary/lock");
@@ -227,7 +229,11 @@ impl Context {
                         parent: digest(&dir.identity())?,
                         ticket: id.to_string(),
                         root,
-                        entries: entries.clone(),
+                        entries: locked_tree.ticket_entries(
+                            &r.root,
+                            local.local_id(false)?,
+                            None,
+                        )?,
                         purging: false,
                     },
                 );

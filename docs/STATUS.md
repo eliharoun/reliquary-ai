@@ -1,5 +1,13 @@
 # Implementation status
 
+## 3.8 • Vault management buttons and permanent deletion · 29 December 2026
+
+D530 fixes a false PLAN_CHANGED when only the writer lock's metadata timestamp advanced after moving a vault to Trash. Read-only inspection matched the original ticket, folder identity and every other entry. Both the CLI and the bundled worker now reach permanent review on the existing ticket. The worker review was cancelled and the registered vault was left in Trash.
+
+- A disposable regression reproduced the failure before the change. The CLI now handles new and legacy tickets, rejects stale approvals, changed modification times and wrong permissions, and rejects changed lock bytes even when the modification time, file identity and length are preserved on a new ticket.
+- Native macOS tests passed the button borders, sizes, separation, confirmation state and full disposable vault lifecycle. Inspected the light and dark drive panels. A separate screenshot run initially ended while the fixture was still in Trash. Repeating it with restore and the full workflow passed the final file check. Nine JavaScript tests, Swift lint and cargo-deny passed.
+- Locked workspace tests finished with 381 passed and 39 ignored. Formatting, policy, schema comparison, workspace and feature Clippy, locked build, portable archive checks, Homebrew syntax, language and diff checks exited 0. Hardware qualification and all stage acceptance gates remain pending.
+
 ## 3.8 • Finder metadata and rebuilt macOS workers · 29 December 2026
 
 D529 fixes a vault trash preview that failed with CHECK_INCOMPLETE after Finder added .DS_Store. The original CLI failed the disposable regression. The rebuilt CLI passed trash, restore and purge with Finder metadata and rejected group or world writable metadata and ordinary 0644 files. The same registered vault preview that failed before the fix now lists all five files. Only preview and cancellation were used with the registered vault. Its data was never moved or deleted.

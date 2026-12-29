@@ -52,6 +52,51 @@ impl VaultTree {
         }
         Ok(result)
     }
+    /// The durable trash ticket identifies the writer record across metadata
+    /// changes. Plan review and unlink still compare complete, current stamps.
+    pub fn ticket_entries(
+        &self,
+        root: &Directory,
+        host: uuid::Uuid,
+        prior: Option<&BTreeMap<String, String>>,
+    ) -> Result<BTreeMap<String, String>> {
+        const LOCK: &str = ".reliquary/lock";
+        let mut entries = self.entries()?;
+        let Some(stamp) = self.files.get(LOCK) else {
+            return Ok(entries);
+        };
+        let control = root.child(".reliquary")?;
+        let f = control.read("lock")?;
+        control.check_private_file("lock", &f)?;
+        ensure(Stamp::read(&f)? == *stamp && (1..=4096).contains(&stamp.len))?;
+        let mut bytes = Vec::new();
+        (&f).take(4097).read_to_end(&mut bytes)?;
+        ensure(bytes.len() as u64 == stamp.len && Stamp::read(&f)? == *stamp)?;
+        control.check_private_file("lock", &f)?;
+        let (owner, _, _) = contention::writer_record(&bytes)?;
+        ensure(owner == host)?;
+        use crate::records::digest;
+        let stable = Stamp {
+            changed: stamp.modified,
+            ..*stamp
+        };
+        if let Some(old) = prior.and_then(|map| map.get(LOCK)) {
+            // Older tickets stored the complete stamp just after writing the
+            // lock, when ctime and mtime normally coincided. Keep inode,
+            // device, length and modification time pinned on that path.
+            if entries.get(LOCK) == Some(old)
+                || (stamp.changed > stamp.modified
+                    && digest(&serde_json::to_vec(&stable).map_err(|_| INVALID)?) == *old)
+            {
+                entries.insert(LOCK.into(), old.clone());
+                return Ok(entries);
+            }
+        }
+        let key =
+            serde_json::to_vec(&("vault-lock-v2", stable, digest(&bytes))).map_err(|_| INVALID)?;
+        entries.insert(LOCK.into(), digest(&key));
+        Ok(entries)
+    }
     pub fn sizes(&self) -> impl Iterator<Item = (&str, u64)> {
         self.files.iter().map(|(name, s)| (name.as_str(), s.len))
     }

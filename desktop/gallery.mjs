@@ -1,5 +1,13 @@
 // Bundled with library.mjs and the trusted local assets by Host.swift.
 const w = words
+for (const [key, path] of Object.entries({
+  trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
+  restore: 'M3 4v6h6M3.5 10A9 9 0 1 1 6 19M12 7v5l3 2',
+  edit: 'M15 5l4 4M4 16L17 3a2 2 0 0 1 3 3L7 19l-4 1z',
+  disconnect: 'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',
+}))
+  assets.icons[key] =
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`
 assets.icons.star =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8"><path d="m12 2.8 3 6.1 6.7 1-4.85 4.7 1.15 6.7-6-3.15L6 21.3l1.15-6.7L2.3 9.9l6.7-1Z"/></svg>'
 assets.icons.filters =
@@ -358,7 +366,7 @@ function render() {
         row.append(
           button(d === active ? w.active : w.view, () => reload(d.id, 'models'), 'link', 'arrow'),
         )
-      row.append(button(w.manage, () => manageDrive(d), 'link manageDrive'))
+      row.append(button(w.manage, () => manageDrive(d), 'manageDrive'))
       main.append(row)
     }
     main.append(

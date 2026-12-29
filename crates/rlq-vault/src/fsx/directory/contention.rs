@@ -1,4 +1,4 @@
-//! Best-effort diagnostics on a failed vault writer acquisition only.
+//! Parse the local writer record and report contention without exposing host IDs.
 use super::*;
 use crate::records;
 
@@ -11,6 +11,21 @@ struct Record {
     started_at: String,
 }
 
+pub(super) fn writer_record(bytes: &[u8]) -> Result<(uuid::Uuid, uuid::Uuid, jiff::Timestamp)> {
+    let record: Record = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    let Record {
+        pid: _pid,
+        host,
+        instance,
+        started_at,
+    } = record;
+    let host = records::id(&host).map_err(|_| INVALID)?;
+    let id = records::id(&instance).map_err(|_| INVALID)?;
+    let started: jiff::Timestamp = started_at.parse().map_err(|_| INVALID)?;
+    ensure(started.to_string() == started_at)?;
+    Ok((host, id, started))
+}
+
 impl Directory {
     pub(super) fn contended_writer(&self, file: &File) -> Result<super::super::WriterInfo> {
         self.same("lock", file)?;
@@ -19,17 +34,7 @@ impl Directory {
         let mut bytes = Vec::new();
         file.take(4097).read_to_end(&mut bytes)?;
         ensure(bytes.len() as u64 == before.len)?;
-        let record: Record = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-        let Record {
-            pid: _pid,
-            host,
-            instance,
-            started_at,
-        } = record;
-        records::id(&host).map_err(|_| INVALID)?;
-        let id = records::id(&instance).map_err(|_| INVALID)?;
-        let started: jiff::Timestamp = started_at.parse().map_err(|_| INVALID)?;
-        ensure(started.to_string() == started_at)?;
+        let (_, id, started) = writer_record(&bytes)?;
         // A new pseudonym per acquisition avoids tracking a host across vaults.
         let digest = records::digest(id.as_bytes());
         let owner =

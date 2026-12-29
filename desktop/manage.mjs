@@ -8,34 +8,46 @@ function manageDrive(d) {
     fact(w.id, d.id),
     fact(w.location, d.path),
     d.trashed ? warning(d.purging ? w.purging : w.trashedHint) : null,
-    !d.trashed && connected && !current
-      ? button(
-          w.openManage,
-          async () => {
-            await reload(d.id, 'drives')
-            if (active?.id === d.id) manageDrive(active)
-          },
-          'link',
-        )
-      : null,
-    current && collection.organizer
-      ? button(w.rename, () => editLabel(), 'link renameDrive')
-      : null,
-    current
-      ? button(d.default ? w.clearDefault : w.setDefault, () => review('defaultvault'), 'link')
-      : null,
-    current
-      ? button(w.modelTrash + ' · ' + collection.trash.length, modelTrash, 'link openTrash')
-      : null,
-    !d.trashed && d.default ? el('p', 'muted', w.defaultHint) : null,
-    !d.trashed && !d.default ? button(w.forget, () => review('forget'), 'link forget') : null,
-    !d.trashed && !d.default && connected
-      ? button(w.toTrash, () => review('trashvault'), 'danger trashVault')
-      : null,
-    d.trashed && !d.purging
-      ? button(w.restoreVault, () => review('restorevault'), 'restoreVault')
-      : null,
-    d.trashed ? button(w.erase, () => review('purgevault'), 'danger purgeVault') : null,
+    el(
+      'div',
+      'driveChoices',
+      !d.trashed && connected && !current
+        ? button(
+            w.openManage,
+            async () => {
+              await reload(d.id, 'drives')
+              if (active?.id === d.id) manageDrive(active)
+            },
+            '',
+            'drive',
+          )
+        : null,
+      current && collection.organizer
+        ? button(w.rename, () => editLabel(), 'renameDrive', 'edit')
+        : null,
+      current
+        ? button(
+            d.default ? w.clearDefault : w.setDefault,
+            () => review('defaultvault'),
+            '',
+            'check',
+          )
+        : null,
+      current
+        ? button(w.modelTrash + ' · ' + collection.trash.length, modelTrash, 'openTrash', 'layers')
+        : null,
+      !d.trashed && d.default ? el('p', 'muted', w.defaultHint) : null,
+      !d.trashed && !d.default
+        ? button(w.forget, () => review('forget'), 'forget', 'disconnect')
+        : null,
+      !d.trashed && !d.default && connected
+        ? button(w.toTrash, () => review('trashvault'), 'danger trashVault', 'trash')
+        : null,
+      d.trashed && !d.purging
+        ? button(w.restoreVault, () => review('restorevault'), 'restoreVault', 'restore')
+        : null,
+      d.trashed ? button(w.erase, () => review('purgevault'), 'danger purgeVault', 'trash') : null,
+    ),
     actions(close()),
   )
 }

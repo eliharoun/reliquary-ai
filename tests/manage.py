@@ -1,5 +1,6 @@
 """Only disposable directories. Exercise the real CLI approval boundaries."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -87,6 +88,14 @@ with tempfile.TemporaryDirectory() as tmp:
     run("vault", "trash", id, "--yes")
     preview = run("vault", "purge", id, "--dry-run")
     target = Path(preview["destination"])
+    # Metadata-only updates to the private lock require a fresh review.
+    lock = target / ".reliquary" / "lock"
+    plan.write_text(json.dumps(preview))
+    lock.chmod(0o400)
+    run("vault", "purge", id, "--dry-run", ok=False)
+    lock.chmod(0o600)
+    run("--apply-plan", plan, "--yes", "--permanently", "--confirm-id", id, ok=False)
+    preview = run("vault", "purge", id, "--dry-run")
     held = root / "held"
     target.rename(held)
     target.mkdir()
@@ -102,6 +111,46 @@ with tempfile.TemporaryDirectory() as tmp:
     run("--apply-plan", plan, "--yes", "--permanently", "--confirm-id", id)
     assert not target.exists() and outside.read_text() == "keep"
     assert not run("vault", "list")["drives"]
+
+    # Reproduce an existing ticket from before the lock-content binding.
+    id = run("vault", "create", vault, "--yes")["vault_id"]
+    run("vault", "trash", id, "--yes")
+    target = Path(run("vault", "purge", id, "--dry-run")["destination"])
+    lock = target / ".reliquary" / "lock"
+    st = lock.stat()
+    stamp = dict(
+        device=st.st_dev,
+        inode=st.st_ino,
+        len=st.st_size,
+        modified=divmod(st.st_mtime_ns, 10**9),
+        changed=divmod(st.st_mtime_ns, 10**9),
+    )
+    profile = root / "profile" / "drives.json"
+    catalog = json.loads(profile.read_text())
+    catalog["vault_trash"][id]["entries"][".reliquary/lock"] = hashlib.sha256(
+        json.dumps(stamp, separators=(",", ":")).encode()
+    ).hexdigest()
+    profile.write_text(json.dumps(catalog, separators=(",", ":")))
+    lock.chmod(0o400)
+    lock.chmod(0o600)
+    run("vault", "purge", id, "--dry-run")
+    lock.touch()
+    run("vault", "purge", id, "--dry-run", ok=False)
+    run("vault", "restore", id, "--yes")
+    run("vault", "trash", id, "--yes")
+    target = Path(run("vault", "purge", id, "--dry-run")["destination"])
+    lock = target / ".reliquary" / "lock"
+    st = lock.stat()
+    raw = lock.read_bytes()
+    # Different valid owner record with identical length, inode and mtime.
+    start = raw.index(b'"pid":') + 6
+    other = b"1" if raw[start : start + 1] != b"1" else b"2"
+    lock.write_bytes(raw[:start] + other + raw[start + 1 :])
+    os.utime(lock, ns=(st.st_atime_ns, st.st_mtime_ns))
+    run("vault", "purge", id, "--dry-run", ok=False)
+    lock.write_bytes(raw)
+    os.utime(lock, ns=(st.st_atime_ns, st.st_mtime_ns))
+    run("vault", "purge", id, "--yes", "--permanently", "--confirm-id", id)
 
     # Re-create the two catalogue states left by a process stopping between
     # committing a deletion ticket and retiring that ticket.

@@ -1079,3 +1079,64 @@ dialog .confirmation {
 dialog .option:has(.restoreModel) {
   display: block;
 }
+
+/* Keep recovery and destructive actions on distinct rows. */
+.manageDrive {
+  flex-shrink: 0;
+}
+.driveChoices {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+}
+.driveChoices button,
+.manageDrive,
+dialog .actions > button:not(.primary),
+dialog .actions > .primary:not(:has(.face)) {
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  padding: 9px 14px;
+  background: var(--canvas);
+  color: var(--action);
+}
+.driveChoices button {
+  justify-content: flex-start;
+  gap: 12px;
+  text-align: left;
+  min-height: 48px;
+}
+.driveChoices button:hover,
+.manageDrive:hover,
+dialog .actions > button:not(.primary):enabled:hover {
+  background: var(--selection);
+  border-color: var(--action);
+  text-decoration: none;
+}
+.driveChoices button.danger,
+dialog .actions > button.danger:not(.primary) {
+  color: var(--fault);
+  border-color: var(--fault);
+  background: color-mix(in srgb, var(--fault) 7%, var(--surface));
+}
+.driveChoices button.danger:hover,
+dialog .actions > button.danger:enabled:hover,
+dialog .actions > button.danger.confirmAction:enabled {
+  color: var(--onAction);
+  border-color: var(--fault);
+  background: var(--fault);
+}
+dialog .actions > .primary:not(:has(.face)) {
+  border-color: var(--action);
+  color: var(--onAction);
+  background: var(--action);
+}
+dialog .actions > .primary:not(:has(.face)):enabled:hover {
+  background: var(--hover);
+}
+dialog .actions > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+dialog .actions {
+  gap: 10px;
+}
