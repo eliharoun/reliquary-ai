@@ -158,6 +158,63 @@ function drillReview() {
   show()
 }
 
+const shrinkID = s => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
+const shrinkHash = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)
+
+// The worker checks signed parent evidence. Never resolve a missing ID to
+// another copy with the same name or content, even on the selected drive.
+export function shrinkChildren(data, models, parent, target) {
+  if (!shrinkHash(parent.content_id) || data?.parent_content_id !== parent.content_id ||
+    !Array.isArray(data.children) || !Array.isArray(models)) return null
+  const byID = new Map(models.map(m => [m.id,m]))
+  const original = byID.get(parent.id)
+  if (byID.size !== models.length || original?.confirmed !== true || original.content_id !== parent.content_id) return null
+  const seen = new Set()
+  const children = []
+  for (const item of data.children) {
+    if (!shrinkID(item?.id) || item.id === parent.id || seen.has(item.id) ||
+      !shrinkHash(item.content_id) || item.content_id === parent.content_id) return null
+    seen.add(item.id)
+    const child = byID.get(item.id)
+    if (child?.confirmed === true && item.content_id === child.content_id &&
+      Number.isSafeInteger(child.total_bytes) && child.total_bytes > target.retained_bytes) children.push(child)
+  }
+  return children
+}
+
+export function shrinkOutputMatches(r, {model,content,on,context,child,childContent,childBytes}) {
+  const t = r?.target, c = r?.candidate, e = c?.estimate
+  const count = n => Number.isSafeInteger(n) && n >= 0
+  const reserve = 2 ** 31
+  if (!t || !e || !shrinkID(model) || r.model_id !== model ||
+    !shrinkHash(content) || r.parent_content_id !== content || r.input_kind !== 'gguf' ||
+    r.eligible_precision !== true || r.execution !== false || r.quantizer_verified !== false ||
+    r.conversion_kit_verified !== false || r.workspace_bytes !== null || c.measured !== false ||
+    !shrinkHash(c.sha256) || !shrinkHash(c.projected_content_id) || c.projected_content_id === content ||
+    Object.keys(r).length !== 16 || Object.keys(c).length !== (child === undefined ? 6 : 7) ||
+    Object.keys(t).length !== 8 || Object.keys(e).length !== 11 ||
+    ![r.original_bytes,r.weight_bytes,r.tensor_count,r.free_bytes,r.output_bytes,t.context,t.kv_bytes,
+      t.memory_ceiling_bytes,t.weight_ceiling_bytes,t.retained_bytes,t.repair_at_ceiling_bytes,
+      t.peak_with_reserve_bytes,c.repair_bytes,c.peak_with_reserve_bytes,e.minimum_bytes,
+      e.usable_system_bytes,e.usable_graphics_bytes].every(count)) return false
+  if (!r.output_bytes || r.output_bytes > t.weight_ceiling_bytes || t.weight_ceiling_bytes > t.memory_ceiling_bytes ||
+    t.memory_ceiling_bytes >= r.weight_bytes || r.weight_bytes + t.retained_bytes > r.original_bytes ||
+    r.budget_bytes !== r.free_bytes - reserve || t.peak_with_reserve_bytes > r.free_bytes ||
+    !c.repair_bytes || c.repair_bytes > t.repair_at_ceiling_bytes ||
+    c.peak_with_reserve_bytes > t.peak_with_reserve_bytes ||
+    c.peak_with_reserve_bytes < reserve + r.output_bytes + t.retained_bytes + c.repair_bytes ||
+    t.hypothetical !== Boolean(on) || !t.context || e.context !== t.context || e.kv_bytes !== t.kv_bytes ||
+    (context !== undefined && String(context) !== String(t.context)) ||
+    e.weights_bytes !== r.output_bytes || e.auxiliary_bytes !== 0 || e.qualified !== false ||
+    e.shorter_context !== null || e.shortfall_bytes !== 0 ||
+    e.minimum_bytes < r.output_bytes + 2 ** 30 + t.kv_bytes ||
+    (e.rating === 'graphics' ? e.minimum_bytes > e.usable_graphics_bytes :
+      e.rating !== 'system' || e.minimum_bytes > e.usable_system_bytes)) return false
+  return child === undefined ? !('derived_model_id' in c) && childContent === undefined && childBytes === undefined :
+    shrinkID(child) && child !== model && c.derived_model_id === child &&
+    c.projected_content_id === childContent && childBytes === r.output_bytes + t.retained_bytes
+}
+
 function shrinkResult(model, report, fields, adjust) {
   if (model.id !== fields.model || report.model_id !== model.id || report.parent_content_id !== model.content_id ||
     report.original_bytes !== model.total_bytes || report.execution !== false || report.output_bytes !== null ||
@@ -189,12 +246,87 @@ function shrinkResult(model, report, fields, adjust) {
             el('p', 'muted', w.ceilingNote))
         : el('div', 'noBudget', warning(t.memory_ceiling_bytes ? w.noDiskRoom : w.noMemoryRoom)),
     ) : warning(unavailable),
+    tool === 'quantizer' && t?.weight_ceiling_bytes > 0
+      ? shrinkOutputOptions(active, model, report, fields, adjust) : null,
     el('p', 'muted', w.shrinkQuality),
     raw(w.technical, report),
     actions(close(), tool ? button(tool === 'conversion' ? w.shrinkConversion : w.shrinkQuantizer,
       () => shrinkToolForm(active, model, report, fields, tool, adjust), 'shrinkTool') : null,
       button(w.adjust, adjust)),
   )
+}
+
+function shrinkOutputOptions(d, model, report, fields, adjust) {
+  const back = () => shrinkResult(model, report, fields, adjust)
+  const returnButton = () => button(w.back, back, 'backShrink')
+  const current = () => active === d && collection?.id === d.id
+  const failed = reply => sheet(w.shrinkOutputTitle, modelInfo(model),
+    el('div', 'shrinkOutputError', warning(w.shrinkOutputError)),
+    el('p', 'muted', safe(reply.error)), actions(close(), returnButton(), button(w.adjust, adjust)))
+  async function inspect(child) {
+    if (!current()) return failed({error:'PLAN_CHANGED'})
+    const params = {...fields,drive:d.id}
+    if (child) params.child = child.id
+    const checked = await request(child ? 'shrinkderived' : 'shrinkfolder', params, w.shrinkInspecting, failed)
+    if (checked === false && !child) return back()
+    if (checked === undefined) return
+    if (!current() || !shrinkOutputMatches(checked, {...params, content:model.content_id,
+      childContent:child?.content_id,childBytes:child?.total_bytes}) ||
+      ['weight_bytes','original_bytes','tensor_count'].some(k => checked[k] !== report[k]) ||
+      ['context','kv_bytes','retained_bytes'].some(k => checked.target[k] !== report.target[k]))
+      return failed({error:'PLAN_CHANGED'})
+    const c = checked.candidate, e = c.estimate
+    sheet(w.shrinkOutputTitle, modelInfo(model), fact(w.content, model.content_id),
+      el('section', 'workItem shrinkOutput',
+        success(child ? w.shrinkSavedChecked : w.shrinkFolderChecked),
+        child ? fact(w.shrinkSavedID, child.id) : null,
+        fact(w.shrinkProjected, c.projected_content_id), fact(w.shrinkOutputHash, c.sha256),
+        fact(w.weightSize, bytes(checked.weight_bytes)), fact(w.shrinkNewWeight, bytes(checked.output_bytes)),
+        fact(w.retainedSize, bytes(checked.target.retained_bytes)), fact(w.repairBytes, bytes(c.repair_bytes)),
+        fact(w.requiredSpace, bytes(c.peak_with_reserve_bytes)), fact(w.machine, fields.on || w.thisMac),
+        fact(w.fitContext, e.context), fact(w.memoryMinimum, bytes(e.minimum_bytes)),
+        el('p', '', e.rating === 'graphics' ? w.fitGraphics : w.fitSystem),
+        warning(w.shrinkOutputLimits)),
+      raw(w.technical, checked), actions(close(), returnButton()))
+  }
+  async function saved() {
+    if (!current()) return failed({error:'PLAN_CHANGED'})
+    const data = await request('shrinkchildren', {drive:d.id,model:model.id}, w.ready, failed)
+    if (data === undefined) return
+    const t = report.target
+    const children = current() && shrinkChildren(data, collection.models, model, t)
+    if (!children) return failed({error:'PLAN_CHANGED'})
+    if (!children.length) return sheet(w.shrinkDerived, modelInfo(model),
+      el('p', 'noShrinkChildren', w.noShrinkChildren), actions(close(), returnButton()))
+    const select = el('select', 'rename childSelection')
+    const placeholder = el('option', '', w.chooseShrinkChild)
+    placeholder.value = ''
+    select.append(placeholder)
+    const eligible = new Map()
+    for (const child of children) {
+      const weight = child.total_bytes - t.retained_bytes
+      const option = el('option', '', [safe(child.name),bytes(weight),child.id].join(' · '))
+      option.value = child.id
+      option.disabled = weight > t.weight_ceiling_bytes
+      if (!option.disabled) eligible.set(child.id,child)
+      select.append(option)
+    }
+    const check = primary(w.checkShrinkChild, () => {
+      const child = eligible.get(select.value)
+      if (child) return inspect(child)
+    })
+    check.classList.add('checkShrinkChild')
+    check.disabled = true
+    select.onchange = () => { check.disabled = !eligible.has(select.value) }
+    sheet(w.shrinkDerived, modelInfo(model),
+      el('p', '', w.shrinkSavedHint), fact(w.weightCeiling, bytes(t.weight_ceiling_bytes)),
+      el('label', '', w.shrinkSavedSelection, select),
+      eligible.size < children.length ? warning(w.shrinkChildTooLarge) : null,
+      actions(returnButton(), button(w.adjust, adjust), check))
+  }
+  return el('section', 'workItem', el('h3', '', w.shrinkOutputTitle), el('p', '', w.shrinkFolderHint),
+    button(w.shrinkFolder, () => inspect(), 'link shrinkFolder', 'arrow'),
+    button(w.shrinkDerived, saved, 'link shrinkDerived', 'arrow'))
 }
 
 async function shrinkToolForm(d, model, report, fields, tool, adjust) {

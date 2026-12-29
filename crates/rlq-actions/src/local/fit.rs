@@ -751,8 +751,10 @@ impl Context {
         output: Option<ShrinkCandidate<'_>>,
         kit: Option<ShrinkTool<'_>>,
     ) -> Result<ShrinkCheck> {
-        if output.is_some() && (self.caller != "cli" || kit.is_some())
-            || kit.is_some() && self.caller != "cli" && !self.offline_desktop()
+        if output.is_some() && kit.is_some()
+            || (output.is_some() || kit.is_some())
+                && self.caller != "cli"
+                && !self.offline_desktop()
         {
             return Err(Fault::Invalid);
         }

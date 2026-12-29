@@ -957,6 +957,47 @@ pub fn desktop_repository(repo: &str, revision: &str) -> Result<serde_json::Valu
 }
 
 #[test]
+fn desktop_output_requires_offline_exact_selections() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let id = Uuid::now_v7().to_string();
+    let cx = desktop()?;
+    let cli = Context::new(root.join("private"), root.join("vault"), true)?;
+    let mut online = desktop()?;
+    online.offline = false;
+    let folder = || ShrinkCandidate::Folder("/candidate");
+    for invalid in [&cli, &online] {
+        assert!(matches!(
+            invalid.desktop_shrink_children(&id),
+            Err(Fault::Restricted)
+        ));
+        assert!(matches!(
+            invalid.desktop_shrink_output(&id, None, None, folder()),
+            Err(Fault::Restricted)
+        ));
+    }
+    assert!(
+        cx.shrink_candidate(&id, None, None, Some(folder()), None)
+            .is_err()
+    );
+    assert!(cx.desktop_shrink_children("alias").is_err());
+    for (model, context, candidate) in [
+        ("alias", None, folder()),
+        (id.as_str(), Some(0), folder()),
+        (&id, None, ShrinkCandidate::Folder("relative")),
+        (&id, None, ShrinkCandidate::Derived(&id)),
+        (&id, None, ShrinkCandidate::Derived("alias")),
+    ] {
+        assert!(
+            cx.desktop_shrink_output(model, None, context, candidate)
+                .is_err()
+        );
+    }
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[cfg(test)]
+#[test]
 fn desktop_shrink_tool_requires_an_offline_exact_selection() -> Result<()> {
     let root = desktop_fixture()?;
     let desktop = || Context::desktop(root.join("private"), root.join("vault"));

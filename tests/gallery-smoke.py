@@ -796,6 +796,37 @@ tasks:
         )
         assert originals_snapshot(fixture) == before_tool
 
+        # Two inert GGUF files with matching tensor geometry and tokenizer.
+        # The native picker first cancels, then loses a folder, then succeeds.
+        from shrink import gguf
+
+        fixture = root / "shrink-output"
+        fixture.mkdir()
+        drive = cli(fixture, "vault", "create", "--yes")["vault_id"]
+        parent = fixture / "parent"
+        smaller = fixture / "candidate"
+        parent.mkdir()
+        smaller.mkdir()
+        layout = dict(attention=True, shape=(64, 1), token="one")
+        (parent / "weights.gguf").write_bytes(gguf("weights", **layout))
+        (parent / "LICENSE").write_bytes(b"licence")
+        (parent / "README.md").write_bytes(b"card")
+        (smaller / "model.gguf").write_bytes(gguf("weights", 2, **layout))
+        model = cli(fixture, "add", parent, "--yes")["model_id"]
+        before_output = originals_snapshot(fixture)
+        checked = cli(fixture, "shrink", model, "--dry-run", "--check-output", smaller,
+                      "--on", "4GB", "--context", "512")
+        candidate = checked["candidate"]
+        assert not checked["execution"] and not candidate["measured"] and not candidate["estimate"]["qualified"]
+        assert candidate["sha256"] == sha256((smaller / "model.gguf").read_bytes()).hexdigest()
+        expected = dict(model=model, drive=drive, digest=candidate["sha256"],
+                        projected=candidate["projected_content_id"])
+        subprocess.run(
+            [str(root / "preview"), str(output), "--shrink-output", str(smaller), json.dumps(expected)],
+            env={**env, **environment(fixture)}, timeout=90, check=True,
+        )
+        assert originals_snapshot(fixture) == before_output
+
         from gallery_cache import TARGET, VERSION, signed_runtime as cache_fixture
 
         fixture = root / "runtime-cache"

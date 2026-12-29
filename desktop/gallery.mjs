@@ -201,7 +201,8 @@ async function request(op, fields = {}, text = w.working, edit) {
             primary(w.chooseChatFolder, () => choose('save', 'chat'))))
         return
       }
-      if (edit && (op === 'runcheck' || op === 'shrinktool' || op === 'providercheck' || op === 'providerloaded' || op === 'discover' || op === 'discoverfolder' ||
+      if (edit && (['shrinkfolder','shrinkchildren','shrinkderived'].includes(op) ||
+        op === 'runcheck' || op === 'shrinktool' || op === 'providercheck' || op === 'providerloaded' || op === 'discover' || op === 'discoverfolder' ||
         op === 'removeengine' || op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' ||
         (op === 'copy' && fields.donors && reply.error !== 'NOT_ENOUGH_SPACE'))) {
         edit(reply)

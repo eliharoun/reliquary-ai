@@ -578,6 +578,59 @@ test('runtime comparison requires the same signed commit and never treats a conv
 
 import { conversionMatches, installMatches, installTargets } from '../desktop/runtimes.mjs'
 import { shrinkToolMatches, shrinkChoices } from '../desktop/runtimes.mjs'
+import { shrinkOutputMatches, shrinkChildren } from '../desktop/readiness.mjs'
+
+test('saved shrink options require matching local identities, evidence and room for retained files', () => {
+  const parent = {id:'0193a000-1111-7000-8000-1111ccdd1234',content_id:'a'.repeat(64),confirmed:true}
+  const child = {id:'0193a000-1111-7000-8000-1111ccdd1235',content_id:'b'.repeat(64),total_bytes:85,confirmed:true}
+  const pair = {id:child.id,content_id:child.content_id}
+  const evidence = {parent_content_id:parent.content_id,children:[pair]}
+  const target = {retained_bytes:5,weight_ceiling_bytes:80}
+  const choices = (data, models = [parent,child]) => shrinkChildren(data,models,parent,target)
+  assert.deepEqual(choices(evidence),[child])
+  assert.deepEqual(choices({...evidence,children:[]}),[])
+  assert.deepEqual(choices(evidence,[parent,{...child,total_bytes:86}]),[{...child,total_bytes:86}])
+  for (const change of [{total_bytes:5},{confirmed:false},{content_id:'d'.repeat(64)}])
+    assert.deepEqual(choices(evidence,[parent,{...child,...change}]),[])
+  assert.equal(choices({...evidence,parent_content_id:child.content_id}),null)
+  assert.equal(choices({...evidence,children:[pair,pair]}),null)
+  assert.equal(choices({...evidence,children:[parent]}),null)
+  assert.equal(choices(evidence,[parent,child,child]),null)
+})
+
+test('candidate estimates bind GGUF bytes, retained notices and exact child without launch or provenance claims', () => {
+  const model = '0193a000-1111-7000-8000-1111ccdd1234', child = '0193a000-1111-7000-8000-1111ccdd1235'
+  const content = 'a'.repeat(64), childContent = 'b'.repeat(64)
+  const fields = {model,content,on:'32GB Mac',context:'512'}
+  const derived = {...fields,child,childContent,childBytes:85}
+  const estimate = {context:512,weights_bytes:80,auxiliary_bytes:0,kv_bytes:512,
+    minimum_bytes:2**30+592,qualified:false,shortfall_bytes:0,shorter_context:null,
+    usable_system_bytes:2**31,usable_graphics_bytes:0,rating:'system'}
+  const target = {hypothetical:true,context:512,kv_bytes:512,memory_ceiling_bytes:99,weight_ceiling_bytes:99,
+    retained_bytes:5,repair_at_ceiling_bytes:256,peak_with_reserve_bytes:2**31+4096}
+  const candidate = {projected_content_id:childContent,sha256:'c'.repeat(64),estimate,
+    repair_bytes:256,peak_with_reserve_bytes:2**31+4096,measured:false}
+  const result = {parent_content_id:content,model_id:model,input_kind:'gguf',execution:false,eligible_precision:true,
+    quantizer_verified:false,conversion_kit_verified:false,weight_bytes:100,original_bytes:105,tensor_count:1,
+    free_bytes:2**31+8192,budget_bytes:8192,workspace_bytes:null,output_bytes:80,target,candidate}
+  const sealed = {...result,candidate:{...candidate,derived_model_id:child}}
+  assert.ok(shrinkOutputMatches(result,fields))
+  assert.ok(shrinkOutputMatches(sealed,derived))
+  assert.equal(shrinkOutputMatches(result,derived),false)
+  assert.equal(shrinkOutputMatches(sealed,fields),false)
+  for (const change of [{child:model},{childContent:content},{childBytes:84},{context:513},{on:undefined}])
+    assert.equal(shrinkOutputMatches(sealed,{...derived,...change}),false)
+  for (const change of [{execution:true},{workspace_bytes:0},{output_bytes:79},{model_id:child},{original_bytes:101},
+    {parent_content_id:childContent},{eligible_precision:false},{quantizer:{}},{candidate:null},{target:null},
+    {free_bytes:0},{input_kind:'safetensors'},{history:true}])
+    assert.equal(shrinkOutputMatches({...result,...change},fields),false)
+  for (const change of [{measured:true},{projected_content_id:content},{sha256:'bad'},{repair_bytes:999},
+    {peak_with_reserve_bytes:12},{peak_with_reserve_bytes:result.free_bytes+1}])
+    assert.equal(shrinkOutputMatches({...result,candidate:{...candidate,...change}},fields),false)
+  for (const change of [{rating:'too_large'},{qualified:true},{context:256},{weights_bytes:81},{kv_bytes:null},
+    {minimum_bytes:0},{shortfall_bytes:3},{usable_system_bytes:100}])
+    assert.equal(shrinkOutputMatches({...result,candidate:{...candidate,estimate:{...estimate,...change}}},fields),false)
+})
 
 test('shrink options require stored source, omit pending removals and bind CUDA companions', () => {
   const version = 'v1.2.3', drive = 'drive', target = 'aarch64-apple-darwin'

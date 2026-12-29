@@ -1,5 +1,6 @@
 """Read-only conversion preflight using inert, disposable archives."""
 import json
+import os
 from hashlib import sha256
 from pathlib import Path
 import struct
@@ -45,7 +46,7 @@ def trial(root):
             env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"),capture_output=True,timeout=30)
         assert p.returncode==code,(args,p.stdout[:400])
         return json.loads(p.stdout).get("data")
-    run("vault","create","--yes")
+    drive_id=run("vault","create","--yes")["vault_id"]
     def inspect(name,files,code=0):
         source=root/name
         source.mkdir()
@@ -123,6 +124,38 @@ def trial(root):
     projected=content({"model.gguf":smaller,**evidence})
     assert candidate["projected_content_id"]==projected!=review["parent_content_id"]
     assert review["target"]["retained_bytes"]==sum(map(len,evidence.values()))
+    if os.environ.get("RLQ_GALLERY_OUTPUT") == "1":
+        from gallery_output import gallery, matches
+        request = dict(op="shrinkfolder", model=review["model_id"], drive=drive_id,
+                       folder=str(output), on="4GB", context=512)
+        with gallery(root, request) as (send, _):
+            matches(send(), review, request)
+            for bad in (dict(child=drive_id), dict(folder="relative"), dict(folder=True),
+                        dict(folder=str(drive)), dict(folder=str(state))):
+                send("INVALID_INPUT", **bad)
+            send("UNSUPPORTED", on="3GB")
+            extra = output / "extra.py"
+            extra.write_bytes(b"inert")
+            send("UNSUPPORTED")
+            extra.unlink()
+            # Replace the whole reviewed folder at its old name. Neither the
+            # previous digest nor an unrelated tokenizer can authorize it.
+            pristine = output.rename(root / "pristine")
+            output.mkdir()
+            substituted = output / "model.gguf"
+            substituted.write_bytes(gguf("weights",2,attention=True,shape=(64,1),token="two"))
+            send("UNSUPPORTED")
+            substituted.write_bytes(smaller[:-1])
+            send("UNSUPPORTED")
+            substituted.unlink()
+            output.rmdir()
+            pristine.rename(output)
+            sealed, = (drive / "models/parent").glob("*/files/weights.gguf")
+            sealed.write_bytes(b"damaged")
+            send("DAMAGED")
+            sealed.write_bytes(parent_bytes)
+            matches(send(), review, request)
+        print("Gallery candidate checks matched the CLI and rejected changed inputs")
     inspect("othercard",{"weights.gguf":parent_bytes,**evidence,"README.md":b"edit"})
     other=compare(smaller,parent="othercard")["candidate"]
     assert other["sha256"]==candidate["sha256"] and other["projected_content_id"]!=projected

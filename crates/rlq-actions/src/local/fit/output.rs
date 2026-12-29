@@ -3,6 +3,109 @@ use super::*;
 use rlq_vault::fsx::Stamp;
 const NAME: &str = "model.gguf";
 
+impl Context {
+    /// Offer signed relationships only. Checking the selected pair still
+    /// requires a full scan of both models and comparison of their tensors.
+    pub fn desktop_shrink_children(&self, model: &str) -> Result<serde_json::Value> {
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        records::id(model).map_err(|_| Fault::Invalid)?;
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let vault = self.open()?;
+        let generation = vault.generation(&self.vault)?;
+        let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+        let models = self.list()?;
+        let parent = models
+            .iter()
+            .find(|m| m.id == model)
+            .ok_or(Fault::Missing)?;
+        let pinned = |m: &Model| {
+            if !m.confirmed {
+                return Err(Fault::UnknownIdentity);
+            }
+            let (group, leaf) = m.location.split_once('/').ok_or(Fault::Damage)?;
+            let directory = vault.models.child(group)?.child(leaf)?;
+            let (record, replicas) = disk::metadata(&vault, &directory)?;
+            let pin = record.pin();
+            if pin.model.to_string() != m.id
+                || pin.content != m.content_id
+                || replicas.contains(&rlq_vault::inspect::Replica::Altered)
+                || local.pin(vault.id, pin.model)?.as_ref() != Some(pin)
+            {
+                return Err(Fault::Changed);
+            }
+            Ok(record)
+        };
+        let original = pinned(parent)?;
+        let mut children = Vec::new();
+        for child in models.iter().filter(|m| m.confirmed && m.id != model) {
+            let record = pinned(child)?;
+            if original
+                .manifest()
+                .verify_quantized_child(record.manifest())
+                .is_ok()
+            {
+                children.push(serde_json::json!({"id":child.id,"content_id":child.content_id}));
+            }
+        }
+        generation.verify_vault(&vault, &self.vault)?;
+        profile.verify(self, &binding)?;
+        Ok(serde_json::json!({"parent_content_id":parent.content_id,"children":children}))
+    }
+
+    pub fn desktop_shrink_output(
+        &self,
+        model: &str,
+        on: Option<&str>,
+        context: Option<u64>,
+        output: ShrinkCandidate<'_>,
+    ) -> Result<ShrinkCheck> {
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        if records::id(model).is_err() || context == Some(0) {
+            return Err(Fault::Invalid);
+        }
+        let expected = match output {
+            ShrinkCandidate::Folder(path) => {
+                host_path(path.into())?;
+                None
+            }
+            ShrinkCandidate::Derived(id) => {
+                if id == model || records::id(id).is_err() {
+                    return Err(Fault::Invalid);
+                }
+                Some(id)
+            }
+        };
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let report =
+            self.inspect_shrink(model, Self::shrink_host(on)?, context, Some(output), None)?;
+        profile.verify(self, &binding)?;
+        let candidate = report.candidate.as_ref().ok_or(Fault::Unsupported)?;
+        if report.model_id != model || candidate.derived_model_id.as_deref() != expected {
+            return Err(Fault::Changed);
+        }
+        if report.execution
+            || report.quantizer_verified
+            || report.conversion_kit_verified
+            || report.quantizer.is_some()
+            || report.conversion_kit.is_some()
+            || candidate.measured
+            || candidate.estimate.qualified
+            || report.output_bytes != Some(candidate.estimate.weights_bytes)
+            || report.workspace_bytes.is_some()
+            || report.target.is_none()
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(report)
+    }
+}
+
 pub(super) enum Input {
     Folder(PathBuf),
     Derived(Directory, Model),

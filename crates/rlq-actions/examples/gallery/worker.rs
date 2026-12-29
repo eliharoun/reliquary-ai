@@ -269,6 +269,28 @@ enum Request {
         on: Option<String>,
         context: Option<u64>,
     },
+    Shrinkchildren {
+        drive: String,
+        model: String,
+    },
+    Shrinkfolder {
+        drive: String,
+        model: String,
+        folder: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        on: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        context: Option<u64>,
+    },
+    Shrinkderived {
+        drive: String,
+        model: String,
+        child: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        on: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        context: Option<u64>,
+    },
     Shrinktool {
         drive: String,
         model: String,
@@ -1190,6 +1212,49 @@ impl Session {
                     self.current()?
                         .space_plan_for(&size, &uses, broad, to, None)?
                 ));
+            }
+            Request::Shrinkchildren { drive, model } => {
+                let children = self
+                    .active_model_context(&drive, &model)?
+                    .desktop_shrink_children(&model)?;
+                self.active_model_context(&drive, &model)?;
+                return Ok(children);
+            }
+            Request::Shrinkfolder {
+                drive,
+                model,
+                folder,
+                on,
+                context,
+            } => {
+                let check = self
+                    .active_model_context(&drive, &model)?
+                    .desktop_shrink_output(
+                        &model,
+                        on.as_deref(),
+                        context,
+                        ShrinkCandidate::Folder(&folder),
+                    )?;
+                self.active_model_context(&drive, &model)?;
+                return Ok(json!(check));
+            }
+            Request::Shrinkderived {
+                drive,
+                model,
+                child,
+                on,
+                context,
+            } => {
+                let check = self
+                    .active_model_context(&drive, &model)?
+                    .desktop_shrink_output(
+                        &model,
+                        on.as_deref(),
+                        context,
+                        ShrinkCandidate::Derived(&child),
+                    )?;
+                self.active_model_context(&drive, &model)?;
+                return Ok(json!(check));
             }
             Request::Shrinktool {
                 drive,

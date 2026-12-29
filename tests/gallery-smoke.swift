@@ -1451,6 +1451,64 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--shrink-output" {
+    check("""
+      const {model,drive,digest,projected}=JSON.parse(details)
+      await wait(()=>one('.tile'))
+      if(one('.tile').dataset.id!==model)throw Error('wrong parent model')
+      const child='019246fc-8dd0-7a40-8c0e-b878580cd080'
+      const fields={drive,model,on:'4GB',context:'512'}
+      const post=(op,extra={})=>window.webkit.messageHandlers.library.postMessage({op,...fields,...extra})
+      const refused=async(op,extra)=>{
+        const reply=await post(op,extra).catch(error=>{
+          if(!String(error).includes('INVALID_INPUT'))throw error
+          return {error:'INVALID_INPUT'}
+        })
+        if(reply.error!=='INVALID_INPUT')throw Error('invalid output request accepted')
+      }
+      for(const extra of [{folder:privatePath},{file:privatePath},{output:privatePath},{model:'parent'},
+        {drive:'../drive'},{child},{context:'0'},{context:'0512'}])await refused('shrinkfolder',extra)
+      for(const extra of [{},{child:model},{child:'name'},{child,folder:privatePath},{child,context:'-1'}])
+        await refused('shrinkderived',extra)
+      if((await post('shrinkderived',{child})).error!=='NOT_FOUND')throw Error('unexpected missing child')
+      click('.cover')
+      await wait(()=>one('.shrinkCheck'))
+      click('.shrinkCheck')
+      one('.machine').value=fields.on
+      one('.tokens').value=fields.context
+      click('dialog .primary')
+      await wait(()=>one('.shrinkFolder')&&one('.shrinkDerived'))
+      click('.shrinkDerived')
+      await wait(()=>one('.noShrinkChildren'))
+      click('.backShrink')
+      await wait(()=>one('.shrinkFolder'))
+      await one('.shrinkFolder').onclick()
+      if(!one('.shrinkFolder')||one('.shrinkOutput'))throw Error('cancelled folder check changed the view')
+      click('.shrinkFolder')
+      await wait(()=>one('.shrinkOutputError'))
+      if(one('dialog').textContent.includes(privatePath))throw Error('path leaked on disconnection')
+      click('.backShrink')
+      await wait(()=>one('.shrinkFolder'))
+      click('.shrinkFolder')
+      await wait(()=>one('.shrinkOutput'))
+      const report=one('dialog').innerText
+      if(!report.includes(digest)||!report.includes(projected)||report.includes(privatePath))
+        throw Error('incorrect candidate evidence')
+      click('.backShrink')
+      await wait(()=>one('.shrinkFolder'))
+      """, arguments: ["details": CommandLine.arguments[4], "privatePath": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 3,
+          observedOperations.filter({ $0 == "shrinkfolder" }).count == 2,
+          observedOperations.filter({ $0 == "shrinkderived" }).count == 1,
+          observedOperations.contains("shrinkchildren"), !observedOperations.contains("approve")
+        else { print(observedOperations); exit(10) }
+        print("Offline GGUF output review, cancellation and missing folders passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--shrink-tool" {
     check("""
       const {model,drive,version,target,key,signer,digest,source,python}=JSON.parse(details)
@@ -2485,6 +2543,15 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--shrink-output" {
+    let path = CommandLine.arguments[3]
+    switch picks {
+    case 1: return nil
+    case 2: return path + "-disconnected"
+    case 3: return path
+    default: exit(10)
+    }
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--conversion",
     let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
     return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path

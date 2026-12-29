@@ -111,6 +111,8 @@ jobs:
           python3 -B tests/gallery_engines.py
           python3 -B tests/gallery_install.py
           python3 -B tests/gallery_conversion.py
+          RLQ_GALLERY_OUTPUT=1 python3 -B tests/shrink.py
+          RLQ_GALLERY_OUTPUT=1 python3 -B tests/derived_parent.py
           python3 -B tests/gallery_cache.py
           python3 -B tests/gallery_run.py
           python3 -B tests/gallery_provider.py

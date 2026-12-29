@@ -209,6 +209,15 @@ The command makes no temporary model copy and runs no external programs.
 
 In the macOS gallery, open a saved model and select **Plan a smaller model**. Leave the computer field blank to check this Mac or supply a target such as `16GB Mac`. Choose **Check size limits**. The first limit reflects memory and context. The second also accounts for space on the vault. This reads and checks the original files offline. It never creates or runs a model.
 
+### Compare a smaller GGUF on a Mac
+
+If the original is an eligible GGUF and the size report leaves room for a smaller file, look for **Check a smaller GGUF**.
+
+- For a file you already have, put just `model.gguf` in a folder outside your vaults and private profile. Select **Choose a folder** and pick that folder. Cancelling returns to the size report.
+- For a version already on the same drive, select **Check a saved version**. The list shows confirmed copies whose signed records link them to this original. Dimmed copies exceed the weight limit. Select a copy and choose **Check selected version** to verify the files.
+
+Compare the new weight size, estimated memory and required disk space. The report shows the SHA-256 of the weight file and the content ID for the model including retained files such as its licence and model card. A successful check does not establish how the file was produced or how well it will answer. Both checks work offline and leave your files unchanged.
+
 ### Check an installed tool on a Mac
 
 1. From the size report, choose **Check conversion kit** for Safetensors or **Check quantizer** for an eligible GGUF. If no matching tools are listed, open **Local runtimes** to [review the stored source and platform files](RUNTIMES.md#inspect-an-engine-inventory).

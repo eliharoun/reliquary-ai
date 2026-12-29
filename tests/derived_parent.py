@@ -1,21 +1,31 @@
 """Two inert models and a throwaway signer. No installed vault or model execution."""
 from base64 import b64encode
+from contextlib import nullcontext
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from shrink import gguf
 
 
 def exercise(root):
     state, drive = root/"state", root/"drive"
     state.mkdir(mode=0o700)
-    signer = Ed25519PrivateKey.generate()
+    # Use the gallery test runner's built-in Ed25519 support. Only the
+    # disposable fixture key is used, never an installed profile.
+    desktop = os.environ.get("RLQ_GALLERY_OUTPUT") == "1"
+    if desktop:
+        from gallery_output import fixture_key
+        seed, sign = fixture_key()
+    else:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        signer = Ed25519PrivateKey.generate()
+        seed, sign = signer.private_bytes_raw(), signer.sign
     key = state/"identity.key"
     key.touch(mode=0o600)
-    key.write_bytes(signer.private_bytes_raw())
+    key.write_bytes(seed)
 
     def call(*args, code=0, plain=False):
         result = subprocess.run(["target/debug/rlq", "--plain" if plain else "--json", "--vault",drive,*args],
@@ -25,7 +35,7 @@ def exercise(root):
             return result.stdout
         return json.loads(result.stdout).get("data")
 
-    call("vault","create","--yes")
+    drive_id = call("vault","create","--yes")["vault_id"]
     def archive(name, tag, token="one", card=b"card"):
         source = root/name
         source.mkdir()
@@ -60,23 +70,50 @@ def exercise(root):
         raw = json.dumps(record).encode()
         for dest,suffix in [(directory,""),(directory/"repair",".copy")]:
             (dest/("model.json"+suffix)).write_bytes(raw)
-            (dest/("model.json.sig"+suffix)).write_bytes(b64encode(signer.sign(raw)))
+            (dest/("model.json.sig"+suffix)).write_bytes(b64encode(sign(raw)))
         pin, = state.glob("*-"+record["id"]+".pin")
         original = json.loads(pin.read_bytes())
         original["record"] = sha256(raw).hexdigest()
         pin.write_text(json.dumps(original))
+        # A synthetic replacement seal cannot inherit the previous scan result.
+        pin.with_suffix(".pass").unlink(missing_ok=True)
 
-    seal(folder,child)
-    result=review()
-    candidate=result["candidate"]
-    assert candidate["derived_model_id"]==child["id"]
-    assert candidate["projected_content_id"]==child["content_id"]
-    assert not any([result["execution"],result["quantizer_verified"],candidate["measured"],candidate["estimate"]["qualified"]])
-    assert child["id"].encode() in review(plain=True)
-    pin, = state.glob("*-"+child["id"]+".pin")
-    pin.rename(state/"unconfirmed")
-    review(4)
-    (state/"unconfirmed").rename(pin)
+    if desktop:
+        from gallery_output import gallery, matches
+        request = dict(op="shrinkderived", drive=drive_id, model=parent["id"], child=child["id"],
+                       on="4GB", context=512)
+        query = dict(op="shrinkchildren", drive=drive_id, model=parent["id"])
+        empty = dict(parent_content_id=parent["content_id"], children=[])
+        found = dict(empty, children=[dict(id=child["id"], content_id=child["content_id"])])
+
+    with gallery(root, request) if desktop else nullcontext() as bridge:
+        if desktop:
+            send, worker = bridge
+            assert worker(query) == empty
+            worker(dict(query, model="parent"), "INVALID_INPUT")
+            worker(dict(query, drive=child["id"]), "PLAN_CHANGED")
+            worker(dict(query, child=child["id"]), "INVALID_INPUT")
+            send("UNSUPPORTED")
+            for bad in (dict(child="child"), dict(child=parent["id"]), dict(child=True),
+                        dict(folder=str(folder))):
+                send("INVALID_INPUT", **bad)
+        seal(folder,child)
+        result=review()
+        candidate=result["candidate"]
+        assert candidate["derived_model_id"]==child["id"]
+        assert candidate["projected_content_id"]==child["content_id"]
+        assert not any([result["execution"],result["quantizer_verified"],candidate["measured"],candidate["estimate"]["qualified"]])
+        assert child["id"].encode() in review(plain=True)
+        if desktop:
+            assert worker(query) == found
+            matches(send(), result, request, child)
+        pin, = state.glob("*-"+child["id"]+".pin")
+        pin.rename(state/"unconfirmed")
+        review(4)
+        if desktop:
+            assert worker(query) == empty
+            send("IDENTITY_UNCONFIRMED")
+        (state/"unconfirmed").rename(pin)
     evidence = child["files"][0]
     evidence.update(matched_publisher=True,publisher_hash=dict(algorithm="sha256",value=evidence["sha256"]))
     seal(folder,child)
@@ -95,14 +132,32 @@ def exercise(root):
     parent["content_id"] = unrelated["content_id"]
     seal(folder,child)
     review(2)
+    if desktop:
+        with gallery(root, request) as (send, worker):
+            assert worker(query) == empty
+            send("UNSUPPORTED")
     parent["content_id"] = original
+    alternatives = {}
     for name, changes in (("wrongtoken",dict(token="two")),("wrongcard",dict(card=b"edit"))):
         other, record = archive(name,2,**changes)
+        alternatives[name] = record
         seal(other,record)
         call(*args[:-1],name,"--dry-run",code=2)
     seal(folder,child)
     (folder/"files/model.gguf").write_bytes(b"damage")
     review(6)
+    if desktop:
+        with gallery(root, request) as (send, worker):
+            # A related manifest is only a candidate. Payload damage still
+            # prevents a successful comparison.
+            related = worker(query)
+            assert related["parent_content_id"] == original
+            assert {item["id"]: item["content_id"] for item in related["children"]} == {
+                item["id"]: item["content_id"] for item in (child, alternatives["wrongtoken"])}
+            for record in alternatives.values():
+                send("UNSUPPORTED", child=record["id"])
+            send("DAMAGED")
+        print("Gallery derived candidate selection, parent binding and damage checks passed")
     print("Derived parent, retained evidence, metadata, damage and read-only checks passed")
 
 

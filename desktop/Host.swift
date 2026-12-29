@@ -619,6 +619,26 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     var selectedEngine: [String: String]?
     var selectedGrant: (fields: [String: String], path: String)?
     var selectedFetch: (fields: [String: String], folder: String, output: String)?
+    let id = "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
+    func valid(_ field: String, _ pattern: String) -> Bool {
+      guard let text = request[field], text.utf8.count <= 64 else { return false }
+      return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
+    }
+    let shrinkOutput = op == "shrinkfolder" || op == "shrinkderived"
+    if shrinkOutput || op == "shrinkchildren" {
+      var fields: Set<String> = ["op", "drive", "model"]
+      if shrinkOutput {
+        if request["on"] != nil { fields.insert("on") }
+        if request["context"] != nil { fields.insert("context") }
+      }
+      if op == "shrinkderived" { fields.insert("child") }
+      guard Set(request.keys) == fields, valid("drive", id), valid("model", id),
+        op != "shrinkderived" || (valid("child", id) && request["child"] != request["model"])
+      else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     if op == "diagnostic" {
       // A renderer may only identify a selection for a fresh native review.
       guard Set(request.keys) == ["op", "drive", "model", "version", "key", "context", "inputs", "manifest"],
@@ -669,11 +689,6 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
       runtimeSigner = enginePicker ? nil : fingerprint
       if (enginePicker && op != "enginefolder") || op == "shrinktool" {
-        let id = "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
-        func valid(_ field: String, _ pattern: String) -> Bool {
-          guard let text = request[field], text.utf8.count <= 64 else { return false }
-          return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
-        }
         guard valid("drive", id),
           let version = request["version"], version.hasPrefix("v"), version.utf8.count <= 33
         else {
@@ -893,12 +908,25 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     let turnID = op == "ollamaturn" ? request["id"] : nil
     var payload: [String: Any] = request
-    if ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
+    if shrinkOutput || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
       }
       payload["context"] = tokens
+    }
+    // Use the chosen folder only for this check. Never retain it as a
+    // generic selection or send its path back to the renderer.
+    if op == "shrinkfolder" {
+      folder = nil
+      busy = true
+      let path = pick()
+      busy = false
+      guard let path, path.hasPrefix("/") else {
+        replyHandler(["result": false], nil)
+        return
+      }
+      payload["folder"] = path
     }
     if op == "organize", let revision = request.removeValue(forKey: "revision") {
       request.removeValue(forKey: "op")
