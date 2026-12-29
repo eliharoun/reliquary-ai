@@ -1605,3 +1605,58 @@ test('offline sizing binds the fresh review to both original hashes and the chec
     {maximum_tensor_bytes:1801},{maximum_tensor_bytes:1.5},{extra:true}])
     assert.equal(sizeReceiptMatches({...receipt,...change},plan),false)
 })
+
+import {conversionReviewMatches, conversionReceiptMatches} from '../desktop/readiness.mjs'
+
+test('conversion requires separate writer approval and space for both copies', () => {
+  const model = '0193a000-1111-7000-8000-1111ccdd1234', drive = '0193a000-1111-7000-8000-1111ccdd1235'
+  const target = 'macos-arm64-metal', version = 'v1.2.3', manifest = 'a'.repeat(64)
+  const fields = {model,drive,target,version,manifest,context:'512',
+    model_sha256:'b'.repeat(64),imatrix_sha256:'c'.repeat(64)}
+  const q = {release:version,target,signer_sha256:'d'.repeat(64),manifest_sha256:manifest,
+    executable_sha256:'e'.repeat(64),qualification:'matched',imports_matched:true,cache_verified:true,
+    session_peak_bytes:4096,build:'b123'}
+  const cap = 64 * 2 ** 20, reserve = 2 ** 31
+  const checked = {model_id:model,parent_content_id:'f'.repeat(64),input_kind:'gguf',
+    weight_bytes:2*cap,original_bytes:2*cap+4096,eligible_precision:true,matrix_check_available:true,
+    execution:false,quantizer:q,target:{context:512,hypothetical:false,minimum_layout_bytes:1024,
+      retained_bytes:4096,weight_ceiling_bytes:cap,peak_with_reserve_bytes:reserve+cap+65536}}
+  const sizing = {id:'0193a000-1111-7000-8000-1111ccdd1236',drive,model,content_id:checked.parent_content_id,
+    release:version,target,signer_sha256:q.signer_sha256,manifest_sha256:manifest,executable_sha256:q.executable_sha256,
+    model_sha256:fields.model_sha256,imatrix_sha256:fields.imatrix_sha256,private_sha256:'0'.repeat(64),
+    private_bytes:1024,context:512,target_bytes:cap,temporary_bytes:12288,status:'ready'}
+  const plan = {sizing,status:'ready',hash:'1'.repeat(64),original_bytes:checked.weight_bytes,requantize:false,
+    build:q.build,temporary_bytes:cap+16384,vault_bytes:checked.target.peak_with_reserve_bytes,shared_volume:true}
+  const valid = (patch, check=checked) => conversionReviewMatches({...plan,...patch}, fields, check)
+  assert.equal(valid({}),true)
+  assert.equal(valid({shared_volume:false,requantize:true}),true)
+  for (const change of [{sizing:null},{sizing:{...sizing,drive:model}},{sizing:{...sizing,target_bytes:cap-1}},
+    {sizing:{...sizing,manifest_sha256:q.signer_sha256}},{status:'no_budget'},{build:'b124'},{build:null},
+    {hash:''},{hash:'1'.repeat(63)},{requantize:0},{original_bytes:checked.original_bytes},{shared_volume:null},
+    {execution:true},{temporary_bytes:cap+12288},{temporary_bytes:Number.MAX_SAFE_INTEGER},
+    {vault_bytes:reserve+cap},{vault_bytes:1.5},{vault_bytes:null}]) assert.equal(valid(change),false)
+  const noSpace = {status:'no_space',hash:''}
+  assert.equal(valid(noSpace),true)
+  assert.equal(valid({...noSpace,status:'no_budget',sizing:{...sizing,target_bytes:cap-1}}),true)
+  const blocked = {status:'writer_unqualified',hash:'',temporary_bytes:null,vault_bytes:null,shared_volume:null}
+  assert.equal(valid(blocked),true)
+  assert.equal(valid({...blocked,status:'ready'}),false)
+  assert.equal(valid({...blocked,hash:plan.hash}),false)
+  assert.equal(valid({...blocked,build:null}),false)
+  const unapproved = {...checked,quantizer:{...q,qualification:'unqualified',build:null}}
+  const inactive = {...blocked,status:'unqualified',build:null,sizing:{...sizing,status:'unqualified'}}
+  assert.equal(valid(inactive,unapproved),true)
+  assert.equal(valid({...inactive,status:'ready',hash:plan.hash},unapproved),false)
+  assert.equal(valid({...inactive,build:q.build},unapproved),false)
+  assert.equal(valid(inactive),false)
+  const receipt = {id:sizing.id,drive,parent:model,model:'0193a000-1111-7000-8000-1111ccdd1237',
+    content_id:'2'.repeat(64),sha256:'3'.repeat(64),bytes:cap-1,created:true}
+  assert.equal(conversionReceiptMatches(receipt,plan),true)
+  assert.equal(conversionReceiptMatches({...receipt,created:false},plan),true)
+  assert.equal(conversionReceiptMatches(receipt,{...plan,...blocked}),false)
+  assert.equal(conversionReceiptMatches(false,plan),false)
+  for (const bad of [{id:model},{drive:model},{parent:drive},{model},{model:sizing.id},{model:'invalid'},
+    {content_id:sizing.content_id},{content_id:'bad'},{sha256:fields.model_sha256},{sha256:'bad'},
+    {bytes:0},{bytes:cap+1},{bytes:1.5},{created:null},{execution:true}])
+    assert.equal(conversionReceiptMatches({...receipt,...bad},plan),false)
+})

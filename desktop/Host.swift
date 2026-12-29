@@ -138,8 +138,16 @@ private struct EmergencySelection {
   }
 }
 
-// This helper runs in its own process. The worker retains the live plan and
-// verifies the response. No web content participates in this confirmation.
+// These helpers share only the pipe and the native alert. The worker retains
+// the live plan and verifies the response independently of the renderer.
+private protocol NativeConsent {
+  var hash: String { get }
+  func fresh(_ now: Int64) -> Bool
+  func labels(_ bytes: Data) -> [String: String]?
+  func details(_ labels: [String: String]) -> String?
+  func approval(typed: String, record: Bool, now: Int64) -> Data?
+}
+
 struct DiagnosticConsent {
   private typealias Fields = [String: Any]
   private let plan: Fields
@@ -299,13 +307,13 @@ struct DiagnosticConsent {
 
 @MainActor
 private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
-  private let consent: DiagnosticConsent
+  private let consent: any NativeConsent
   private let parent: pid_t
   private let alert = NSAlert()
   private let field = NSTextField()
   private let record = NSButton(checkboxWithTitle: "", target: nil, action: nil)
 
-  private init(_ consent: DiagnosticConsent, parent: pid_t) {
+  private init(_ consent: any NativeConsent, parent: pid_t) {
     self.consent = consent
     self.parent = parent
   }
@@ -373,12 +381,14 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
     field.setAccessibilityLabel(label("type"))
     field.delegate = self
     panel.addSubview(field)
-    record.title = label("record")
-    record.state = .off
-    record.frame = NSRect(x: 0, y: 7, width: width, height: 24)
-    record.target = self
-    record.action = #selector(updateConsent)
-    panel.addSubview(record)
+    if consent is DiagnosticConsent {
+      record.title = label("record")
+      record.state = .off
+      record.frame = NSRect(x: 0, y: 7, width: width, height: 24)
+      record.target = self
+      record.action = #selector(updateConsent)
+      panel.addSubview(record)
+    }
     alert.accessoryView = panel
     alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
     alert.window.initialFirstResponder = field
@@ -414,7 +424,7 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
     if !valid() { NSApp.abortModal() }
   }
 
-  static func run() -> Int32 {
+  static func run(conversion: Bool = false) -> Int32 {
     let parent = getppid()
     var info = stat()
     guard bundled, parent > 1, fstat(STDIN_FILENO, &info) == 0,
@@ -443,8 +453,11 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
       guard line.count <= 65_535 else { return 2 }
     }
     guard pollInput(0) == 0, getppid() == parent else { return 130 }
-    guard let consent = DiagnosticConsent.validate(line, now: now),
-      let bytes = try? Data(contentsOf: asset("locales/en/diagnostic.json")),
+    let consent: (any NativeConsent)?
+    if conversion { consent = QuantizeConsent.validate(line, now: now) }
+    else { consent = DiagnosticConsent.validate(line, now: now) }
+    let labels = conversion ? "locales/en/quantize.json" : "locales/en/diagnostic.json"
+    guard let consent, let bytes = try? Data(contentsOf: asset(labels)),
       let words = consent.labels(bytes) else { return 2 }
     let application = NSApplication.shared
     application.setActivationPolicy(.accessory)
@@ -477,7 +490,8 @@ struct SizingConsent {
     let required: Set<String> = ["op", "drive", "model", "version", "target", "key", "manifest",
                                  "model_sha256", "imatrix_sha256"]
     guard Set(request.keys).subtracting(["on", "context"]) == required,
-      request["op"] == "sizereview", matches(request["drive"], uuid), matches(request["model"], uuid),
+      request["op"] == "sizereview" || request["op"] == "convertreview",
+      matches(request["drive"], uuid), matches(request["model"], uuid),
       matches(request["manifest"], "[a-f0-9]{64}"), matches(request["model_sha256"], "[a-fA-F0-9]{64}"),
       matches(request["imatrix_sha256"], "[a-fA-F0-9]{64}"),
       matches(request["target"], "macos-arm64-metal|(?:linux|windows)-(?:x64|arm64)-(?:cpu|vulkan|cuda)"),
@@ -501,7 +515,7 @@ struct SizingConsent {
   }
 
   static func ready(_ result: [String: Any], request: [String: String]) -> SizingConsent? {
-    guard let signer = signer(request), result["status"] as? String == "ready",
+    guard request["op"] == "sizereview", let signer = signer(request), result["status"] as? String == "ready",
       Set(result.keys) == Set(facts + ["status", "id"]),
       let id = result["id"] as? String, matches(id, uuid),
       result["drive"] as? String == request["drive"], result["model"] as? String == request["model"],
@@ -613,6 +627,162 @@ private final class SizingDialog: NSObject, NSTextFieldDelegate {
   }
 }
 
+struct QuantizeConsent {
+  private typealias Fields = [String: Any]
+  private let challenge: String
+  private let labelsDigest: String
+  private let issued: Int64
+  private let machine: String?
+  private let plan: Fields
+  private let sizing: Fields
+  let hash: String
+
+  private static let hashes = ["content_id", "signer_sha256", "manifest_sha256", "executable_sha256",
+                               "model_sha256", "imatrix_sha256", "private_sha256"]
+  private static let identifiers = ["id", "drive", "model"]
+  private static let sizes = ["target_bytes", "context", "private_bytes", "temporary_bytes"]
+  private static let reserve: UInt64 = 2 << 30
+
+  private static func matches(_ value: Any?, _ pattern: String) -> Bool {
+    guard let s = value as? String, s.utf8.count <= 128 else { return false }
+    return s.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
+  }
+
+  private static func number(_ value: Any?) -> UInt64? {
+    guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+      !CFNumberIsFloatType(n), let v = UInt64(n.stringValue), v > 0 else { return nil }
+    return v
+  }
+
+  private static func flag(_ value: Any?) -> Bool? {
+    guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+    return n.boolValue
+  }
+
+  private static func validMachine(_ value: String) -> Bool {
+    guard matches(value, "[A-Za-z0-9 ()+]{1,128}") else { return false }
+    let text = value.lowercased().split(separator: " ").joined(separator: " ")
+    let memory = "[1-9][0-9]{0,4} ?gi?b"
+    let graphics = "(?:integrated|" + memory + " vram|(?:nvidia )?(?:geforce )?rtx [0-9]{4}(?: ti)?(?: super)?(?: " + memory + ")?(?: laptop(?: gpu)?)?)"
+    let free = "(?: \\((?:0 ?gi?b|" + memory + ") free\\))?"
+    return matches(text, memory + "(?: mac| pc| laptop)?") ||
+      matches(text, graphics + free + " ?\\+ ?" + memory + "(?: pc| laptop)?")
+  }
+
+  private static func checkedSizing(_ p: Fields) -> Fields? {
+    guard Set(p.keys) == ["sizing", "status", "hash", "original_bytes", "requantize", "build",
+                          "temporary_bytes", "vault_bytes", "shared_volume"],
+      p["status"] as? String == "ready", matches(p["hash"], "[0-9a-f]{64}"),
+      matches(p["build"], "b[1-9][0-9]{0,9}"), flag(p["requantize"]) != nil,
+      let shared = flag(p["shared_volume"]), let original = number(p["original_bytes"]),
+      let temporary = number(p["temporary_bytes"]), let vault = number(p["vault_bytes"]),
+      let s = p["sizing"] as? Fields,
+      Set(s.keys) == Set(identifiers + hashes + sizes + ["status", "release", "target"]),
+      s["status"] as? String == "ready", s["target"] as? String == "macos-arm64-metal",
+      hashes.allSatisfy({ matches(s[$0], "[a-f0-9]{64}") }),
+      identifiers.allSatisfy({ matches(s[$0], "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}") }),
+      let version = s["release"] as? String, matches(version, "v[0-9]+\\.[0-9]+\\.[0-9]+"),
+      version.dropFirst().split(separator: ".").allSatisfy({ part in
+        guard let n = UInt32(part) else { return false }
+        return String(n) == part
+      }),
+      number(s["context"]) != nil, let target = number(s["target_bytes"]),
+      target >= 64 << 20, target <= 1 << 53, original > target,
+      let matrix = number(s["private_bytes"]), matrix <= 1 << 30,
+      let staged = number(s["temporary_bytes"]), staged > matrix,
+      temporary > target, temporary - target > staged, temporary <= UInt64.max - reserve,
+      vault > reserve + target, !shared || vault <= UInt64.max - temporary
+    else { return nil }
+    return s
+  }
+
+  // This ticket can only ask the worker for its own separate native consent.
+  static func ticket(_ result: [String: Any], request: [String: String]) -> [String: String]? {
+    guard request["op"] == "convertreview", let signer = SizingConsent.signer(request),
+      let s = checkedSizing(result), let id = s["id"] as? String,
+      let drive = request["drive"], drive == s["drive"] as? String,
+      let model = request["model"], model == s["model"] as? String,
+      request["target"] == s["target"] as? String, request["version"] == s["release"] as? String,
+      signer == s["signer_sha256"] as? String, request["manifest"] == s["manifest_sha256"] as? String,
+      request["model_sha256"]?.lowercased() == s["model_sha256"] as? String,
+      request["imatrix_sha256"]?.lowercased() == s["imatrix_sha256"] as? String,
+      let context = number(s["context"]), request["context"] == nil || request["context"] == String(context)
+    else { return nil }
+    return ["op": "convertapprove", "id": id, "drive": drive, "model": model]
+  }
+
+  static func validate(_ line: Data, now: Int64) -> QuantizeConsent? {
+    guard line.count <= 65_535, line.allSatisfy({ (32...126).contains($0) && $0 != 92 }),
+      let envelope = try? JSONSerialization.jsonObject(with: line) as? Fields,
+      Set(envelope.keys) == ["challenge", "labels_sha256", "plan", "created_at", "machine"],
+      let challenge = envelope["challenge"] as? String, matches(challenge, "[0-9a-f]{64}"),
+      let labels = envelope["labels_sha256"] as? String, matches(labels, "[0-9a-f]{64}"),
+      let time = number(envelope["created_at"]), let issued = Int64(exactly: time),
+      issued <= Int64.max - 300, issued <= now, now < issued + 300,
+      let p = envelope["plan"] as? Fields, let s = checkedSizing(p), let hash = p["hash"] as? String
+    else { return nil }
+    let machine = envelope["machine"] as? String
+    guard envelope["machine"] is NSNull || machine.map(validMachine) == true else { return nil }
+    // Each validated value is a scalar except the two nested dictionaries.
+    // Reject duplicates hidden by Foundation and non-standard trailing commas.
+    var quoted = false, keys = 0, previous: UInt8 = 0
+    for byte in line where byte != 32 {
+      if byte == 34 { quoted.toggle() }
+      if !quoted && byte == 58 { keys += 1 }
+      if !quoted && byte == 125 && previous == 44 { return nil }
+      previous = byte
+    }
+    guard keys == envelope.count + p.count + s.count else { return nil }
+    return QuantizeConsent(challenge: challenge, labelsDigest: labels, issued: issued, machine: machine,
+                            plan: p, sizing: s, hash: hash)
+  }
+
+  func fresh(_ now: Int64) -> Bool { issued <= now && now < issued + 300 }
+
+  func approval(typed: String, record: Bool, now: Int64) -> Data? {
+    guard !record, fresh(now), typed.utf8.elementsEqual(hash.utf8) else { return nil }
+    return Data("{\"challenge\":\"\(challenge)\",\"plan_hash\":\"\(hash)\",\"convert\":true}\n".utf8)
+  }
+
+  func labels(_ bytes: Data) -> [String: String]? {
+    guard bytes.count <= 65_535,
+      SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == labelsDigest,
+      let words = try? JSONDecoder().decode([String: String].self, from: bytes),
+      details(words) != nil else { return nil }
+    return words
+  }
+
+  func details(_ words: [String: String]) -> String? {
+    let labels = ["title", "summary", "effects", "cancel", "approve", "details", "hash", "type",
+                  "local", "machine", "shared", "separate", "requantize", "first", "created", "expires"]
+    guard labels.allSatisfy({ words[$0]?.isEmpty == false }),
+      let effects = words["effects"], let local = words["local"], let host = words["machine"],
+      let issuedLabel = words["created"], let endLabel = words["expires"],
+      let storage = words[Self.flag(plan["shared_volume"]) == true ? "shared" : "separate"],
+      let precision = words[Self.flag(plan["requantize"]) == true ? "requantize" : "first"]
+    else { return nil }
+    var lines = [precision, effects, "", storage, machine.map { "\(host)   \($0)" } ?? local]
+    let groups = [
+      (plan, ["original_bytes", "temporary_bytes", "vault_bytes", "build"]),
+      (sizing, Self.sizes + Self.identifiers + ["release", "target"] + Self.hashes)
+    ]
+    for (values, names) in groups {
+      for name in names {
+        let key = name == "temporary_bytes" && values["id"] != nil ? "staged_bytes" : name
+        guard let label = words[key], !label.isEmpty, let value = values[name] else { return nil }
+        lines.append("\(label)   \(value)")
+      }
+      lines.append("")
+    }
+    lines.append("\(issuedLabel)   \(issued)")
+    lines.append("\(endLabel)   \(issued + 300)")
+    return lines.joined(separator: "\n")
+  }
+}
+
+extension DiagnosticConsent: NativeConsent {}
+extension QuantizeConsent: NativeConsent {}
+
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
   NSApplicationDelegate
 {
@@ -620,6 +790,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   var busy = false
   private var diagnosticActive = false
   private var sizingReview: SizingConsent?
+  private var conversionReview: [String: String]?
   private var sizingGeneration = UUID()
   var folder: String?
   private var emergency = EmergencySelection()
@@ -764,6 +935,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     // These selections are single-use, even across malformed requests.
     let sizing = sizingReview
     sizingReview = nil
+    let conversion = conversionReview
+    conversionReview = nil
     let generation = UUID()
     sizingGeneration = generation
     let grant = enginePick
@@ -797,10 +970,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       guard let text = request[field], text.utf8.count <= 64 else { return false }
       return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
     }
-    let sizingRequest = op == "sizereview" ? request : nil
+    let sizingRequest = op == "sizereview" || op == "convertreview" ? request : nil
     if let sizingRequest, SizingConsent.signer(sizingRequest) == nil {
       replyHandler(["error": "INVALID_INPUT"], nil)
       return
+    }
+    if op == "convertapprove" {
+      guard let conversion, conversion == request, process.isRunning else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
     }
     if op == "sizeapprove" {
       guard let sizing, sizing.matches(request), process.isRunning else {
@@ -1128,7 +1307,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     let turnID = op == "ollamaturn" ? request["id"] : nil
     var payload: [String: Any] = request
-    if shrinkOutput || ["fit", "shrink", "shrinktool", "sizereview", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
+    if shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
@@ -1158,7 +1337,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     data.append(10)
     busy = true
-    diagnosticActive = op == "diagnostic"
+    diagnosticActive = op == "diagnostic" || op == "convertapprove"
     let packet = data
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       do {
@@ -1226,7 +1405,13 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
                     replyHandler(["error": "CHECK_INCOMPLETE"], nil)
                     return
                   }
-                  if status == "ready" {
+                  if status == "ready" && op == "convertreview" {
+                    guard let ticket = QuantizeConsent.ticket(review, request: sizingRequest) else {
+                      replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                      return
+                    }
+                    self.conversionReview = ticket
+                  } else if status == "ready" {
                     guard let consent = SizingConsent.ready(review, request: sizingRequest) else {
                       replyHandler(["error": "CHECK_INCOMPLETE"], nil)
                       return
@@ -1274,6 +1459,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
 
 if CommandLine.arguments.dropFirst() == ["--diagnostic-consent"] {
   exit(MainActor.assumeIsolated { DiagnosticDialog.run() })
+}
+if CommandLine.arguments.dropFirst() == ["--quantize-consent"] {
+  exit(MainActor.assumeIsolated { DiagnosticDialog.run(conversion: true) })
 }
 if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
   ProcessInfo.processInfo.processName = name

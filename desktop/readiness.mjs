@@ -534,9 +534,10 @@ async function shrinkToolForm(d, model, report, fields, tool, adjust) {
       fact(w.machine, fields.on || w.thisMac),
       verified.target ? fact(w.fitContext, verified.target.context) : null,
       raw(w.technical, verified),
-      actions(close(), button(w.back, back), button(w.adjust, show, 'adjustShrinkTool'),
-        canReviewSize(verified) ? button(w.sizeReview,
-          () => sizeForm(d, model, verified, fields, key, resultView), 'sizeReview') : null))
+      canReviewSize(verified) ? actions(
+        button(w.sizeReview, () => sizeForm(d, model, verified, fields, key, resultView), 'sizeReview'),
+        button(w.convertReview, () => sizeForm(d, model, verified, fields, key, resultView, true), 'convertReview')) : null,
+      actions(close(), button(w.back, back), button(w.adjust, show, 'adjustShrinkTool')))
     resultView()
   })
   check.classList.add('checkShrinkTool')
@@ -655,11 +656,43 @@ export function sizeReceiptMatches(receipt, plan) {
     receipt.maximum_tensor_bytes <= plan.target_bytes
 }
 
-function sizeForm(d, model, check, fields, key, back) {
+// The write review includes the complete sizing evidence. A successful sizing
+// check alone never establishes that the writer or its space was approved.
+export function conversionReviewMatches(plan, fields, check) {
+  const p = plan?.sizing
+  if (!sizeReviewMatches(p,fields,check) || Object.keys(plan).length !== 9 ||
+    !Number.isSafeInteger(plan.original_bytes) || plan.original_bytes !== check.weight_bytes ||
+    plan.original_bytes <= p.target_bytes || typeof plan.requantize !== 'boolean' ||
+    (plan.status === 'ready' ? !shrinkHash(plan.hash) : plan.hash !== '')) return false
+  const noSpaceReview = plan.temporary_bytes === null && plan.vault_bytes === null && plan.shared_volume === null
+  if (p.status !== 'ready') return plan.status === p.status && plan.build === null && noSpaceReview
+  if (typeof plan.build !== 'string' || !/^b[1-9][0-9]{0,9}$/.test(plan.build) ||
+    plan.build !== check.quantizer.build) return false
+  if (plan.status === 'writer_unqualified') return noSpaceReview
+  const reserve = 2 ** 31, t = check.target
+  if (!Number.isSafeInteger(plan.temporary_bytes) || !Number.isSafeInteger(plan.vault_bytes) ||
+    typeof plan.shared_volume !== 'boolean' || !Number.isSafeInteger(t.retained_bytes) ||
+    plan.temporary_bytes <= p.temporary_bytes + p.target_bytes ||
+    plan.vault_bytes <= reserve + p.target_bytes + t.retained_bytes ||
+    !Number.isSafeInteger(plan.temporary_bytes + (plan.shared_volume ? plan.vault_bytes : reserve))) return false
+  // The writer's file cap must cover journal and recovery records as well.
+  return plan.status === 'no_space' || plan.status === (p.target_bytes < 64 * 2 ** 20 ? 'no_budget' : 'ready')
+}
+
+export function conversionReceiptMatches(r, plan, minimum = 1) {
+  const p = plan?.sizing
+  return plan?.status === 'ready' && p?.status === 'ready' && shrinkHash(plan.hash) &&
+    !!r && Object.keys(r).length === 8 && r.id === p.id && r.drive === p.drive && r.parent === p.model &&
+    shrinkID(r.model) && ![p.model,p.drive,p.id].includes(r.model) &&
+    shrinkHash(r.content_id) && r.content_id !== p.content_id && shrinkHash(r.sha256) && r.sha256 !== p.model_sha256 &&
+    Number.isSafeInteger(r.bytes) && r.bytes >= minimum && r.bytes <= p.target_bytes && typeof r.created === 'boolean'
+}
+
+function sizeForm(d, model, check, fields, key, back, convert = false) {
   const q = check.quantizer
-  const weights = el('input', 'rename sizeModelHash')
-  const matrix = el('input', 'rename sizeMatrixHash')
-  const error = el('p', 'error sizeError')
+  const weights = el('input', convert ? 'rename convertModelHash' : 'rename sizeModelHash')
+  const matrix = el('input', convert ? 'rename convertMatrixHash' : 'rename sizeMatrixHash')
+  const error = el('p', convert ? 'error convertError' : 'error sizeError')
   error.role = 'alert'
   for (const input of [weights,matrix]) {
     input.autocomplete = 'off'
@@ -669,7 +702,8 @@ function sizeForm(d, model, check, fields, key, back) {
       input.removeAttribute('aria-invalid')
     }
   }
-  const show = () => sheet(w.sizeReview, modelInfo(model), el('p', '', w.sizeIntro),
+  const show = () => sheet(convert ? w.convertReview : w.sizeReview, modelInfo(model),
+    convert ? el('p', '', w.convertIntro) : null, el('p', '', w.sizeIntro),
     el('label', '', w.matrixModelHash, weights), el('label', '', w.matrixFileHash, matrix),
     error, actions(button(w.back, back), choose))
   const choose = primary(w.matrixChoose, async () => {
@@ -684,24 +718,27 @@ function sizeForm(d, model, check, fields, key, back) {
     }
     const params = {...fields,drive:d.id,version:q.release,target:q.target,key,manifest:q.manifest_sha256,
       model_sha256:matrixDigest(weights.value),imatrix_sha256:matrixDigest(matrix.value)}
-    const p = await request('sizereview', params, w.matrixInspecting, reply => {
+    const p = await request(convert ? 'convertreview' : 'sizereview', params, w.matrixInspecting, reply => {
       error.textContent = (reply.error === 'PLAN_CHANGED' ? w.matrixChanged : w.matrixError) + ' ' + safe(reply.error)
       show()
     })
     if (p === undefined) return
     if (p === false) return show()
-    if (active !== d || !sizeReviewMatches(p, params, check)) {
+    const validate = convert ? conversionReviewMatches : sizeReviewMatches
+    if (active !== d || !validate(p, params, check)) {
       await request('cancel', {}, null)
       return problem('PLAN_CHANGED')
     }
-    sizePlanView(d, model, p, params, show)
+    sizePlanView(d, model, p, params, show, convert, check.target.minimum_layout_bytes)
   })
-  choose.classList.add('chooseSizeMatrix')
+  choose.classList.add(convert ? 'chooseConvertMatrix' : 'chooseSizeMatrix')
   show()
 }
 
-function sizePlanView(d, model, p, fields, back) {
-  const ready = p.status === 'ready'
+function sizePlanView(d, model, plan, fields, back, convert, minimum) {
+  const p = convert ? plan.sizing : plan
+  const title = convert ? w.convertReview : w.sizeReview
+  const ready = plan.status === 'ready'
   reviewing = ready
   const exact = count => format('sizeBytes', {count})
   const adjust = button(w.back, async () => {
@@ -709,7 +746,7 @@ function sizePlanView(d, model, p, fields, back) {
     reviewing = false
     if (ready) await request('cancel', {}, null)
     back()
-  }, 'sizeBack')
+  }, convert ? 'convertBack' : 'sizeBack')
   const approve = primary(w.sizeApprove, async () => {
     if (busy || !ready || !reviewing || !approve.isConnected) return
     reviewing = false
@@ -717,34 +754,60 @@ function sizePlanView(d, model, p, fields, back) {
       await request('cancel', {}, null)
       return problem('PLAN_CHANGED')
     }
-    const status = el('div', 'progress', w.sizeWaiting, el('progress', ''))
+    const status = el('div', 'progress', convert ? w.convertWaiting : w.sizeWaiting, el('progress', ''))
     status.role = 'status'
-    sheet(w.sizeReview, status, actions(interruptButton(true)))
-    const receipt = await request('sizeapprove', {drive:p.drive,model:p.model,id:p.id}, null)
+    const stop = interruptButton(true)
+    if (convert) stop.textContent = w.convertStop
+    sheet(title, status, actions(stop))
+    // Only the native dialog accepts the full hash from the owner.
+    const receipt = await request(convert ? 'convertapprove' : 'sizeapprove', {drive:p.drive,model:p.model,id:p.id}, null)
     if (receipt === false && active === d) return back()
-    if (active !== d || !sizeReceiptMatches(receipt, p)) {
+    if (active !== d || !(convert ? conversionReceiptMatches(receipt,plan,minimum) : sizeReceiptMatches(receipt,p))) {
       await request('cancel', {}, null)
-      const error = el('p', 'error sizeError', w.sizeUncertain)
+      const error = convert ? el('p', 'error convertError', w.convertUncertain) : el('p', 'error sizeError', w.sizeUncertain)
       error.role = 'alert'
       const fault = dialog.querySelector('.error')
       if (fault) fault.after(error)
-      else sheet(w.sizeReview, error, actions(close()))
+      else sheet(title, error, actions(close()))
       return
+    }
+    if (convert) {
+      afterReceipt = () => reload(d.id, 'models')
+      return sheet(w.convertFinished, el('section', 'convertReceipt',
+        success(receipt.created ? w.convertCreated : w.convertReused),
+        fact(w.receipt, receipt.id), fact(w.drive, driveInfo(d)), fact(w.convertParent, receipt.parent),
+        fact(w.convertChild, receipt.model), fact(w.content, receipt.content_id),
+        fact(w.convertDigest, receipt.sha256), fact(w.convertBytes, exact(receipt.bytes)),
+        el('p', 'muted', w.convertQuality)), actions(button(w.done, dismiss, 'convertDone')))
     }
     sheet(w.sizeFinished, el('section', 'sizeReceipt', modelInfo(model), fact(w.receipt, receipt.id),
       fact(w.weightCeiling, exact(receipt.target_bytes)), fact(w.sizeMinimum, exact(receipt.minimum_tensor_bytes)),
       fact(w.sizeMaximum, exact(receipt.maximum_tensor_bytes)), el('p', 'muted', w.sizeLimits)), actions(close()))
   })
-  approve.classList.add('sizeApprove')
-  sheet(w.sizeReview, modelInfo(model), el('section', 'workItem sizePlan',
-    el('p', 'sizeStatus', w.sizeStatus[p.status]), el('p', '', w.sizeScope),
+  approve.classList.add(convert ? 'convertApprove' : 'sizeApprove')
+  sheet(title, modelInfo(model), el('section', convert ? 'workItem convertPlan' : 'workItem sizePlan',
+    convert ? el('p', 'convertStatus', w.convertStatus[plan.status] ?? w.sizeStatus[plan.status])
+      : el('p', 'sizeStatus', w.sizeStatus[p.status]),
+    el('p', '', convert ? w.convertScope : w.sizeScope),
     fact(w.planID, p.id), fact(w.drive, driveInfo(d)), fact(w.content, p.content_id), fact(w.machine, fields.on || w.thisMac),
     fact(w.fitContext, p.context), fact(w.weightCeiling, exact(p.target_bytes)),
-    fact(w.sizeStaging, p.temporary_bytes === null ? w.unknown : exact(p.temporary_bytes)),
-    el('p', 'muted', w.sizeReserve), fact(w.runtimeTag, p.release), fact(w.conversionTarget, p.target),
+    convert ? conversionFacts(plan, exact) : el('div', '',
+      fact(w.sizeStaging, p.temporary_bytes === null ? w.unknown : exact(p.temporary_bytes)),
+      el('p', 'muted', w.sizeReserve)),
+    fact(w.runtimeTag, p.release), fact(w.conversionTarget, p.target),
     fact(w.installSigner, p.signer_sha256), fact(w.runtimeManifest, p.manifest_sha256),
     fact(w.runtimeQuantizer, p.executable_sha256), fact(w.matrixModelHash, p.model_sha256),
     fact(w.matrixFileHash, p.imatrix_sha256), el('h3', '', w.matrixPrivateTitle),
     fact(w.matrixPrivateHash, p.private_sha256), fact(w.matrixPrivateSize, exact(p.private_bytes)),
-    warning(w.sizeRisks)), actions(close(), adjust, ready ? approve : null))
+    warning(convert ? w.convertRisks : w.sizeRisks)), actions(close(), adjust, ready ? approve : null))
+}
+
+function conversionFacts(plan, exact) {
+  return el('div', '', fact(w.weightSize, exact(plan.original_bytes)),
+    plan.requantize ? warning(w.convertAgain) : null,
+    plan.build ? fact(w.quantizerBuild, plan.build) : null,
+    plan.shared_volume === null ? el('p', 'muted', w.convertUnknown) : el('div', '',
+      fact(w.convertTemporary, exact(plan.temporary_bytes)), fact(w.convertVault, exact(plan.vault_bytes)),
+      el('p', 'muted', plan.shared_volume ? w.convertShared : w.convertSeparate)),
+    plan.hash ? fact(w.convertHash, plan.hash) : null)
 }

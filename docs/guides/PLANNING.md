@@ -387,7 +387,15 @@ bytes only. It excludes headers and padding and creates no smaller model.
 and see why conversion is blocked. A successful sizing check gives no
 permission to create a model.
 
-For the [sizing example](#review-offline-sizing), replace
+On a Mac, [check the installed quantizer](#check-an-installed-tool-on-a-mac)
+and choose **Review a smaller copy**. Enter the original model and matrix
+SHA-256 values and choose the folder containing only `imatrix.gguf`.
+If the review is ready, choose **Continue to Mac approval**. Compare the
+separate Mac dialog with your review before entering the full plan hash.
+Choose **Convert and save once** to proceed or **Cancel** to decline.
+If you use **Stop conversion**, refresh the library before trying again.
+
+In the CLI [sizing example](#review-offline-sizing), replace
 `--size-with-matrix` with `--convert-with-matrix`. Keep `--dry-run`
 to inspect the request without starting a tool or changing the vault.
 

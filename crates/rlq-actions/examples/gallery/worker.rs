@@ -23,6 +23,24 @@ fn selected_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatrixRequest {
+    drive: String,
+    model: String,
+    version: String,
+    target: String,
+    key: String,
+    manifest: String,
+    model_sha256: String,
+    imatrix_sha256: String,
+    folder: PathBuf,
+    #[serde(default, deserialize_with = "selected_value")]
+    context: Option<u64>,
+    #[serde(default, deserialize_with = "selected_value")]
+    on: Option<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     List {
@@ -306,20 +324,12 @@ enum Request {
         drive: String,
         model: String,
     },
-    Sizereview {
+    Sizereview(MatrixRequest),
+    Convertreview(MatrixRequest),
+    Convertapprove {
         drive: String,
         model: String,
-        version: String,
-        target: String,
-        key: String,
-        manifest: String,
-        model_sha256: String,
-        imatrix_sha256: String,
-        folder: PathBuf,
-        #[serde(default, deserialize_with = "selected_value")]
-        context: Option<u64>,
-        #[serde(default, deserialize_with = "selected_value")]
-        on: Option<String>,
+        id: String,
     },
     Sizeapprove {
         drive: String,
@@ -517,6 +527,7 @@ struct Session {
     selected: Option<String>,
     review: Option<DesktopReview>,
     sizing: Option<SizingReview>,
+    conversion: Option<ConversionReview>,
     emergency: Option<DesktopEmergency>,
     preferences: Option<Value>,
     job: Option<(String, String, String)>,
@@ -704,6 +715,8 @@ impl Session {
     fn handle(&mut self, req: Request) -> Result<Value> {
         let pending = self.review.take();
         let sizing = self.sizing.take();
+        let conversion = self.conversion.take();
+        let converting = matches!(&req, Request::Convertreview(_));
         let emergency = self.emergency.take();
         let displayed = self.preferences.take();
         let job = self.job.take();
@@ -1370,35 +1383,49 @@ impl Session {
                 self.active_model_context(&drive, &model)?;
                 return Ok(children);
             }
-            Request::Sizereview {
-                drive,
-                model,
-                version,
-                target,
-                key,
-                manifest,
-                model_sha256,
-                imatrix_sha256,
-                folder,
-                on,
-                context,
-            } => {
-                let review =
-                    self.active_model_context(&drive, &model)?
-                        .review_sizing(SizingSelection {
-                            model: &model,
-                            folder: &folder,
-                            on: on.as_deref(),
-                            context,
-                            kit: KitSelection {
-                                release: &version,
-                                target: &target,
-                                key: &key,
-                            },
-                            manifest: &manifest,
-                            model_sha256: &model_sha256,
-                            imatrix_sha256: &imatrix_sha256,
-                        })?;
+            Request::Sizereview(input) | Request::Convertreview(input) => {
+                let MatrixRequest {
+                    drive,
+                    model,
+                    version,
+                    target,
+                    key,
+                    manifest,
+                    model_sha256,
+                    imatrix_sha256,
+                    folder,
+                    on,
+                    context,
+                } = input;
+                let cx = self.active_model_context(&drive, &model)?;
+                let selection = SizingSelection {
+                    model: &model,
+                    folder: &folder,
+                    on: on.as_deref(),
+                    context,
+                    kit: KitSelection {
+                        release: &version,
+                        target: &target,
+                        key: &key,
+                    },
+                    manifest: &manifest,
+                    model_sha256: &model_sha256,
+                    imatrix_sha256: &imatrix_sha256,
+                };
+                if converting {
+                    let review = cx.review_conversion(selection)?;
+                    self.connected_context(&drive)?;
+                    let plan = review.plan();
+                    if plan.sizing.drive != drive || plan.sizing.model != model {
+                        return Err(Fault::Changed);
+                    }
+                    let value = json!(plan);
+                    if plan.status == "ready" {
+                        self.conversion = Some(review);
+                    }
+                    return Ok(value);
+                }
+                let review = cx.review_sizing(selection)?;
                 self.connected_context(&drive)?;
                 let plan = review.plan();
                 if plan.drive != drive || plan.model != model {
@@ -1409,6 +1436,28 @@ impl Session {
                     self.sizing = Some(review);
                 }
                 return Ok(value);
+            }
+            Request::Convertapprove { drive, model, id } => {
+                // This message may request the native sheet only. The
+                // renderer cannot provide the confirmation or choose a path.
+                let review = conversion.ok_or(Fault::Changed)?;
+                self.active_model_context(&drive, &model)?;
+                let p = &review.plan().sizing;
+                if p.drive != drive || p.model != model || p.id != id {
+                    return Err(Fault::Changed);
+                }
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+                {
+                    let receipt = review.approve_native()?;
+                    self.connected_context(&drive)?;
+                    return Ok(receipt.map_or(Value::Bool(false), |r| json!(r)));
+                }
+                #[cfg(not(all(
+                    target_os = "macos",
+                    target_arch = "aarch64",
+                    feature = "https"
+                )))]
+                return Err(Fault::Unsupported);
             }
             Request::Sizeapprove {
                 drive,
@@ -1895,6 +1944,7 @@ pub fn run() -> io::Result<()> {
         selected: None,
         review: None,
         sizing: None,
+        conversion: None,
         emergency: None,
         preferences: None,
         job: None,
@@ -1928,6 +1978,7 @@ pub fn run() -> io::Result<()> {
             Err(_) => {
                 session.review = None;
                 session.sizing = None;
+                session.conversion = None;
                 session.candidates.clear();
                 #[cfg(feature = "https")]
                 {

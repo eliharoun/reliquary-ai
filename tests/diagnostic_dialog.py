@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from diagnostic_native import fixture, encode
+from quantize_native import fixture as conversion_fixture
 
 # Drive the real AppKit controls in the temporary host only. The parent is
 # this test, and discards the synthetic reply. Never pair with an app worker.
@@ -22,11 +23,17 @@ DRIVER = r'''
         !run.isEnabled, record.state == .off, alert.window.isVisible,
         alert.window.defaultButtonCell === cancel.cell
       else { exit(31) }
-      field.stringValue = consent.hash
-      updateConsent()
-      if run.isEnabled { exit(32) }
-      field.stringValue += " "
-      record.performClick(nil)
+      if consent is DiagnosticConsent {
+        field.stringValue = consent.hash
+        updateConsent()
+        if run.isEnabled { exit(32) }
+        field.stringValue += " "
+        record.performClick(nil)
+      } else {
+        guard record.superview == nil else { exit(35) }
+        field.stringValue = consent.hash + " "
+        updateConsent()
+      }
       if run.isEnabled { exit(33) }
       field.stringValue = consent.hash
       updateConsent()
@@ -40,12 +47,18 @@ DRIVER = r'''
 '''
 
 
-def trial(app, case, digest):
-    envelope = fixture()
+def trial(app, case, digest, kind):
+    conversion = kind == "quantize"
+    envelope = conversion_fixture() if conversion else fixture()
     envelope["labels_sha256"] = digest
     now = int(time.time())
-    envelope["plan"].update(created_at=now, expires_at=now + 1800)
-    with subprocess.Popen([app, "--diagnostic-consent"], cwd=app.parent, env={"TEST_DECISION": case},
+    if conversion:
+        envelope["created_at"] = now
+        expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["hash"], convert=True)
+    else:
+        envelope["plan"].update(created_at=now, expires_at=now + 1800)
+        expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["plan_hash"], record=True)
+    with subprocess.Popen([app, f"--{kind}-consent"], cwd=app.parent, env={"TEST_DECISION": case},
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
         try:
             p.stdin.write(encode(envelope) + b"\n")
@@ -69,8 +82,7 @@ def trial(app, case, digest):
             result = p.stdout.read()
             assert code == (0 if case == "approve" else 130), (case, code, p.stderr.read()[-400:])
             if case == "approve":
-                assert json.loads(result) == dict(challenge=envelope["challenge"],
-                                                 plan_hash=envelope["plan"]["plan_hash"], record=True)
+                assert json.loads(result) == expected
             else:
                 assert not result
         finally:
@@ -87,9 +99,6 @@ def main():
         labels.parent.mkdir(parents=True)
         binary.parent.mkdir()
         shutil.copyfile("desktop/Info.plist", app / "Info.plist")
-        text = json.loads(Path("locales/en/diagnostic.json").read_bytes())
-        text["title"] = "Disposable interface test"
-        labels.write_bytes(encode(text))
         src = Path("desktop/Host.swift").read_text()
         before = "  @objc private func checkParent() {"
         assert src.count(before) == 1
@@ -97,9 +106,14 @@ def main():
         main.write_text(src.replace(before, DRIVER))
         subprocess.run(["swiftc", "-module-cache-path", "target/swift-cache", main, "-o", binary],
                        check=True, timeout=120)
-        for case in ("eof", "extra", "cancel", "approve"):
-            trial(binary, case, sha256(labels.read_bytes()).hexdigest())
-            print("AppKit diagnostic trial passed", case)
+        for kind in ("diagnostic", "quantize"):
+            labels = labels.with_name(f"{kind}.json")
+            text = json.loads((Path("locales/en") / labels.name).read_bytes())
+            text["title"] = "Disposable interface test"
+            labels.write_bytes(encode(text))
+            for case in ("eof", "extra", "cancel", "approve"):
+                trial(binary, case, sha256(labels.read_bytes()).hexdigest(), kind)
+                print("AppKit", kind, "trial passed", case)
 
 
 if __name__ == "__main__":

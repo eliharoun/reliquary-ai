@@ -1757,6 +1757,24 @@ func smoke(_ host: Host) {
         if(forged.error!=='INVALID_INPUT')throw Error('unexpected sizing authority')
         click('.sizeBack')
         click('dialog .actions button:first-child')
+        await wait(()=>one('.convertReview'))
+        click('.convertReview')
+        click('.chooseConvertMatrix')
+        if(!one('.convertModelHash[aria-invalid=true]'))throw Error('missing conversion digest accepted')
+        one('.convertModelHash').value=modelDigest
+        one('.convertMatrixHash').value=matrixDigest
+        click('.chooseConvertMatrix')
+        await wait(()=>one('.chooseConvertMatrix')&&!one('.chooseConvertMatrix').disabled)
+        click('.chooseConvertMatrix')
+        await wait(()=>one('.convertPlan'))
+        const conversion=one('.convertPlan').textContent
+        if(!conversion.includes(modelDigest)||!conversion.includes(matrixDigest)||one('.convertApprove')||
+           !one('.convertStatus').textContent.includes('no independently approved quantizer'))throw Error(conversion)
+        const fake=await window.webkit.messageHandlers.library.postMessage(
+          {op:'convertapprove',model,confirmation:modelDigest})
+        if(fake.error!=='INVALID_INPUT')throw Error('unexpected conversion authority')
+        click('.convertBack')
+        click('dialog .actions button:first-child')
         await wait(()=>one('.quantizerCacheManage'))
       }
       click('.quantizerCacheManage')
@@ -1767,8 +1785,10 @@ func smoke(_ host: Host) {
       """, arguments: ["details": CommandLine.arguments[3]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == (ProcessInfo.processInfo.environment["RLQ_TEST_MATRIX"] == nil ? 0 : 2),
-          observedOperations.filter({ $0 == "sizereview" }).count == picks / 2,
+        guard host.process.terminationStatus == 0, picks == (ProcessInfo.processInfo.environment["RLQ_TEST_MATRIX"] == nil ? 0 : 4),
+          observedOperations.filter({ $0 == "sizereview" }).count == picks / 4,
+          observedOperations.filter({ $0 == "convertreview" }).count == picks / 4,
+          !observedOperations.contains("convertapprove"),
           !observedOperations.contains("sizeapprove"),
           observedOperations.filter({ $0 == "shrinktool" }).count == 1,
           !observedOperations.contains("approve")
@@ -2855,7 +2875,7 @@ host.pickPack = {
 host.pick = {
   picks += 1
   if let path = ProcessInfo.processInfo.environment["RLQ_TEST_MATRIX"] {
-    return picks == 2 ? path : nil
+    return (picks == 2 || picks == 4) ? path : nil
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--shrink-output" {
     let path = CommandLine.arguments[3]

@@ -37,16 +37,77 @@ fn decision(bytes: &[u8], challenge: &str, hash: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConversionDecision {
+    challenge: String,
+    plan_hash: String,
+    convert: bool,
+}
+
+fn conversion_decision(bytes: &[u8], challenge: &str, hash: &str) -> Result<()> {
+    let line = bytes
+        .strip_suffix(b"\n")
+        .filter(|s| s.len() < 512 && !s.iter().any(u8::is_ascii_control))
+        .ok_or(Fault::Invalid)?;
+    let reply: ConversionDecision = serde_json::from_slice(line).map_err(|_| Fault::Invalid)?;
+    if !reply.convert || reply.challenge != challenge || reply.plan_hash != hash {
+        return Err(Fault::Changed);
+    }
+    Ok(())
+}
+
+pub(in crate::local) fn ask_conversion(
+    plan: &QuantizePlan,
+    created_at: i64,
+    machine: Option<&str>,
+    live: &dyn Fn() -> bool,
+    expired: impl Fn() -> bool,
+) -> Result<bool> {
+    let challenge = DiagnosticKey::generate()
+        .map_err(|_| Fault::Restricted)?
+        .fingerprint();
+    let labels = records::digest(include_bytes!("../../../../../locales/en/quantize.json"));
+    let line = serde_json::to_vec(&serde_json::json!({
+        "challenge":challenge,"plan":plan,"created_at":created_at,
+        "labels_sha256":labels,"machine":machine
+    }))
+    .map_err(|_| Fault::Invalid)?;
+    sheet("--quantize-consent", line, live, expired, |bytes| {
+        conversion_decision(bytes, &challenge, &plan.hash)
+    })
+}
+
 fn ask(review: &DiagnosticReview, live: &dyn Fn() -> bool) -> Result<bool> {
-    let program = program()?;
     let challenge = DiagnosticKey::generate()
         .map_err(|_| Fault::Restricted)?
         .fingerprint();
     let labels = records::digest(include_bytes!("../../../../../locales/en/diagnostic.json"));
-    let mut line = serde_json::to_vec(
+    let line = serde_json::to_vec(
         &serde_json::json!({"challenge":challenge,"plan":review.plan(),"labels_sha256":labels}),
     )
     .map_err(|_| Fault::Invalid)?;
+    sheet(
+        "--diagnostic-consent",
+        line,
+        live,
+        || {
+            review.consent.started.elapsed() >= Duration::from_secs(LIFETIME as u64)
+                || !(review.plan().created_at..review.plan().expires_at)
+                    .contains(&Timestamp::now().as_second())
+        },
+        |bytes| decision(bytes, &challenge, &review.plan().plan_hash),
+    )
+}
+
+fn sheet(
+    argument: &str,
+    mut line: Vec<u8>,
+    live: &dyn Fn() -> bool,
+    expired: impl Fn() -> bool,
+    authorize: impl FnOnce(&[u8]) -> Result<()>,
+) -> Result<bool> {
+    let program = program()?;
     if line.len() > 65535 {
         return Err(Fault::Invalid);
     }
@@ -54,11 +115,14 @@ fn ask(review: &DiagnosticReview, live: &dyn Fn() -> bool) -> Result<bool> {
     if !live() {
         return Err(Fault::Cancelled);
     }
+    if expired() {
+        return Err(Fault::Expired);
+    }
     program.verify()?;
     let mut child = Command::new(program.path())
         .env_clear()
         .current_dir("/")
-        .arg("--diagnostic-consent")
+        .arg(argument)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -76,10 +140,7 @@ fn ask(review: &DiagnosticReview, live: &dyn Fn() -> bool) -> Result<bool> {
             if !live() {
                 return Err(Fault::Cancelled);
             }
-            if review.consent.started.elapsed() >= Duration::from_secs(LIFETIME as u64)
-                || !(review.plan().created_at..review.plan().expires_at)
-                    .contains(&Timestamp::now().as_second())
-            {
+            if expired() {
                 return Err(Fault::Expired);
             }
             if let Some(status) = child.try_wait().map_err(|_| Fault::Restricted)? {
@@ -98,7 +159,7 @@ fn ask(review: &DiagnosticReview, live: &dyn Fn() -> bool) -> Result<bool> {
                 if !status.success() {
                     return Err(Fault::Restricted);
                 }
-                decision(&bytes, &challenge, &review.plan().plan_hash)?;
+                authorize(&bytes)?;
                 return Ok(true);
             }
             std::thread::sleep(Duration::from_millis(40));
@@ -128,6 +189,36 @@ impl DiagnosticReview {
         let hash = self.plan().plan_hash.clone();
         self.approve_while(&hash, true, &live).map(Some)
     }
+}
+
+#[test]
+fn conversion_native_response_requires_its_own_challenge_hash_and_effect() -> Result<()> {
+    let challenge = "a".repeat(64);
+    let hash = "b".repeat(64);
+    let approve = |line: &[u8]| conversion_decision(line, &challenge, &hash);
+    let good = format!(r#"{{"challenge":"{challenge}","plan_hash":"{hash}","convert":true}}"#);
+    let line = format!("{good}\n");
+    approve(line.as_bytes())?;
+    assert!(decision(line.as_bytes(), &challenge, &hash).is_err());
+    for bad in [
+        good,
+        line.repeat(2),
+        format!("{line} "),
+        line.replace('\n', "\r\n"),
+        line.replace("convert", "record"),
+        line.replace("true", "false"),
+        line.replace("true", r#""true""#),
+        line.replace("true", "1"),
+        line.replace("true", r#"true,"convert":true"#),
+        line.replace("true", r#"true,"folder":"/private""#),
+        line.replace(&hash, &challenge),
+        line.replace(&challenge, &hash),
+        line.replace(&challenge, &challenge.to_uppercase()),
+        format!("{}{line}", " ".repeat(512)),
+    ] {
+        assert!(approve(bad.as_bytes()).is_err());
+    }
+    Ok(())
 }
 
 #[test]

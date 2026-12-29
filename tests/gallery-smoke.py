@@ -797,24 +797,8 @@ tasks:
         )
         assert originals_snapshot(fixture) == before_output
 
-        from gallery_output import fixture_key
-        from runtime_selection import signed_tools
-
-        _, sign, key = fixture_key()
-        install, platform_id, _ = signed_tools(fixture, lambda *args: cli(fixture, *args), key, sign)
-        release = "v1.9.0"
-        install(release, "13.3")
-        for cached in (False, True):
-            if cached:
-                cli(fixture, "engines", "cache", release, platform_id, "--verify-key", key, "--yes")
-            before = originals_snapshot(fixture)
-            details = dict(key=key, model=model, version=release, target=platform_id, cached=cached,
-                           modelDigest=expected["modelDigest"], matrixDigest=expected["matrixDigest"])
-            subprocess.run(
-                [str(root / "preview"), str(output), "--quantizer-cache", json.dumps(details)],
-                env={**env, **environment(fixture), **({"RLQ_TEST_MATRIX": str(private_matrix)} if cached else {})}, timeout=90, check=True,
-            )
-            assert originals_snapshot(fixture) == before
+        from gallery_quantize import review_quantizer
+        review_quantizer(root, output, fixture, model, private_matrix, expected, env)
 
         from gallery_cache import TARGET, VERSION, signed_runtime as cache_fixture
 

@@ -1,12 +1,44 @@
 use super::*;
-use crate::local::diagnostic::handoff;
+use crate::local::diagnostic::{ask_conversion, handoff};
 use rlq_engine::{
     archive::stored::{QuantizerBinding, QuantizerPlan, SizingParent},
-    supervision::Watcher,
+    supervision::{GalleryOwner, Watcher},
 };
 
 const APPROVAL: u64 = 300;
 const RUN: u64 = 1800;
+
+impl ConversionReview {
+    /// Only the pinned native sheet can authorize this held desktop review.
+    pub fn approve_native(self) -> Result<Option<ConversionReceipt>> {
+        let ready = self.ready.ok_or(Fault::Restricted)?;
+        let plan = &self.plan;
+        if !ready.live.cx.offline_desktop()
+            || plan.status != "ready"
+            || plan.sizing.status != "ready"
+            || plan.sizing.target != "macos-arm64-metal"
+        {
+            return Err(Fault::Restricted);
+        }
+        validate_identity_digest(&plan.hash)?;
+        let owner = GalleryOwner::capture().map_err(|_| Fault::Cancelled)?;
+        let stopped = crate::transfer_cancellation();
+        let live = || !stopped.load(std::sync::atomic::Ordering::Acquire) && owner.live();
+        if !live() {
+            return Err(Fault::Cancelled);
+        }
+        ready.confirm()?;
+        if !ask_conversion(plan, ready.created, ready.live.on.as_deref(), &live, || {
+            expired(ready.created, ready.started, APPROVAL)
+        })? {
+            return Ok(None);
+        }
+        if !live() {
+            return Err(Fault::Cancelled);
+        }
+        ready.dispatch(plan, &live).map(Some)
+    }
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -343,6 +375,17 @@ mod tests {
             vault_bytes: Some(3 << 30),
             shared_volume: Some(false),
         }
+    }
+    #[test]
+    fn conversion_native_cannot_approve_a_copied_plan() -> Result<()> {
+        let mut p = plan();
+        p.hash = hash_plan(&p, 5, "held")?;
+        let review = ConversionReview {
+            plan: p,
+            ready: None,
+        };
+        assert!(matches!(review.approve_native(), Err(Fault::Restricted)));
+        Ok(())
     }
     #[test]
     fn approval_covers_presentation_and_live_observations() -> Result<()> {

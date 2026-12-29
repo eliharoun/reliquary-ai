@@ -136,6 +136,27 @@ def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, can
         assert forged != ticket
         send(approve(forged, folder=str(folder)), "INVALID_INPUT")
         send(approve(forged), "PLAN_CHANGED")
+        # A conversion review never shares a ticket with the sizing dialog.
+        convert_request = dict(request, op="convertreview")
+        candidate_review = send(convert_request)
+        conversion_id = candidate_review["sizing"]["id"]
+        assert conversion_id not in (ticket, forged, sizing["id"])
+        assert candidate_review == dict(conversion, sizing=dict(sizing, id=conversion_id))
+        prompt = dict(op="convertapprove", drive=drive, model=parent_id, id=conversion_id)
+        send(dict(prompt, folder=str(folder)), "INVALID_INPUT")
+        send(dict(convert_request, id=conversion_id), "INVALID_INPUT")
+        for extra in (dict(hash="a"*64), dict(confirmation="a"*64),
+                      dict(output="model.gguf"), dict(convert=True)):
+            send(dict(prompt, **extra), "INVALID_INPUT")
+            send(dict(convert_request, **extra), "INVALID_INPUT")
+        for field in ("manifest", "model_sha256", "imatrix_sha256"):
+            send(dict(convert_request, **{field: "0"*64}), "PLAN_CHANGED")
+        for field in ("on", "context"):
+            send(dict(convert_request, **{field: None}), "INVALID_INPUT")
+        send(approve(conversion_id), "PLAN_CHANGED")
+        send(dict(prompt, id=ticket), "PLAN_CHANGED")
+        send(prompt, "PLAN_CHANGED")
+        send(prompt, "PLAN_CHANGED")
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0
         errors = worker.stderr.read()

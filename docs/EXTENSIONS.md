@@ -252,6 +252,13 @@ independently. No CLI or gallery command can request this seal directly.
 
 ### Offline conversion approval
 
+The Mac gallery may request a review and present a single-use reference
+to it. Only the pinned native helper can collect the full conversion hash.
+Check its executable, the English labels, the independent challenge and
+the five-minute deadline. Reject extra input, a lost parent, cancellation
+or a sizing reply. Neither a folder nor a typed confirmation belongs in
+the gallery approval request. Use the same worker revalidation as the CLI.
+
 The CLI accepts `--convert-with-matrix` as a separate offline operation.
 Require the same exact input hashes and installed tool selection as sizing.
 Reject generic plans and unattended writes. Require explicit confirmation
