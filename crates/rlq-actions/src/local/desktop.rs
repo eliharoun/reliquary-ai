@@ -21,9 +21,105 @@ impl Context {
         cx.caller = "desktop".into();
         Ok(cx)
     }
+
+    fn undo_model(
+        &self,
+        plan: &Plan,
+        vault: &Vault,
+        catalogue: &Catalogue,
+    ) -> Result<Option<Model>> {
+        let scope = vault.id.to_string();
+        if plan.vault_id.as_ref() != Some(&scope)
+            || catalogue.inverse.get(&scope) != plan.inverse.as_ref()
+        {
+            return Err(Fault::Changed);
+        }
+        let (dir, model, baseline) = match &plan.inverse {
+            Some(
+                inverse @ (Inverse::Added { model, .. }
+                | Inverse::Priority { model, .. }
+                | Inverse::CopyGoal { model, .. }),
+            ) => {
+                let (source, dir, active, check) = self.scan(model)?;
+                let same_record = match inverse {
+                    Inverse::Added { record, .. } => *record == check.pin.record,
+                    Inverse::Priority { content, .. } | Inverse::CopyGoal { content, .. } => {
+                        *content == active.content_id
+                    }
+                    _ => false,
+                };
+                if source.root.identity() != vault.root.identity()
+                    || !same_record
+                    || active.id != *model
+                    || !active.confirmed
+                    || !check.intact()
+                {
+                    return Err(Fault::Changed);
+                }
+                let baseline = digest(&(&active, &check.observation))?;
+                (dir, active, baseline)
+            }
+            None => {
+                // Undo restores the last eligible removal, skipping copies
+                // already moved to trash by undoing an addition.
+                let item = catalogue
+                    .trash
+                    .iter()
+                    .rev()
+                    .find(|item| item.vault == scope && !item.from_add)
+                    .ok_or(Fault::Changed)?;
+                let dir = vault.trash.child(&item.leaf)?;
+                let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+                let actual = info(&dir, vault, Some(&local), item.original.location.clone())?;
+                if !actual.confirmed || actual != item.original {
+                    return Err(Fault::Changed);
+                }
+                (dir, actual, digest(item)?)
+            }
+            Some(
+                Inverse::ChatHistory { .. }
+                | Inverse::GatewayPort { .. }
+                | Inverse::DefaultVault { .. },
+            ) => return Ok(None),
+        };
+        if (plan.device, plan.directory) != (dir.identity().device, dir.identity().inode)
+            || plan.baseline != digest(&(baseline, catalogue))?
+        {
+            return Err(Fault::Changed);
+        }
+        dir.verify()?;
+        Ok(Some(model))
+    }
 }
 
 impl DesktopReview {
+    pub fn undo(context: Context) -> Result<(Self, serde_json::Value)> {
+        if context.caller != "desktop" || !context.offline || context.kit.is_some() {
+            return Err(Fault::Restricted);
+        }
+        let profile = Profile::capture(&context)?;
+        let vault = context.open()?;
+        let generation = vault.generation(&context.vault)?;
+        let catalogue = context.catalogue()?;
+        let plan = context.plan(Input::Undo)?;
+        if !plan.is_desktop_undo() {
+            return Err(Fault::Restricted);
+        }
+        let model = context.undo_model(&plan, &vault, &catalogue)?;
+        if digest(&catalogue)? != digest(&context.catalogue()?)? {
+            return Err(Fault::Changed);
+        }
+        generation.verify().map_err(|_| Fault::Changed)?;
+        profile.verify(&context, &plan.private_context)?;
+        let view = serde_json::json!({
+            "plan_id": plan.plan_id, "plan_hash": plan.plan_hash, "vault_id": plan.vault_id,
+            "expires_at": plan.expires_at, "trust_change": plan.trust_change,
+            "inverse": plan.inverse.as_ref().map_or_else(|| serde_json::json!({"kind":"restore"}), |i| serde_json::json!(i)),
+            "model": model.map(|m| serde_json::json!({"id":m.id, "name":m.name, "total_bytes":m.total_bytes})),
+        });
+        Ok((Self { context, plan }, view))
+    }
+
     pub fn preference(
         context: Context,
         input: Input,
@@ -289,6 +385,7 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            confirmation if p.input == Input::Undo => Approval::desktop_undo(p, confirmation)?,
             confirmation
                 if matches!(
                     p.input,
@@ -376,6 +473,7 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
             index: true,
         },
         Input::ClearHistory,
+        Input::Undo,
         Input::ChatHistory {
             enabled: Some(true),
         },
@@ -399,8 +497,8 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
     Ok(())
 }
 
-#[test]
-fn desktop_preferences_require_the_displayed_state_and_typed_opt_in() -> Result<()> {
+#[cfg(test)]
+fn desktop_fixture() -> Result<PathBuf> {
     let temp = std::env::temp_dir()
         .canonicalize()
         .map_err(|_| Fault::Storage)?;
@@ -416,6 +514,130 @@ fn desktop_preferences_require_the_displayed_state_and_typed_opt_in() -> Result<
     )?;
     let hash = create.plan().plan_hash.clone();
     create.approve(&hash, |_| {})?;
+    Ok(root)
+}
+
+#[test]
+fn undo_binds_verified_models_and_the_exact_restore_entry() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    let save = |input| {
+        let review = DesktopReview::prepare(desktop()?, input)?;
+        let hash = review.plan().plan_hash.clone();
+        review.approve(&hash, |_| {})
+    };
+    Directory::absolute(&root)?
+        .mkdir("sample")?
+        .put_new("file.bin", b"abc")?;
+    let id = save(Input::Add {
+        name: "sample".into(),
+        source: root
+            .join("sample")
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Fault::Invalid)?,
+        kind: "folder".into(),
+        item: None,
+    })?
+    .model_id
+    .ok_or(Fault::Missing)?;
+    let (review, view) = DesktopReview::undo(desktop()?)?;
+    let expected = serde_json::json!({"id":id,"name":"sample","total_bytes":3});
+    assert_eq!(view.get("model"), Some(&expected));
+    assert!(
+        !view
+            .to_string()
+            .contains(root.to_str().ok_or(Fault::Invalid)?)
+    );
+    assert!(matches!(
+        Approval::desktop(review.plan()),
+        Err(Fault::Restricted)
+    ));
+    let hash = review.plan().plan_hash.clone();
+    save(Input::Remove { model: id.clone() })?;
+    assert!(matches!(review.approve(&hash, |_| {}), Err(Fault::Changed)));
+    let (restore, view) = DesktopReview::undo(desktop()?)?;
+    assert_eq!(
+        view.get("inverse"),
+        Some(&serde_json::json!({"kind":"restore"}))
+    );
+    assert_eq!(view.get("model"), Some(&expected));
+    let cx = desktop()?;
+    let v = cx.open()?;
+    let mut changed = cx.catalogue()?;
+    changed
+        .trash
+        .last_mut()
+        .ok_or(Fault::Missing)?
+        .observation
+        .clear();
+    assert_eq!(
+        cx.undo_model(restore.plan(), &v, &changed),
+        Err(Fault::Changed)
+    );
+    let mut changed = cx.catalogue()?;
+    changed
+        .trash
+        .last_mut()
+        .ok_or(Fault::Missing)?
+        .original
+        .name = "wrong".into();
+    let mut forged = restore.plan().clone();
+    forged.baseline = digest(&(
+        digest(changed.trash.last().ok_or(Fault::Missing)?)?,
+        &changed,
+    ))?;
+    assert_eq!(cx.undo_model(&forged, &v, &changed), Err(Fault::Changed));
+    let hash = restore.plan().plan_hash.clone();
+    assert_eq!(restore.approve(&hash, |_| {})?.model_id, Some(id));
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[test]
+fn undo_enabling_history_requires_fresh_typed_confirmation() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+    for enabled in [true, false] {
+        let change = DesktopReview::preference(
+            desktop()?,
+            Input::ChatHistory {
+                enabled: Some(enabled),
+            },
+            &desktop()?.desktop_settings()?,
+        )?;
+        let p = change.plan().clone();
+        change.approve_typed(&p.plan_hash, enabled.then_some(p.plan_id.as_str()), |_| {})?;
+    }
+    let (review, view) = DesktopReview::undo(desktop()?)?;
+    let plan = review.plan().clone();
+    assert!(plan.trust_change && view.get("model").is_some_and(serde_json::Value::is_null));
+    assert!(matches!(
+        review.approve(&plan.plan_hash, |_| {}),
+        Err(Fault::Restricted)
+    ));
+    let (wrong, _) = DesktopReview::undo(desktop()?)?;
+    let hash = wrong.plan().plan_hash.clone();
+    assert!(matches!(
+        wrong.approve_typed(&hash, Some(&plan.plan_id), |_| {}),
+        Err(Fault::Restricted)
+    ));
+    assert!(!desktop()?.chat_history_enabled(false)?);
+    let (review, _) = DesktopReview::undo(desktop()?)?;
+    let mut plan = review.plan().clone();
+    plan.network = true;
+    assert!(matches!(
+        Approval::desktop_undo(&plan, Some(&plan.plan_id)),
+        Err(Fault::Restricted)
+    ));
+    review.approve_typed(&plan.plan_hash, Some(&plan.plan_id), |_| {})?;
+    assert!(desktop()?.chat_history_enabled(false)?);
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}
+
+#[test]
+fn desktop_preferences_require_the_displayed_state_and_typed_opt_in() -> Result<()> {
+    let root = desktop_fixture()?;
+    let desktop = || Context::desktop(root.join("private"), root.join("vault"));
     let before = desktop()?.desktop_settings()?;
     assert_eq!(
         before,

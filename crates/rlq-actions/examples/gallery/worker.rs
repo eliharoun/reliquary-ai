@@ -108,6 +108,7 @@ enum Request {
     },
     Rememberfit {},
     Clearfit {},
+    Undo {},
     Preferences {},
     Chathistory {
         choice: String,
@@ -291,6 +292,9 @@ impl Session {
         if let Some(id) = &self.selected {
             let inventory = || -> Result<Value> {
                 let cx = self.current()?;
+                // Global registrations alone cannot resolve a pending model
+                // move. Project the selected vault before showing its Trash.
+                let catalogue = cx.catalogue()?;
                 let (models, evidence) = cx.inventory()?;
                 let groups = cx.protection(&models, &catalogue)?;
                 let unfinished = cx.unfinished()?;
@@ -542,6 +546,16 @@ impl Session {
             }
             Request::Rememberfit {} => (self.current()?, Input::RememberFit),
             Request::Clearfit {} => (self.current()?, Input::ClearFit),
+            Request::Undo {} => {
+                let (review, mut view) = DesktopReview::undo(self.current()?)?;
+                if matches!(review.plan().inverse, Some(Inverse::GatewayPort { .. })) {
+                    view.as_object_mut()
+                        .ok_or(Fault::Invalid)?
+                        .insert("default_port".into(), json!(DEFAULT_PORT));
+                }
+                self.review = Some(review);
+                return Ok(view);
+            }
             Request::Preferences {} => {
                 let view = self.current()?.desktop_settings()?;
                 self.preferences = Some(view.clone());

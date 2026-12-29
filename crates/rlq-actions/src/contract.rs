@@ -655,8 +655,37 @@ impl Plan {
             Input::GatewayPort { port } if port != Some(0) => false,
             _ => return false,
         };
-        self.caller == "desktop"
+        self.is_desktop_local_change(opt_in)
             && self.destination == "RELIQUARY_HOME/config.toml"
+            && self.inverse.is_none()
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn is_desktop_undo(&self) -> bool {
+        let opt_in = match &self.inverse {
+            Some(Inverse::ChatHistory { previous, current }) => {
+                if previous == current {
+                    return false;
+                }
+                *previous == Some(true)
+            }
+            Some(
+                Inverse::DefaultVault { .. }
+                | Inverse::GatewayPort { .. }
+                | Inverse::Added { .. }
+                | Inverse::Priority { .. }
+                | Inverse::CopyGoal { .. },
+            )
+            | None => false,
+        };
+        self.input == Input::Undo
+            && self.removal.is_some() == matches!(self.inverse, Some(Inverse::Added { .. }))
+            && self.is_desktop_local_change(opt_in)
+    }
+
+    #[cfg(unix)]
+    fn is_desktop_local_change(&self, opt_in: bool) -> bool {
+        self.caller == "desktop"
             && self.vault_id.is_some()
             && self.effect == Effect::Change
             && self.trust_change == opt_in
@@ -671,7 +700,8 @@ impl Plan {
             && self.download_bytes == 0
             && self.remote.is_none()
             && self.kit.is_none()
-            && self.inverse.is_none()
+            && self.batch.is_empty()
+            && self.pack_items.is_empty()
     }
 
     pub fn clears_deletion_hint(&self) -> bool {
@@ -876,9 +906,23 @@ impl Approval {
 
     #[cfg(unix)]
     pub(crate) fn desktop_preference(plan: &Plan, typed: Option<&str>) -> Result<Self> {
-        if !plan.is_desktop_preference()
-            || (plan.trust_change && typed != Some(plan.plan_id.as_str()))
-        {
+        if !plan.is_desktop_preference() {
+            return Err(Fault::Restricted);
+        }
+        Self::confirm_local_change(plan, typed)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn desktop_undo(plan: &Plan, typed: Option<&str>) -> Result<Self> {
+        if !plan.is_desktop_undo() {
+            return Err(Fault::Restricted);
+        }
+        Self::confirm_local_change(plan, typed)
+    }
+
+    #[cfg(unix)]
+    fn confirm_local_change(plan: &Plan, typed: Option<&str>) -> Result<Self> {
+        if plan.trust_change && typed != Some(plan.plan_id.as_str()) {
             return Err(Fault::Restricted);
         }
         if !plan.trust_change && typed.is_some() {
@@ -894,7 +938,10 @@ impl Approval {
     pub(crate) fn desktop(plan: &Plan) -> Result<Self> {
         if matches!(
             plan.input,
-            Input::PackExport { .. } | Input::ChatHistory { .. } | Input::GatewayPort { .. }
+            Input::PackExport { .. }
+                | Input::ChatHistory { .. }
+                | Input::GatewayPort { .. }
+                | Input::Undo
         ) || (matches!(plan.input, Input::PackSave { .. }) && !plan.network)
         {
             return Err(Fault::Restricted);

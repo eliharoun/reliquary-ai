@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Review and undo eligible changes from the macOS gallery · 29 December 2026
+
+D569 adds Drives → Undo a change and the library guide. The previous worker rejected Undo. A simulated interrupted restore also reproduced duplicate live and Trash listings. All seven inverse paths, interrupted projection without writes, profile and drive changes, tamper, refusal, replay and CLI interoperability passed. Six focused Rust tests, twelve Node tests, gallery protocol, agent jobs and rebuilt native smoke including cancelled consent, empty Undo, default resets and recovery of a renamed model passed. Combined workspace and policy checks recorded in D568 passed. Final gallery Clippy and formatting passed. Reviewing an active model may involve an additional full file scan. Hosted CI, physical media and gates remain pending.
+
 ## 1.8 • Recover the exact interrupted model restore · 29 December 2026
 
 D568 reproduced PLAN_CHANGED when projecting an older restored entry. The new real CLI fixture restores an older removal and a trashed import, recreates the pending catalogue after actual promotion, verifies read-only projection, rejects duplicated or altered entries and preserves the remaining undo. Restore, removal history, management, defaults, chat and port tests passed. Combined workspace exited 0 with 397 passed and 40 ignored. Clippy, schema, policy, language, formatting, cargo-deny and diff checks passed. CI added. Physical interruption, hosted CI and gates remain pending.

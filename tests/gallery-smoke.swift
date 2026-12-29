@@ -400,6 +400,31 @@ func smoke(_ host: Host) {
     const turnOff=one('.historyToggle').textContent
     await approveSetting('.historyToggle')
     if(!one('.historyDefault') || one('.historyToggle').textContent===turnOff)throw Error('history still enabled')
+    await cancelSetting()
+    for(const cancel of [true,false]){
+      click('.undoChange')
+      await wait(()=>one('dialog[open] .undoReview') && one('.undoConfirm'))
+      if(!one('.historyConsent') || one('.historyConsent').checked || !one('.undoConfirm').disabled)
+        throw Error('undo would enable history without fresh consent')
+      if(one('dialog').textContent.includes('private sentinel'))throw Error('chat disclosed in undo')
+      click('.historyConsent')
+      if(one('.undoConfirm').disabled)throw Error('undo consent ignored')
+      if(cancel){
+        await cancelSetting()
+        await openSettings()
+        if(one('.historyToggle').textContent===turnOff)throw Error('cancelled undo enabled history')
+        await cancelSetting()
+      }else{
+        click('.undoConfirm')
+        await done()
+      }
+    }
+    click('.undoChange')
+    await wait(()=>one('dialog[open] .undoEmpty'))
+    if(one('.undoConfirm'))throw Error('consumed undo can be repeated')
+    await cancelSetting()
+    await openSettings()
+    if(one('.historyToggle').textContent!==turnOff)throw Error('history undo not applied')
     await approveSetting('.historyDefault')
     if(one('.historyDefault'))throw Error('history default not restored')
     const editPort=value=>{
@@ -661,7 +686,22 @@ func smoke(_ host: Host) {
     one('.rename').value='New display name'
     click('dialog .primary')
     await wait(()=>!one('dialog[open]')&&one('main').innerText.includes('New display name'))
-    Array.from(document.querySelectorAll('.model')).find(b=>b.innerText.includes('New display name')).click()
+    const renamed=()=>Array.from(document.querySelectorAll('.model')).find(b=>b.innerText.includes('New display name'))
+    const renamedID=renamed().closest('[data-id]').dataset.id
+    renamed().click()
+    click('.trashModel')
+    await review()
+    if(renamed())throw Error('trashed model still shown')
+    click('[data-page=drives]')
+    click('.undoChange')
+    await wait(()=>one('dialog[open] .undoReview') && one('.undoConfirm'))
+    if(!one('dialog').innerText.includes(renamedID) || one('.historyConsent') || one('.undoConfirm').disabled)
+      throw Error('incorrect model undo review')
+    click('.undoConfirm')
+    await done()
+    click('[data-page=models]')
+    if(renamed()?.closest('[data-id]').dataset.id!==renamedID)throw Error('model undo lost identity or name')
+    renamed().click()
     click('.trashModel')
     await review()
     click('.openTrash')

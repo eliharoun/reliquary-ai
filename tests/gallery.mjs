@@ -183,3 +183,27 @@ test('gateway port accepts only a canonical local port number', async () => {
     assert.equal(validGatewayPort(input), false)
   }
 })
+
+test('undo offers consent only for history opt-in and refuses unknown or conflicting reviews', async () => {
+  const { undoKind } = await import('../desktop/undo.mjs')
+  const view = (kind, previous = null, trust_change = false) => ({
+    inverse: { kind, previous }, trust_change, model: null, vault_id: 'drive',
+  })
+  for (const kind of ['chat_history', 'gateway_port', 'default_vault'])
+    assert.equal(undoKind(view(kind), 'drive'), kind)
+  for (const kind of ['copy_goal', 'priority', 'added', 'restore']) {
+    const p = view(kind)
+    assert.equal(undoKind(p, 'drive'), null)
+    p.model = { id: 'm' }
+    if (kind !== 'restore') p.inverse.model = 'm'
+    assert.equal(undoKind(p, 'drive'), kind)
+    p.trust_change = true
+    assert.equal(undoKind(p, 'drive'), null)
+  }
+  assert.equal(undoKind(view('chat_history', true, true), 'drive'), 'chat_history')
+  for (const p of [view('chat_history', true), view('chat_history', false, true),
+    view('gateway_port', null, true), view('erase'), view('constructor'),
+    { ...view('added'), model: { id: 'm' } }])
+    assert.equal(undoKind(p, 'drive'), null)
+  assert.equal(undoKind(view('gateway_port'), 'other'), null)
+})

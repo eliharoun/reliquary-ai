@@ -47,7 +47,20 @@ proceeding.
 
 ## Undo a change
 
-Removal moves one entry to trash. It releases no space. Preview `undo --dry-run` before approving. It can restore an eligible removal, move a newly imported entry to trash or restore the previous backup priority. It never removes the original imported files. Reusing an existing archive does not create an undo target.
+In the macOS gallery, open the vault you changed and choose **Drives → Undo a change**. Check the vault and the proposed change before selecting **Undo this change**. For a model, check its original name, ID and size. Reviewing a large model can take time because Reliquary AI verifies its files.
+
+The gallery and CLI share the same undo record. Preview it in the terminal with the same vault selected.
+
+```sh
+rlq undo --dry-run
+rlq undo --yes
+```
+
+- Undoing an import moves the new vault entry to **Model Trash**. The source files stay in place. No space is freed. To bring it back, restore that specific entry from Model Trash. Reusing an existing archive creates no new undo record.
+- Undo can restore a previous copy goal, backup priority, default vault, gateway port or chat history setting. If this would turn chat history back on, the gallery asks for fresh consent.
+- When there is no saved change to reverse, Undo looks for the most recent eligible removal. To restore a different item, choose it directly in **Model Trash** or preview `rlq trash restore --model ID --dry-run`.
+
+Always review a fresh proposal. Undo does not maintain a complete stack of earlier settings. It cannot reverse permanent deletion.
 
 ## Permanent deletion
 

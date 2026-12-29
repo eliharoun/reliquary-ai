@@ -171,7 +171,12 @@ tasks:
         assert marker.read_bytes() == b"unverified"
         assert config.read_bytes() == original
         log = json.loads((root / "home" / "drives.json").read_bytes())["history"]
-        changes = [action for _, action, _ in log if action in ("settings.history", "settings.port")]
-        assert changes == ["settings.history"] * 3 + ["settings.port"] * 2, changes
+        tracked = {"settings.history", "settings.port", "undo", "remove", "trash.restore"}
+        changes = [(action, vault) for _, action, vault in log if action in tracked]
+        assert [action for action, _ in changes] == [
+            "settings.history", "settings.history", "undo", "settings.history",
+            "settings.port", "settings.port", "remove", "undo", "remove", "trash.restore",
+        ], changes
+        assert len({vault for _, vault in changes}) == 1
         assert not saved.exists()
         assert luna.read_bytes() == b"luna" * 1024

@@ -175,6 +175,10 @@ async function request(op, fields = {}, text = w.working, edit) {
         reopenSettings()
         return
       }
+      if (op === 'undo' && reply.error === 'NOT_FOUND') {
+        sheet(w.undoChange, el('p', 'undoEmpty', w.undoEmpty), actions(close()))
+        return
+      }
       if (op === 'stopjob') {
         sheet(w.stopUnavailable, el('p', '', w.stopUnavailableHint),
           actions(close(), button(w.agentJobs, () => agentJobs())))
@@ -382,6 +386,7 @@ function render() {
   if (page === 'drives' || !active) {
     title.append(button(w.refresh, () => reload(active?.id)))
     main.append(el('div', 'sourceTools',
+      active ? button(w.undoChange, reviewUndo, 'link undoChange') : null,
       active ? button(w.profileSettings, profileSettings, 'link profileSettings') : null,
       button(w.localData, localData, 'link localData'),
       button(w.agentJobs, () => agentJobs(), 'link agentJobs'),
