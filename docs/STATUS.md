@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Exercise live Chrome chat and explicit history approval on the loaded Ollama tag · 29 December 2026
+
+D623 updates the live gallery harness, browser checks and runtime guide. The first snapshot check caught the expected writer update. The final trial checked the existing lock identity and saving CLI PID. Live Chrome, terminal, native Mac window, confirmed unload and unchanged original passed with generated weights. The synthetic browser check initially failed below the 2 GiB reserve and passed after clearing generated compiler files. Node chat, formatting, Clippy, dependency policy, schemas, language and diff checks exited 0. Locked workspace passed 471 with 45 ignored. No language quality, third-party weight execution, hosted CI or acceptance claims.
+
 ## 2.7 • Exercise signed Ollama inference through the CLI and native Mac gallery · 29 December 2026
 
 D622 adds a live provider test, deterministic model generator, shared Mac smoke host compiler, native assertions and reproduction guide. The initial listener check missed the lsof file descriptor row and the runner required separate signature verification. A repeat refused a busy port. After the socket cleared the final Apple silicon trial exited 0. The CLI imported verified weights and answered twice. The worker and native window each loaded, streamed A, closed chat and confirmed unload with unchanged store, profile and vault snapshots. Full native gallery with memory and chat regression checks passed. Locked workspace passed 471 with 45 ignored. Formatting, Clippy, cargo-deny, policy, schemas, language and diff checks exited 0. No third-party weights, public download, language quality, bundled runtime qualification, hosted CI or acceptance gates claimed.
@@ -1221,7 +1225,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D622
+### Engineering review through D623
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 
@@ -1232,7 +1236,7 @@ All four acceptance gates remain open. The following describes the local develop
 | 3 • Simpler use | Plan storage, manage packs and transfer settings, and inspect conversion tools, matrices and candidate outputs offline. | Finish bounded sizing, conversion and sealing with verified tools. Exercise live switching, sustained transfers, sleep and clock changes, accessibility and five independent usability sessions. |
 | 4 • Agents | Inspect and stop jobs, review provider metadata and preview comparisons. | Finish live routing and approved helper and comparison runs. Demonstrate both clients with loaded providers and pass the 100-case CPU evaluation three consecutive times. |
 
-The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Next exercise the browser chat path and provider handoff with the same verified inputs. Real-world language quality and bundled offline generation require separate evidence.
+The [live Ollama trial](RUNTIME.md#live-ollama-smoke-test-on-apple-silicon) passed with a generated two-layer model, the installed signed provider, the CLI and the native Mac gallery. It used a disposable vault and no external downloads. Chrome also used the same loaded tag with history disabled and with an explicitly approved local save. Next run the provider workflow on representative open weights. Real-world language quality and bundled offline generation require separate evidence.
 
 ### Earlier detailed review
 

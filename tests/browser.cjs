@@ -1,9 +1,11 @@
-// Real browser, fresh temporary profile, one local origin and synthetic chat.
+// Real browser, fresh temporary profile, one local origin and disposable test weights or synthetic chat.
 const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 async function test() {
     const link = fs.readFileSync(0,"utf8");
+    const live = process.env.RLQ_TEST_LIVE === "1";
+    assert(/^http:\/\/127\.0\.0\.1:[0-9]+\/#[0-9a-f]{64}$/.test(link));
     const {origin, hostname} = new URL(link);
     assert.equal(hostname,"127.0.0.1");
     const browser = await chromium.launch({
@@ -20,7 +22,7 @@ async function test() {
             return route.abort();
         });
         const page=await context.newPage();
-        page.setDefaultTimeout(7000);
+        page.setDefaultTimeout(live ? 30000 : 7000);
         const statuses=[];
         page.on("response",res=>{
             const url=new URL(res.url());
@@ -41,12 +43,13 @@ async function test() {
         await page.fill("#prompt","sample");
         await page.click("#send");
         await page.waitForSelector("#prompt:enabled");
-        assert.equal(await page.locator("#messages").textContent(),"sample<img src=x>hello");
+        assert.equal(await page.locator("#messages").textContent(),live?"sampleA":"sample<img src=x>hello");
         assert.equal(await page.locator("#messages img").count(),0);
         await page.fill("#prompt","second");
         await page.click("#send");
         await page.waitForSelector("#prompt:enabled");
         assert.equal(await page.locator("#messages p").count(),4);
+        if(live)assert.deepEqual(await page.locator("#messages p").allTextContents(),["sample","A","second","A"]);
         if(history){
             await page.click("#save");
             await page.waitForSelector("#saved:not([hidden])");
@@ -60,10 +63,22 @@ async function test() {
         await page.click("#send");
         await page.waitForSelector("#prompt:enabled");
         assert.equal(await page.locator("#messages p").count(),2);
-        await page.goto(link);
-        await page.reload();
-        await page.waitForSelector("#failure:not([hidden])");
-        const expected=[204,200,200,...(history?[204]:[]),200,403];
+        if(live){
+            assert.deepEqual(await page.locator("#messages p").allTextContents(),["reset","A"]);
+            await page.fill("#prompt","unsent draft");
+            await page.click("#close");
+            await page.waitForSelector("#closed:not([hidden])");
+            assert.equal(await page.locator("#messages").textContent(),"");
+            assert.equal(await page.inputValue("#prompt"),"");
+            for(const id of ["prompt","send","clear","close","save"])
+                assert(await page.isDisabled("#"+id));
+            assert.equal((await context.cookies()).length,0);
+        }else{
+            await page.goto(link);
+            await page.reload();
+            await page.waitForSelector("#failure:not([hidden])");
+        }
+        const expected=[204,200,200,...(history?[204]:[]),200,live?204:403];
         assert.deepEqual(statuses,expected.map(code=>[code,true,false]));
         assert.equal(external.length,0);
     } finally {

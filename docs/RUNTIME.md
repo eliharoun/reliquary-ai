@@ -230,6 +230,18 @@ The test generates a two-layer F32 model with a fixed response, serves it over l
 
 The CLI reviews and imports the file. The gallery worker verifies the tag and context, loads the model, streams one answer and closes the conversation. The terminal checks two replies. The native window repeats the load, chat and unload cycle, including cancellation and separate confirmations. The test checks the empty running-model list, unchanged profile and store snapshots, original file and session cleanup. This demonstrates real inference on generated weights. It cannot establish language quality, large model capacity, public Hub availability or the bundled engine’s offline isolation.
 
+#### Include a real browser session
+
+With Playwright available to Node and Chrome installed, add the following environment variables to the signed provider trial. The script uses two disposable Chrome profiles. The gallery loads the tag first. Each browser session requires a separate terminal review.
+
+```sh
+RLQ_LIVE_BROWSER=1 \
+RLQ_TEST_CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+python3 -B tests/provider_review.py --ollama-inference
+```
+
+The test enables history in the temporary profile. First it checks that `--no-history` overrides the setting and leaves the profile unchanged. The second session requests a save after two responses. The terminal confirms only after the review appears. The test checks the exact transcript, private file permissions, corresponding receipt and writer identity. Both sessions clear the conversation, ask a fresh question and close with an unsent draft. The test checks that the page erases the draft, clears the session cookie and shuts down the CLI listener. The one-time link travels over a pipe. Keep it out of command arguments, logs and screenshots.
+
 ### Desktop inventory consent
 
 An offline comparison with matching weights may produce one private, five-minute inventory review when HTTPS support is present and offline mode is off. Bind it to the profile, vault generation, model selection and local trust record, library directory and verified files, provider and effective context. Any intervening worker request consumes the review. Require the exact service address as confirmation. Verify all bindings before the GET and again before returning a match. Fail closed on a changed selection or ambiguous response.
@@ -268,7 +280,7 @@ Both provider previews recheck the original model selection and any supplied pro
 
 In terminal and browser chat, retain the same local profile and signed snapshot through consent. Recheck them before and after each loaded-model inquiry. If a check fails, require a new session even if the original files return. This prevents subsequent disclosure after observed revocation. A prompt sent before revocation cannot be recalled.
 
-Before connecting, verify the single model layer, manifest, configuration and referenced blobs. Check the tested service version, exact tag, manifest digest, loaded model, context, local file observations and vault generation at startup and on both sides of each turn. Use a single-model gateway in process. Only the tag, bounded messages, context and streaming flag go to the fixed provider. Never forward gateway credentials. The 90-second HTTP request budget applies separately to each exchange. Accept newline-terminated NDJSON up to 1 MiB per record and 8 MiB on the wire for a turn. Only assistant content is displayed. A completed turn requires a stop and clean end of stream. Use /new to clear in-memory turns and /quit to leave. Saving requires local history enabled, no session override and separate confirmation. The synthetic contract runs with `python3 -B tests/provider_review.py --ollama-chat` using the fixture build. A real loaded model remains unqualified.
+Before connecting, verify the single model layer, manifest, configuration and referenced blobs. Check the tested service version, exact tag, manifest digest, loaded model, context, local file observations and vault generation at startup and on both sides of each turn. Use a single-model gateway in process. Only the tag, bounded messages, context and streaming flag go to the fixed provider. Never forward gateway credentials. The 90-second HTTP request budget applies separately to each exchange. Accept newline-terminated NDJSON up to 1 MiB per record and 8 MiB on the wire for a turn. Only assistant content is displayed. A completed turn requires a stop and clean end of stream. Use /new to clear in-memory turns and /quit to leave. Saving requires local history enabled, no session override and separate confirmation. The synthetic contract runs with `python3 -B tests/provider_review.py --ollama-chat` using the fixture build. The [live Chrome test](#include-a-real-browser-session) covers a loaded two-layer test model. Representative language models remain unqualified.
 
 Add --browser to request a private link on the controlling terminal after the same checks. The CLI never provides the link through JSON, command arguments or a redirected stream. Open it within 60 seconds. The loopback listener limits the session to an hour from startup. A same-origin authenticated POST to /chat/close with an empty JSON object revokes the session, expires the cookie and ends the listener. Closing the tab only clears the page. Ctrl+C ends the host.
 

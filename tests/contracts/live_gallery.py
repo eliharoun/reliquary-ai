@@ -90,6 +90,11 @@ def exercise(root, vault, models, port, model, item, server, own):
     def exact(row):
         return row["name"] == row["model"] == tag and row["digest"] == digest
 
+    browser = os.environ.get("RLQ_LIVE_BROWSER") == "1"
+    if browser:
+        subprocess.run(["target/debug/rlq", "--vault", vault, "settings", "set", "history", "on", "--yes"],
+                       env=dict(HOME=str(root), RELIQUARY_HOME=str(state)),
+                       stdout=subprocess.DEVNULL, check=True, timeout=15)
     before = snapshot()
     assert sum(exact(row) for row in inventory("/api/tags")) == 1
     assert inventory("/api/ps") == []
@@ -154,6 +159,11 @@ def exercise(root, vault, models, port, model, item, server, own):
             assert end == dict(**status, id=turn["id"], inquiry=end["inquiry"])
             own(server)
             terminal(env, vault, models, item, server)
+            if browser:
+                from contracts.live_browser import exercise as browse
+                assert snapshot() == before
+                browse(root, vault, models, item, server, own, snapshot)
+                before = snapshot()
             change(inquiry(end), "unload")
             assert inventory("/api/ps") == []
             assert send("cancel") is None
