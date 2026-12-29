@@ -8,6 +8,8 @@ pub struct BundlePlan<'a> {
     version: &'a str,
     source: SourceEvidence,
     targets: Vec<Target>,
+    // Private approval evidence only. The ready name remains content based.
+    inputs: Vec<BundleInput>,
     pub peak_bytes: u64,
     ready: String,
     reuse: Option<(u64, u64)>,
@@ -17,6 +19,50 @@ pub struct BundlePlan<'a> {
     staging: &'a Directory,
     #[serde(skip)]
     signer: &'a str,
+}
+
+#[derive(Serialize)]
+struct BundleInput {
+    target: Option<String>,
+    directory: rlq_vault::fsx::Object,
+    files: BTreeMap<String, Stamp>,
+}
+impl BundleInput {
+    fn capture(dir: &Directory, target: Option<&str>, archive: &str) -> Result<Self, Failure> {
+        let names = if target.is_some() {
+            ["engine.json", "engine.json.sig", archive]
+        } else {
+            ["source.json", "source.json.sig", archive]
+        };
+        let mut files = BTreeMap::new();
+        for name in names {
+            files.insert(name.to_owned(), Stamp::read(&dir.read(name)?)?);
+        }
+        Ok(Self {
+            target: target.map(str::to_owned),
+            directory: dir.identity(),
+            files,
+        })
+    }
+    fn verify(&self, input: &Directory) -> Result<(), Failure> {
+        let child;
+        let dir = if let Some(id) = &self.target {
+            child = input.child(id)?;
+            &child
+        } else {
+            input
+        };
+        if dir.identity() != self.directory {
+            return Err(Payload);
+        }
+        for (name, stamp) in &self.files {
+            if Stamp::read(&dir.read(name)?)? != *stamp {
+                return Err(Payload);
+            }
+        }
+        dir.verify()?;
+        Ok(())
+    }
 }
 #[derive(Serialize)]
 pub struct Target {
@@ -225,6 +271,10 @@ impl<'a> BundlePlan<'a> {
         let (unit, free) = staging.available()?;
         let plan = SourcePlan::review(input, version, signer)?;
         let source = plan.evidence();
+        let mut inputs = vec![BundleInput::capture(input, None, "source.tar.gz")?];
+        // Bracket the authenticated re-read with the captured stamps and
+        // the final full-set check, including targets reviewed earlier.
+        plan.current()?;
         // Include version, two parent directories and journal allocation.
         let mut peak_bytes = plan
             .peak(unit)?
@@ -238,6 +288,8 @@ impl<'a> BundlePlan<'a> {
             if m.commit != source.commit {
                 return Err(Payload);
             }
+            inputs.push(BundleInput::capture(&dir, Some(id), &m.asset)?);
+            p.current()?;
             peak_bytes = peak_bytes
                 .checked_add(
                     p.required_with_reserve()
@@ -266,6 +318,7 @@ impl<'a> BundlePlan<'a> {
             version,
             source,
             targets,
+            inputs,
             peak_bytes,
             signer,
             ready: format!(".version-{fingerprint}.ready"),
@@ -281,8 +334,15 @@ impl<'a> BundlePlan<'a> {
         }
         rlq_vault::fsx::space([bundle.peak_bytes], unit, free, false)
             .map_err(|_| Failure::Space)?;
-        input.verify()?;
+        bundle.verify_input()?;
         Ok(bundle)
+    }
+    pub fn verify_input(&self) -> Result<(), Failure> {
+        for item in &self.inputs {
+            item.verify(self.input)?;
+        }
+        self.input.verify()?;
+        Ok(())
     }
     pub fn verify(&self, root: &Directory) -> Result<(), Failure> {
         self.proofs(root).map(drop)
@@ -331,6 +391,7 @@ impl<'a> BundlePlan<'a> {
     }
     pub fn stage_guarded(&self, guard: StageGuard<'_>) -> Result<PendingVersion, Failure> {
         guard()?;
+        self.verify_input()?;
         self.staging.require_local_write()?;
         let (unit, free) = self.staging.available()?;
         rlq_vault::fsx::space([self.peak_bytes], unit, free, false).map_err(|_| Failure::Space)?;
@@ -362,6 +423,7 @@ impl<'a> BundlePlan<'a> {
             }
             let proofs = self.proofs(&directory)?;
             guard()?;
+            self.verify_input()?;
             return Ok(PendingVersion {
                 name: self.ready.clone(),
                 directory,
@@ -375,6 +437,7 @@ impl<'a> BundlePlan<'a> {
         getrandom::fill(&mut salt).map_err(|_| Payload)?;
         let name = format!(".version-{}.partial", records::digest(&salt));
         guard()?;
+        self.verify_input()?;
         let directory = self.staging.mkdir(&name)?;
         source.stage_guarded(&directory, guard)?;
         for t in &self.targets {
@@ -386,11 +449,13 @@ impl<'a> BundlePlan<'a> {
             }
             let item = p.stage_guarded(guard)?;
             guard()?;
+            self.verify_input()?;
             self.staging
                 .promote(&item.name, item.directory.identity(), &directory, &t.target)?;
         }
         let proofs = self.proofs(&directory)?;
         guard()?;
+        self.verify_input()?;
         self.staging
             .promote(&name, directory.identity(), self.staging, &self.ready)?;
         let ready = self.staging.child(&self.ready)?;
@@ -398,6 +463,7 @@ impl<'a> BundlePlan<'a> {
             return Err(Payload);
         }
         guard()?;
+        self.verify_input()?;
         Ok(PendingVersion {
             name: self.ready.clone(),
             directory: ready,

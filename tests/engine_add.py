@@ -166,6 +166,19 @@ def exercise(root):
     call(*external,status=6)
     assert not (vault/"engines").exists()
     archive.write_bytes(original)
+    # Restoring bytes cannot restore the reviewed file identity. A fresh
+    # approval may still use the same authenticated staging candidate.
+    for member in (archive, source/"source.tar.gz", source/"source.json", source/"source.json.sig",
+                   folder/"engine.json", folder/"engine.json.sig"):
+        if member != archive:
+            replacement = member.with_name("replacement")
+            replacement.write_bytes(member.read_bytes())
+            replacement.replace(member)
+        assert call(*replay, *args, status=4)["code"] == "PLAN_CHANGED", member
+        assert not (vault/"engines").exists()
+        fresh = call(*args, "--dry-run")
+        assert fresh["input"]["staging"] == plan["input"]["staging"]
+        saved.write_text(json.dumps(fresh))
     call(*replay, *args)
     installed = vault/"engines/llama.cpp"/version
     assert (installed/"source.tar.gz").read_bytes() == (source/"source.tar.gz").read_bytes()
@@ -219,6 +232,8 @@ def exercise(root):
     call(*args,"--dry-run",status=6)
     archive.write_bytes(original)
     assert not installed.exists()
+    assert call(*replay, *args, status=4)["code"] == "PLAN_CHANGED"
+    assert not installed.exists() and stage.stat().st_ino == old_inode
     saved.write_text(json.dumps(call(*args, "--dry-run")))
     call(*replay,*args)
     assert installed.stat().st_ino == old_inode and not stage.exists()

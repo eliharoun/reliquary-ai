@@ -76,6 +76,39 @@ fn version_review_and_atomic_handoff() -> Result<(), Failure> {
         );
         assert!(dest.entries()?.is_empty());
     }
+    // Replace a previously consumed member during a later target's handoff.
+    // Both old and new files have authentic bytes, but approval was for one.
+    let isolated = root.mkdir("late-change")?;
+    let stale = BundlePlan::prepare(&input, &isolated, version, KEY, &[mac, win])?;
+    let changed = std::cell::Cell::new(false);
+    let result = stale.stage_guarded(&|| {
+        for (name, _) in isolated.entries()? {
+            if !changed.get()
+                && name.ends_with(".partial")
+                && tmp
+                    .join(&leaf)
+                    .join("late-change")
+                    .join(name)
+                    .join(mac)
+                    .exists()
+            {
+                let target = input.child(mac)?;
+                target.put_new("replacement", include_bytes!("../source/tar.sig"))?;
+                let path = tmp.join(&leaf).join("input").join(mac);
+                std::fs::rename(path.join("replacement"), path.join("engine.json.sig"))
+                    .map_err(|e| rlq_vault::fsx::Failure::io(e.kind()))?;
+                changed.set(true);
+            }
+        }
+        Ok(())
+    });
+    assert!(changed.get() && result.is_err());
+    assert!(
+        isolated
+            .entries()?
+            .iter()
+            .all(|(name, _)| name.ends_with(".partial"))
+    );
     assert!(BundlePlan::review(&input, &stage, version, KEY, false, None).is_err());
     let single = BundlePlan::review(&input, &stage, version, KEY, false, Some(mac))?;
     let plan = BundlePlan::prepare(&input, &stage, version, KEY, &[mac, win])?;

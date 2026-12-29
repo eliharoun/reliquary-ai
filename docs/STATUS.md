@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Recheck approved offline runtime files through promotion · 29 December 2026
+
+D545 reproduced two stale approval cases including byte-identical replacement. All 17 stored archive tests and both engine_add matrix and interruption trials passed using inert data. No model or runtime execution.
+
 ## 1.8 • Review leftover repair files in the gallery after interruption · 29 December 2026
 
 D544 reproduced missing worker support. A disposable crash fixture passed signed repair cleanup with cancellation, absent and wrong confirmation refusal, successful removal, replay refusal and intact archive. The native gallery refused unsigned staging and preserved its marker. See [Backups](guides/BACKUPS.md).

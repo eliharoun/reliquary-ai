@@ -93,7 +93,7 @@ impl<'a> StagePlan<'a> {
     pub fn required_with_reserve(&self) -> u64 {
         self.peak
     }
-    fn current(&self) -> Result<(), Failure> {
+    pub(super) fn current(&self) -> Result<(), Failure> {
         self.source.verify()?;
         self.staging.require_local_write()?;
         if bounded(self.source, "engine.json", 4 << 20)? != self.raw

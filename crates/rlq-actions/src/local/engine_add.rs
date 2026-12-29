@@ -207,7 +207,7 @@ impl Context {
             existing.binding(),
             &plan,
         ))?;
-        dir.verify()?;
+        plan.verify_input().map_err(|_| Fault::Changed)?;
         v.unchanged()?;
         if let (
             Some((
@@ -247,6 +247,7 @@ impl Context {
             let current = || -> Result<()> {
                 tx.verify()?;
                 verify_profile()?;
+                plan.verify_input().map_err(|_| Fault::Changed)?;
                 let now = Timestamp::now().as_second();
                 if now < p.created_at || now >= p.expires_at {
                     return Err(Fault::Expired);
@@ -313,8 +314,7 @@ impl Context {
             {
                 return Err(Fault::Changed);
             }
-            tx.verify()?;
-            verify_profile()?;
+            current()?;
             tx.record(id, Phase::Completed, "engines_add")?;
         }
         drop(tx);
