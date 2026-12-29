@@ -206,7 +206,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
     var payload: [String: Any] = request
-    if op == "fit", let text = request["context"] {
+    if ["fit", "shrink"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return

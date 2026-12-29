@@ -79,6 +79,11 @@ enum Request {
         priority: String,
         target: Option<String>,
     },
+    Shrink {
+        model: String,
+        on: Option<String>,
+        context: Option<u64>,
+    },
     Fit {
         model: Option<String>,
         on: Option<String>,
@@ -417,6 +422,13 @@ impl Session {
                     self.current()?
                         .space_plan_for(&size, &uses, broad, to, None)?
                 ));
+            }
+            Request::Shrink { model, on, context } => {
+                return Ok(json!(self.current()?.shrink_on(
+                    &model,
+                    on.as_deref(),
+                    context
+                )?));
             }
             Request::Fit { model, on, context } => {
                 let cx = self.current()?;

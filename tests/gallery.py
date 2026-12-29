@@ -297,6 +297,21 @@ with tempfile.TemporaryDirectory() as tmp:
         assert next(r for r in rows if r["model_id"] == gguf_id)["estimate"]["context"] == 4096
         send("fit", model=gguf_id, context=8192, error="INVALID_INPUT")
         send("fit", on="invalid", error="INVALID_INPUT")
+        shrink = dict(model=gguf_id, on="32GB Mac", context=2048)
+        preview = send("shrink", **shrink)
+        assert preview["model_id"] == gguf_id and preview["tensor_count"] == 1
+        assert preview["input_kind"] == "gguf" and preview["eligible_precision"]
+        assert not preview["execution"] and preview["output_bytes"] is None
+        assert preview["budget_bytes"] == max(0, preview["free_bytes"] - (2 << 30))
+        target = preview["target"]
+        assert target["hypothetical"] and target["context"] == 2048
+        assert 0 < target["weight_ceiling_bytes"] < len(example)
+        assert target["peak_with_reserve_bytes"] <= preview["free_bytes"]
+        assert send("shrink", model=gguf_id, on="3GB")["target"]["weight_ceiling_bytes"] == 0
+        for extra in (dict(output=str(folder)), dict(execution=True), dict(quantizer="v1")):
+            send("shrink", **shrink, **extra, error="INVALID_INPUT")
+        for invalid in (dict(context=0), dict(context=8192), dict(on="bad")):
+            send("shrink", **{**shrink, **invalid}, error="INVALID_INPUT")
         from runtime_inventory import KEY
         send("drill", version="v1.0.0", error="INVALID_INPUT")
         send("drill", key="bad", error="IDENTITY_UNCONFIRMED")

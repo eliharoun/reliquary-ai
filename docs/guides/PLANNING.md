@@ -164,6 +164,8 @@ The command makes no temporary model copy and runs no external programs.
 
 ## Inspect a smaller model or conversion kit
 
+In the macOS gallery, open a saved model and select **Plan a smaller model**. Leave the computer field blank to check this Mac or supply a target such as `16GB Mac`. Choose **Check size limits**. The first limit reflects memory and context. The second also accounts for space on the vault. This reads and checks the original files offline. It never creates or runs a model.
+
 Use `rlq shrink MODEL --dry-run` to check sealed GGUF tensor types or
 the complete safetensors shard map. Q8 shrink targets require quantization
 version 2. Conflicting tokenizer data across shards stops the preview.

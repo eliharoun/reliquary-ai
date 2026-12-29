@@ -1,5 +1,7 @@
 // Offline inspections. Only the worker reads model headers and system memory.
-function memoryReview(model) {
+function memoryReview(model, shrink = false) {
+  const title = shrink ? w.shrinkCheck : w.memoryFit
+  const submit = shrink ? w.checkBudget : w.estimateFit
   const machine = el('input', 'rename machine')
   machine.placeholder = w.thisMac
   machine.maxLength = 128
@@ -13,14 +15,14 @@ function memoryReview(model) {
   const issue = el('p', 'error')
   issue.role = 'alert'
   const show = () => sheet(
-    w.memoryFit,
+    title,
     model ? modelInfo(model) : fact(w.drive, driveInfo(active)),
-    el('p', '', w.fitScope),
+    el('p', '', shrink ? w.shrinkScope : w.fitScope),
     el('label', '', w.machine, machine),
     el('p', 'muted', w.machineExamples),
     el('label', '', w.fitContext, tokens),
     issue,
-    actions(close(), primary(w.estimateFit, estimate)),
+    actions(close(), primary(submit, estimate)),
   )
   async function estimate() {
     if (!tokens.validity.valid || (tokens.value && !Number.isSafeInteger(tokens.valueAsNumber))) {
@@ -33,13 +35,14 @@ function memoryReview(model) {
     if (model) fields.model = model.id
     if (machine.value.trim()) fields.on = machine.value.trim()
     if (tokens.value) fields.context = String(tokens.valueAsNumber)
-    const report = await request('fit', fields, w.estimateFit, (limit) => {
+    const report = await request(shrink ? 'shrink' : 'fit', fields, shrink ? w.ready : submit, (limit) => {
       issue.textContent = limit ? format('contextOver', limit) : w.invalidMachine
       show()
       if (limit) tokens.focus()
       else machine.focus()
     })
     if (!report) return
+    if (shrink) return shrinkResult(model, report, fields, show)
     const h = report.hardware
     const names = new Map(collection.models.map((m) => [m.id, m.name]))
     sheet(
@@ -151,4 +154,35 @@ function drillReview() {
       ...rows, raw(w.technical, report), actions(close(), button(w.adjust, show)))
   }
   show()
+}
+
+function shrinkResult(model, report, fields, adjust) {
+  const t = report.target
+  const gguf = report.input_kind === 'gguf'
+  const unavailable = report.input_kind === 'safetensors' ? w.needConversionKit
+    : !gguf ? w.noWeights : report.eligible_precision ? w.noShrinkTarget : w.noShrinkVariant
+  sheet(w.shrinkCheck,
+    modelInfo(model),
+    fact(w.machine, fields.on || w.thisMac),
+    fact(w.originalSize, bytes(report.original_bytes)),
+    fact(w.weightSize, bytes(report.weight_bytes)),
+    fact(w.tensors, report.tensor_count),
+    fact(w.afterReserve, bytes(report.budget_bytes)),
+    t ? el('section', 'workItem shrinkTarget',
+      fact(w.fitContext, t.context),
+      fact(w.kvCache, bytes(t.kv_bytes)),
+      fact(w.memoryCeiling, bytes(t.memory_ceiling_bytes)),
+      fact(w.weightCeiling, bytes(t.weight_ceiling_bytes)),
+      t.weight_ceiling_bytes > 0
+        ? el('div', '',
+            fact(w.retainedSize, bytes(t.retained_bytes)),
+            fact(w.ceilingRepair, bytes(t.repair_at_ceiling_bytes)),
+            fact(w.requiredSpace, bytes(t.peak_with_reserve_bytes)),
+            el('p', 'muted', w.ceilingNote))
+        : el('div', 'noBudget', warning(t.memory_ceiling_bytes ? w.noDiskRoom : w.noMemoryRoom)),
+    ) : warning(unavailable),
+    el('p', 'muted', w.shrinkQuality),
+    raw(w.technical, report),
+    actions(close(), button(w.adjust, adjust)),
+  )
 }

@@ -297,6 +297,23 @@ func smoke(_ host: Host) {
       click('dialog .primary')
       await wait(()=>one('.fitRow'))
       if(!one('.fitRow').innerText.includes('2048') || !one('.fitRow').innerText.includes('graphics memory'))throw Error('fit data')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      Array.from(document.querySelectorAll('.model')).find(b=>b.innerText.includes('native-sample')).click()
+      click('.shrinkCheck')
+      one('.machine').value='32GB Mac'
+      one('.tokens').value='8192'
+      click('dialog .primary')
+      await wait(()=>one('dialog .error')?.textContent.includes('4096'))
+      one('.tokens').value='2048'
+      click('dialog .primary')
+      await wait(()=>one('.shrinkTarget'))
+      if(!one('.shrinkTarget').innerText.includes('2048')||one('.noBudget'))throw Error('missing target')
+      click('dialog .actions button:last-child')
+      one('.machine').value='3GB'
+      click('dialog .primary')
+      await wait(()=>one('.noBudget'))
+      if(one('dialog .primary'))throw Error('unexpected conversion action')
       """
     ) {
       try? host.input.fileHandleForWriting.close()

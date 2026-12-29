@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Plan a smaller model in the macOS gallery · 29 December 2026
+
+D561 adds Plan a smaller model to model details. Native loopback HTTPS and gallery protocol tests covered a synthetic GGUF, a 32 GB Mac at 2048 tokens, an excessive 8192 token request, no room at 3 GB, rejected output and quantizer fields and an unchanged profile. Nine Node tests and the D559 checks passed. No real model or converter ran.
+
 ## 3.6 • Recheck conversion output directory identity · 29 December 2026
 
 D560 makes --check-output reject displaced directories and file replacements. Five focused tests including symlinks and identical replacements, shrink.py, derived_parent.py, formatting, Clippy and the D559 workspace run passed. No conversion tool ran.

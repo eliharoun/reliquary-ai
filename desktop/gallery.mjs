@@ -191,7 +191,7 @@ async function request(op, fields = {}, text = w.working, edit) {
         edit()
         return
       }
-      if (op === 'fit' && edit && reply.error === 'INVALID_INPUT') {
+      if (['fit', 'shrink'].includes(op) && edit && reply.error === 'INVALID_INPUT') {
         edit(reply.context_exceeded)
         return
       }
@@ -678,6 +678,7 @@ function details(m) {
     fact(w.purpose, collection.evidence?.[m.id]?.purpose ?? w.unknown),
     fact(w.runs, w.untested),
     button(w.memoryFit, () => memoryReview(m), 'link memoryFit', 'arrow'),
+    m.confirmed ? button(w.shrinkCheck, () => memoryReview(m, true), 'link shrinkCheck', 'arrow') : null,
     m.confirmed ? button(w.modelSettings, () => modelSettings(m), 'link') : null,
     m.confirmed && collection.organizer
       ? button(w.rename, () => editLabel(m), 'link renameModel')
