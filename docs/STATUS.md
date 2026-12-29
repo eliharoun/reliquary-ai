@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Open verified conversion copies and clarify interrupted saves · 29 December 2026
+
+D643 updates Mac receipt handling, English text, planning guide and native smoke tests. Workspace tests passed 523 with 51 ignored. Formatting, Clippy, schema, policy, language, dependency checks, diff, 65 gallery tests, desktop build and bundle tamper checks exited 0. The disposable window used synthetic receipt presentation with a real fixture inventory to verify refresh, retained filters, stale content refusal and opening the matching copy. A separate real local chat folder import exercised cancellation, save, receipt opening, inspection and offline preview. No production writer or hardware acceptance claimed.
+
 ## 3.6 • Budget both conversion copies before fixing the approved size · 29 December 2026
 
 D642 updates conversion review, worker, vault cost estimation, planning guide, extension rules and tests. Builds, formatting, Clippy, dependency checks, policy, schema, language and diff checks exited 0. Workspace passed 523 with 51 ignored. Two vault budget tests, 14 sizing tests, 65 gallery tests, disposable Mac window trials and signed inert selection checks passed, including refusal of a renderer-supplied target. No real writer approval or production conversion. Gates pending.
@@ -1301,7 +1305,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-### Engineering review through D642
+### Engineering review through D643
 
 All four acceptance gates remain open. The following describes the local development branch. See [ordered tasks](BUILD.md) and [qualification cases](ACCEPTANCE.md) for the full requirements.
 

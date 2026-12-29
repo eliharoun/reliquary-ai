@@ -179,6 +179,9 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      // A stop may race publication. The conversion view offers a fresh
+      // inventory check instead of promising resumable download progress.
+      if (op === 'convertapprove' && reply.error === 'CANCELLED') return
       if (edit && ((op === 'approve' && operation?.ollama) ||
         (op === 'ollamaimport' && reply.error !== 'NOT_ENOUGH_SPACE'))) {
         edit(reply)
@@ -690,7 +693,7 @@ function tile(m) {
   }
   return li
 }
-async function reload(drive, next = page, openModel) {
+async function reload(drive, next = page, openModel, expectedContent) {
   const data = await request('list', drive ? { drive } : {}, w.loading)
   if (!data) {
     if (!main.children.length) {
@@ -727,10 +730,23 @@ async function reload(drive, next = page, openModel) {
   if (openModel !== undefined) {
     if (active?.id !== drive || collection?.id !== drive) return problem('PLAN_CHANGED')
     const copy = savedModel(rows, openModel)
-    if (!copy) return problem('PLAN_CHANGED')
+    if (!copy || (expectedContent !== undefined && copy.content_id !== expectedContent))
+      return problem('PLAN_CHANGED')
     return details(copy)
   }
   dismiss()
+}
+function openSavedButton(drive, model, finish, content) {
+  const open = primary(w.openSaved, () => {
+    if (busy || !open.isConnected || !dialog.open || afterReceipt !== finish) return
+    // Replace the receipt in place. Do not queue a second reload on close.
+    afterReceipt = null
+    query = ''
+    filters = {}
+    return reload(drive, 'models', model, content)
+  })
+  open.classList.add('openSaved')
+  return open
 }
 const driveInfo = (d) => [label(d), d.id, safe(d.path)].join(' · ')
 const modelInfo = (m) =>
@@ -1159,19 +1175,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
     operation = null
     if (!out) return
     const target = ['create', 'register'].includes(op) ? out.vault_id : saveDrive.id
-    let openSaved
-    if (saving) {
-      if (!savedReceiptMatches(out, p, target)) return problem('CHECK_INCOMPLETE')
-      openSaved = primary(w.openSaved, () => {
-        if (busy || !openSaved.isConnected || !dialog.open || afterReceipt !== finish) return
-        // Replace the receipt in place. Do not queue a second reload on close.
-        afterReceipt = null
-        query = ''
-        filters = {}
-        return reload(target, 'models', out.model_id)
-      })
-      openSaved.classList.add('openSaved')
-    }
+    if (saving && !savedReceiptMatches(out, p, target)) return problem('CHECK_INCOMPLETE')
     const finish = async () => {
       const keep = (m || batch) && target === active?.id
       if (!keep) {
@@ -1201,7 +1205,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
       donors ? rescueStats(out) : null,
       b || batch ? el('p', '', donors ? w.checkRecovered : w.copyDone) : null,
       raw(w.technical, out),
-      actions(button(w.done, dismiss), openSaved,
+      actions(button(w.done, dismiss), saving ? openSavedButton(target, out.model_id, finish) : null,
         op === 'create' ? receiptKits(out.vault_id, p.destination)
           : b || batch ? receiptKits(d.id, d.path) : null,
         b || batch ? primary(batch ? w.verifyAll : w.verify, () => verifyReview(m, d)) : null),

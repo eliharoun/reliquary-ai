@@ -735,6 +735,35 @@ function sizeForm(d, model, check, fields, key, back, convert = false) {
   show()
 }
 
+function showConversionReceipt(d, receipt) {
+  const finish = () => reload(d.id, 'models')
+  sheet(w.convertFinished, el('section', 'convertReceipt',
+    success(receipt.created ? w.convertCreated : w.convertReused),
+    fact(w.receipt, receipt.id), fact(w.drive, driveInfo(d)), fact(w.convertParent, receipt.parent),
+    fact(w.convertChild, receipt.model), fact(w.content, receipt.content_id),
+    fact(w.convertDigest, receipt.sha256), fact(w.convertBytes, format('sizeBytes', {count:receipt.bytes})),
+    el('p', 'muted', w.convertQuality)), actions(button(w.done, dismiss, 'convertDone'),
+    openSavedButton(d.id, receipt.model, finish, receipt.content_id)))
+  afterReceipt = finish
+}
+
+function showConversionUncertain(d) {
+  const error = el('p', 'error convertError', w.convertUncertain)
+  error.role = 'alert'
+  const refresh = primary(w.convertRefresh, () => {
+    if (busy || !dialog.open || !refresh.isConnected) return
+    return reload(d.id, 'models')
+  })
+  refresh.classList.add('convertRefresh')
+  const fault = dialog.open && dialog.querySelector('.error')
+  const controls = dialog.querySelector('.actions')
+  if (fault && controls) {
+    // Retain the specific problem, including its code and any space details.
+    fault.after(error)
+    controls.replaceChildren(close(), refresh)
+  } else sheet(w.convertReview, error, actions(close(), refresh))
+}
+
 function sizePlanView(d, model, plan, fields, back, convert, minimum) {
   const p = convert ? plan.sizing : plan
   const title = convert ? w.convertReview : w.sizeReview
@@ -763,23 +792,17 @@ function sizePlanView(d, model, plan, fields, back, convert, minimum) {
     const receipt = await request(convert ? 'convertapprove' : 'sizeapprove', {drive:p.drive,model:p.model,id:p.id}, null)
     if (receipt === false && active === d) return back()
     if (active !== d || !(convert ? conversionReceiptMatches(receipt,plan,minimum) : sizeReceiptMatches(receipt,p))) {
-      await request('cancel', {}, null)
-      const error = convert ? el('p', 'error convertError', w.convertUncertain) : el('p', 'error sizeError', w.sizeUncertain)
+      // A worker error already consumed the review. Keep its exact message.
+      if (!convert || receipt !== undefined) await request('cancel', {}, null)
+      if (convert) return showConversionUncertain(d)
+      const error = el('p', 'error sizeError', w.sizeUncertain)
       error.role = 'alert'
       const fault = dialog.querySelector('.error')
       if (fault) fault.after(error)
       else sheet(title, error, actions(close()))
       return
     }
-    if (convert) {
-      afterReceipt = () => reload(d.id, 'models')
-      return sheet(w.convertFinished, el('section', 'convertReceipt',
-        success(receipt.created ? w.convertCreated : w.convertReused),
-        fact(w.receipt, receipt.id), fact(w.drive, driveInfo(d)), fact(w.convertParent, receipt.parent),
-        fact(w.convertChild, receipt.model), fact(w.content, receipt.content_id),
-        fact(w.convertDigest, receipt.sha256), fact(w.convertBytes, exact(receipt.bytes)),
-        el('p', 'muted', w.convertQuality)), actions(button(w.done, dismiss, 'convertDone')))
-    }
+    if (convert) return showConversionReceipt(d, receipt)
     sheet(w.sizeFinished, el('section', 'sizeReceipt', modelInfo(model), fact(w.receipt, receipt.id),
       fact(w.weightCeiling, exact(receipt.target_bytes)), fact(w.sizeMinimum, exact(receipt.minimum_tensor_bytes)),
       fact(w.sizeMaximum, exact(receipt.maximum_tensor_bytes)), el('p', 'muted', w.sizeLimits)), actions(close()))

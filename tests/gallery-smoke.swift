@@ -1782,6 +1782,32 @@ func smoke(_ host: Host) {
       const picker=one('.engineCacheTarget')
       if(picker.options.length!==1||picker.value!==target||one('.engineCacheKey').value!==key||
         !one('dialog').innerText.includes(version))throw Error('wrong cache selection')
+      // Presentation only. No tool has been approved or invoked.
+      if(cached){
+        window.smokeConversion(null)
+        if(!one('.convertRefresh')||one('dialog').innerText.includes('reuse verified progress'))
+          throw Error('misleading conversion retry')
+        click('.convertRefresh')
+        await wait(()=>!one('dialog[open]') && one('.tile'))
+        window.smokeConversion(false)
+        if(!one('.convertReceipt')?.innerText.includes(model))throw Error('missing reused copy')
+        const old=one('.tile')
+        click('.convertDone')
+        await wait(()=>!old.isConnected && !one('dialog[open]'))
+        if(one('.tile'))throw Error('closing the receipt lost the filters')
+        window.smokeConversion(true, true)
+        click('.openSaved')
+        await wait(()=>one('dialog .error'))
+        if(one('.inspectSaved')||!one('dialog').innerText.includes('PLAN_CHANGED'))
+          throw Error('opened the wrong content')
+        window.smokeConversion(true)
+        const open=one('.openSaved')
+        open.click()
+        await wait(()=>one('dialog[open] .inspectSaved'))
+        if(!one('dialog .identity')?.textContent.includes(model)||one('.tile')?.dataset.id!==model)
+          throw Error('open did not reveal the matching saved copy')
+        open.click()
+      }
       """, arguments: ["details": CommandLine.arguments[3]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()

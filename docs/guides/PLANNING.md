@@ -393,7 +393,12 @@ SHA-256 values and choose the folder containing only `imatrix.gguf`.
 If the review is ready, choose **Continue to Mac approval**. Compare the
 separate Mac dialog with your review before entering the full plan hash.
 Choose **Convert and save once** to proceed or **Cancel** to decline.
-If you use **Stop conversion**, refresh the library before trying again.
+If you use **Stop conversion**, choose **Refresh library** and check the
+vault before trying again. A save may have finished just before you stopped.
+
+After a successful save, **Open saved model** clears your search and
+filters and checks the saved copy against the receipt before opening it.
+Choose **Done** to refresh the library with your filters in place.
 
 In the CLI [sizing example](#review-offline-sizing), replace
 `--size-with-matrix` with `--convert-with-matrix`. Keep `--dry-run`

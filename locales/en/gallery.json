@@ -729,6 +729,7 @@
   "convertWaiting": "Waiting for Mac approval or conversion results…",
   "convertStop": "Stop conversion",
   "convertUncertain": "Couldn’t confirm whether the smaller copy was saved. Refresh the library and check the drive before starting another review.",
+  "convertRefresh": "Refresh library",
   "convertFinished": "Smaller copy verified",
   "convertCreated": "Saved a smaller version alongside the original.",
   "convertReused": "Verified the existing smaller version.",

@@ -6,6 +6,23 @@ import subprocess
 def compile_host(root, env):
     test = root / "main.swift"
     host = Path("desktop/Host.swift").read_text()
+    # Exercise receipt presentation with the existing disposable model. These
+    # callbacks never grant approval, invoke a writer or replace the worker.
+    end = "</script></body></html>"
+    assert host.count(end) == 1
+    host = host.replace(end, """
+    window.smokeConversion = (created, stale = false) => {
+      if (created === null) return showConversionUncertain(active)
+      const copy = rows[0]
+      query = 'not-a-matching-model'
+      filters = {favorite:true}
+      showConversionReceipt(active, {
+        id:'0193a000-1111-7000-8000-1111ccdd1234', drive:active.id,
+        parent:'0193a000-1111-7000-8000-1111ccdd1235', model:copy.id,
+        content_id:stale ? 'e'.repeat(64) : copy.content_id, sha256:'1'.repeat(64), bytes:512, created
+      })
+    }
+    """ + end)
     # Observe operation names at dispatch without retaining request arguments.
     dispatch = "    let packet = data"
     assert host.count(dispatch) == 1
