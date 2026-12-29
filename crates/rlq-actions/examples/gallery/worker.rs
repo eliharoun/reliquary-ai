@@ -49,6 +49,12 @@ enum Request {
         index: Option<String>,
     },
     #[cfg(feature = "https")]
+    Ollamaimport {
+        drive: String,
+        model: String,
+        folder: String,
+    },
+    #[cfg(feature = "https")]
     Providerloaded {
         id: String,
         drive: String,
@@ -596,6 +602,19 @@ impl Session {
                 return Ok(response);
             }
             #[cfg(feature = "https")]
+            Request::Ollamaimport {
+                drive,
+                model,
+                folder,
+            } => {
+                let cx = self.active_model_context(&drive, &model)?;
+                if env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
+                    return Err(Fault::Offline);
+                }
+                let review = DesktopReview::import_ollama(cx, &model, folder.into())?;
+                return self.present_for_drive(&drive, review);
+            }
+            #[cfg(feature = "https")]
             Request::Providerloaded {
                 id,
                 drive,
@@ -1036,6 +1055,15 @@ impl Session {
                     return clear_history(&self.home, &plan, grant);
                 }
                 let review = pending.ok_or(Fault::Replay)?;
+                if let Input::ImportOllama { model, .. } = &review.plan().input {
+                    if !cfg!(feature = "https")
+                        || env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1")
+                    {
+                        return Err(Fault::Offline);
+                    }
+                    let id = review.plan().vault_id.as_deref().ok_or(Fault::Changed)?;
+                    self.active_model_context(id, model)?;
+                }
                 if matches!(
                     review.plan().input,
                     Input::AddKit

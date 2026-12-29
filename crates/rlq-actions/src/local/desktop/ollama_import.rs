@@ -1,0 +1,164 @@
+use super::*;
+
+#[test]
+fn only_one_typed_ollama_import_is_authorized() -> Result<()> {
+    let root = desktop_fixture()?;
+    let cx = || Context::desktop(root.join("private"), root.join("vault"));
+    let mut p = cx()?.plan(Input::Register)?;
+    let model = Uuid::now_v7().to_string();
+    p.input = Input::ImportOllama {
+        model: model.clone(),
+        version: "0.35.1".into(),
+        store_probe_bytes: Some(32),
+        folder_digest: "b".repeat(64),
+        port: ollama::port(),
+    };
+    assert!(DesktopReview::prepare(cx()?, p.input.clone()).is_err());
+    assert!(
+        DesktopReview::import_ollama(
+            Context::new(root.join("private"), root.join("vault"), false)?,
+            &model,
+            root.clone()
+        )
+        .is_err()
+    );
+    assert!(DesktopReview::import_ollama(cx()?, "sample", root.clone()).is_err());
+    let address = format!("127.0.0.1:{}", ollama::port());
+    p.destination = format!("{address}/reliquary/{}", p.plan_id);
+    p.effect = Effect::Costly;
+    p.network = true;
+    p.execution = true;
+    p.disclosure = true;
+    p.offline = false;
+    p.copy_bytes = 1;
+    p.peak_bytes = 2 + (128 << 20);
+    p.files = vec![Selection {
+        path: "weights.gguf".into(),
+        size: 1,
+        sha256: "a".repeat(64),
+    }];
+    assert!(Approval::desktop(&p).is_err());
+    for typed in [
+        None,
+        Some("yes"),
+        Some("localhost:11434"),
+        Some("127.0.0.1:11434 "),
+    ] {
+        assert!(Approval::desktop_ollama(&p, typed).is_err());
+    }
+    Approval::desktop_ollama(&p, Some(&address))?;
+    for mutate in [
+        |p: &mut Plan| p.network = false,
+        |p: &mut Plan| p.execution = false,
+        |p: &mut Plan| p.disclosure = false,
+        |p: &mut Plan| p.trust_change = true,
+        |p: &mut Plan| p.offline = true,
+        |p: &mut Plan| p.copy_bytes = 2,
+        |p: &mut Plan| p.destination.push('x'),
+        |p: &mut Plan| p.files.clear(),
+        |p: &mut Plan| {
+            if let Input::ImportOllama {
+                store_probe_bytes, ..
+            } = &mut p.input
+            {
+                *store_probe_bytes = None;
+            }
+        },
+    ] {
+        let mut bad = p.clone();
+        mutate(&mut bad);
+        assert!(Approval::desktop_ollama(&bad, Some(&address)).is_err());
+    }
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)?;
+    Ok(())
+}
+
+impl DesktopReview {
+    /// Only this owned review can enable desktop execution of a local import.
+    /// Resolving the source and planning the copy never contacts the service.
+    pub fn import_ollama(mut context: Context, model: &str, folder: PathBuf) -> Result<Self> {
+        if !context.offline_desktop()
+            || context.provider_folder.is_some()
+            || context.desktop_engine_action.is_some()
+        {
+            return Err(Fault::Restricted);
+        }
+        if std::env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
+            return Err(Fault::Offline);
+        }
+        records::id(model).map_err(|_| Fault::Invalid)?;
+        let profile = Profile::capture(&context)?;
+        let binding = profile.binding(&context)?;
+        let vault = context.open()?;
+        let generation = vault.generation(&context.vault)?;
+        let input = context.ollama_selection(model, folder)?;
+        if !matches!(&input,Input::ImportOllama{model: id,..} if id == model) {
+            return Err(Fault::Changed);
+        }
+        context.desktop_engine_action = Some(Box::new(input.clone()));
+        context.offline = false;
+        let plan = context.plan(input)?;
+        generation.verify_vault(&vault, &context.vault)?;
+        profile.verify(&context, &binding)?;
+        if !plan.is_desktop_ollama() {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self { context, plan })
+    }
+}
+
+impl Plan {
+    pub(crate) fn is_desktop_ollama(&self) -> bool {
+        let Input::ImportOllama {
+            model,
+            folder_digest,
+            port,
+            version,
+            store_probe_bytes: Some(32),
+        } = &self.input
+        else {
+            return false;
+        };
+        self.caller == "desktop"
+            && !self.offline
+            && self.network
+            && self.execution
+            && self.disclosure
+            && !self.permanent
+            && !self.trust_change
+            && self.effect == Effect::Costly
+            && *port != 0
+            && *port == ollama::port()
+            && version == "0.35.1"
+            && records::id(model).is_ok()
+            && self
+                .vault_id
+                .as_deref()
+                .is_some_and(|v| records::id(v).is_ok())
+            && records::id(&self.plan_id).is_ok()
+            && self.destination == format!("127.0.0.1:{port}/reliquary/{}", self.plan_id)
+            && crate::catalogue::hex(folder_digest, 64)
+            && self.download_bytes == 0
+            && self.copy_bytes > 0
+            && self
+                .copy_bytes
+                .checked_mul(2)
+                .and_then(|n| n.checked_add(128 << 20))
+                .is_some_and(|peak| peak <= self.peak_bytes)
+            && matches!(self.files.as_slice(), [file] if file.path=="weights.gguf" && file.size==self.copy_bytes && crate::catalogue::hex(&file.sha256,64))
+            && self.remote.is_none()
+            && self.kit.is_none()
+            && self.deletions.is_empty()
+            && self.pack_items.is_empty()
+            && self.batch.is_empty()
+            && self.inverse.is_none()
+            && self.adoption.is_none()
+            && self.removal.is_none()
+            && self.backup.is_none()
+            && self.engine_damage.is_empty()
+            && self.vault_contents.is_empty()
+            && self.removal_history.is_empty()
+            && self.evidence_storage.is_none()
+            && self.web_retry_bytes.is_none()
+    }
+}

@@ -2,6 +2,7 @@
 from hashlib import sha256
 import http.client
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -79,7 +80,13 @@ def exercise(root, vault, run, report, name, data):
             assert server.poll() is None and not manifest.exists()
             assert not (models/"blobs"/("sha256-"+digest)).exists()
             store_probe(models,port)
+            gallery = os.environ.get("RLQ_GALLERY_IMPORT") == "1"
+            if gallery:
+                from contracts.gallery_ollama import gallery_import
+                gallery_import(root, vault, models, port, model, data, server, apply=False)
             product_import(root,vault,models,port,source,data,original)
+            if gallery:
+                gallery_import(root, vault, models, port, model, data, server, apply=True)
             assert (models/"blobs"/("sha256-"+digest)).read_bytes()==data
             result=subprocess.run([*command,"create",slug,"-f","Modelfile"],**opts,
                                   capture_output=True,timeout=30)

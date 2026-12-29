@@ -70,8 +70,10 @@ def exercise(root, vault, run, report, data, binary):
                 if mode == "context":
                     row["context_length"] = 128
             assert self.path in ("/api/ps", "/api/version", "/api/tags")
-            self.reply(json.dumps(dict(version="0.35.1") if self.path == "/api/version"
-                                  else dict(models=[row])).encode())
+            doc = dict(version="0.35.1") if self.path == "/api/version" else dict(models=[row])
+            if mode == "error-" + self.path.removeprefix("/api/"):
+                doc["error"] = "unavailable"
+            self.reply(json.dumps(doc).encode())
 
         def do_POST(self):
             assert self.path == "/api/chat"
@@ -189,7 +191,8 @@ def exercise(root, vault, run, report, data, binary):
             session("no")
             session(address, False, "--offline")
             assert not requests
-            for mode in ("remote", "changed", "context", "remote-tag", "rewrite"):
+            for mode in ("remote", "changed", "context", "remote-tag", "rewrite",
+                         "error-version", "error-tags", "error-ps"):
                 requests.clear()
                 session(address+"\nsecret-prompt\n/quit")
                 assert not chats and requests

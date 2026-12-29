@@ -1183,11 +1183,24 @@ impl Approval {
         })
     }
     #[cfg(unix)]
+    pub(crate) fn desktop_ollama(plan: &Plan, typed: Option<&str>) -> Result<Self> {
+        if !plan.is_desktop_ollama()
+            || typed != plan.destination.split_once('/').map(|(host, _)| host)
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self {
+            permanent: false,
+            hash: plan.plan_hash.clone(),
+        })
+    }
+    #[cfg(unix)]
     pub(crate) fn desktop(plan: &Plan) -> Result<Self> {
         if plan.kit.is_some()
             || matches!(
                 plan.input,
                 Input::AddKit
+                    | Input::ImportOllama { .. }
                     | Input::AddEngine { .. }
                     | Input::RepairEngine { .. }
                     | Input::RemoveEngine { .. }

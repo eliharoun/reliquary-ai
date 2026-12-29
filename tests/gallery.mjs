@@ -610,6 +610,46 @@ test('private cache review binds the original, target, signer, action and destin
 })
 
 import {providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
+import {canImportOllama, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
+
+test('only a tested, local Ollama estimate can offer a separate import', () => {
+  const provider = {engine:'ollama',weight_match:null,installation_checked:true,
+    tested_cli_version:'0.35.1',import_approved:false,weight_copy_bytes:123,requires_drive:false}
+  assert.ok(canImportOllama(provider,false))
+  assert.ok(!canImportOllama(provider,true))
+  assert.ok(!canImportOllama(provider,undefined))
+  assert.ok(!canImportOllama(null,false))
+  for (const change of [{engine:'lmstudio'},{weight_match:false},{weight_match:true},{installation_checked:false},
+    {tested_cli_version:'0.35.2'},{import_approved:true},{weight_copy_bytes:0},{requires_drive:true}])
+    assert.ok(!canImportOllama({...provider,...change},false))
+})
+
+test('Ollama import binds one GGUF, exact CLI, probe, costs, fixed service and unique tag to its receipt', () => {
+  const fields = {drive:'vault',model:'model',version:'0.35.1',weightBytes:123}
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const input = {action:'import_ollama',model:fields.model,version:fields.version,port:11434,
+    store_probe_bytes:32,folder_digest:'a'.repeat(64)}
+  const file = {path:'weights.gguf',size:123,sha256:'c'.repeat(64)}
+  const plan = {version:1,plan_id:id,plan_hash:'b'.repeat(64),vault_id:fields.drive,caller:'desktop',
+    destination:'127.0.0.1:11434/reliquary/'+id,input,files:[file],effect:'costly',permanent:false,
+    network:true,disclosure:true,execution:true,offline:false,trust_change:false,
+    created_at:1700000000,expires_at:1700001800,download_bytes:0,copy_bytes:123,peak_bytes:2**28,free_bytes:2**32}
+  assert.ok(ollamaImportMatches(plan,fields))
+  for (const change of [{caller:'cli'},{vault_id:'other'},{destination:plan.destination+'x'},
+    {destination:plan.destination.replace('11434','1234')},{network:false},{disclosure:false},
+    {execution:false},{offline:true},{permanent:true},{trust_change:true},{effect:'read'},
+    {plan_id:'other'},{plan_hash:'bad'},{expires_at:0},{copy_bytes:124},{peak_bytes:246},{free_bytes:123},
+    {files:[]},{files:[file,file]},{files:[{...file,path:'other.gguf'}]},{files:[{...file,sha256:'bad'}]},
+    {remote:{}},{deletions:[{}]}])
+    assert.ok(!ollamaImportMatches({...plan,...change},fields))
+  for (const change of [{model:'other'},{action:'add'},{port:1234},{version:'0.35.2'},
+    {store_probe_bytes:undefined},{store_probe_bytes:64},{folder_digest:'bad'}])
+    assert.ok(!ollamaImportMatches({...plan,input:{...input,...change}},fields))
+  const receipt = {operation_id:id,vault_id:fields.drive,model_id:fields.model,ollama_tag:'reliquary/'+id}
+  assert.ok(ollamaReceiptMatches(receipt,plan))
+  for (const change of [{operation_id:'other'},{vault_id:'other'},{model_id:'other'},{ollama_tag:'reliquary/other'}])
+    assert.ok(!ollamaReceiptMatches({...receipt,...change},plan))
+})
 
 test('running app inventory is bound to the matched comparison and exact loopback address', () => {
   const id = '0193a000-1111-7000-8000-1111ccdd1234'

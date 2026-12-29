@@ -175,6 +175,11 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (edit && ((op === 'approve' && operation?.ollama) ||
+        (op === 'ollamaimport' && reply.error !== 'NOT_ENOUGH_SPACE'))) {
+        edit(reply)
+        return
+      }
       if (edit === reopenSettings && ['PLAN_CHANGED', 'PLAN_USED', 'PLAN_EXPIRED'].includes(reply.error)) {
         reopenSettings()
         return
@@ -246,8 +251,11 @@ async function request(op, fields = {}, text = w.working, edit) {
       problem(reply.error, edit, reply, online)
       return
     }
+    if (edit && op === 'approve' && operation?.ollama && !reply.result)
+      return edit({error:'CHECK_INCOMPLETE'})
     return reply.result
   } catch {
+    if (edit && op === 'approve' && operation?.ollama) return edit({error:'CHECK_INCOMPLETE'})
     problem('CHECK_INCOMPLETE')
   } finally {
     busy = false

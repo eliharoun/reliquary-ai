@@ -388,6 +388,50 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--ollama-review" {
+    check("""
+      await wait(()=>one('.tile'))
+      click('.cover')
+      click('.providerCheck')
+      await wait(()=>one('.providerSubmit'))
+      if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
+      click('.providerSubmit')
+      await wait(()=>one('.providerResults'))
+      if(!one('.ollamaImport'))throw Error('the tested Ollama CLI is required for import review')
+      click('.ollamaImport')
+      await wait(()=>one('.ollamaReview')&&one('.ollamaConfirmation'))
+      const address='127.0.0.1:11434'
+      const text=one('.ollamaReview').textContent
+      for(const value of [modelID,storePath,digest,address,'reliquary/','0.35.1']){
+        if(!text.includes(value))throw Error('incomplete Ollama review')
+      }
+      if(document.activeElement!==one('.ollamaCancel'))throw Error('Ollama review must default to cancel')
+      const field=one('.ollamaConfirmation')
+      const approve=one('.ollamaApprove')
+      const type=value=>{field.value=value;field.dispatchEvent(new Event('input'))}
+      if(field.value||!approve.disabled)throw Error('Ollama review must begin unconfirmed')
+      for(const value of ['localhost:11434',address+' ',address+'0']){
+        type(value)
+        if(!approve.disabled)throw Error('incorrect Ollama endpoint accepted')
+      }
+      type(address)
+      if(approve.disabled)throw Error('exact Ollama endpoint refused')
+      click('.ollamaCancel')
+      await wait(()=>one('.providerSubmit')&&!one('.ollamaReview'))
+      """, arguments: [
+        "storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
+        "digest": CommandLine.arguments[5]
+      ]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 1,
+          observedOperations == ["list", "providercheck", "ollamafolder", "ollamaimport", "cancel"]
+        else { print(observedOperations); exit(10) }
+        print("Native Ollama store review, exact endpoint confirmation and cancellation passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {
     check("""
       await wait(()=>one('.tile'))
@@ -1815,6 +1859,10 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--ollama-review" {
+    guard picks == 1 else { return nil }
+    return CommandLine.arguments[3]
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {
     guard picks <= 2 else { return nil }
     return CommandLine.arguments[3]

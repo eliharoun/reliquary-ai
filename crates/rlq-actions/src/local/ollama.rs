@@ -1,4 +1,4 @@
-//! CLI-only imports and chat. Inventory validation is shared with the gallery.
+//! Shared imports and CLI chat. Inventory validation is shared with the gallery.
 //! A provider response alone cannot prove which weights were stored.
 use super::*;
 #[cfg(feature = "https")]
@@ -15,6 +15,9 @@ impl Context {
         if self.caller != "cli" || self.kit.is_some() {
             return Err(Fault::Restricted);
         }
+        self.ollama_selection(selector, folder)
+    }
+    pub(super) fn ollama_selection(&mut self, selector: &str, folder: PathBuf) -> Result<Input> {
         let folder = host_path(folder)?;
         separate(&folder, &self.vault)?;
         separate(&folder, &self.home)?;
@@ -39,7 +42,7 @@ impl Context {
         Err(Fault::Unsupported)
     }
 }
-fn port() -> u16 {
+pub(super) fn port() -> u16 {
     #[cfg(feature = "https")]
     {
         rlq_source::local_chat::ollama_port()
@@ -58,7 +61,11 @@ mod native {
         let get = |tags| {
             let data =
                 rlq_source::local_chat::ollama_import_check(tags).map_err(|_| Fault::Offline)?;
-            records::parse(&data).map_err(|_| Fault::Damage)
+            let doc = records::parse(&data).map_err(|_| Fault::Damage)?;
+            if doc.get("error").is_some() {
+                return Err(Fault::Damage);
+            }
+            Ok::<_, Fault>(doc)
         };
         if get(false)?.get("version").and_then(|x| x.as_str()) != Some("0.35.1") {
             return Err(Fault::Unsupported);
@@ -114,7 +121,11 @@ mod native {
                 return Err(Fault::Invalid);
             };
             let folder = self.provider_folder.as_ref().ok_or(Fault::Restricted)?;
-            if self.caller != "cli"
+            let desktop = self.caller == "desktop"
+                && self.desktop_engine_action.as_deref() == Some(input)
+                && self.kit.is_none()
+                && std::env::var_os("RELIQUARY_OFFLINE").is_none_or(|v| v != "1");
+            if (self.caller != "cli" && !desktop)
                 || self.offline
                 || *approved != port()
                 || *approved == 0
@@ -188,10 +199,13 @@ mod native {
             }];
             let destination = format!("127.0.0.1:{approved}/reliquary/{id}");
             let obj = home.identity();
+            let pin_name = format!("{}-{model}.pin", v.id);
+            let pin_stamp = Stamp::read(&home.read(&pin_name)?)?;
             let baseline = digest(&(
                 v.descriptor_digest(),
                 &check.observation,
                 &check.pin,
+                pin_stamp,
                 stamp,
                 obj.device,
                 obj.inode,
@@ -239,7 +253,9 @@ mod native {
                         return Err(Fault::Cancelled);
                     }
                     lock.verify()?;
-                    if root.ollama_store()? != blobs
+                    if Profile::capture(self)?.binding(self)? != p.private_context
+                        || Stamp::read(&home.read(&pin_name)?)? != pin_stamp
+                        || root.ollama_store()? != blobs
                         || self
                             .local(false)?
                             .is_none_or(|current| current.identity() != obj)
@@ -258,6 +274,7 @@ mod native {
                 let probe = || -> Result<()> {
                     valid()?;
                     service(id, false)?;
+                    valid()?;
                     root.probe_ollama(blobs, |digest| {
                         valid().ok()?;
                         rlq_source::local_chat::ollama_blob_visible(digest).ok()
@@ -285,6 +302,9 @@ mod native {
                         return Err(Fault::InsufficientSpace);
                     }
                     self.verify_input(&v, &selection)?;
+                    if Timestamp::now().as_second() >= p.expires_at {
+                        return Err(Fault::Expired);
+                    }
                     rlq_engine::supervision::import(
                         &tree,
                         &work,
@@ -293,8 +313,10 @@ mod native {
                         || valid().map_err(|_| std::io::ErrorKind::Interrupted.into()),
                     )
                     .map_err(|_| Fault::Unsupported)?;
+                    valid()?;
                     let manifest = service(id, true)?.ok_or(Fault::Damage)?;
                     rlq_source::import::verified_ollama_import(&root, &item, sum, &manifest)?;
+                    valid()?;
                     if service(id, true)?.as_deref() != Some(&manifest) {
                         return Err(Fault::Changed);
                     }

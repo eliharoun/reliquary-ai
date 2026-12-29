@@ -145,6 +145,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   private var emergency = EmergencySelection()
   private var kitFolder: String?
   private var enginePick: (fields: [String: String], folder: String)?
+  private var ollamaPick: (fields: [String: String], folder: String)?
   var pick: () -> String? = {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
@@ -245,6 +246,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     _ controller: WKUserContentController, didReceive message: WKScriptMessage,
     replyHandler: @escaping (Any?, String?) -> Void
   ) {
+    // A provider store selection is single-use, even across malformed requests.
+    let store = ollamaPick
+    ollamaPick = nil
     if busy, message.frameInfo.isMainFrame, let stop = message.body as? [String: String],
       stop == ["op": "interrupt"], process.isRunning
     {
@@ -302,6 +306,26 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       runtimeSigner = nil
     }
     switch op {
+    case "ollamafolder":
+      guard Set(request.keys) == ["op", "drive", "model"] else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      folder = nil
+      busy = true
+      let path = pick()
+      busy = false
+      if let path {
+        request["op"] = "ollamaimport"
+        ollamaPick = (request, path)
+      }
+      pickedPath = path ?? ""
+    case "ollamaimport":
+      guard let store, request == store.fields else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      request["folder"] = store.folder
     case "addengine":
       guard let grant, request == grant.fields else {
         replyHandler(["error": "INVALID_INPUT"], nil)
@@ -360,7 +384,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     default: break
     }
     // Editing a selection also retires any previous worker approval.
-    let edited = ["enginefolder", "kitfolder", "emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
+    let edited = ["enginefolder", "kitfolder", "ollamafolder", "emergencyPick", "emergencyRemove", "emergencyReset"].contains(op)
     if edited { request = ["op": "cancel"] }
     let chosenPath = pickedPath
     let chosenEngine = selectedEngine

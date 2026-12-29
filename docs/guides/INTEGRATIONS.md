@@ -90,6 +90,19 @@ The service can keep or forward weights. Its version response cannot authenticat
 the folder it uses. Only proceed if you trust it with the full model.
 
 Choose one intact, confirmed single-file chat GGUF that fits the host.
+
+### In the Mac app
+
+1. Open the model in **My models** and select **Check Ollama or LM Studio**.
+2. Select **Ollama** and **Estimate space**. Leave the library comparison for checking a copy you already have.
+3. Select **Choose Ollama models folder** and pick the service’s models root. If you can’t see it in Finder, press **Command-Shift-G** and enter its path.
+4. Check the folder, new tag, weight digest and peak space. Cancel is selected by default. To proceed, type `127.0.0.1:11434` exactly and choose **Import into Ollama**.
+5. Keep the drive connected until verification finishes. Save the displayed tag for loading in Ollama.
+
+If the folder button is missing, check that offline mode is off, the storage estimate found a supported GGUF and the tested CLI version appears. A library comparison offers different actions. Return to the estimate to start a new import.
+
+### From the terminal
+
 Set `STORE` to the absolute models root and replace `MODEL` with its
 Reliquary AI model ID. Check the destination tag, copy size and peak storage before
 approving. The dry run makes no connection.
@@ -99,7 +112,9 @@ rlq --json import-ollama MODEL --provider-folder "$STORE" --dry-run > import-pla
 rlq --apply-plan import-plan.json --yes import-ollama MODEL --provider-folder "$STORE"
 ```
 
-The second command checks the store before staging and again before
+### What happens after approval
+
+Both interfaces check the store before staging and again before
 upload. Each check creates a fresh 32-byte random blob and removes it
 after checking whether the service can see it. A mismatch stops the import.
 This helps detect a wrong folder, even for an empty collection. It cannot
@@ -109,7 +124,7 @@ Reliquary AI then sends a verified private copy to Ollama. The original
 stays in the vault. The result names the new `reliquary/<plan-id>` tag
 after matching the tag digest to the stored manifest and checking the
 blobs and original. A failed or interrupted import can leave provider data. Check the tag before making a
-fresh plan. Offline mode refuses this command. No inference runs.
+fresh plan. Offline mode disables importing into Ollama. No inference runs.
 
 ## Chat with an already loaded Ollama import
 

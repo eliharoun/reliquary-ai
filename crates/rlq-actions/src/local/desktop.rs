@@ -8,6 +8,7 @@ mod engine_repair_local;
 mod engines;
 pub(super) use engines::ENGINE_LIMIT;
 mod kits;
+mod ollama_import;
 mod packs;
 pub use packs::DesktopPack;
 
@@ -419,6 +420,9 @@ impl DesktopReview {
             return Err(Fault::Changed);
         }
         let approval = match typed {
+            confirmation if matches!(p.input, Input::ImportOllama { .. }) => {
+                Approval::desktop_ollama(p, confirmation)?
+            }
             confirmation
                 if matches!(
                     p.input,

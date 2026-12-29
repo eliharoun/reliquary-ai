@@ -1,4 +1,41 @@
-// Read-only previews. Discovery paths stay in the picker and never become request fields.
+// Discovery paths stay in the picker. Import needs a separate, native folder choice.
+const ollamaAddress = '127.0.0.1:11434'
+const ollamaBuild = '0.35.1'
+
+export function canImportOllama(provider, offline) {
+  return offline === false && provider?.engine === 'ollama' && provider.weight_match === null &&
+    provider.installation_checked === true && provider.tested_cli_version === ollamaBuild &&
+    provider.import_approved === false && provider.requires_drive === false &&
+    Number.isSafeInteger(provider.weight_copy_bytes) && provider.weight_copy_bytes > 0
+}
+
+export function ollamaImportMatches(p, {drive, model, version, weightBytes}) {
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+  const input = p?.input
+  if (!drive || !model || version !== ollamaBuild || input?.action !== 'import_ollama' ||
+    input.model !== model || input.version !== version || input.store_probe_bytes !== 32 ||
+    input.port !== 11434 || !digest(input.folder_digest) || Object.keys(input).length !== 6 ||
+    p.version !== 1 || p.caller !== 'desktop' || p.vault_id !== drive || p.effect !== 'costly' ||
+    p.permanent !== false || p.trust_change !== false || p.offline !== false || p.network !== true ||
+    p.execution !== true || p.disclosure !== true || p.download_bytes !== 0 || !digest(p.plan_hash) ||
+    typeof p.plan_id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(p.plan_id) ||
+    p.destination !== ollamaAddress + '/reliquary/' + p.plan_id ||
+    ![weightBytes,p.peak_bytes,p.free_bytes,p.created_at,p.expires_at].every(n => Number.isSafeInteger(n) && n > 0) ||
+    p.expires_at !== p.created_at + 1800 || p.copy_bytes !== weightBytes ||
+    p.peak_bytes < 2 * (weightBytes + 64 * 2 ** 20) || p.free_bytes - p.peak_bytes < 2 ** 31 ||
+    !Array.isArray(p.files) || p.files.length !== 1 ||
+    ['remote','backup','batch','kit','pack_items','engine_damage','deletions','removal','inverse',
+      'web_retry_bytes','removal_history','vault_contents','adoption','evidence_storage'].some(k => k in p))
+    return false
+  const [file] = p.files
+  return file?.path === 'weights.gguf' && file.size === weightBytes && digest(file.sha256)
+}
+
+export function ollamaReceiptMatches(receipt, plan) {
+  return receipt?.operation_id === plan.plan_id && receipt.vault_id === plan.vault_id &&
+    receipt.model_id === plan.input.model && receipt.ollama_tag === 'reliquary/' + plan.plan_id
+}
+
 function providerForm(model) {
   const drive = active
   const option = (value, text) => {
@@ -116,9 +153,78 @@ function showProviderReport(model, {engine, mode, report, inquiry}, candidate, e
     edit()
   }
   const review = () => providerInquiry(model, engine, inputs.context, inquiry, adjust, edit)
+  const offer = !candidate && !inquiry && canImportOllama(p, offline)
   sheet(w.providerCheck, section, warning(w.providerLimit), raw(w.technical, report),
+    offer ? el('p', 'muted', w.ollamaChooseHint) : null,
     actions(close(), button(w.adjust, adjust, 'providerAdjust'),
+      offer ? button(w.ollamaImport, () => planOllama(model, p, edit), 'ollamaImport') : null,
       inquiry ? button(w.providerLoaded, review, 'providerLoaded') : null))
+}
+
+async function planOllama(model, provider, edit) {
+  if (busy || !canImportOllama(provider, offline)) return
+  const drive = active
+  const fields = {drive:drive.id, model:model.id}
+  const folder = await request('ollamafolder', fields, null)
+  if (!folder) return
+  if (active !== drive || offline || typeof folder !== 'string' || !folder.startsWith('/')) {
+    await request('cancel', {}, null)
+    return problem('PLAN_CHANGED')
+  }
+  const plan = await request('ollamaimport', fields, w.pending, reply => {
+    sheet(w.ollamaImport, warning(w.ollamaUnavailable), fact(w.ollamaFolder, folder),
+      el('p', 'muted', safe(reply.error)), actions(close(), button(w.adjust, edit, 'providerAdjust')))
+  })
+  if (plan === undefined) return
+  if (offline || active !== drive || !ollamaImportMatches(plan, {...fields,
+    version:provider.tested_cli_version, weightBytes:provider.weight_copy_bytes})) {
+    await request('cancel', {}, null)
+    return problem('PLAN_CHANGED')
+  }
+  reviewing = true
+  const typed = el('input', 'rename ollamaConfirmation')
+  typed.autocomplete = 'off'
+  typed.spellcheck = false
+  const cancel = button(w.cancel, async () => {
+    if (busy || !reviewing || !cancel.isConnected) return
+    reviewing = false
+    if (await request('cancel', {}, null) !== undefined) edit()
+  }, 'ollamaCancel')
+  const tag = 'reliquary/' + plan.plan_id
+  const destination = () => el('div', '', fact(w.ollamaFolder, folder),
+    fact(w.providerAddress, ollamaAddress), fact(w.ollamaTag, tag))
+  const expired = () => Date.now() >= plan.expires_at * 1000
+  const approve = primary(w.ollamaApprove, async () => {
+    if (busy || !reviewing || !approve.isConnected || approve.disabled || expired() ||
+      typed.value !== ollamaAddress) return
+    if (offline || active !== drive) return cancel.click()
+    reviewing = false
+    approve.disabled = true
+    sequence = -1
+    operation = {id:plan.plan_id, online:true, ollama:true, summary:destination()}
+    const failure = reply => sheet(w.failed, warning(w.ollamaRemnants), destination(),
+      el('p', '', w[reply.error] || w.wrong), el('p', 'muted', safe(reply.error)), actions(close()))
+    const out = await request('approve', {hash:plan.plan_hash, confirmation:typed.value},
+      w.ollamaWorking, failure)
+    operation = null
+    if (out === undefined) return
+    if (!ollamaReceiptMatches(out, plan)) return failure({error:'CHECK_INCOMPLETE'})
+    sheet(w.ollamaImported, el('div', 'ollamaImported', success(out.ollama_tag)),
+      fact(w.identity, out.model_id), fact(w.receipt, out.operation_id), fact(w.ollamaFolder, folder),
+      el('p', '', w.ollamaChecked), actions(close()))
+  })
+  approve.classList.add('ollamaApprove')
+  approve.disabled = true
+  typed.oninput = () => { approve.disabled = typed.value !== ollamaAddress || expired() }
+  sheet(w.ollamaTitle, el('div', 'ollamaReview', modelInfo(model), destination(),
+    fact(w.ollamaBuild, plan.input.version), fact(w.ollamaWeightHash, plan.files[0].sha256),
+    fact(w.bytes, bytes(plan.copy_bytes)), fact(w.peak, bytes(plan.peak_bytes)),
+    fact(w.available, bytes(plan.free_bytes)), el('p', 'muted', w.ollamaCosts + ' ' + w.reserve),
+    el('p', '', w.ollamaCommand), el('p', '', w.ollamaProbe), warning(w.ollamaDisclosure),
+    el('p', '', w.ollamaRemnants), fact(w.expiry, new Date(plan.expires_at * 1000).toLocaleString('en-GB'))),
+    raw(w.technical, plan), el('label', '', w.ollamaConfirm, typed), actions(cancel, approve))
+  expireReview(approve, plan.expires_at)
+  cancel.focus({preventScroll:true})
 }
 
 function providerInquiry(model, engine, context, {id, address}, cancel, edit) {

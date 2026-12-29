@@ -215,6 +215,34 @@ tasks:
         )
         assert provider_snapshot() == before_providers
 
+        if env.get("RLQ_OLLAMA_REVIEW_SMOKE") == "1":
+            if env.get("RELIQUARY_OFFLINE") == "1":
+                raise ValueError("Ollama import review conflicts with offline mode")
+            import select
+            import socket
+
+            store = local_chat / "review-only-store"
+            store.mkdir(mode=0o700)
+            (store / "blobs").mkdir(mode=0o700)
+            (store / "manifests").mkdir(mode=0o700)
+            review_env = {**env, **environment(local_chat)}
+            review_env.pop("RELIQUARY_OFFLINE")
+            review_env.pop("RLQ_FIXTURE_OLLAMA", None)
+            before_review = provider_snapshot()
+            # Reserve the port before opening the window. Never connect to a
+            # running provider, and never accept a request or serve a response.
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as guard:
+                guard.bind(("127.0.0.1", 11434))
+                guard.listen(1)
+                subprocess.run(
+                    [str(root / "preview"), str(output), "--ollama-review", str(store),
+                     manifest["id"], sha256(originals["model.gguf"]).hexdigest()],
+                    env=review_env, timeout=90, check=True,
+                )
+                assert not select.select([guard], [], [], 0)[0], "Unexpected Ollama connection"
+            assert provider_snapshot() == before_review
+            assert not any((store / "blobs").iterdir())
+
         if env.get("RLQ_LOADED_SMOKE") == "1":
             if env.get("RELIQUARY_OFFLINE") == "1":
                 raise ValueError("Loopback inventory checks conflict with offline mode")

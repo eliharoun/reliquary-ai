@@ -2,8 +2,18 @@
 #[cfg(unix)]
 mod worker;
 #[cfg(unix)]
-fn main() -> std::io::Result<()> {
-    worker::run()
+fn main() -> std::io::Result<std::process::ExitCode> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--import-channel-probe")])
+    {
+        return Ok(std::process::ExitCode::from(
+            rlq_actions::import_probe_exit(),
+        ));
+    }
+    worker::run()?;
+    Ok(std::process::ExitCode::SUCCESS)
 }
 #[cfg(not(unix))]
 fn main() {}
