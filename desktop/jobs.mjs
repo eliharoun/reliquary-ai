@@ -312,6 +312,37 @@ function reportFacts(row) {
     fact(w.reportSize,row.bytes < 1000 ? exact : format('usageAmount',{size:bytes(row.bytes),exact})))
 }
 
+export function reportLocationFields(row) {
+  if (!reportFields(row) || Object.keys(row).length !== 3 || row.state === 'purging') return null
+  return {id:row.id,state:row.state}
+}
+
+export function reportLocationStatus(result) {
+  return result === true ? 'reportRevealed' : result === false ? 'reportRevealCancelled' : null
+}
+
+function reportFinder(row) {
+  if (!reportLocationFields(row)) return null
+  const notice = el('div','muted')
+  notice.role = 'status'
+  const reveal = button(w.reportReveal, async () => {
+    if (busy || !dialog.open || !reveal.isConnected || reveal.disabled) return
+    const fields = reportLocationFields(row)
+    if (!fields) return reportProblem()
+    notice.className = 'muted'
+    notice.textContent = ''
+    reveal.disabled = true
+    const status = reportLocationStatus(await request('reportlocation',fields,null))
+    if (!dialog.open || !reveal.isConnected) return
+    if (!status) return reportProblem()
+    reveal.disabled = false
+    notice.classList.add(status)
+    notice.textContent = w[status]
+    reveal.focus({preventScroll:true})
+  },'reportReveal')
+  return el('div','driveChoices',reveal,notice)
+}
+
 async function comparisonReports(offset = 0) {
   if (busy) return
   reviewing = false
@@ -323,6 +354,7 @@ async function comparisonReports(offset = 0) {
   for (const row of page.reports) {
     const review = action => () => reviewReport(row,action,offset)
     list.append(el('section','workItem reportRow',reportFacts(row),
+      reportFinder(row),
       row.state === 'purging' ? warning(w.reportInterrupted) :
         el('details','reportLocate',el('summary','',w.reportLocate),el('p','muted',w.reportLocateHelp),
           el('pre','approvalCommand','rlq reports locate '+row.id)),

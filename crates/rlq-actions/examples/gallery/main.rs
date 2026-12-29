@@ -3,6 +3,22 @@
 mod worker;
 #[cfg(unix)]
 fn main() -> std::io::Result<std::process::ExitCode> {
+    if std::env::args_os()
+        .skip(1)
+        .any(|arg| arg == "--report-location")
+    {
+        return Ok(
+            if std::env::args_os()
+                .skip(1)
+                .eq([std::ffi::OsString::from("--report-location")])
+                && worker::report_location().is_ok()
+            {
+                std::process::ExitCode::SUCCESS
+            } else {
+                std::process::ExitCode::FAILURE
+            },
+        );
+    }
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     if std::env::args_os()
         .skip(1)

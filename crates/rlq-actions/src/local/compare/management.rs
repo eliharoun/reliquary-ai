@@ -142,14 +142,39 @@ impl ReportChange {
         Ok(json!({"reports":reports,"offset":offset,"unavailable":unavailable,"next_offset":next}))
     }
     pub fn locate(home: PathBuf, ticket: &str) -> Result<PathBuf> {
+        Self::checked_location(home, ticket, None)
+    }
+    /// Native reveal requests must still match the state displayed to the owner.
+    pub fn locate_in(home: PathBuf, ticket: &str, state: &str) -> Result<PathBuf> {
+        let expected = match state {
+            "saved" => State::Saved,
+            "trashed" => State::Trashed,
+            _ => return Err(Fault::Invalid),
+        };
+        Self::checked_location(home, ticket, Some(expected))
+    }
+    fn checked_location(home: PathBuf, ticket: &str, expected: Option<State>) -> Result<PathBuf> {
         validate(ticket)?;
         let home = host_path(home)?;
         let local = Directory::absolute(&home)?;
         let (id, state) = selected(&local, ticket)?;
+        if expected.is_some_and(|s| s != state) {
+            return Err(Fault::Changed);
+        }
         if state == State::Purging {
             return Err(Fault::Invalid);
         }
-        observe(&local, id, state)?;
+        let host = local.local_id(false)?;
+        let seen = observe(&local, id, state)?;
+        let current = Directory::absolute(&home)?;
+        if current.identity() != local.identity()
+            || current.local_id(false)? != host
+            || selected(&current, ticket)? != (id, state)
+            || observe(&current, id, state)? != seen
+        {
+            return Err(Fault::Changed);
+        }
+        current.require_local_write()?;
         Ok(home.join(state.folder(id)))
     }
     pub fn review(home: PathBuf, ticket: &str, action: &str) -> Result<Self> {
@@ -312,6 +337,26 @@ mod tests {
         }
         receipt::issue(local, id, &dir, &stamps, &data)?;
         Ok((id, token(id)?))
+    }
+    #[test]
+    fn reports_reveal_only_the_selected_state_and_verified_files() -> Result<()> {
+        let (home, local) = setup()?;
+        let (id, key) = issue(&local)?;
+        let locate = |state| ReportChange::locate_in(home.clone(), &key, state);
+        assert_eq!(locate("saved")?, home.join(State::Saved.folder(id)));
+        assert_eq!(locate("trashed"), Err(Fault::Changed));
+        for state in ["", "SAVED", "trash", "purging", "../saved"] {
+            assert_eq!(locate(state), Err(Fault::Invalid));
+        }
+        let trash = State::Trashed.folder(id);
+        let saved = State::Saved.folder(id);
+        local.promote(&saved, local.child(&saved)?.identity(), &local, &trash)?;
+        assert_eq!(locate("saved"), Err(Fault::Changed));
+        assert_eq!(locate("trashed")?, home.join(&trash));
+        assert_eq!(ReportChange::locate(home.clone(), &key)?, home.join(&trash));
+        local.child(&trash)?.put_new("extra", b"unknown")?;
+        assert!(locate("trashed").is_err());
+        std::fs::remove_dir_all(home).map_err(|_| Fault::Storage)
     }
     #[test]
     fn reports_bind_lifetime_membership_and_interrupted_purge() -> Result<()> {

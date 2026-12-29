@@ -38,6 +38,20 @@ test('drill export binds the displayed result and a fresh folder in the selected
 import { validAlternative, webPlanMatches } from '../desktop/library.mjs'
 import { disclosureMatches } from '../desktop/jobs.mjs'
 import { reportPageMatches, reportPhrase, reportReviewMatches, reportReceiptMatches } from '../desktop/jobs.mjs'
+import { reportLocationFields, reportLocationStatus } from '../desktop/jobs.mjs'
+
+test('Finder receives only a verified reference and the renderer requires a bare boolean outcome', () => {
+  const row = {id:'a'.repeat(64),state:'saved',bytes:1}
+  for (const state of ['saved','trashed'])
+    assert.deepEqual(reportLocationFields({...row,state}),{id:row.id,state})
+  assert.equal(reportLocationFields(null),null)
+  for (const patch of [{id:'../folder'},{state:'purging'},{state:'unknown'},{bytes:0},
+    {path:'/private'},{date:0},{action:'purge'}]) assert.equal(reportLocationFields({...row,...patch}),null)
+  assert.equal(reportLocationStatus(true),'reportRevealed')
+  assert.equal(reportLocationStatus(false),'reportRevealCancelled')
+  for (const outcome of ['true',0,1,null,undefined,'/private',{path:'/private'},{result:true}])
+    assert.equal(reportLocationStatus(outcome),null)
+})
 
 test('comparison report lists allow only bounded ordered references, sizes and lifecycle states', () => {
   const entry = (n,state='saved') => ({id:n.toString(16).padStart(64,'0'),state,bytes:67108864})

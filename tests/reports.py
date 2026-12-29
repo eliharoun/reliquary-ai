@@ -23,7 +23,32 @@ def run(home, ticket):
     assert (folder / "report.json").read_bytes() == b'{"prompt":"private-sentinel"}'
     finish = exercise(home)
     env = dict(HOME=str(root), RELIQUARY_HOME=str(home), RELIQUARY_OFFLINE="1")
-    with subprocess.Popen(["target/debug/examples/gallery"], text=True, env=env,
+    binary = "target/debug/examples/gallery"
+
+    def location_helper(state, expected):
+        def resolve(data, success=False):
+            reply = subprocess.run([binary, "--report-location"], text=True, env=env, input=data,
+                                   capture_output=True, timeout=15)
+            assert not reply.stderr
+            if success:
+                assert reply.returncode == 0
+                assert json.loads(reply.stdout) == dict(id=ticket, state=state, path=str(expected))
+            else:
+                assert reply.returncode != 0 and not reply.stdout
+
+        fields = dict(id=ticket, state=state)
+        request = json.dumps(fields)
+        resolve(request + "\n", True)
+        stale = "trashed" if state == "saved" else "saved"
+        for wrong in (dict(id=ticket), dict(state=state), dict(fields, path=str(home)),
+                      dict(fields, id=folder.name), dict(fields, state=stale),
+                      dict(fields, state="purging"), dict(fields, state=True)):
+            resolve(json.dumps(wrong))
+        for raw in ("", "{", "[]", request + "\n" + request,
+                    request[:-1] + ',"id":"' + ticket + '"}'):
+            resolve(raw)
+
+    with subprocess.Popen([binary], text=True, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
         def send(op, error=None, **fields):
             print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
@@ -43,13 +68,28 @@ def run(home, ticket):
             send("reportreview", "INVALID_INPUT", id=folder.name, action="trash")
             row, = send("reports", offset="0")["reports"]
             assert row["id"] == ticket and row["state"] == "saved"
-            for reason in ("cancel", "list", "hash", "phrase", "path"):
+            def locate(state):
+                fields = dict(id=ticket, state=state)
+                assert send("reportlocation", **fields) == fields
+                stale = "trashed" if state == "saved" else "saved"
+                send("reportlocation", "PLAN_CHANGED", id=ticket, state=stale)
+
+            before = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in home.rglob("*")}
+            locate("saved")
+            location_helper("saved", folder)
+            for fields in (dict(id=ticket), dict(id=ticket, state="purging"),
+                           dict(id=folder.name, state="saved"), dict(id=ticket, state="saved", path=str(home))):
+                send("reportlocation", "INVALID_INPUT", **fields)
+            assert before == {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in home.rglob("*")}
+            for reason in ("cancel", "list", "location", "hash", "phrase", "path"):
                 change = send("reportreview", id=ticket, action="trash")
                 approval = dict(hash=change["hash"], confirmation="TRASH " + ticket)
                 if reason == "cancel":
                     send("cancel")
                 elif reason == "list":
                     send("reports", offset="0")
+                elif reason == "location":
+                    assert send("reportlocation", id=ticket, state="saved") == dict(id=ticket, state="saved")
                 elif reason == "hash":
                     send("reportapply", "PLAN_CHANGED", **dict(approval, hash="a"*64))
                 elif reason == "phrase":
@@ -58,14 +98,19 @@ def run(home, ticket):
                     send("reportapply", "INVALID_INPUT", **approval, path=str(home))
                 send("reportapply", "PLAN_USED", **approval)
                 assert folder.is_dir()
-            if not os.environ.get("RLQ_NATIVE_REPORTS"):
-                for action in ("trash", "restore", "trash"):
-                    review = send("reportreview", id=ticket, action=action)
-                    approval = dict(hash=review["hash"], confirmation=action.upper()+" "+ticket)
-                    assert send("reportapply", **approval) == dict(id=ticket, action=action, done=True)
-                    send("reportapply", "PLAN_USED", **approval)
+            native = os.environ.get("RLQ_NATIVE_REPORTS")
+            for action in (("trash", "restore") if native else ("trash", "restore", "trash")):
+                review = send("reportreview", id=ticket, action=action)
+                approval = dict(hash=review["hash"], confirmation=action.upper()+" "+ticket)
+                assert send("reportapply", **approval) == dict(id=ticket, action=action, done=True)
+                send("reportapply", "PLAN_USED", **approval)
+                if action == "trash":
+                    locate("trashed")
+                    location_helper("trashed", home / (".trash-" + folder.name))
+            if not native:
                 finish()
                 assert send("reports", offset="0")["reports"] == []
+                send("reportlocation", "NOT_FOUND", id=ticket, state="trashed")
         finally:
             worker.stdin.close()
             assert worker.wait(timeout=15) == 0

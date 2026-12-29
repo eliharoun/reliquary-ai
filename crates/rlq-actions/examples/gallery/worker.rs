@@ -372,6 +372,10 @@ enum Request {
     Reports {
         offset: String,
     },
+    Reportlocation {
+        id: String,
+        state: String,
+    },
     Reportreview {
         id: String,
         action: String,
@@ -1742,6 +1746,10 @@ impl Session {
                     .ok_or(Fault::Invalid)?;
                 return ReportChange::list(self.home.clone(), page);
             }
+            Request::Reportlocation { id, state } => {
+                ReportChange::locate_in(self.home.clone(), &id, &state)?;
+                return Ok(json!({"id":id,"state":state}));
+            }
             Request::Reportreview { id, action } => {
                 let change = ReportChange::review(self.home.clone(), &id, &action)?;
                 let plan = change.preview().clone();
@@ -2538,11 +2546,52 @@ fn emit(value: &Value) -> io::Result<()> {
     out.write_all(b"\n")?;
     out.flush()
 }
-pub fn run() -> io::Result<()> {
-    let home = env::var_os("RELIQUARY_HOME")
+fn profile_home() -> io::Result<PathBuf> {
+    env::var_os("RELIQUARY_HOME")
         .map(PathBuf::from)
         .map_or_else(default_home, Ok)
-        .map_err(|_| io::ErrorKind::InvalidInput)?;
+        .map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+const LOCATION_LIMIT: usize = 16 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Location {
+    id: String,
+    state: String,
+}
+fn location_request(input: impl Read) -> io::Result<Location> {
+    let mut bytes = Vec::new();
+    input
+        .take(LOCATION_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    // Derived structs can also deserialize positional arrays. This protocol
+    // permits exactly one object, terminated by EOF.
+    if bytes.len() > LOCATION_LIMIT || bytes.trim_ascii_start().first() != Some(&b'{') {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    serde_json::from_slice(&bytes).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+// Only the native one-shot pipe receives a path. This is never invoked by
+// Session::handle or by a renderer-supplied flag.
+pub fn report_location() -> io::Result<()> {
+    let Location { id, state } = location_request(io::stdin().lock())?;
+    let path = ReportChange::locate_in(profile_home()?, &id, &state)
+        .map_err(|_| io::ErrorKind::InvalidData)?;
+    let path = path.to_str().ok_or(io::ErrorKind::InvalidData)?;
+    let bytes = serde_json::to_vec(&json!({"id":id,"state":state,"path":path}))?;
+    if bytes.len() > LOCATION_LIMIT {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut out = io::stdout().lock();
+    out.write_all(&bytes)?;
+    out.flush()
+}
+
+pub fn run() -> io::Result<()> {
+    let home = profile_home()?;
     let mut session = Session {
         home,
         drives: vec![],
@@ -2642,4 +2691,30 @@ pub fn run() -> io::Result<()> {
             Err(e) => json!({"error":e.status().1}),
         })?;
     }
+}
+
+#[test]
+fn location_requires_one_bounded_named_object() -> io::Result<()> {
+    let bytes = br#"{"id":"token","state":"saved"}"#;
+    let request = location_request(bytes.as_slice())?;
+    assert_eq!(
+        (request.id.as_str(), request.state.as_str()),
+        ("token", "saved")
+    );
+    for input in [
+        r#"["token","saved"]"#,
+        r#"{"id":"token","state":"saved","path":"/tmp"}"#,
+        r#"{"id":"token","id":"other","state":"saved"}"#,
+        r#"{"id":"token","state":null}"#,
+        r#"{"id":"token","state":"saved"} {}"#,
+        r#"{"op":"reportlocation","id":"token","state":"saved"}"#,
+    ] {
+        assert!(location_request(input.as_bytes()).is_err());
+    }
+    let mut padded = bytes.to_vec();
+    padded.resize(LOCATION_LIMIT, b' ');
+    location_request(padded.as_slice())?;
+    padded.push(b' ');
+    assert!(location_request(padded.as_slice()).is_err());
+    Ok(())
 }

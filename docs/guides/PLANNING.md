@@ -136,6 +136,7 @@ The judge suggests an order for each task, best first. It can be wrong. Its sugg
 
 Open **Drives → Comparison reports** on Mac. Reports live in [your local profile](CLI.md#find-your-profile) and remain available when the vault is disconnected. The list shows an ID, the original combined size and the status of each verified report. It keeps prompts, replies, rankings and file paths private.
 
+- Choose **Show in Finder** for a saved or trashed report. Check the ID and status in the Mac confirmation. Finder may show your profile location and nearby filenames on screen. Choose **Cancel** to keep them private. After approval, Reliquary AI checks the report again and asks Finder to select its folder. Neither report file opens. Trashed folders have hidden names. If Finder hides the folder, restore the report first.
 - Choose **Move to trash** to set a report aside. Choose **Restore report** to bring both files back.
 - To remove a trashed report, select **Delete permanently** and enter the exact confirmation shown. This removes the HTML and JSON files. A small local verification receipt remains. Your models, original tasks and any separate backups are unaffected.
 - If deletion stops midway, choose **Finish permanent deletion** and review the request again. A report in this state may already be missing a file and cannot be restored.

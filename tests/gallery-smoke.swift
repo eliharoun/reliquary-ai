@@ -84,14 +84,57 @@ func smoke(_ host: Host) {
       root != "/", URL(fileURLWithPath: home).resolvingSymlinksInPath().path.hasPrefix(root + "/"),
       CommandLine.arguments[3].range(of: "\\A[a-f0-9]{64}\\z", options: .regularExpression) != nil
     else { exit(10) }
+    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: home),
+      let name = entries.first(where: { $0.hasPrefix("comparison-") && !$0.hasSuffix(".receipt") }),
+      UUID(uuidString: String(name.dropFirst("comparison-".count))) != nil
+    else { exit(10) }
+    let ticket = ["op": "reportlocation", "id": CommandLine.arguments[3], "state": "saved"]
+    guard let location = ReportLocation(ticket) else { exit(10) }
+    let expected = home + "/" + name
+    func validate(_ changes: [String: String]) -> String? {
+      var record = location.fields
+      record["path"] = expected
+      record.merge(changes) { _, new in new }
+      guard let data = try? JSONSerialization.data(withJSONObject: record) else { exit(10) }
+      return location.validatedPath(data, environment: environment)
+    }
+    guard validate([:]) == expected, validate(["extra": ""]) == nil,
+      validate(["id": String(repeating: "0", count: 64)]) == nil,
+      validate(["state": "trashed"]) == nil, validate(["path": home + "/./" + name]) == nil,
+      validate(["path": expected + "/report.json"]) == nil
+    else { exit(10) }
+    var prompts = [String]()
+    var selections = [String]()
+    host.confirmReportLocation = { id, state in
+      guard id == CommandLine.arguments[3] else { exit(10) }
+      prompts.append(state)
+      return prompts.count.isMultiple(of: 2)
+    }
+    host.selectReportFolder = { path in
+      guard prompts.count == 2 * (selections.count + 1),
+        let state = prompts.last,
+        path == home + "/" + (state == "saved" ? name : ".trash-" + name),
+        FileManager.default.fileExists(atPath: path + "/report.json")
+      else { exit(10) }
+      selections.append(state)
+    }
     check("""
       click('[data-page=drives]')
       if(one('.manageDrive'))throw Error('expected a disposable profile without a vault')
       const privateView=()=>{
         const text=one('dialog').textContent
-        if(!text.includes(reportID)||[rootPath,'private-sentinel','answer-sentinel','comparison-',
+        if(!text.includes(reportID)||['reports-test-','private-sentinel','answer-sentinel','comparison-',
           'report.html','report.json'].some(value=>text.includes(value)))
           throw Error('report identity or privacy mismatch')
+      }
+      for(const key of ['path','folder','file']){
+        const reply=await window.webkit.messageHandlers.library.postMessage({
+          op:'reportlocation',id:reportID,state:'saved',[key]:'/forged'
+        }).catch(error=>{
+          if(!String(error).includes('INVALID_INPUT'))throw error
+          return {error:'INVALID_INPUT'}
+        })
+        if(reply.error!=='INVALID_INPUT')throw Error('report path injection')
       }
       click('.comparisonReports')
       for(const step of ['cancel','trash','restore','trash','purge']){
@@ -100,8 +143,18 @@ func smoke(_ host: Host) {
         const saved=step==='trash'||step==='cancel'
         if(document.querySelectorAll('.reportRow').length!==1||
           one('.reportState').textContent!==(saved?'Saved':'In trash')||
-          !!one('.reportTrash')!==saved||!!one('.reportRestore')===saved||!!one('.reportPurge')===saved)
+          !!one('.reportTrash')!==saved||!!one('.reportRestore')===saved||!!one('.reportPurge')===saved||
+          !one('.reportReveal'))
           throw Error('invalid report actions')
+        if(step==='cancel'||step==='restore'){
+          const reveal=one('.reportReveal')
+          for(const status of ['.reportRevealCancelled','.reportRevealed']){
+            reveal.click()
+            await wait(()=>one(status)?.textContent&& !reveal.disabled)
+            if(!reveal.isConnected||document.activeElement!==reveal)throw Error('lost report focus')
+            privateView()
+          }
+        }
         click('.reportLocate summary')
         if(one('.reportLocate pre').textContent!=='rlq reports locate '+reportID)
           throw Error('incorrect terminal instruction')
@@ -133,12 +186,15 @@ func smoke(_ host: Host) {
       }
       await wait(()=>one('.reportEmpty'))
       if(one('.reportRow')||one('dialog').textContent.includes(reportID))throw Error('report still listed')
-      """, arguments: ["reportID": CommandLine.arguments[3], "rootPath": root]) {
+      """, arguments: ["reportID": CommandLine.arguments[3]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        var expected = ["list", "reports", "reportreview", "cancel", "reports"]
-        for _ in 0..<4 { expected += ["reportreview", "reportapply", "reports"] }
-        guard host.process.terminationStatus == 0, observedOperations == expected
+        let reveal = ["reportlocation", "reportlocation"]
+        let change = ["reportreview", "reportapply", "reports"]
+        var expected = ["list", "reports"] + reveal + ["reportreview", "cancel", "reports"]
+        expected += change + reveal + change + change + change
+        guard host.process.terminationStatus == 0, observedOperations == expected,
+          prompts == ["saved", "saved", "trashed", "trashed"], selections == ["saved", "trashed"]
         else { print(observedOperations); exit(10) }
         print("Native comparison report privacy, trash, restore and permanent deletion passed")
         exit(0)

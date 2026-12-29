@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.7 • Locate verified comparison reports in Finder from the Mac gallery · 29 December 2026
+
+D676 Added Show in Finder for saved and trashed reports. Passed the bounded request test, 89 gallery tests, workspace with four test threads (613 passed, 66 ignored), formatting, Clippy, dependency, policy, schema, language and diff checks. Ran the ignored report interface fixture separately including native Mac, CLI and worker tests. Covered cancellation, stale state, forged paths and mismatched replies. The native fixture substituted the alert response and intercepted the Finder request. Actual Finder display remains unverified. Comparison privacy and MCP checks passed. No acceptance gate attempted.
+
 ## 4.7 • Manage signed private comparison reports in the CLI and Mac gallery · 29 December 2026
 
 D675 Added signed receipts, action and filesystem checks, CLI and Mac controls, documentation and CI. A focused test exposed failure to retire an empty pending folder after the final unlink. Fixed this only for verified empty comparison purge folders. Passed 20 focused comparison tests and 88 JS tests. Workspace with four test threads exited 0 with 612 passed and 66 ignored. Ran the ignored report interface test separately with disposable signed fixtures including native Mac, worker and both CLI aliases. Passed tamper, replay, interruption, restoration, permanent deletion, comparison privacy, MCP and delegation checks. Formatting, Clippy, policy, dependency, schema, language and diff checks passed. No real model execution or gate attempted.

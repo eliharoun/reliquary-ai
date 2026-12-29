@@ -338,6 +338,11 @@
     "purging": "Deletion interrupted"
   },
   "reportLocate": "Locate this report in Terminal",
+  "reportReveal": "Show in Finder",
+  "reportRevealTitle": "Show the report folder in Finder?",
+  "reportRevealNotice": "Finder will select the report folder without opening its files. Anyone who can see your screen may see private profile and report folder names.",
+  "reportRevealed": "Asked Finder to select the report folder.",
+  "reportRevealCancelled": "Finder request cancelled.",
   "reportLocateHelp": "Run this command in a private terminal using the same profile. Check the location and contents before deciding which report to change.",
   "reportInterrupted": "Deletion started and this report can no longer be restored. Review the report ID before finishing.",
   "reportTrash": "Move to trash",

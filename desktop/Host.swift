@@ -1090,6 +1090,88 @@ struct ServingPairConsent {
 extension ServingConsent: NativeConsent {}
 extension ServingPairConsent: NativeConsent {}
 
+// Only the native process reads this short-lived pipe. Its output is never
+// part of the library worker's web reply, even on a failed lookup.
+struct ReportLocation {
+  let id: String
+  let state: String
+  init?(_ input: [String: String]) {
+    guard input.count == 3, input["op"] == "reportlocation",
+      let id = input["id"], DiagnosticConsent.matches(id, "[a-f0-9]{64}"),
+      let state = input["state"], ["saved", "trashed"].contains(state)
+    else { return nil }
+    self.id = id
+    self.state = state
+  }
+
+  var fields: [String: String] { ["id": id, "state": state] }
+
+  func validatedPath(_ data: Data, environment: [String: String]) -> String? {
+    guard data.count <= 16384,
+      let record = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+      record.count == 3, record["id"] == id, record["state"] == state,
+      let path = record["path"], path.hasPrefix("/"),
+      let home = environment["RELIQUARY_HOME"] ??
+        environment["HOME"].map({ $0 + "/Library/Application Support/reliquary-ai" }),
+      home.hasPrefix("/"), home != "/",
+      !path.unicodeScalars.contains(where: {
+        CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
+      }),
+      let leaf = path.split(separator: "/").last.map(String.init)
+    else { return nil }
+    let prefix = state == "saved" ? "comparison-" : ".trash-comparison-"
+    let uuid = String(leaf.dropFirst(prefix.count))
+    guard leaf.hasPrefix(prefix),
+      DiagnosticConsent.matches(uuid, "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"),
+      path.utf8.elementsEqual(((home.hasSuffix("/") ? home : home + "/") + leaf).utf8)
+    else { return nil }
+    let binding = Data("[\"comparison-owner-v1\",\"\(uuid)\"]".utf8)
+    let token = SHA256.hash(data: binding).map { String(format: "%02x", $0) }.joined()
+    guard token == id else { return nil }
+    // Refuse aliases or substituted ancestors. Do not resolve the name
+    // through Finder to determine what to show.
+    var current = ""
+    for component in path.dropFirst().split(separator: "/", omittingEmptySubsequences: false) {
+      guard !component.isEmpty, component != ".", component != ".." else { return nil }
+      current += "/" + component
+      var info = stat()
+      guard lstat(current, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
+    }
+    return path
+  }
+
+  func resolve(_ executable: URL) -> String? {
+    let worker = Process(), input = Pipe(), output = Pipe()
+    worker.executableURL = executable
+    worker.arguments = ["--report-location"]
+    worker.standardInput = input
+    worker.standardOutput = output
+    worker.standardError = FileHandle.nullDevice
+    do {
+      let request = try JSONSerialization.data(withJSONObject: fields)
+      try worker.run()
+      let timeout = DispatchWorkItem { if worker.isRunning { worker.terminate() } }
+      DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: timeout)
+      defer {
+        timeout.cancel()
+        if worker.isRunning { worker.terminate() }
+      }
+      try input.fileHandleForWriting.write(contentsOf: request)
+      try input.fileHandleForWriting.close()
+      var data = Data()
+      while let chunk = try output.fileHandleForReading.read(upToCount: 16385 - data.count),
+        !chunk.isEmpty
+      {
+        data.append(chunk)
+        guard data.count <= 16384 else { return nil }
+      }
+      worker.waitUntilExit()
+      guard worker.terminationReason == .exit, worker.terminationStatus == 0 else { return nil }
+      return validatedPath(data, environment: ProcessInfo.processInfo.environment)
+    } catch { return nil }
+  }
+}
+
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
   NSApplicationDelegate
 {
@@ -1106,6 +1188,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   private var fetchPick: (fields: [String: String], folder: String, output: String)?
   private var fetchPrompts: (records: String, output: String)?
   private var ollamaPick: (fields: [String: String], folder: String)?
+  var confirmReportLocation: (String, String) -> Bool = { _, _ in false }
+  var selectReportFolder: (String) -> Void = { path in
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path, isDirectory: true)])
+  }
   var pickFetch: (String) -> String? = { message in
     let panel = NSOpenPanel()
     panel.message = message
@@ -1168,10 +1254,21 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   func start() throws {
     struct MenuLabels: Decodable {
       let brand, aboutApp, hideApp, quitApp: String
+      let reportRevealTitle, reportRevealNotice, reportReveal, reportID, cancel: String
+      let reportStates: [String: String]
       let fetchRecordsPrompt, fetchOutputPrompt: String
     }
     let labels = try JSONDecoder().decode(
       MenuLabels.self, from: Data(contentsOf: asset("locales/en/gallery.json")))
+    confirmReportLocation = { id, state in
+      guard let status = labels.reportStates[state] else { return false }
+      let alert = NSAlert()
+      alert.messageText = labels.reportRevealTitle
+      alert.informativeText = "\(labels.reportRevealNotice)\n\n\(status)\n\(labels.reportID)  \(id)"
+      alert.addButton(withTitle: labels.cancel)
+      alert.addButton(withTitle: labels.reportReveal)
+      return alert.runModal() == .alertSecondButtonReturn
+    }
     let brand = labels.brand
     fetchPrompts = (labels.fetchRecordsPrompt, labels.fetchOutputPrompt)
     let menuBar = NSMenu()
@@ -1276,6 +1373,11 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     func valid(_ field: String, _ pattern: String) -> Bool {
       guard let text = request[field], text.utf8.count <= 64 else { return false }
       return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
+    }
+    let location = ReportLocation(request)
+    if op == "reportlocation" && location == nil {
+      replyHandler(["error": "INVALID_INPUT"], nil)
+      return
     }
     let sizingRequest = op == "sizereview" || op == "convertreview" ? request : nil
     if let sizingRequest, SizingConsent.signer(sizingRequest) == nil {
@@ -1791,6 +1893,34 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
             buffer.removeSubrange(...end)
             guard let response = decoded as? [String: Any] else {
               throw CocoaError(.fileReadCorruptFile)
+            }
+            if let location {
+              DispatchQueue.main.async {
+                guard response.count == 1, response["result"] as? [String: String] == location.fields,
+                  let executable = self.process.executableURL, self.process.isRunning else {
+                  self.busy = false
+                  replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                  return
+                }
+                guard self.confirmReportLocation(location.id, location.state) else {
+                  self.busy = false
+                  replyHandler(["result": false], nil)
+                  return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                  let path = location.resolve(executable)
+                  DispatchQueue.main.async {
+                    defer { self.busy = false }
+                    guard self.sizingGeneration == generation, self.process.isRunning, let path else {
+                      replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                      return
+                    }
+                    self.selectReportFolder(path)
+                    replyHandler(["result": true], nil)
+                  }
+                }
+              }
+              return
             }
             if let frame = response["delta"] {
               guard response.count == 1, let turnID, let delta = frame as? [String: String],
