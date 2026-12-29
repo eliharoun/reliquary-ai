@@ -19,8 +19,10 @@ INVENTORY = {"/api/version", "/api/tags", "/api/ps"}
 
 
 @contextmanager
-def memory_server(row, loaded=False):
+def memory_server(row, loaded=False, *, chat=False):
     """Own the production loopback port exclusively before starting any client."""
+    endpoints = {"/api/generate", "/api/chat"} if chat else {"/api/generate"}
+
     class Listener(ThreadingHTTPServer):
         allow_reuse_port = False
 
@@ -90,11 +92,26 @@ def memory_server(row, loaded=False):
             self.reply(dict(models=rows))
 
         def do_POST(self):
-            if not self.api({"/api/generate"}):
+            if not self.api(endpoints):
                 return
             length = int(self.headers["Content-Length"])
             assert 0 < length < 4096
             body = json.loads(self.rfile.read(length))
+            if self.path == "/api/chat":
+                assert self.server.loaded and body["model"] == row["model"] and body["stream"] is True
+                assert body["options"] == dict(num_ctx=row["context_length"])
+                self.server.chats.append(body)
+                message = dict(role="assistant", content="Synthetic reply", thinking="hidden-sentinel")
+                part = dict(model=row["model"], done=False, message=message)
+                end = dict(model=row["model"], done=True, done_reason="stop",
+                           message=dict(role="assistant", content=""))
+                data = (json.dumps(part) + "\n" + json.dumps(end) + "\n").encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             self.server.posts.append(body)
             load = body["keep_alive"] == "5m"
             expected = dict(model=row["model"], stream=False, keep_alive="5m" if load else 0)
@@ -127,7 +144,7 @@ def memory_server(row, loaded=False):
             self.reply(reply)
 
     with Listener(("127.0.0.1", 11434), Handler) as server:
-        server.calls, server.posts = [], []
+        server.calls, server.posts, server.chats = [], [], []
         server.loaded, server.transitioned = loaded, False
         server.lingering = 0
         server.mode, server.during = "valid", None
@@ -140,7 +157,7 @@ def memory_server(row, loaded=False):
             server.resume.set()
             server.shutdown()
             thread.join()
-            assert set(server.calls) <= INVENTORY | {"/api/generate"}, server.calls
+            assert set(server.calls) <= INVENTORY | endpoints, server.calls
 
 
 def exercise(root):
@@ -183,7 +200,7 @@ def exercise(root):
     def request(identifier, action="load"):
         return dict(**binding, id=identifier, action=action, confirmation=action.upper() + " " + ADDRESS)
 
-    with memory_server(row) as server:
+    with memory_server(row, chat=True) as server:
         def run(offline):
             child_env = dict(env, RELIQUARY_OFFLINE="1") if offline else env
             with subprocess.Popen(
@@ -193,18 +210,29 @@ def exercise(root):
                 def send(op, *, refuse=False, metadata=False, post=False, mutation=False, **fields):
                     before, count, posts = snapshot(), len(server.calls), len(server.posts)
                     worker.stdin.write((json.dumps(dict(op=op, **fields)) + "\n").encode())
-                    assert select.select([worker.stdout], [], [], 15)[0], (op, server.mode)
-                    line = worker.stdout.readline().decode()
-                    assert "hidden-sentinel" not in line
-                    if op in ("ollamamemory", "ollamachat"):
-                        assert str(root) not in line and row["digest"] not in line
-                    reply = json.loads(line)
+                    turn = op == "ollamaturn" and not refuse
+                    parts = []
+                    while True:
+                        assert select.select([worker.stdout], [], [], 15)[0], (op, server.mode)
+                        line = worker.stdout.readline().decode()
+                        assert "hidden-sentinel" not in line and "private-prompt" not in line
+                        if op in ("ollamamemory", "ollamachat", "ollamaend", "ollamaturn"):
+                            assert str(root) not in line and row["digest"] not in line
+                        reply = json.loads(line)
+                        if "delta" not in reply:
+                            break
+                        assert turn and reply["delta"]["id"] == fields["id"]
+                        parts.append(reply["delta"]["text"])
                     if not mutation:
                         assert snapshot() == before, op
                     calls = server.calls[count:]
                     assert len(server.posts) == posts + int(post), (op, server.mode, calls)
                     assert calls.count("/api/generate") == int(post)
-                    if not metadata and not post:
+                    assert calls.count("/api/chat") == int(turn)
+                    if turn:
+                        assert "".join(parts) == "Synthetic reply"
+                        assert set(calls[:calls.index("/api/chat")]) == INVENTORY
+                    elif not metadata and not post:
                         assert not calls, (op, calls)
                     if post:
                         at = calls.index("/api/generate")
@@ -247,9 +275,24 @@ def exercise(root):
                 def spent(identifier):
                     send("ollamamemory", **request(identifier), refuse=True)
 
+                def start(identifier):
+                    chat = send("ollamachat", **binding, id=identifier, confirmation=ADDRESS, metadata=True)
+                    assert chat == dict(id=fresh(chat["id"]), vault_id=drive, model_id=model,
+                                        turn=0, context=context, history=False)
+                    return chat["id"]
+
+                def end(identifier):
+                    result = send("ollamaend", **binding, id=identifier)
+                    offer = ticket(result["inquiry"])
+                    assert result == dict(id=identifier, vault_id=drive, model_id=model, history=False,
+                                          context=context, inquiry=dict(id=offer, address=ADDRESS))
+                    assert server.loaded
+                    return offer
+
                 if offline:
                     inquiry()
                     spent(drive)
+                    send("ollamaend", **binding, id=drive, refuse=True)
                     worker.stdin.close()
                     assert worker.wait(timeout=10) == 0
                     return
@@ -281,11 +324,62 @@ def exercise(root):
                 # A new load review can open chat, but cannot submit any prompt.
                 token = change(inquiry(), "unload")
                 token = change(token, "load")
-                chat = send("ollamachat", **binding, id=token, confirmation=ADDRESS, metadata=True)
-                assert chat == dict(id=fresh(chat["id"]), vault_id=drive, model_id=model,
-                                    turn=0, context=context, history=False)
+                session = start(token)
                 send("cancel")
+                send("ollamaend", **binding, id=session, refuse=True)
                 spent(token)
+
+                # Ending a conversation is a local operation, including after a turn.
+                # Only an independent typed decision can release the loaded model.
+                session = start(inquiry())
+                chat = send("ollamaturn", **binding, id=session, prompt="private-prompt")
+                assert chat == dict(id=fresh(chat["id"]), vault_id=drive, model_id=model,
+                                    turn=1, context=context, history=False)
+                assert server.chats[-1]["messages"] == [dict(role="user", content="private-prompt")]
+                offer = end(chat["id"])
+                change(offer, "unload")
+                assert not server.loaded
+                send("ollamaend", **binding, id=chat["id"], refuse=True)
+                send("ollamamemory", **request(offer, "unload"), refuse=True)
+                change(inquiry(), "load")
+
+                session = start(inquiry())
+                offer = end(session)
+                send("ollamamemory", **dict(request(offer, "unload"), confirmation=ADDRESS), refuse=True)
+                send("ollamamemory", **request(offer, "unload"), refuse=True)
+                assert server.loaded
+                session = start(inquiry())
+                end(session)
+                send("ollamaend", **binding, id=session, refuse=True)
+                send("ollamaturn", **binding, id=session, prompt="private-prompt", refuse=True)
+
+                for invalid in (dict(drive=model), dict(model=drive), dict(id=model), dict(action="unload"),
+                                dict(confirmation="UNLOAD " + ADDRESS), dict(prompt="private-prompt")):
+                    session = start(inquiry())
+                    fields = dict(**binding, id=session)
+                    send("ollamaend", **dict(fields, **invalid), refuse=True)
+                    send("ollamaend", **fields, refuse=True)
+
+                # A new local review cannot inherit replaced trust from a chat.
+                held = root / "revoked"
+                manifest = store / "manifests/registry.ollama.ai/reliquary" / model / "latest"
+                for target in (pin, manifest):
+                    session = start(inquiry())
+                    target.rename(held)
+                    try:
+                        shutil.copy2(held, target)
+                        send("ollamaend", **binding, id=session, refuse=True)
+                    finally:
+                        held.replace(target)
+                    send("ollamaend", **binding, id=session, refuse=True)
+                session = start(inquiry())
+                store.chmod(0o755)
+                try:
+                    send("ollamaend", **binding, id=session, refuse=True)
+                finally:
+                    store.chmod(0o700)
+                send("ollamaend", **binding, id=session, refuse=True)
+                assert server.loaded and len(server.chats) == 1
 
                 for mode in ("version", "remote-version", "remote-tag", "alias-tag", "error-tag",
                              "changed-tag", "missing-tag", "remote", "digest", "context"):
@@ -295,8 +389,6 @@ def exercise(root):
                     server.mode = "valid"
                     spent(identifier)
 
-                held = root / "revoked"
-                manifest = store / "manifests/registry.ollama.ai/reliquary" / model / "latest"
                 for target in (pin, manifest):
                     identifier = inquiry()
                     target.rename(held)

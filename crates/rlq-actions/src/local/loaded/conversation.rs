@@ -105,6 +105,36 @@ impl DesktopConversation {
         Ok(tag)
     }
 
+    /// Consume the chat ticket and discard all messages. Recheck local evidence
+    /// only. The next operation needs a new decision before contacting Ollama.
+    pub fn end_for_memory(
+        self,
+        cx: &Context,
+        ticket: &str,
+        drive: &str,
+        model: &str,
+    ) -> Result<(DesktopLoaded, Value)> {
+        if self.ticket != ticket || self.proof.drive != drive || self.proof.model != model {
+            return Err(Fault::Changed);
+        }
+        self.check_time()?;
+        drop(self.turns);
+        drop(self.gateway);
+        let mut proof = self.proof;
+        proof.verify_current(cx)?;
+        proof.root.require_local_write()?;
+        if self.started.elapsed() >= Duration::from_secs(3600) {
+            return Err(Fault::Expired);
+        }
+        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        proof.id = Uuid::now_v7().to_string();
+        proof.created = Instant::now();
+        let report = json!({"id":ticket,"vault_id":drive,"model_id":model,
+            "context":proof.context,"history":false,
+            "inquiry":{"id":proof.id,"address":proof.address()}});
+        Ok((proof, report))
+    }
+
     pub fn send(
         mut self,
         cx: &Context,

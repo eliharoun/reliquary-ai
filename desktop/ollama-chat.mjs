@@ -16,15 +16,24 @@ export function ollamaMemoryPhrase(action) {
   return null
 }
 
-export function ollamaMemoryMatches(data, {id, drive, model, context, action}) {
+function renewedOllamaReview(data, {id, drive, model, context}) {
   const next = data?.inquiry
-  return chatTicket(id) && data?.id === id && Object.keys(data).length === 8 &&
+  return chatTicket(id) && data?.id === id && data.history === false &&
     !!drive && data.vault_id === drive && !!model && data.model_id === model &&
     Number.isSafeInteger(context) && context > 0 && data.context === context &&
-    ollamaMemoryPhrase(action) !== null && data.loaded === (action === 'load') &&
-    typeof data.changed === 'boolean' && data.history === false &&
     chatTicket(next?.id) && next.id !== id && next.address === '127.0.0.1:11434' &&
     Object.keys(next).length === 2
+}
+
+export function ollamaMemoryMatches(data, fields) {
+  return renewedOllamaReview(data, fields) && Object.keys(data).length === 8 &&
+    ollamaMemoryPhrase(fields.action) !== null && data.loaded === (fields.action === 'load') &&
+    typeof data.changed === 'boolean'
+}
+
+export function ollamaEndMatches(data, fields, seen) {
+  return renewedOllamaReview(data, fields) && Object.keys(data).length === 6 &&
+    seen.has(fields.id) && !seen.has(data.inquiry.id)
 }
 
 export function ollamaSessionMatches(data, {drive, model, context, turn}, seen) {
@@ -161,7 +170,7 @@ function ollamaChatReview(model, candidate, context, inquiry, cancel) {
     if (offline || active !== drive) return cancel()
     reviewing = false
     start.disabled = true
-    openOllamaChat(drive, model, context, inquiry)
+    openOllamaChat(drive, model, context, inquiry, candidate)
   })
   start.classList.add('ollamaChatStart')
   start.disabled = true
@@ -176,7 +185,7 @@ function ollamaChatReview(model, candidate, context, inquiry, cancel) {
 
 let currentOllamaChat
 
-function openOllamaChat(drive, model, context, inquiry) {
+function openOllamaChat(drive, model, context, inquiry, candidate) {
   const bridge = window.webkit.messageHandlers.library
   const fields = {drive:drive.id, model:model.id}
   const seen = new Set([inquiry.id])
@@ -204,6 +213,7 @@ function openOllamaChat(drive, model, context, inquiry) {
   error.role = 'alert'
   const stop = button(w.ollamaStop, () => end(w.ollamaStopped), 'danger ollamaStop')
   const forget = button(w.ollamaClose, () => end(w.ollamaStopped, true), 'ollamaClose')
+  const manage = button(w.ollamaEndMemory, endForMemory, 'ollamaEndMemory')
   const send = primary(w.ollamaSend, () => {
     if (pending || ending || turn >= 16 || !send.isConnected || !ollamaPromptValid(prompt.value)) return
     if (offline || active !== drive || Date.now() >= deadline) return end(w.ollamaExpired)
@@ -237,7 +247,7 @@ function openOllamaChat(drive, model, context, inquiry) {
   }
   const panel = el('div', 'ollamaOpening',
     el('div', 'ollamaMeta', el('strong', '', safe(model.name)), status),
-    el('div', 'muted', w.ollamaMemory), log, prompt, error, actions(forget, stop, send))
+    el('div', 'muted', w.ollamaMemory), log, prompt, error, actions(forget, manage, stop, send))
   sheet(w.ollamaChatTitle, panel)
   currentOllamaChat = {
     close: () => end(w.ollamaStopped, true),
@@ -261,7 +271,7 @@ function openOllamaChat(drive, model, context, inquiry) {
     pending = busy = true
     prompt.disabled = send.disabled = true
     stop.hidden = false
-    send.hidden = true
+    manage.hidden = send.hidden = true
     if (next) status.textContent = w.ollamaResponding
     let reply
     try {
@@ -282,6 +292,7 @@ function openOllamaChat(drive, model, context, inquiry) {
     busy = false
     panel.className = 'ollamaConversation'
     stop.hidden = true
+    manage.hidden = false
     status.textContent = turn === 16 ? w.ollamaLimit : format('ollamaTurns', {turn})
     prompt.hidden = send.hidden = turn === 16
     if (turn < 16) {
@@ -290,16 +301,42 @@ function openOllamaChat(drive, model, context, inquiry) {
     } else forget.focus({preventScroll:true})
   }
 
-  function end(reason, close = false) {
-    closing ||= close
-    if (ending) return
+  function clearChat(reason) {
     ending = reason
     clearTimeout(timer)
     stream = null
     prompt.value = ''
     log.replaceChildren()
-    prompt.disabled = stop.disabled = send.disabled = true
+    error.textContent = ''
+    prompt.disabled = stop.disabled = send.disabled = manage.disabled = true
     status.textContent = w.stopping
+  }
+
+  async function endForMemory() {
+    if (busy || pending || ending || manage.hidden || !manage.isConnected) return
+    if (offline || active !== drive || Date.now() >= deadline) return end(w.ollamaExpired)
+    clearChat(w.ollamaEndFailed)
+    busy = true
+    let reply
+    try {
+      reply = await bridge.postMessage({op:'ollamaend', id, ...fields})
+    } catch {
+      return finish()
+    }
+    // Close or Escape can supersede the review while the worker retires the chat.
+    if (closing || offline || active !== drive || Date.now() >= deadline ||
+      !ollamaEndMatches(reply?.result, {id, ...fields, context}, seen) || Object.keys(reply).length !== 1)
+      return finish()
+    currentOllamaChat = null
+    busy = false
+    reviewing = true
+    ollamaMemoryReview(model, candidate, context, reply.result.inquiry, dismiss)
+  }
+
+  function end(reason, close = false) {
+    closing ||= close
+    if (ending) return
+    clearChat(reason)
     if (!pending) return finish()
     // The bridge accepts interrupt during a turn. Cancel must wait for its reply.
     interrupt = bridge.postMessage({op:'interrupt'}).catch(() => {})

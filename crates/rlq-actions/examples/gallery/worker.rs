@@ -78,6 +78,12 @@ enum Request {
         confirmation: String,
     },
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Ollamaend {
+        id: String,
+        drive: String,
+        model: String,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     Ollamaturn {
         id: String,
         drive: String,
@@ -712,6 +718,16 @@ impl Session {
                 let status = session.status();
                 self.conversation = Some(session);
                 return Ok(status);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Ollamaend { id, drive, model } => {
+                let cx = self.active_model_context(&drive, &model)?;
+                let (token, report) = conversation
+                    .ok_or(Fault::Replay)?
+                    .end_for_memory(&cx, &id, &drive, &model)?;
+                self.active_model_context(&drive, &model)?;
+                self.inquiry = Some(token);
+                return Ok(report);
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
             Request::Ollamaturn {

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • End private chat and review memory for the same Ollama model · 29 December 2026
+
+D593 updates the desktop worker, conversation action, gallery, guide, English strings and tests. On Apple silicon the native window passed a synthetic load, streamed reply, draft and transcript clearing, fresh unload approval and cancellation. Worker tests passed no contact on end, replay and extra field refusal, stale pin, manifest and permissions changes, stream cancellation and separate unload. Full native gallery, provider comparison, local import, 42 Node tests, formatting, Clippy, policy, schema, language, cargo-deny and diff checks exited 0. Locked workspace passed 424 with 40 ignored. Intel Mac HTTPS and Linux x64 and arm64 default gallery checks compiled. No real inference ran. Platform qualification, hosted CI and gates remain pending.
+
 ## 2.7 • Review the newly imported Ollama tag directly from its receipt · 29 December 2026
 
 D592 updates the Mac gallery, worker, desktop actions, English strings, integration guide and fixtures. The initial build found a method name collision and Clippy caught unchecked JSON indexing. Both were corrected. Signed Ollama 0.35.1 imported an inert fixture and the worker matched the new tag with the prior manifest hidden, preserved context 512, cancelled and refused replay. The native Mac window passed a synthetic receipt and separate consent check. Full gallery, provider, browser, terminal and local import checks exited 0. Locked workspace passed 424 with 40 ignored. All 41 Node tests, formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Intel macOS gallery compiled with HTTPS and both Linux architectures with default features. No real inference ran. Hosted CI, platform qualification and all gates remain pending.

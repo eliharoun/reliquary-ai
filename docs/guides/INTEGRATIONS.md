@@ -160,6 +160,7 @@ tests used simulated replies. Live inference is still unqualified.
 3. Under **Compare with an existing model**, select **Choose folder** and pick the private Ollama models root. Select the entry for your imported tag.
 4. After the weights match, choose **Chat with Ollama**. Check the library path, tag and context. Confirm that you trust the service with each message and the conversation so far. Type `127.0.0.1:11434` and select **Start chat**.
 5. Type a message and select **Send** or press **Command-Return**. Replies appear as plain text. **Stop and clear** interrupts a reply and ends the session. **Close and clear** also discards unsent text.
+6. To free memory after a reply, choose **End chat and manage memory**. This clears the conversation and any draft, then rechecks the saved model locally. Select **Unload from memory** and confirm the request to release the model. Closing the chat alone leaves Ollama in control of when it releases memory.
 
 The Mac app keeps this conversation in memory only, even if history is enabled. Sessions last up to an hour or 16 turns. Each message can use up to 8,192 UTF-8 bytes. A long conversation can reach the size limit sooner. To reconnect or start over, compare the model again. Clearing the window cannot remove data already sent to Ollama.
 

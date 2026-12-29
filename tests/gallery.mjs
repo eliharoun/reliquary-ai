@@ -611,8 +611,24 @@ test('private cache review binds the original, target, signer, action and destin
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
-import {canChatOllama, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
+import {canChatOllama, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream} from '../desktop/ollama-chat.mjs'
+
+test('ending a chat consumes its current ticket and issues only a fresh memory review', () => {
+  const first = '0193a000-1111-7000-8000-1111ccdd1234'
+  const id = first.replace('1234','abcd')
+  const seen = new Set([first,id])
+  const inquiry = {id:first.replace('1234','efab'),address:'127.0.0.1:11434'}
+  const fields = {id,drive:'vault',model:'model',context:512}
+  const reply = {id,vault_id:fields.drive,model_id:fields.model,context:512,history:false,inquiry}
+  assert.ok(ollamaEndMatches(reply,fields,seen))
+  for (const change of [{id:first},{vault_id:'other'},{model_id:'other'},{context:1024},{history:true},
+    {loaded:true},{prompt:'private'},{inquiry:null},{inquiry:{...inquiry,id:first}},{inquiry:{...inquiry,id}},
+    {inquiry:{...inquiry,id:'invalid'}},{inquiry:{...inquiry,address:'localhost:11434'}},
+    {inquiry:{...inquiry,action:'unload'}}]) assert.ok(!ollamaEndMatches({...reply,...change},fields,seen))
+  assert.ok(!ollamaEndMatches(reply,fields,new Set()))
+  assert.ok(!ollamaEndMatches(null,fields,seen))
+})
 
 test('Ollama memory changes bind the selected action and issue a new review, never a chat', () => {
   const id = '0193a000-1111-7000-8000-1111ccdd1234'

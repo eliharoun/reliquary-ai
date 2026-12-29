@@ -325,14 +325,21 @@ tasks:
             memory_env.pop("RLQ_FIXTURE_OLLAMA", None)
             before_memory = provider_snapshot()
             # Start the window only after the disposable listener owns the port.
-            with memory_server(row) as server:
+            with memory_server(row, chat=True) as server:
                 assert not server.loaded
                 subprocess.run(
                     [str(root / "preview"), str(output), "--ollama-memory", str(memory_store), manifest["id"]],
                     env=memory_env, timeout=90, check=True,
                 )
             assert not server.loaded
-            assert set(server.calls) == {"/api/version", "/api/tags", "/api/ps", "/api/generate"}
+            assert set(server.calls) == {"/api/version", "/api/tags", "/api/ps", "/api/generate", "/api/chat"}
+            assert [path for path in server.calls if path in {"/api/chat", "/api/generate"}] == [
+                "/api/generate", "/api/chat", "/api/generate",
+            ]
+            assert server.chats == [
+                dict(model=row["model"], stream=True, options=dict(num_ctx=512),
+                     messages=[dict(role="user", content="synthetic memory test")]),
+            ]
             assert server.posts == [
                 dict(model=row["model"], stream=False, keep_alive="5m", options=dict(num_ctx=512)),
                 dict(model=row["model"], stream=False, keep_alive=0),

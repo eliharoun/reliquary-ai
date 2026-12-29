@@ -410,6 +410,9 @@ func smoke(_ host: Host) {
         await wait(()=>one('.providerResults'))
         if(!one('.providerMatch')||!one('.ollamaMemoryManage'))throw Error('matched tested provider required')
         click('.ollamaMemoryManage')
+        await checkMemory()
+      }
+      const checkMemory=async()=>{
         await wait(()=>one('.ollamaMemoryReview'))
         const text=one('.ollamaMemoryReview').textContent
         for(const value of [modelID,storePath,address,'512']){
@@ -450,8 +453,22 @@ func smoke(_ host: Host) {
       await wait(()=>one('.ollamaChatReview'))
       if(document.activeElement!==one('.ollamaChatCancel')||!one('.ollamaChatStart').disabled)
         throw Error('load approval carried over into chat')
-      click('.ollamaChatCancel')
-      await review()
+      enter('.ollamaChatConfirmation',address)
+      click('.ollamaChatStart')
+      await wait(()=>one('.ollamaConversation')&&!one('.ollamaPrompt').disabled)
+      enter('.ollamaPrompt','synthetic memory test')
+      click('.ollamaSend')
+      if(!one('.ollamaEndMemory').hidden)throw Error('offered memory management while sending')
+      await wait(()=>one('.ollamaAssistant')?.textContent==='Synthetic reply'&&!one('.ollamaPrompt').disabled)
+      const transcript=one('.ollamaTranscript')
+      const draft=one('.ollamaPrompt')
+      if(transcript.textContent.includes('hidden-sentinel')||one('.ollamaEndMemory').hidden)
+        throw Error('invalid idle chat')
+      enter('.ollamaPrompt','never send this draft')
+      click('.ollamaEndMemory')
+      await checkMemory()
+      if(draft.value||transcript.textContent||one('.ollamaPrompt')||one('.ollamaTranscript')||
+        one('dialog').textContent.includes('Synthetic reply'))throw Error('chat leaked into memory review')
       confirm('UNLOAD')
       await expectResult(false)
       click('dialog .actions button')
@@ -459,12 +476,12 @@ func smoke(_ host: Host) {
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 3,
+        guard host.process.terminationStatus == 0, picks == 2,
           observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
-            "discoverfolder", "providercheck", "ollamamemory", "cancel",
-            "discoverfolder", "providercheck", "ollamamemory", "cancel"]
+            "discoverfolder", "providercheck", "ollamamemory", "ollamachat", "ollamaturn",
+            "ollamaend", "ollamamemory", "cancel"]
         else { print(observedOperations); exit(10) }
-        print("Ollama memory review, load, separate chat consent and unload passed")
+        print("Ollama load, private turn, end and separate unload consent passed")
         exit(0)
     }
     return
@@ -527,6 +544,15 @@ func smoke(_ host: Host) {
       if(draft.value)throw Error('draft not cleared')
       await openForm()
       await start()
+      if(one('.ollamaEndMemory').hidden)throw Error('idle chat cannot end before first turn')
+      click('.ollamaEndMemory')
+      await wait(()=>one('.ollamaMemoryReview'))
+      if(document.activeElement!==one('.ollamaMemoryCancel')||!one('.ollamaMemoryApply').disabled)
+        throw Error('idle chat approval carried over into memory review')
+      click('.ollamaMemoryCancel')
+      await wait(()=>!one('dialog[open]'))
+      await openForm()
+      await start()
       enter('.ollamaPrompt','   ')
       if(!one('.ollamaSend').disabled||!one('.ollamaChatError').textContent)
         throw Error('blank prompt accepted')
@@ -542,6 +568,7 @@ func smoke(_ host: Host) {
       click('.ollamaSend')
       await wait(()=>document.querySelectorAll('.ollamaAssistant').length===2&&
         document.querySelectorAll('.ollamaAssistant')[1].textContent===response&&!one('.ollamaStop').hidden)
+      if(!one('.ollamaEndMemory').hidden)throw Error('cannot manage memory during stalled turn')
       click('.ollamaStop')
       await wait(()=>one('.ollamaChatEnded'),100)
       if(transcript.textContent||one('.ollamaPrompt'))throw Error('stopped conversation retained turns')
@@ -549,9 +576,10 @@ func smoke(_ host: Host) {
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 3,
+        guard host.process.terminationStatus == 0, picks == 4,
           observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
             "discoverfolder", "providercheck", "ollamachat", "cancel",
+            "discoverfolder", "providercheck", "ollamachat", "ollamaend", "cancel",
             "discoverfolder", "providercheck", "ollamachat", "ollamaturn", "ollamaturn",
             "interrupt", "cancel"]
         else { print(observedOperations); exit(10) }
@@ -2078,7 +2106,7 @@ host.pickPack = {
 host.pick = {
   picks += 1
   if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory"].contains(CommandLine.arguments[2]) {
-    guard picks <= 3 else { return nil }
+    guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 4 : 2) else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--ollama-receipt" {

@@ -716,6 +716,8 @@
   "ollamaSend": "Send",
   "ollamaStop": "Stop and clear",
   "ollamaClose": "Close and clear",
+  "ollamaEndMemory": "End chat and manage memory",
+  "ollamaEndFailed": "This chat was cleared, but a new memory review could not be confirmed. Compare the model again to manage memory.",
   "ollamaYou": "You",
   "ollamaResponding": "Ollama is responding…",
   "ollamaTurns": "{turn} of 16 turns",
