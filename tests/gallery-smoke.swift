@@ -1587,7 +1587,7 @@ func smoke(_ host: Host) {
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--shrink-output" {
     check("""
-      const {model,drive,digest,projected,matrixDigest,modelDigest}=JSON.parse(details)
+      const {model,drive,digest,projected,matrixDigest,privateDigest,modelDigest}=JSON.parse(details)
       await wait(()=>one('.tile'))
       if(one('.tile').dataset.id!==model)throw Error('wrong parent model')
       const child='019246fc-8dd0-7a40-8c0e-b878580cd080'
@@ -1658,6 +1658,7 @@ func smoke(_ host: Host) {
       click('.shrinkMatrix')
       await wait(()=>one('.matrixResult'))
       const matrixReport=one('dialog').textContent
+      if(!one('.matrixPrivateCopy').textContent.includes(privateDigest)||privateDigest===matrixDigest)throw Error('missing private projection')
       if(!one('.matrixNoHashes')||one('.matrixMatchedHashes')||
         !one('.matrixResult').textContent.includes(matrixDigest)||!one('.matrixResult').textContent.includes(modelDigest)||
         matrixReport.includes(privatePath)||matrixReport.includes('secret-corpus'))throw Error('wrong matrix evidence or private metadata')

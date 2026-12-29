@@ -112,6 +112,8 @@ use std::path::{Path, PathBuf};
 /// A live observation, not a serializable permission. Only the selected
 /// file can be rechecked. Dataset names never enter the report.
 pub struct SizingMatrix {
+    private_bytes: u64,
+    private_sha256: String,
     folder: Directory,
     path: PathBuf,
     file: File,
@@ -121,7 +123,29 @@ pub struct SizingMatrix {
     summary: rlq_model::MatrixSummary,
 }
 
+#[derive(Default)]
+struct PrivateDigest {
+    bytes: u64,
+    hash: Sha256,
+}
+impl io::Write for PrivateDigest {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.hash.update(bytes);
+        self.bytes += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 impl SizingMatrix {
+    pub fn private_bytes(&self) -> u64 {
+        self.private_bytes
+    }
+    pub fn private_sha256(&self) -> &str {
+        &self.private_sha256
+    }
+
     const NAME: &'static str = "imatrix.gguf";
     pub fn review(path: &Path, dir: &Directory, input: &SizingInput) -> Result<Self> {
         let folder = Directory::absolute(path)?;
@@ -132,13 +156,18 @@ impl SizingMatrix {
         ensure((1..=1 << 30).contains(&stamp.len) && stamp != input.stamp)?;
         let parent = dir.read_path(&input.path)?;
         ensure(Stamp::read(&parent)? == input.stamp)?;
-        let summary = rlq_model::check_imatrix(&parent, &file).map_err(|e| match e {
-            rlq_model::Error::Io(kind) => Failure::io(kind),
-            _ => BAD,
-        })?;
+        let mut private = PrivateDigest::default();
+        let summary = rlq_model::write_private_imatrix(&parent, &file, &mut private).map_err(
+            |e| match e {
+                rlq_model::Error::Io(kind) => Failure::io(kind),
+                _ => BAD,
+            },
+        )?;
         let digest = checked_digest(file.try_clone()?, stamp)?;
         ensure(Stamp::read(&parent)? == input.stamp)?;
         let observed = Self {
+            private_bytes: private.bytes,
+            private_sha256: hex_digest(private.hash.finalize().into()),
             folder,
             path: path.join(Self::NAME),
             file,

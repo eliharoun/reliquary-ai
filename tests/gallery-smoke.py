@@ -789,6 +789,7 @@ tasks:
         assert candidate["sha256"] == sha256((smaller / "model.gguf").read_bytes()).hexdigest()
         expected = dict(model=model, drive=drive, digest=candidate["sha256"],
                         projected=candidate["projected_content_id"], matrixDigest=sha256(calibration).hexdigest(),
+                        privateDigest=sha256(matrix(dataset="x")).hexdigest(),
                         modelDigest=sha256((parent / "weights.gguf").read_bytes()).hexdigest())
         subprocess.run(
             [str(root / "preview"), str(output), "--shrink-output", str(smaller), json.dumps(expected)],

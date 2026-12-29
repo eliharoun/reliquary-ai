@@ -142,7 +142,10 @@ def trial(root):
     model_digest = sha256(parent_bytes).hexdigest()
     pair = ["--model-sha256",model_digest,"--imatrix-sha256",digest]
     assert model_digest != checked["parent_content_id"]
+    private = matrix(dataset="x")
+    assert b"secret-corpus" not in private
     assert checked["importance_matrix"] == dict(sha256=digest, bytes=len(good), entries=1,
+        private_sha256=sha256(private).hexdigest(), private_bytes=len(private),
         matched_tensors=1, chunk_count=1, chunk_size=8, model_sha256=model_digest, hashes_matched=False)
     assert checked["matrix_check_available"] and not checked["execution"] and not checked["quantizer_verified"]
     assert checked["output_bytes"] is None and checked["target"]["context"] == 512
@@ -158,12 +161,14 @@ def trial(root):
     for incomplete in (pair[:2], pair[2:]):
         run(*opts,*incomplete,"--dry-run",code=2)
     for model_hash,matrix_hash,code in [(model_digest[:-1],digest,2),(model_digest,"g"*64,2),
+            (model_digest,sha256(private).hexdigest(),4),
             (checked["parent_content_id"],digest,4),(model_digest,"0"*64,4),(digest,model_digest,4)]:
         run(*opts,"--model-sha256",model_hash,"--imatrix-sha256",matrix_hash,"--dry-run",code=code)
     for hashes in ([],pair):
         human=subprocess.run(["target/debug/reliquary","--plain","--vault",drive,*opts,*hashes,"--dry-run"],
             env=dict(RELIQUARY_HOME=str(state),RELIQUARY_OFFLINE="1"),capture_output=True,check=True,timeout=30)
         assert digest.encode() in human.stdout and model_digest.encode() in human.stdout
+        assert sha256(private).hexdigest().encode() in human.stdout and b"no copy saved" in human.stdout
         assert b"Matched tensors" in human.stdout and b"secret-corpus" not in human.stdout
         assert b"No model was run or saved" in human.stdout
         assert (b"Both supplied hashes match" in human.stdout) == bool(hashes)

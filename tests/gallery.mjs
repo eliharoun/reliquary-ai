@@ -616,7 +616,8 @@ test('importance matrices require one eligible model, bounded evidence and exact
   const fields = {model,content,on:'4GB',context:'512'}
   const target = {context:512,hypothetical:true,kv_bytes:512,memory_ceiling_bytes:99,weight_ceiling_bytes:99,minimum_layout_bytes:80,
     retained_bytes:5,repair_at_ceiling_bytes:256,peak_with_reserve_bytes:2**31+4096}
-  const matrix = {sha256:'b'.repeat(64),model_sha256:'c'.repeat(64),hashes_matched:false,bytes:512,entries:1,matched_tensors:1,chunk_count:1,chunk_size:8}
+  const matrix = {sha256:'b'.repeat(64),model_sha256:'c'.repeat(64),hashes_matched:false,bytes:512,
+    private_sha256:'d'.repeat(64),private_bytes:480,entries:1,matched_tensors:1,chunk_count:1,chunk_size:8}
   const report = {model_id:model,parent_content_id:content,input_kind:'gguf',eligible_precision:true,
     matrix_check_available:true,tensor_count:2,original_bytes:105,weight_bytes:100,execution:false,
     quantizer_verified:false,conversion_kit_verified:false,workspace_bytes:null,output_bytes:null,
@@ -624,6 +625,12 @@ test('importance matrices require one eligible model, bounded evidence and exact
   const check = (patch = {}) => shrinkMatrixMatches({...report,target,...patch},fields)
   assert.ok(check())
   assert.ok(shrinkMatrixMatches(report,fields))
+  assert.ok(check({importance_matrix:{...matrix,private_bytes:matrix.bytes}}))
+  for (const field of ['private_bytes','private_sha256']) {
+    const incomplete = {...matrix}
+    delete incomplete[field]
+    assert.equal(check({importance_matrix:incomplete}),false)
+  }
   for (const minimum_layout_bytes of [null,100]) assert.ok(check({target:{...target,minimum_layout_bytes}}))
   for (const minimum_layout_bytes of [undefined,0,-1,0.5,'80',false])
     assert.equal(check({target:{...target,minimum_layout_bytes}}),false)
@@ -635,7 +642,7 @@ test('importance matrices require one eligible model, bounded evidence and exact
   assert.equal(shrinkMatrixMatches(matched,fields),false)
   for (const bad of [{model_sha256:null},{imatrix_sha256:undefined},{model_sha256:undefined},
     {imatrix_sha256:content},{model_sha256:content},{model_sha256:matrix.sha256,imatrix_sha256:matrix.model_sha256},
-    {model_sha256:matrix.model_sha256+' '},{imatrix_sha256:'short'}]) {
+    {model_sha256:matrix.model_sha256+' '},{imatrix_sha256:'short'},{imatrix_sha256:matrix.private_sha256}]) {
     assert.equal(shrinkMatrixMatches(matched,{...expected,...bad}),false)
     assert.equal(shrinkMatrixMatches(report,{...expected,...bad}),false)
   }
@@ -645,6 +652,8 @@ test('importance matrices require one eligible model, bounded evidence and exact
       {target:{...target,context:128}},{target:{...target,hypothetical:false}},{target:{...target,path:'x'}}])
     assert.equal(check(patch),false)
   for (const patch of [{sha256:'bad'},{model_sha256:'wrong'},{hashes_matched:0},{bytes:0},{bytes:2**30+1},{entries:0},{entries:2},
+      {private_sha256:null},{private_sha256:'D'.repeat(64)},{private_sha256:'d'.repeat(63)},{private_sha256:'g'.repeat(64)},
+      {private_bytes:0},{private_bytes:1.5},{private_bytes:'480'},{private_bytes:matrix.bytes+1},
       {matched_tensors:0},{entries:3,matched_tensors:3},{chunk_count:0},{chunk_size:2**32},
       {chunk_count:1.1},{chunk_size:'8'},{dataset:'private'}])
     assert.equal(check({importance_matrix:{...matrix,...patch}}),false)

@@ -113,6 +113,8 @@ pub(super) fn review(
     let summary = observed.summary();
     Ok(Checked {
         report: ImportanceMatrixCheck {
+            private_bytes: observed.private_bytes(),
+            private_sha256: observed.private_sha256().to_owned(),
             model_sha256: input.digest.clone(),
             hashes_matched: expected.is_some(),
             sha256: observed.digest().to_owned(),

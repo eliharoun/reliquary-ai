@@ -2,6 +2,37 @@
 //! provenance, calibration quality, or coverage of an entire model.
 use super::*;
 use std::collections::BTreeSet;
+use std::io::{self, Write};
+
+// Mirror exactly the bytes consumed by the validator. Do not seek back
+// to copy an unvalidated second reading of a mutable input.
+struct Projection<R, W> {
+    source: R,
+    output: W,
+    copying: bool,
+    written: u64,
+}
+impl<R: Seek, W> Seek for Projection<R, W> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.source.seek(pos)
+    }
+}
+impl<R, W: Write> Projection<R, W> {
+    fn emit(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.output.write_all(bytes)?;
+        self.written += bytes.len() as u64;
+        Ok(())
+    }
+}
+impl<R: Read, W: Write> Read for Projection<R, W> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.source.read(buf)?;
+        if self.copying {
+            self.emit(buf.get(..n).ok_or(io::ErrorKind::InvalidData)?)?;
+        }
+        Ok(n)
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct MatrixSummary {
@@ -26,7 +57,10 @@ const SCHEMA: [&str; 12] = [
     "covariance",
 ];
 
-fn metadata<R: Read + Seek>(h: &mut Header<R>, pairs: u64) -> Result<(u32, u32, u64)> {
+fn metadata<R: Read + Seek, W: Write>(
+    h: &mut Header<Projection<R, W>>,
+    pairs: u64,
+) -> Result<(u32, u32, u64)> {
     check((4..=7).contains(&pairs))?;
     let mut keys = BTreeSet::new();
     let (mut count, mut size, mut alignment) = (0, 0, 32u64);
@@ -41,12 +75,19 @@ fn metadata<R: Read + Seek>(h: &mut Header<R>, pairs: u64) -> Result<(u32, u32, 
             }
             ("imatrix.datasets", 9) => {
                 check(h.u32()? == 8)?;
+                h.reader.copying = false;
                 let n = h.u64()?;
                 check((1..=4096).contains(&n))?;
                 for _ in 0..n {
                     let name = h.text(4096)?;
                     check(!name.trim().is_empty() && !name.contains('\0'))?;
                 }
+                // Preserve a valid, nonempty string array, including when
+                // the original names are shorter than a typical placeholder.
+                h.reader.emit(&1u64.to_le_bytes())?;
+                h.reader.emit(&1u64.to_le_bytes())?;
+                h.reader.emit(b"x")?;
+                h.reader.copying = true;
             }
             ("imatrix.chunk_count", 4) => count = h.u32()?,
             ("imatrix.chunk_size", 4) => size = h.u32()?,
@@ -147,7 +188,22 @@ fn zeros(reader: &mut impl Read, n: u64, buf: &mut [u8]) -> Result<()> {
 /// Check each complete matrix group against an eligible parent header.
 /// Dataset names stay private. No parent tensor payload is read.
 pub fn check_imatrix(parent: impl Read + Seek, matrix: impl Read + Seek) -> Result<MatrixSummary> {
-    let mut h = Header::new(matrix)?;
+    write_private_imatrix(parent, matrix, io::sink())
+}
+
+/// Stream a private GGUF with a single anonymous dataset label. Discard
+/// all bytes on any error. Only use a private sink until checks finish.
+pub fn write_private_imatrix(
+    parent: impl Read + Seek,
+    matrix: impl Read + Seek,
+    output: impl Write,
+) -> Result<MatrixSummary> {
+    let mut h = Header::new(Projection {
+        source: matrix,
+        output,
+        copying: true,
+        written: 0,
+    })?;
     check(h.len <= 1 << 30 && h.number::<4>()? == *b"GGUF" && h.u32()? == 3)?;
     let tensors = h.u64()?;
     check((2..=262144).contains(&tensors))?;
@@ -198,11 +254,22 @@ pub fn check_imatrix(parent: impl Read + Seek, matrix: impl Read + Seek) -> Resu
     let entries = groups.len();
     let matched_tensors = match_parent(parent, groups)?;
     let mut buf = vec![0; 65536];
+    let projected = h
+        .reader
+        .written
+        .checked_next_multiple_of(alignment)
+        .ok_or(Error::Limit)?;
+    check(projected <= start)?;
+    let pad = (projected - h.reader.written) as usize;
+    h.reader.emit(buf.get(..pad).ok_or(Error::Limit)?)?;
+    h.reader.copying = false;
     zeros(&mut h.reader, start - h.position, &mut buf)?;
+    h.reader.copying = true;
     for (bytes, padding, values) in spans {
         values.validate(&mut h.reader, bytes, &mut buf)?;
         zeros(&mut h.reader, padding, &mut buf)?;
     }
+    check(h.reader.written == projected + len)?;
     Ok(MatrixSummary {
         entries,
         matched_tensors,

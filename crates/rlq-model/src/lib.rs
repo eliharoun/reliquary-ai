@@ -2,7 +2,7 @@
 mod imatrix;
 mod quantization;
 mod roles;
-pub use imatrix::{MatrixSummary, check_imatrix};
+pub use imatrix::{MatrixSummary, check_imatrix, write_private_imatrix};
 pub use quantization::{QuantizationLayout, ShrinkHeaders};
 pub use roles::*;
 use serde::{

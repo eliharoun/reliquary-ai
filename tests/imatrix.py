@@ -4,10 +4,10 @@ import struct
 from fit import text
 
 
-def matrix(name="weights", width=64, *, value=1.0, count=8.0, chunks=1, size=8):
+def matrix(name="weights", width=64, *, value=1.0, count=8.0, chunks=1, size=8, dataset="secret-corpus"):
     header = struct.pack("<4sIQQ", b"GGUF", 3, 2, 4)
     header += text("general.type") + struct.pack("<I", 8) + text("imatrix")
-    header += text("imatrix.datasets") + struct.pack("<IIQ", 9, 8, 1) + text("secret-corpus")
+    header += text("imatrix.datasets") + struct.pack("<IIQ", 9, 8, 1) + text(dataset)
     header += text("imatrix.chunk_count") + struct.pack("<II", 4, chunks)
     header += text("imatrix.chunk_size") + struct.pack("<II", 4, size)
     body = b""

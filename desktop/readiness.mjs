@@ -247,10 +247,11 @@ export function shrinkMatrixMatches(r, fields) {
     r.workspace_bytes !== null || r.output_bytes !== null || !count(r.free_bytes) ||
     r.budget_bytes !== Math.max(0,r.free_bytes - 2 ** 31) || !positive(r.tensor_count) ||
     !positive(r.weight_bytes) || !positive(r.original_bytes) || r.original_bytes < r.weight_bytes ||
-    Object.keys(r).length !== ('target' in r ? 17 : 16) || Object.keys(m).length !== 8 ||
+    Object.keys(r).length !== ('target' in r ? 17 : 16) || Object.keys(m).length !== 10 ||
     !shrinkHash(m.model_sha256) || m.hashes_matched !== compare ||
     (compare && (matrixDigest(fields.model_sha256) !== m.model_sha256 || matrixDigest(fields.imatrix_sha256) !== m.sha256)) ||
     !shrinkHash(m.sha256) || !positive(m.bytes) || m.bytes > 2 ** 30 ||
+    !shrinkHash(m.private_sha256) || !positive(m.private_bytes) || m.private_bytes > m.bytes ||
     !positive(m.entries) || m.entries !== m.matched_tensors || m.entries > r.tensor_count ||
     !positive(m.chunk_count) || m.chunk_count >= 2 ** 32 || !positive(m.chunk_size) || m.chunk_size >= 2 ** 32)
     return false
@@ -374,7 +375,10 @@ async function inspectMatrix(d, model, report, fields, adjust, expected) {
       fact(w.matrixModelHash, m.model_sha256), fact(w.matrixFileHash, m.sha256), fact(w.matrixSize, bytes(m.bytes)),
       fact(w.matrixEntries, m.entries), fact(w.matrixMatched, m.matched_tensors),
       fact(w.tensors, result.tensor_count), fact(w.matrixChunks, m.chunk_count),
-      fact(w.matrixChunkSize, m.chunk_size), warning(w.matrixLimits)),
+      fact(w.matrixChunkSize, m.chunk_size),
+      el('div', 'matrixPrivateCopy', el('h3', '', w.matrixPrivateTitle), el('p', 'muted', w.matrixPrivateHint),
+        fact(w.matrixPrivateHash, m.private_sha256), fact(w.matrixPrivateSize, bytes(m.private_bytes))),
+      warning(w.matrixLimits)),
     actions(close(), returnButton()))
 }
 

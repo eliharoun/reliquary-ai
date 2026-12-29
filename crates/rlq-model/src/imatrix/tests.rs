@@ -42,7 +42,14 @@ fn parent(dims: &[u64], tag: u32, split: bool) -> Cursor<Vec<u8>> {
 type Item<'a> = (&'a str, &'a [u64], f32);
 
 fn matrix(items: &[Item<'_>], schema: bool) -> Vec<u8> {
-    let mut out = prefix(items.len() as u64, if schema { 5 } else { 4 });
+    named_matrix(items, schema, &["private"], 32)
+}
+
+fn named_matrix(items: &[Item<'_>], schema: bool, datasets: &[&str], alignment: usize) -> Vec<u8> {
+    let mut out = prefix(
+        items.len() as u64,
+        4 + u64::from(schema) + u64::from(alignment != 32),
+    );
     text(&mut out, "general.type");
     out.extend(8u32.to_le_bytes());
     text(&mut out, "imatrix");
@@ -60,9 +67,15 @@ fn matrix(items: &[Item<'_>], schema: bool) -> Vec<u8> {
             text(&mut out, s);
         }
     };
-    array("imatrix.datasets", &["private"]);
+    array("imatrix.datasets", datasets);
     if schema {
         array("imatrix.stats_schema", &SCHEMA);
+    }
+    // A writer must honor alignment even when it follows the dataset array.
+    if alignment != 32 {
+        text(&mut out, "general.alignment");
+        out.extend(4u32.to_le_bytes());
+        out.extend((alignment as u32).to_le_bytes());
     }
     let mut bytes = Vec::new();
     for &(name, dims, value) in items {
@@ -70,15 +83,84 @@ fn matrix(items: &[Item<'_>], schema: bool) -> Vec<u8> {
         for _ in 0..dims.iter().product::<u64>() {
             bytes.extend(value.to_le_bytes());
         }
-        bytes.resize(bytes.len().next_multiple_of(32), 0);
+        bytes.resize(bytes.len().next_multiple_of(alignment), 0);
     }
-    out.resize(out.len().next_multiple_of(32), 0);
+    out.resize(out.len().next_multiple_of(alignment), 0);
     out.extend(bytes);
     out
 }
 
 const SQUARES: Item<'static> = ("block.w.in_sum2", &[8], 0.);
 const COUNTS: Item<'static> = ("block.w.counts", &[1], 3.);
+
+#[test]
+fn private_copy_replaces_all_datasets_and_realigns_the_payload() -> Result<()> {
+    let first = "private-folder/".repeat(120);
+    let second = "資料".repeat(500);
+    let items: &[Item<'_>] = &[
+        ("block.w.in_sum2", &[8], 0.125),
+        ("block.w.stats", &[12], -2.),
+        ("block.w.in_sum", &[8, 1], -1.25),
+        COUNTS,
+    ];
+    let model = || parent(&[8, 2], 1, false);
+    for alignment in [8, 32, 256] {
+        let mut original = named_matrix(items, true, &[&first, &second, "last"], alignment);
+        let mut reference = named_matrix(items, true, &["x"], alignment);
+        for trim in [0, alignment - 4] {
+            // The last count may end exactly at EOF without its final padding.
+            original.truncate(original.len() - trim);
+            reference.truncate(reference.len() - trim);
+            let summary = check_imatrix(model(), Cursor::new(&original))?;
+            let mut output = Vec::new();
+            assert_eq!(
+                write_private_imatrix(model(), Cursor::new(&original), &mut output)?,
+                summary
+            );
+            assert_eq!(output, reference);
+            assert_eq!(check_imatrix(model(), Cursor::new(&output))?, summary);
+            let mut repeated = Vec::new();
+            write_private_imatrix(model(), Cursor::new(&output), &mut repeated)?;
+            assert_eq!(repeated, output);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn private_copy_rejects_invalid_originals_and_short_writes() -> Result<()> {
+    let items = [SQUARES, COUNTS];
+    let valid = matrix(&items, false);
+    let mut bad_padding = valid.clone();
+    *bad_padding.last_mut().ok_or(Error::Invalid)? = 1;
+    for invalid in [
+        named_matrix(&items, false, &[], 32),
+        named_matrix(&items, false, &["first", "  "], 32),
+        named_matrix(&items, false, &["first", "a\0b"], 32),
+        matrix(&[SQUARES, ("block.w.counts", &[1], f32::NAN)], false),
+        bad_padding,
+    ] {
+        let model = || parent(&[8, 2], 1, false);
+        assert!(check_imatrix(model(), Cursor::new(&invalid)).is_err());
+        assert!(write_private_imatrix(model(), Cursor::new(invalid), Vec::new()).is_err());
+    }
+    assert!(
+        write_private_imatrix(parent(&[4, 2], 1, false), Cursor::new(&valid), Vec::new()).is_err()
+    );
+    let size = named_matrix(&items, false, &["x"], 32).len();
+    for capacity in [0, size - 1] {
+        let mut short = vec![0; capacity];
+        assert_eq!(
+            write_private_imatrix(
+                parent(&[8, 2], 1, false),
+                Cursor::new(&valid),
+                short.as_mut_slice()
+            ),
+            Err(Error::Io(std::io::ErrorKind::WriteZero))
+        );
+    }
+    Ok(())
+}
 
 #[test]
 fn partial_coverage_and_expert_axes() -> Result<()> {

@@ -2061,6 +2061,10 @@ pub struct KitSelection<'a> {
 }
 #[derive(Serialize, JsonSchema)]
 pub struct ImportanceMatrixCheck {
+    /// Projected size with the dataset names removed. No file is written.
+    pub private_bytes: u64,
+    /// Digest of the projected private copy, never the original approval hash.
+    pub private_sha256: String,
     /// Digest of the signed weight file, distinct from the content ID.
     pub model_sha256: String,
     pub hashes_matched: bool,

@@ -1400,6 +1400,7 @@ fn text(data: &Value) -> String {
             for (key, label) in [
                 ("model_sha256", "shrink-matrix-model-digest"),
                 ("sha256", "shrink-matrix-digest"),
+                ("private_sha256", "shrink-matrix-private-digest"),
             ] {
                 if let Some(digest) = proof.get(key).and_then(Value::as_str) {
                     lines.push(format!("{}  {}", t(label), safe(digest)));
@@ -1420,6 +1421,7 @@ fn text(data: &Value) -> String {
                 ));
             }
             for (key, label) in [
+                ("private_bytes", "shrink-matrix-private-size"),
                 ("entries", "shrink-matrix-entries"),
                 ("matched_tensors", "shrink-matrix-matched"),
                 ("chunk_count", "shrink-matrix-chunks"),

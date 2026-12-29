@@ -8854,11 +8854,23 @@
             "description": "Digest of the signed weight file, distinct from the content ID.",
             "type": "string"
           },
+          "private_bytes": {
+            "description": "Projected size with the dataset names removed. No file is written.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "private_sha256": {
+            "description": "Digest of the projected private copy, never the original approval hash.",
+            "type": "string"
+          },
           "sha256": {
             "type": "string"
           }
         },
         "required": [
+          "private_bytes",
+          "private_sha256",
           "model_sha256",
           "hashes_matched",
           "sha256",
