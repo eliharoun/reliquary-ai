@@ -802,3 +802,160 @@ dialog .option > div {
     transition: none;
   }
 }
+.libraryTools,
+.applied,
+.listRow,
+.filterField {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.libraryTools {
+  gap: 20px;
+  color: var(--secondary);
+}
+.libraryTools button {
+  font-weight: 500;
+  gap: 6px;
+}
+.libraryTools svg {
+  width: 16px;
+  height: 16px;
+}
+.libraryTools button:last-child {
+  margin-left: 8px;
+}
+.libraryTools button:hover,
+.libraryTools [aria-pressed='true'],
+.star:hover,
+.star[aria-pressed='true'] {
+  color: var(--action);
+}
+.star[aria-pressed='true'] svg,
+.favorites[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.name {
+  gap: 0;
+}
+.name h3 {
+  margin-right: auto;
+  min-width: 0;
+}
+.name h3 button {
+  overflow-wrap: anywhere;
+  justify-content: flex-start;
+}
+.star,
+.more {
+  flex: none;
+}
+.star {
+  color: var(--secondary);
+  border-radius: 12px;
+}
+.star:hover {
+  background: var(--selection);
+}
+.star[aria-busy='true'] {
+  opacity: 0.45;
+  cursor: wait;
+}
+.applied:not(:empty) {
+  margin: -8px 0 12px;
+}
+.chip {
+  color: var(--action);
+  text-align: left;
+  max-width: 100%;
+  padding: 0 10px;
+  background: linear-gradient(
+    transparent 6px,
+    var(--selection) 6px calc(100% - 6px),
+    transparent calc(100% - 6px)
+  );
+}
+.listRow {
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--divider);
+}
+.listRow .openCollection {
+  flex: 1;
+  min-width: 96px;
+  border: none;
+  justify-content: flex-start;
+}
+.listRow button,
+.membership {
+  overflow-wrap: anywhere;
+}
+.listRow button:last-child {
+  color: var(--fault);
+}
+.membership[aria-pressed='true'] {
+  color: var(--action);
+  background: var(--selection);
+}
+.filterField {
+  justify-content: space-between;
+  margin: 12px 0;
+  font-weight: 500;
+}
+.filterField select {
+  max-width: 100%;
+  min-height: 44px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 0 8px;
+}
+.headerFacts h3 {
+  margin: 16px 0 6px;
+}
+.file summary {
+  font-size: 13px;
+  font-weight: 500;
+}
+dialog .specs,
+dialog .addCollection {
+  font-size: 14px;
+}
+@media (max-width: 920px) {
+  .subhead {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .libraryTools {
+    gap: 4px 14px;
+  }
+}
+@media (max-width: 680px) {
+  .libraryTools {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0 8px;
+  }
+  .libraryTools button {
+    font-size: 13px;
+  }
+  .libraryTools button:last-child {
+    margin: 0;
+  }
+  .libraryTools .sort {
+    font-size: 13px;
+  }
+  .libraryTools .sort svg {
+    width: 12px;
+  }
+  .subhead {
+    margin-bottom: 8px;
+  }
+  .listRow .openCollection {
+    flex-basis: 100%;
+  }
+}

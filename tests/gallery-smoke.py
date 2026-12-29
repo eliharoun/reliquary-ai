@@ -1,4 +1,4 @@
-"""Compile and drive the actual macOS window against four local test archives."""
+"""Compile and drive the actual macOS window against a small disposable library or a 108-model demo."""
 
 from pathlib import Path
 import os

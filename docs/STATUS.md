@@ -1,5 +1,14 @@
 # Implementation status
 
+## 3.8 • Model details and local organization · 28 December 2026
+
+The [macOS walkthrough](../desktop/WALKTHROUGH.md) covers local collections, favorites, combined filters and technical details. D520 records persistence and the display boundary. The gallery uses individual landscape covers and a custom AppKit Dock icon.
+
+- Initial protocol and JavaScript tests failed before the new operations existed. The worker test now covers manifest paths, stale revisions, collection membership and rename, invalid names, list removal and favorite toggling. The native disposable run exercised the edit controls and existing preservation workflows. Both exited 0.
+- The previous demo contained 109 models. A fresh profile with 108 synthetic archives, two favorites and a three-item Shortlist passed the native test at 1440, 1024, 768 and 360 pixels in both modes. The test decoded every cover, compared rendered thumbnails, exercised intersecting filters, inspected Safetensors F32 data and verified recorded backups. Both captures were reviewed. No trained models were executed.
+- Six Node tests, Swift compilation with warnings denied, Cargo formatting, workspace Clippy with warnings denied, policy, regenerated schema comparison, cargo deny and locked workspace tests exited 0. **376 passed, 39 ignored.**
+- Manual Dock inspection, real model and disk qualification, accessibility and the five-person usability exercise remain pending. All stage gates remain open.
+
 ## 3.8 • Large gallery UX rehearsal · 28 December 2026
 
 See the [walkthrough](../desktop/WALKTHROUGH.md) and [fixture instructions](../desktop/README.md#large-gallery-rehearsal). D519 covers the search, presentation and review changes. The local WebKit host shares four in-memory cover resources. The gallery keeps search accessible on wide screens, supports words in any order, distinguishes duplicate names, shows filtered totals, and offers recovery from empty results and invalid input. Model details, backup plans, progress and receipts keep file checks distinct from storage independence.

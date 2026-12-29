@@ -53,3 +53,25 @@ test('match words in any order and separate a repeated name from its exact ID', 
   assert.equal(rows.find((m) => m.id === 'c').duplicate, true)
   assert.equal(rows.find((m) => m.id === 'a').duplicate, false)
 })
+
+test('artwork stays stable for each content ID with no markup from model data', async () => {
+  const { landscape } = await import('../desktop/artwork.mjs')
+  const covers = Array.from({ length: 108 }, (_, i) => landscape(i.toString(16).padStart(64, '0')))
+  assert.equal(new Set(covers).size, 108)
+  assert.equal(covers[0], landscape('0'.repeat(64)))
+  assert.ok(!landscape('<script>').includes('<script>'))
+})
+test('filters intersect with local search and work across drive copies', async () => {
+  const { filterModels } = await import('../desktop/library.mjs')
+  const items = [
+    { ...model, remembered_vaults: ['d'], status: 'recent' },
+    { ...model, content_id: 'B', status: 'changed' },
+  ]
+  const data = { favorites: ['A', 'B'], collections: { Work: ['A'] } }
+  assert.equal(
+    filterModels(items, { favorite: true, collection: 'Work', backup: 'remembered' }, data).length,
+    1,
+  )
+  assert.equal(filterModels(items, { collection: 'Work', backup: 'single' }, data).length, 0)
+  assert.equal(filterModels(items, { health: 'attention' }, data)[0].content_id, 'B')
+})

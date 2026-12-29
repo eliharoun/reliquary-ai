@@ -168,6 +168,19 @@ pub(crate) fn json_budget(header: &[u8]) -> Result<()> {
 }
 
 pub fn safetensors(reader: impl Read + Seek) -> Result<Vec<String>> {
+    Ok(safetensors_facts(reader)?.names)
+}
+
+/// Header facts only. Storage types and element counts do not establish runtime compatibility.
+pub struct TensorFacts {
+    pub names: Vec<String>,
+    pub types: std::collections::BTreeSet<String>,
+    pub elements: u64,
+}
+
+pub fn safetensors_facts(reader: impl Read + Seek) -> Result<TensorFacts> {
+    let mut types = std::collections::BTreeSet::new();
+    let mut elements = 0u64;
     let mut input = Header::new(reader)?;
     let header = input.bytes(MAX)?;
     check(header.first() == Some(&b'{'))?;
@@ -205,6 +218,8 @@ pub fn safetensors(reader: impl Read + Seek) -> Result<Vec<String>> {
                     .ok_or(Error::Limit)?;
                 let [a, b] = t.data_offsets;
                 check(len % 8 == 0 && b.checked_sub(a) == Some(len / 8))?;
+                types.insert(t.dtype);
+                elements = elements.checked_add(len / bits).ok_or(Error::Limit)?;
                 spans.push((a, b));
                 names.push(key);
             }
@@ -217,7 +232,11 @@ pub fn safetensors(reader: impl Read + Seek) -> Result<Vec<String>> {
         end = b;
     }
     check(end == input.len - input.position)?;
-    Ok(names)
+    Ok(TensorFacts {
+        names,
+        types,
+        elements,
+    })
 }
 
 #[derive(Debug)]

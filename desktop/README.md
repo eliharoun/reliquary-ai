@@ -14,15 +14,19 @@ demo="$(mktemp -d)" && demo="$(cd "$demo" && pwd -P)" &&
 Use **Drives → Create a vault** to choose a parent folder and name a new vault. Choose disposable folders outside the private profile. Keep originals. Opening an existing vault registers it only after review. Use **Refresh** after reconnecting a drive.
 
 - **My models** groups copies by content. Search by name or exact ID. Use Command-F to focus search, Escape to clear it or close a sheet and the sun or moon to switch appearance. Theme changes last until the window closes.
+- **Technical specifications** opens the saved manifest and reads the first supported weights header when available. It shows file sizes and recorded SHA-256 hashes, declared capabilities and available Safetensors or GGUF facts. The first 100 file entries are listed. Unknown values stay unknown. Run **Check files** for a full integrity check.
+- **Favorites** and **Collections** organize models across drives by content ID. Click the star to toggle a favorite. Choose **Add to collection** on a model to change its memberships. **Filters** combines file status, recorded copies and size with the current search, collection and favorites. The warning above the grid still refers to the entire drive.
 - **Save a model** opens the native folder picker. Review the archive name, paths, costs, personal files and selected contents. Editing the name requires a new plan. Cancel before approval or wait for the receipt after approving. Local writes have no mid-operation Stop control.
 - **Make a backup** requires an explicit destination. Review whether the action would create, verify, repair or reconcile. **Check both copies** separately reads both sides. The gallery treats remembered copies as unconfirmed. Only a current verification report can confirm independent storage.
 - **Check and repair** starts with read-only inspection. For damage, review repair in place or select a donor and a different spare. Recovery requires a new copy at the destination. Check the result separately. Never use real data for fault tests.
 
 ## Implementation
 
-The [design reference](../docs/ui/HANDOFF.md) supplies both palettes, covers and icons. The host embeds those files, the [English catalogue](../locales/en/gallery.json) and the local styles and modules into a nonpersistent WebKit view. Geometry lives in the CSS. Typography falls back to Georgia and system fonts. Artwork repeats deterministically and carries no safety meaning.
+The [design reference](../docs/ui/HANDOFF.md) supplies both palettes, covers and icons. The host embeds those files, the [English catalogue](../locales/en/gallery.json) and the local styles and modules into a nonpersistent WebKit view. Geometry lives in the CSS. Typography falls back to Georgia and system fonts. The four original covers remain available. The [landscape renderer](artwork.mjs) uses a content-derived seed for the other models. Artwork carries no safety meaning. AppKit sets [the Dock icon](Reliquary.png) at launch.
 
-The [worker](../crates/rlq-actions/examples/gallery/worker.rs) accepts a closed set of JSON messages on standard input. Only the native picker supplies a folder to the worker. The [desktop review](../crates/rlq-actions/src/local/desktop.rs) holds the original plan in memory and consumes it on approval. No arbitrary commands, serialized approval plans, execution, network, deletion or trust changes are available. The shared action implementation rechecks the plan and owns all product writes. Never use the worker as a public service.
+[Organization actions](../crates/rlq-actions/src/local/organizer.rs) write names and content IDs to a private, bounded `organizer.json` in the local profile through the filesystem writer. Revision checks reject stale edits. Refresh Drives if another window has changed the profile. These edits never modify a model or its recovery data. Removing a collection removes only the list.
+
+The [worker](../crates/rlq-actions/examples/gallery/worker.rs) accepts a closed set of JSON messages on standard input. Only the native picker supplies a folder to the worker. The [desktop review](../crates/rlq-actions/src/local/desktop.rs) holds the original plan in memory and consumes it on approval. No arbitrary commands, serialized approval plans, execution, network, model deletion or trust changes are available. The shared action implementation rechecks the plan and owns all product writes. Never use the worker as a public service.
 
 ## Local verification
 
@@ -54,4 +58,4 @@ python3 tests/gallery-smoke.py "$(mktemp -d)/screens" "$demo"
 RELIQUARY_HOME="$demo/profile" ./desktop/run
 ```
 
-The extra picker folder is `$demo/Samples/silver-pine`. Each launch with this profile sees the changes made in the previous session. Keep these temporary fixtures separate from real vaults.
+The fresh library starts with two favorites and a three-model Shortlist. Run the 108-model smoke test before changing that fixture. The extra picker folder is `$demo/Samples/silver-pine`. Each launch with this profile sees the changes made in the previous session. Keep these temporary fixtures separate from real vaults.

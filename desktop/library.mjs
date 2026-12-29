@@ -60,3 +60,19 @@ export function search(rows, query, order) {
   }[order]
   return sort ? matches.sort((a, b) => sort(a, b) || a.id.localeCompare(b.id)) : matches
 }
+
+export function filterModels(models, filters, organizer) {
+  const favorites = new Set(organizer?.favorites)
+  const members = new Set(organizer?.collections?.[filters.collection])
+  return models.filter((m) => {
+    if (filters.favorite && !favorites.has(m.content_id)) return false
+    if (filters.collection && !members.has(m.content_id)) return false
+    const remembered = Boolean(m.remembered_vaults?.length)
+    if (filters.backup && (filters.backup === 'remembered') !== remembered) return false
+    if (filters.health === 'attention' && notice([m])?.action !== 'inspect') return false
+    if (filters.health === 'recent' && m.status !== 'recent') return false
+    if (filters.health === 'overdue' && !['stale', 'never_checked'].includes(m.status)) return false
+    if (filters.size && (filters.size === 'large') !== m.total_bytes >= 1e9) return false
+    return true
+  })
+}

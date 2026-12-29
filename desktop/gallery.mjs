@@ -1,5 +1,9 @@
 // Bundled with library.mjs and the trusted local assets by Host.swift.
 const w = words
+assets.icons.star =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8"><path d="m12 2.8 3 6.1 6.7 1-4.85 4.7 1.15 6.7-6-3.15L6 21.3l1.15-6.7L2.3 9.9l6.7-1Z"/></svg>'
+assets.icons.filters =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>'
 const format = (key, fields) => w[key].replace(/\{(\w+)\}/g, (_, k) => safe(fields[k]))
 function bytes(n) {
   if (!Number.isSafeInteger(n) || n < 0) return w.unknown
@@ -367,6 +371,7 @@ function render() {
           format('moreIssues', { count }),
           () => {
             query = ''
+            filters = {}
             go('checks')
           },
           'link',
@@ -379,17 +384,23 @@ function render() {
   }
   const top = el('div', 'subhead'),
     grid = el('ul', page === 'models' ? 'grid' : 'checks')
-  main.append(top, grid)
+  const applied = el('div', '')
+  if (!collection.organizer) main.append(warning(w.unavailableOrganizer))
+  main.append(top, applied, grid)
   const tiles = new Map()
   function cachedTile(m) {
     if (!tiles.has(m.id)) tiles.set(m.id, tile(m))
     return tiles.get(m.id)
   }
-  function draw() {
-    const list = search(rows, query, order)
-    const count = query.trim()
-      ? format('matches', { count: list.length, total: rows.length })
-      : String(list.length)
+  redraw = draw
+  function draw(invalidate = false) {
+    if (invalidate) tiles.clear()
+    const filtered = Object.values(filters).some(Boolean)
+    const list = filterModels(search(rows, query, order), filters, collection.organizer)
+    const count =
+      query.trim() || filtered
+        ? format('matches', { count: list.length, total: rows.length })
+        : String(list.length)
     live.textContent = w.saved + ' ' + count
     const sort = menuButton(
       el('span', 'sort', w[order], icon('chevron')),
@@ -400,32 +411,35 @@ function render() {
         () => {
           order = key
           draw()
-          top.querySelector('button').focus()
+          top.querySelector('.sort').parentElement.focus()
         },
       ]),
       order,
     )
-    top.replaceChildren(el('h2', '', w.saved, el('span', 'muted', count)), sort)
+    top.replaceChildren(el('h2', '', w.saved, el('span', 'muted', count)), toolbar(sort))
+    applied.replaceChildren(activeFilters())
     grid.replaceChildren(...list.map(cachedTile))
     if (!list.length)
       grid.append(
         el(
           'li',
           'empty',
-          icon(query ? 'search' : 'layers'),
-          el('h3', '', query ? w.none : w.empty),
-          el('p', 'muted', query ? w.hint : w.startHere),
-          query
-            ? button(
-                w.clear,
-                () => {
-                  field.value = ''
-                  field.oninput()
-                  field.focus()
-                },
-                'link',
-              )
-            : button(w.save, () => choose('save'), 'link', 'plus'),
+          icon(query || filtered ? 'search' : 'layers'),
+          el('h3', '', filtered ? w.noMatch : query ? w.none : w.empty),
+          el('p', 'muted', filtered ? w.filterHint : query ? w.hint : w.startHere),
+          filtered
+            ? button(w.resetAll, resetView, 'link')
+            : query
+              ? button(
+                  w.clear,
+                  () => {
+                    field.value = ''
+                    field.oninput()
+                    field.focus()
+                  },
+                  'link',
+                )
+              : button(w.save, () => choose('save'), 'link', 'plus'),
         ),
       )
   }
@@ -444,11 +458,16 @@ function cover(m) {
   const img = el('img', '')
   img.alt = ''
   img.loading = 'lazy'
-  const names = ['cedar', 'dune', 'luna', 'estuary']
-  const key = names.includes(m.name.toLowerCase())
-    ? m.name.toLowerCase()
-    : names[parseInt(m.content_id.slice(-4), 16) % 4]
-  if (artURLs.has(key)) img.src = artURLs.get(key)
+  const key = m.name.toLowerCase()
+  if (Object.hasOwn(assets.covers, key) && artURLs.has(key) && !m.duplicate) img.src = artURLs.get(key)
+  else {
+    if (!artURLs.has(m.content_id))
+      artURLs.set(
+        m.content_id,
+        URL.createObjectURL(new Blob([landscape(m.content_id)], { type: 'image/svg+xml' })),
+      )
+    img.src = artURLs.get(m.content_id)
+  }
   return img
 }
 function tile(m) {
@@ -465,6 +484,10 @@ function tile(m) {
       ['inspect', w.inspect, () => details(m)],
       ['backup', w.backup, () => destinations(m)],
       ['details', w.details, () => details(m)],
+      ...(m.confirmed ? [['specs', w.specs, () => specifications(m)]] : []),
+      ...(collection.organizer && m.confirmed
+        ? [['membership', w.addCollection, () => openCollections(m)]]
+        : []),
     ],
     null,
     'more',
@@ -486,7 +509,13 @@ function tile(m) {
         ? button(label(other) + ' · ' + w.unavailable, () => go('drives'), 'risk')
         : button(w.risk, () => destinations(m), 'risk', 'warning')
   li.append(
-    el('div', 'name', el('h3', '', open), more),
+    el(
+      'div',
+      'name',
+      el('h3', '', open),
+      collection.organizer && m.confirmed ? favorite(m) : null,
+      more,
+    ),
     el(
       'div',
       'muted',
@@ -512,7 +541,16 @@ async function reload(drive, next = page) {
     return
   }
   drives = data.drives
+  if (collection?.id !== data.collection?.id) {
+    filters = {}
+    query = ''
+  }
   collection = data.collection
+  for (const [key, url] of artURLs)
+    if (key.length === 64) {
+      URL.revokeObjectURL(url)
+      artURLs.delete(key)
+    }
   active = drives.find((d) => d.id === collection?.id)
   rows = collection ? inventory(collection) : []
   page = next
@@ -537,8 +575,13 @@ function details(m) {
     fact(w.drive, label(active)),
     fact(w.status, w[m.status] || w.unknown),
     fact(w.checked, date(m.last_full)),
-    fact(w.origin, w.unknown),
+    fact(w.fileCount, collection.evidence?.[m.id]?.files ?? w.unknown),
+    fact(w.purpose, collection.evidence?.[m.id]?.purpose ?? w.unknown),
     fact(w.runs, w.untested),
+    m.confirmed ? button(w.specs, () => specifications(m), 'link specs', 'arrow') : null,
+    m.confirmed && collection.organizer
+      ? button(w.addCollection, () => openCollections(m), 'link addCollection', 'layers')
+      : null,
     el(
       'details',
       'identity',
@@ -771,7 +814,10 @@ async function plan(op, fields, m, d, donor, edit) {
     const target = ['create', 'register'].includes(op) ? out.vault_id : active.id
     const finish = async () => {
       const keep = m && target === active?.id
-      if (!keep) query = ''
+      if (!keep) {
+        query = ''
+        filters = {}
+      }
       await reload(target, keep ? page : 'models')
       if (keep)
         main.querySelectorAll('.tile').forEach((node) => {

@@ -36,9 +36,19 @@ func smoke(_ host: Host) {
     }
   }
   if CommandLine.arguments.count == 2 {
+    guard NSApp.applicationIconImage != nil else { exit(5) }
     let browse = """
       await wait(()=>document.querySelectorAll('.tile').length===108)
-      if(new Set(Array.from(document.images, i=>i.src)).size!==4)throw Error('cover cache')
+      const covers=Array.from(document.querySelectorAll('.cover img'))
+      if(new Set(covers.map(i=>i.src)).size!==108)throw Error('cover cache')
+      await Promise.all(covers.map(i=>{i.loading='eager';return i.decode()}))
+      const drawings=new Set(covers.map(i=>{
+        const c=document.createElement('canvas')
+        c.width=48;c.height=32
+        c.getContext('2d').drawImage(i,0,0,48,32)
+        return c.toDataURL()
+      }))
+      if(drawings.size!==108)throw Error('repeated artwork')
       for(const width of [1440,1024,768,360]) {
         await window.webkit.messageHandlers.resize.postMessage(width)
         await wait(()=>innerWidth===width)
@@ -51,16 +61,39 @@ func smoke(_ host: Host) {
       window.scrollTo(0,document.documentElement.scrollHeight)
       await new Promise(r=>setTimeout(r,150))
       if(field.getBoundingClientRect().top<0)throw Error('search out of reach')
+      click('.favorites')
+      if(document.querySelectorAll('.tile').length!==2)throw Error('favorite filter')
+      click('.collections')
+      click('.openCollection')
+      if(document.querySelectorAll('.tile').length!==2)throw Error('intersection')
+      click('.favorites')
+      if(document.querySelectorAll('.tile').length!==3)throw Error('collection')
+      click('.chip')
       search('chat alpine')
       if(document.querySelectorAll('.tile').length!==1||one('.model').textContent!=='alpine-chat')throw Error('terms')
       click('.model')
       if(!one('dialog .identity')||one('dialog .identity').open)throw Error('details')
       click('dialog .identity summary')
-      click('dialog .actions button')
+      click('dialog .specs')
+      await wait(()=>one('dialog .headerFacts'))
+      if(!one('dialog').innerText.includes('Safetensors')||!one('dialog').innerText.includes('F32'))throw Error('header')
+      click('dialog .actions button:last-child')
+      click('.filters')
+      const size=one('.filterField:last-of-type select')
+      size.value='large';size.dispatchEvent(new Event('change'))
+      click('dialog .primary')
+      if(!one('.empty'))throw Error('size filter')
+      click('.empty button')
+      click('.filters')
+      const copy=one('.filterField select')
+      copy.value='remembered';copy.dispatchEvent(new Event('change'))
+      click('dialog .primary')
+      if(!Array.from(document.querySelectorAll('.model')).some(m=>m.textContent==='dune'))throw Error('backup filter')
+      click('.chip')
       search('missing-demo-name')
       if(!one('.empty'))throw Error('empty')
       click('.empty button')
-      click('.subhead button')
+      click('.subhead .sort')
       click('.menu button:nth-child(3)')
       if(one('.model').textContent!=='alpine-chat')throw Error('order')
       search('dune')
@@ -82,22 +115,24 @@ func smoke(_ host: Host) {
       await Promise.all(Array.from(document.images).slice(0,8).map(i=>i.decode()))
       await new Promise(r=>setTimeout(r,300))
       """
-    check("""
+    check(
+      """
       await wait(()=>document.querySelectorAll('.tile').length===108)
       click('.theme');click('.menu button:nth-child(2)')
-      """ + "\n" + browse) {
-        snapshot("light") {
-          check("click('.theme');click('.menu button:nth-child(3)');\n" + browse) {
-            snapshot("dark") {
-              try? host.input.fileHandleForWriting.close()
-              host.process.waitUntilExit()
-              guard host.process.terminationStatus == 0 else { exit(4) }
-              print("108 archives passed in light and dark")
-              exit(0)
-            }
+      """ + "\n" + browse
+    ) {
+      snapshot("light") {
+        check("click('.theme');click('.menu button:nth-child(3)');\n" + browse) {
+          snapshot("dark") {
+            try? host.input.fileHandleForWriting.close()
+            host.process.waitUntilExit()
+            guard host.process.terminationStatus == 0 else { exit(4) }
+            print("108 archives passed in light and dark")
+            exit(0)
           }
         }
       }
+    }
     return
   }
   let flows = """
@@ -115,6 +150,20 @@ func smoke(_ host: Host) {
     click('.more')
     one('.menu button').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
     if(one('.menu') || document.activeElement!==one('.more'))throw Error('focus')
+    click('.star')
+    await wait(()=>one('.star[aria-pressed=true]'))
+    click('.favorites')
+    click('.cover')
+    click('.addCollection')
+    click('dialog .primary')
+    one('.rename').value='Test shelf'
+    click('dialog .primary')
+    await wait(()=>one('.membership[aria-pressed=true]'))
+    click('dialog .actions button')
+    click('.collections')
+    click('.openCollection')
+    if(!one('.chip')||!one('.star[aria-pressed=true]'))throw Error('collection membership')
+    click('.applied .link')
     click('.cover')
     click('dialog .primary')
     await wait(()=>one('dialog details'))
@@ -212,7 +261,7 @@ host.web.configuration.userContentController.addScriptMessageHandler(
 var picks = 0
 host.pick = {
   picks += 1
-  guard CommandLine.arguments.count==3 else {return nil}
+  guard CommandLine.arguments.count == 3 else { return nil }
   let source = URL(fileURLWithPath: CommandLine.arguments[2])
   return picks <= 2 ? source.path : source.deletingLastPathComponent().path
 }

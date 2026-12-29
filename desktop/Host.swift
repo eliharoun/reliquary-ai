@@ -30,6 +30,8 @@ func document() throws -> String {
     const tokens=\(try read("docs/ui/tokens.json"))
     const words=\(try read("locales/en/gallery.json"))
     \(try read("desktop/library.mjs"))
+    \(try read("desktop/artwork.mjs"))
+    \(try read("desktop/organize.mjs"))
     \(try read("desktop/gallery.mjs"))
     </script></body></html>
     """
@@ -72,6 +74,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   var web: WKWebView!
   var window: NSWindow!
   func start() throws {
+    if let icon = NSImage(contentsOfFile: "desktop/Reliquary.png") {
+      NSApp.applicationIconImage = icon
+      NSApp.dockTile.display()
+    }
     process.executableURL = URL(fileURLWithPath: "target/debug/examples/gallery")
     process.standardInput = input
     process.standardOutput = output
@@ -136,7 +142,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       request["folder"] = chosen
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
-    guard var data = try? JSONSerialization.data(withJSONObject: request), data.count < 65535 else {
+    var payload: [String: Any] = request
+    if op == "organize", let revision = request.removeValue(forKey: "revision") {
+      request.removeValue(forKey: "op")
+      payload = ["op": op, "revision": revision, "change": request]
+    }
+    guard var data = try? JSONSerialization.data(withJSONObject: payload), data.count < 65535 else {
       replyHandler(nil, "INVALID_INPUT")
       return
     }

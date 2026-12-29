@@ -13,6 +13,13 @@ enum Request {
     List {
         drive: Option<String>,
     },
+    Specs {
+        model: String,
+    },
+    Organize {
+        revision: String,
+        change: Organization,
+    },
     Cancel,
     Approve {
         hash: String,
@@ -97,11 +104,13 @@ impl Session {
         if let Some(id) = &self.selected {
             let inventory = || -> Result<Value> {
                 let cx = self.current()?;
-                let models = cx.list()?;
+                let (models, evidence) = cx.inventory()?;
                 let groups = cx.protection(&models, &catalogue)?;
                 let unfinished = cx.unfinished()?;
                 self.path(id)?;
-                Ok(json!({"id":id,"models":models,"groups":groups,"unfinished":unfinished}))
+                Ok(
+                    json!({"id":id,"organizer":cx.organizer().ok(),"evidence":evidence,"models":models,"groups":groups,"unfinished":unfinished}),
+                )
             };
             data = match inventory() {
                 Ok(collection) => json!({"drives":rows,"collection":collection}),
@@ -114,6 +123,10 @@ impl Session {
         let pending = self.review.take();
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
+            Request::Specs { model } => return self.current()?.desktop_specs(&model),
+            Request::Organize { revision, change } => {
+                return self.current()?.organize(&revision, change);
+            }
             Request::Cancel => return Ok(Value::Null),
             Request::Approve { hash } => {
                 let review = pending.ok_or(Fault::Replay)?;

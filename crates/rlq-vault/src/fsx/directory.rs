@@ -446,6 +446,10 @@ impl Directory {
         ensure(value.len() as u64 == file.metadata()?.len())?;
         Ok(value)
     }
+    /// Optional local library organization, never part of a vault or its portable records.
+    pub fn organizer(&self) -> Result<Option<(String, Stamp)>> {
+        self.read_settings("organizer.json", 1 << 20)
+    }
     pub fn local_config(&self) -> Result<Option<String>> {
         Ok(self
             .read_settings("config.toml", 4096)?
@@ -1597,6 +1601,16 @@ impl Writer<'_> {
         profile: impl Fn() -> Result<()>,
     ) -> Result<()> {
         self.save_private_record("usage.json", expected, data, profile)
+    }
+
+    pub fn save_organizer(&self, expected: Option<Stamp>, data: &[u8]) -> Result<()> {
+        ensure(data.len() <= 1 << 20)?;
+        self.dir.require_local_write()?;
+        self.dir.check_alias("organizer.json")?;
+        self.save_private_record("organizer.json", expected, data, || {
+            self.dir.verify()?;
+            self.dir.require_local_write()
+        })
     }
 
     pub fn save_catalogue_checked(

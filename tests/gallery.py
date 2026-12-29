@@ -18,6 +18,8 @@ with tempfile.TemporaryDirectory() as tmp:
     ) as process:
 
         def send(op, error=None, **fields):
+            if op == "organize":
+                fields = dict(revision=fields.pop("revision"), change=fields)
             print(json.dumps(dict(op=op, **fields)), file=process.stdin, flush=True)
             while True:
                 reply = json.loads(process.stdout.readline())
@@ -56,6 +58,45 @@ with tempfile.TemporaryDirectory() as tmp:
         assert data["groups"][0]["at_risk"]
         model = data["models"][0]["id"]
         assert not send("inspect", model=model)["issue"]
+        content = data["models"][0]["content_id"]
+        spec = send("specs", model=model)
+        assert spec["files"][0]["path"] == "files/weights.bin"
+        rev = data["organizer"]["revision"]
+
+        def organize(change, **fields):
+            global rev
+            result = send("organize", change=change, revision=rev, **fields)
+            rev = result["revision"]
+            return result
+
+        initial = rev
+        assert organize("favorite", content=content)["favorites"] == [content]
+        send(
+            "organize",
+            change="favorite",
+            content=content,
+            revision=initial,
+            error="PLAN_CHANGED",
+        )
+        organize("create", name="Research", content=content)
+        assert organize("rename", name="Research", new_name="Reading")[
+            "collections"
+        ] == {"Reading": [content]}
+        assert send("list", drive=drive)["collection"]["organizer"]["collections"] == {
+            "Reading": [content]
+        }
+        send(
+            "organize",
+            change="create",
+            name="Bad\nName",
+            revision=rev,
+            error="INVALID_INPUT",
+        )
+        assert not organize("membership", name="Reading", content=content)[
+            "collections"
+        ]["Reading"]
+        assert not organize("delete", name="Reading")["collections"]
+        assert not organize("favorite", content=content)["favorites"]
         approve(send("create", folder=str(root), name="Archive"))
         other = next(
             d["id"] for d in send("list", drive=drive)["drives"] if d["id"] != drive

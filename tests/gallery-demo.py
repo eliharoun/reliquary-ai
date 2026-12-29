@@ -101,6 +101,17 @@ with subprocess.Popen(
     library = send("list")["collection"]
     assert len(library["groups"]) == len(names)
     assert {m["name"] for m in library["models"]} == set(names)
+    items = {m["name"]: m["content_id"] for m in library["models"]}
+    view = library["organizer"]
+    for change in [
+        dict(change="favorite", content=items["alpine-chat"]),
+        dict(change="favorite", content=items["cedar"]),
+        dict(change="create", name="Shortlist", content=items["alpine-chat"]),
+        dict(change="membership", name="Shortlist", content=items["cedar"]),
+        dict(change="membership", name="Shortlist", content=items["dune"]),
+    ]:
+        view = send("organize", revision=view["revision"], change=change)
+    assert len(view["collections"]["Shortlist"]) == 3 and len(view["favorites"]) == 2
     worker.stdin.close()
     assert worker.wait() == 0
     print("Ready", len(names), flush=True)
