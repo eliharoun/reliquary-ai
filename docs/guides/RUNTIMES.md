@@ -19,6 +19,17 @@ These advanced commands are for people with independently verified runtime mater
 
 ## Inspect an engine inventory
 
+**In the Mac app**
+
+1. Connect a vault and choose **Drives → Manage → Local runtimes**. This reads the selected drive offline, including when another vault is open. Folder names are unverified.
+2. To check the files, choose **Verify stored files**. Enter the publisher’s public key from a source you trust independently of the drive. Choose **Check files offline**. The app checks all stored versions and conversion kits against that key. It does not save the key or create a cache.
+3. Review the platform, manifest digest, declared dependencies, recovery data and private cache for each target. **Unresolved** means the static check could not account for every dependency. Even a match does not establish that startup or isolation will work.
+4. To compare with GitHub, choose **Check GitHub release** and review the disclosure. Only **Check online** sends a request. You can check the public release from an empty vault too. Offline mode disables this action.
+
+The Mac view accepts up to 128 runtime versions, 128 conversion kit versions and 128 pending removals. It refuses an oversized or unrecognised inventory instead of silently omitting entries. Use the CLI for larger inventories.
+
+**From the command line**
+
 Use `rlq engines list` to inspect engine folders without running anything.
 For a development runtime inventory, use `rlq engines list --verify-key KEY`.
 Supply the Ed25519 public key from an independent trusted source. Never use
@@ -90,7 +101,9 @@ Both this preview and the signed offline drill recheck the selected runtime's pr
 
 ## Compare a stored runtime with the latest release
 
-Run `rlq engines list --verify-key KEY --check` with an independently
+In **Local runtimes**, first verify the stored files, then choose **Check GitHub release → Check online**. The app repeats the local checks and compares signed records for the matching release. It shows the tag, source commit, missing platforms and missing publisher digests for both runtime sets. Your key, installed versions and model names stay local. A complete asset list does not establish that the binaries are safe to run.
+
+In the CLI, run `rlq engines list --verify-key KEY --check` with an independently
 confirmed public key. The CLI checks local signatures and files, then
 compares matching versions with the public release. Other versions stay
 local and receive no online comparison. A conflicting commit, archive

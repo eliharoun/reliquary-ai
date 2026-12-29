@@ -45,7 +45,7 @@ def exercise(root):
                "convert_hf_to_gguf.py": b"# inert signed fixture\n", "LICENSE": b"fixture notice"}
     for name, data in members.items():
         (payload/name).write_bytes(data)
-    run("vault", "create", "--yes")
+    vault_id = run("vault", "create", "--yes")["vault_id"]
     args = ["engines", "add", "convert-kit", "--release", VERSION, "--from", kit,
             "--verify-key", signer, "--target", TARGET]
     run(*args, "--dry-run", ok=False)
@@ -105,6 +105,29 @@ def exercise(root):
     row, = run("engines", "list")["conversion_kits"]
     assert row["evidence"] is None and not row["execution"]
     installed()
+    if os.environ.get("RLQ_GALLERY_INVENTORY") == "1":
+        # The gallery must agree with the CLI about signed source, target and kit.
+        # Only the CLI receives the private cache lookup key.
+        requests = [dict(op="list", drive=vault_id),
+                    dict(op="engines", drive=vault_id, key=signer)]
+        result = subprocess.run(["target/debug/examples/gallery"], env=env, check=True,
+                                input="".join(json.dumps(r)+"\n" for r in requests),
+                                text=True, capture_output=True, timeout=60)
+        _, report = result.stdout.splitlines()
+        assert signer not in report and str(root) not in report and "cache_key" not in report
+        gallery = json.loads(report)["result"]
+        cli = run("engines", "list", "--verify-key", signer)
+        for version in cli["engine_versions"]:
+            for item in version["inventories"]:
+                del item["cache_key"]
+        assert gallery == dict(cli, vault_id=vault_id)
+        subprocess.run(["node", "--input-type=module", "-e", """
+            import {runtimeMatches} from './desktop/runtimes.mjs'
+            import {readFileSync} from 'node:fs'
+            const report = JSON.parse(readFileSync(0, 'utf8'))
+            if (!runtimeMatches(report, report.vault_id, true, false)) process.exit(1)
+        """], check=True, input=json.dumps(gallery), text=True, timeout=15)
+        assert before == snapshot()
     plain = subprocess.check_output(["target/debug/rlq","--vault",vault,"--plain",
                                      "engines","list","--verify-key",signer],env=env,timeout=45)
     assert b"Conversion kit" in plain and TARGET.encode() in plain

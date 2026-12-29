@@ -3,6 +3,8 @@ mod drive_history;
 pub use drive_history::desktop_history;
 mod emergency;
 pub use emergency::DesktopEmergency;
+mod engines;
+pub(super) use engines::ENGINE_LIMIT;
 mod kits;
 mod packs;
 pub use packs::DesktopPack;

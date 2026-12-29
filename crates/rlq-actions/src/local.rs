@@ -735,6 +735,12 @@ impl Context {
     pub fn engines(&self, check: bool, verify_key: Option<&str>) -> Result<serde_json::Value> {
         use rlq_engine::release;
         use serde_json::json;
+        let desktop = self.caller == "desktop";
+        let limit = if desktop {
+            desktop::ENGINE_LIMIT
+        } else {
+            usize::MAX
+        };
         #[cfg(feature = "https")]
         let observer = if check {
             let profile = Profile::capture(self)?;
@@ -752,7 +758,11 @@ impl Context {
         if let Some(root) = optional(v.root.child("engines"))?
             && let Some(engine) = optional(root.child("llama.cpp"))?
         {
-            for (version, dir) in engine.entries()? {
+            let versions = engine.entries()?;
+            if versions.len() > limit {
+                return Err(Fault::Damage);
+            }
+            for (version, dir) in versions {
                 if !dir || !release::stable_tag(&version) {
                     return Err(Fault::Damage);
                 }
@@ -767,7 +777,15 @@ impl Context {
                             "source.json" | "source.json.sig" | "source.tar.gz" | "SHA256SUMS",
                             false,
                         ) => source_present = true,
-                        (_, true) => targets.push(name.clone()),
+                        (_, true)
+                            if !desktop
+                                || release::STANDARD
+                                    .iter()
+                                    .chain(release::EXTRA)
+                                    .any(|(id, _)| *id == name) =>
+                        {
+                            targets.push(name.clone())
+                        }
                         _ => return Err(Fault::Damage),
                     }
                 }
@@ -816,7 +834,10 @@ impl Context {
             .flat_map(|m| m.keys())
             .filter(|version| release::stable_tag(version))
             .collect();
-        let kits = conversion::inventory(&v, verify_key)?;
+        if pending.len() > limit {
+            return Err(Fault::Damage);
+        }
+        let kits = conversion::inventory(&v, verify_key, limit)?;
         let result = json!({"engine_versions":stored,"conversion_kits":kits,"checked_online":check,"pending_removals":pending});
         #[cfg(feature = "https")]
         let mut result = result;

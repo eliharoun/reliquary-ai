@@ -1,0 +1,156 @@
+// Keep the supported target IDs in sync with rlq-engine/src/release.rs.
+const standardTargets = ['windows-x64-cpu', 'windows-x64-vulkan', 'macos-arm64-metal',
+  'linux-x64-cpu', 'linux-x64-vulkan']
+const extendedTargets = [...standardTargets,
+  'linux-arm64-cpu', 'linux-arm64-vulkan', 'windows-arm64-cpu', 'windows-arm64-vulkan',
+  'linux-x64-cuda', 'linux-x64-cudart', 'windows-x64-cuda', 'windows-x64-cudart',
+  'linux-arm64-cuda', 'linux-arm64-cudart', 'windows-arm64-cuda', 'windows-arm64-cudart']
+const stableRuntime = (v) => typeof v === 'string' && /^v(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(v)
+const runtimeDigest = (s) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)
+const runtimeCommit = (s) => typeof s === 'string' && /^[a-f0-9]{40}$/.test(s)
+
+export function runtimeReleaseMatches(r) {
+  function valid(g, targets) {
+    if (!Array.isArray(g?.missing) || !Array.isArray(g.without_digest) || 'candidates' in g ||
+      g.complete !== (g.missing.length === 0)) return false
+    const ids = [...g.missing, ...g.without_digest]
+    return new Set(ids).size === ids.length && ids.every((id) => targets.includes(id))
+  }
+  return r?.tag_commit_checked === true && stableRuntime(r.tag) && runtimeCommit(r.commit) &&
+    (r.annotation_sha === null || runtimeCommit(r.annotation_sha)) &&
+    valid(r.standard, standardTargets) && valid(r.extended, extendedTargets) &&
+    ['missing','without_digest'].every((field) => standardTargets.every((id) =>
+      r.standard[field].includes(id) === r.extended[field].includes(id)))
+}
+
+export function runtimeMatches(data, drive, checked, online) {
+  if (data?.vault_id !== drive || data.checked_online !== online ||
+    (online ? !runtimeReleaseMatches(data.latest) : 'latest' in data) ||
+    !Array.isArray(data.engine_versions) || !Array.isArray(data.conversion_kits) ||
+    !Array.isArray(data.pending_removals) || !data.pending_removals.every(stableRuntime)) return false
+  const signed = (item) => item?.execution === false && runtimeDigest(item.manifest_sha256) &&
+    typeof item.recovery_verified === 'boolean'
+  for (const row of data.engine_versions) {
+    if (!stableRuntime(row?.version) || row.verified !== false || !Array.isArray(row.directories) ||
+      !row.directories.every((id) => extendedTargets.includes(id)) ||
+      !Array.isArray(row.inventories) || row.inventories.length !== (checked ? row.directories.length : 0) ||
+      (checked && row.source_present ? !signed(row.source) : row.source !== null)) return false
+    const compare = online && data.latest.tag === row.version
+    const commit = compare ? data.latest.commit : row.source?.commit ?? row.inventories[0]?.commit
+    if (row.source && (!runtimeCommit(commit) || row.source.commit !== commit ||
+      (compare && row.source_commit_matched !== true))) return false
+    if (!row.inventories.every((item, index) => signed(item) && !('cache_key' in item) &&
+      item.target === row.directories[index] && runtimeCommit(commit) && item.commit === commit &&
+      ['matched','unresolved','unsupported'].includes(item.static_dependencies) &&
+      (compare ? ['sha256_matched','unlisted','no_digest'].includes(item.release_comparison)
+        : !('release_comparison' in item)))) return false
+  }
+  return data.conversion_kits.every((k) => k?.execution === false && stableRuntime(k.release) &&
+    (checked ? signed(k.evidence) && k.evidence.qualified === false && k.evidence.recovery_verified &&
+      k.evidence.release === k.release && k.evidence.target === k.target : k.evidence === null))
+}
+
+function runtimeReleaseView(r) {
+  function coverage(g, cls, title) {
+    return el('section', 'workItem ' + cls, el('h3', '', title),
+      g.complete ? el('p', 'runtimeComplete', w.runtimeComplete) : null,
+      ...g.missing.map((id) => el('div', 'runtimeMissing', fact(w.missing, id))),
+      ...g.without_digest.map((id) => fact(w.runtimeNoDigest, id)))
+  }
+  return el('div', 'runtimeRelease', el('h3', '', w.runtimeRelease),
+    fact(w.runtimeTag, r.tag), fact(w.runtimeCommit, r.commit),
+    r.annotation_sha ? fact(w.runtimeAnnotation, r.annotation_sha) : null,
+    coverage(r.standard, 'runtimeStandard', w.runtimeStandard),
+    coverage(r.extended, 'runtimeExtended', w.runtimeExtended),
+    el('p', 'muted', w.runtimeReleaseLimits))
+}
+
+function runtimeEvidence(item) {
+  const deps = item.static_dependencies
+  return el('section', 'workItem',
+    el('h3', '', safe(item.target || w.runtimeSource)),
+    fact(w.runtimeManifest, item.manifest_sha256),
+    deps ? fact(w.runtimeDependencies, w['dependencies_' + deps]) : null,
+    item.release_comparison ? fact(w.runtimeComparison, w['comparison_' + item.release_comparison]) : null,
+    fact(w.runtimeRepair, item.recovery_verified ? w.verified : w.runtimeUnverified),
+    item.cache_present === true ? fact(w.runtimeCache, w.verified) :
+      item.cache_present === false ? fact(w.runtimeCacheCost, bytes(item.cache_peak_bytes)) : null,
+    item.quantizer_sha256 ? fact(w.runtimeQuantizer, item.quantizer_sha256) : null,
+    raw(w.technical, item))
+}
+
+function runtimeVersionView(row) {
+  const commit = row.source?.commit || row.inventories[0]?.commit
+  return el('section', 'workItem', el('h3', '', row.version),
+    commit ? fact(w.runtimeCommit, commit) : null,
+    row.source_commit_matched ? el('p', '', w.runtimeSourceMatch) : null,
+    row.source ? runtimeEvidence(row.source) : row.source_present ? fact(w.runtimeSource, w.runtimeUnverified) : null,
+    ...row.inventories.map(runtimeEvidence),
+    ...(row.inventories.length ? [] : row.directories.map((id) => fact(w.runtimeUnverified, id))),
+    !row.directories.length ? el('p', 'muted', w.runtimeNoTargets) : null)
+}
+
+async function runtimeInventory(d, key, online = false) {
+  if (online && offline) return
+  const retry = (reply) => {
+    const message = reply.error === 'ALTERED' ? w.runtimeConflict
+      : reply.error === 'CANCELLED' ? w.checkStoppedHint
+      : ['IDENTITY_UNCONFIRMED','DAMAGED','INVALID_INPUT'].includes(reply.error) ? w.runtimeVerifyFailed
+      : w[reply.error] || w.wrong
+    sheet(w.runtimeInventory, warning(message), fact(w.drive, driveInfo(d)),
+      el('p', 'muted', safe(reply.error)),
+      actions(close(), key ? button(w.verifyRuntime, () => runtimeKeyForm(d)) : null,
+        button(w.runtimeLocal, () => runtimeInventory(d))))
+  }
+  const data = await request(online ? 'checkengines' : 'engines',
+    {drive:d.id, ...(key ? {key} : {})}, online ? w.runtimeContact : w.ready, retry)
+  if (!data) return
+  if (!runtimeMatches(data, d.id, Boolean(key), online)) return problem('CHECK_INCOMPLETE')
+  const count = data.engine_versions.reduce((n, r) => n + r.directories.length + Number(r.source_present), 0)
+    + data.conversion_kits.length
+  const check = button(w.runtimeOnline, () => {
+    const confirm = primary(w.runtimeConfirm, () => runtimeInventory(d, key, true))
+    confirm.classList.add('confirmRuntimeOnline')
+    sheet(w.runtimeOnline, fact(w.drive, driveInfo(d)), el('p', '', w.runtimeDisclosure),
+      el('p', 'muted', key ? w.runtimeCompare : w.runtimeMetadata),
+      actions(button(w.cancel, show), confirm))
+  }, 'runtimeOnline')
+  check.disabled = offline
+  const show = () => sheet(w.runtimeInventory, fact(w.drive, driveInfo(d)),
+    data.latest ? runtimeReleaseView(data.latest) : null,
+    count === 0 ? el('p', '', w.runtimeEmpty) :
+      key ? el('div', 'runtimeChecked', success(w.runtimeFilesChecked)) : el('p', '', w.runtimeHint),
+    el('p', 'muted', w.runtimeLimits),
+    ...data.pending_removals.map((v) => fact(w.runtimePendingRemoval, v)),
+    ...data.engine_versions.map(runtimeVersionView),
+    ...data.conversion_kits.map((k) => el('section', 'workItem', el('h3', '', w.runtimeConversion),
+      fact(w.runtimeChecked, k.release), k.evidence ? runtimeEvidence(k.evidence) : fact(w.runtimeUnverified, k.target))),
+    offline ? el('p', 'muted', w.offline) : null,
+    actions(close(), check, count ? button(w.verifyRuntime, () => runtimeKeyForm(d), 'verifyRuntime') : null))
+  show()
+}
+
+function runtimeKeyForm(d) {
+  const field = el('input', 'rename runtimeKey')
+  field.autocomplete = 'off'
+  field.spellcheck = false
+  const error = el('p', 'runtimeError error')
+  error.role = 'alert'
+  field.oninput = () => {
+    field.removeAttribute('aria-invalid')
+    error.textContent = ''
+  }
+  const submit = primary(w.checkRuntime, () => {
+    const key = kitPublicKey(field.value)
+    if (!key) {
+      error.textContent = w.kitKeyInvalid
+      field.setAttribute('aria-invalid', 'true')
+      field.focus()
+      return
+    }
+    runtimeInventory(d, key)
+  })
+  submit.classList.add('checkRuntime')
+  sheet(w.verifyRuntime, fact(w.drive, driveInfo(d)), el('p', '', w.runtimeKeyHint),
+    el('label', '', w.runtimeKey, field), error, actions(close(), submit))
+}

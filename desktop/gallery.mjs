@@ -171,7 +171,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     if (text) {
       const status = el('div', 'progress', online ? w.contact : w.wait, el('progress', ''))
       status.role = 'status'
-      sheet(text, operation?.summary, status, online ? actions(interruptButton(operation?.checking)) : null)
+      sheet(text, operation?.summary, status, online ? actions(interruptButton(op === 'checkengines' || operation?.checking)) : null)
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
@@ -179,7 +179,7 @@ async function request(op, fields = {}, text = w.working, edit) {
         reopenSettings()
         return
       }
-      if (edit && (op === 'emergency' || op === 'inspectsealed' ||
+      if (edit && (op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' ||
         (op === 'copy' && fields.donors && reply.error !== 'NOT_ENOUGH_SPACE'))) {
         edit(reply)
         return

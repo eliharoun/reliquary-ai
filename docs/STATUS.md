@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Inspect local runtimes and compare signed evidence with GitHub in the Mac gallery · 29 December 2026
+
+D579 adds Drives → Manage → Local runtimes, the runtime guide and CI. Before implementation the worker refused the new operation. On macOS arm64, offline worker and native tests verified signed inert files without profile or vault changes. Tests covered malformed and incorrect keys, tampering, changed drives, disclosure cancellation and offline enforcement. The opt-in gallery_engines.py --live and RLQ_RUNTIME_SMOKE=1 native tests checked public release metadata. The worker reported v1.2.0 at 7b923e60af99239b876f33c192b736623ab573cf. Recheck at acquisition. After the 4.30 GB space check initially refused a conversion fixture, clearing generated debug objects allowed the signed CLI, worker and renderer comparison to pass. Runtime inventory, gallery, gallery_kits, 26 Node tests and native window checks passed. Locked workspace exited 0 with 409 passed and 40 ignored. Clippy, formatting, schema, language, policy, cargo-deny and diff checks passed. Trusted runtime acquisition, loading, isolation, live generation, hosted CI and gates remain pending.
+
 ## 2.1 • Recheck stable runtime availability on Apple silicon · 29 December 2026
 
 D578 records the anonymous live CLI metadata check on macOS arm64 after e343254. The disposable vault and profile remained unchanged. The offline request was refused and the online probe exited 0. See What remains before qualification for the exact tag and commit. All required standard and extended assets were missing. No binary download, model execution or new trust occurred. This is release metadata evidence only. The preceding workspace, Clippy, formatting and dependency checks covered the unchanged code.

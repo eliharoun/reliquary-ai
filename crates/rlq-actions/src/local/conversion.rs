@@ -280,7 +280,11 @@ impl Context {
 
 /// Report only fixed target IDs and validated release tags. Never consult
 /// the source or kit for a signing key. No proof is a launch permit.
-pub(super) fn inventory(v: &Vault, key: Option<&str>) -> Result<Vec<serde_json::Value>> {
+pub(super) fn inventory(
+    v: &Vault,
+    key: Option<&str>,
+    version_limit: usize,
+) -> Result<Vec<serde_json::Value>> {
     let Some(engines) = optional(v.root.child("engines"))? else {
         return Ok(vec![]);
     };
@@ -288,6 +292,9 @@ pub(super) fn inventory(v: &Vault, key: Option<&str>) -> Result<Vec<serde_json::
         return Ok(vec![]);
     };
     let versions = kits.entries()?;
+    if versions.len() > version_limit {
+        return Err(Fault::Damage);
+    }
     let llama = optional(engines.child("llama.cpp"))?;
     let mut result = vec![];
     for (release, dir) in &versions {

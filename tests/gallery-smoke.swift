@@ -1,4 +1,5 @@
 // Compiled only by gallery-smoke.py with an isolated profile and fixtures.
+var observedOperations = [String]()
 func smoke(_ host: Host) {
   guard host.window.title == "Reliquary AI",
     let menu = NSApp.mainMenu?.items.first?.submenu,
@@ -12,8 +13,8 @@ func smoke(_ host: Host) {
       """
       window.onunhandledrejection=e=>window.smokeIssue=String(e.reason)
       window.onerror=m=>window.smokeIssue=m
-      const wait=async f=>{
-          for(let i=0;i<500;i++){
+      const wait=async (f,attempts=500)=>{
+          for(let i=0;i<attempts;i++){
               if(f())return
               await new Promise(r=>setTimeout(r,50))
           }
@@ -624,6 +625,97 @@ func smoke(_ host: Host) {
         guard host.process.terminationStatus == 0, picks == 2 else { exit(4) }
         print("Offline recovery kit storage and verification passed")
         exit(0)
+    }
+    return
+  }
+  let openRuntimes = """
+    click('[data-page=drives]')
+    await wait(()=>one('.manageDrive'))
+    click('.manageDrive')
+    await wait(()=>one('.runtimeInventory'))
+    click('.runtimeInventory')
+    await wait(()=>one('dialog[open] .runtimeOnline'))
+    """
+  if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--runtime" {
+    check(openRuntimes + """
+
+      const unchecked=one('dialog').innerText
+      if(![version,target,'Unverified'].every(item=>unchecked.includes(item)) || unchecked.includes(digest))
+        throw Error('unexpected unverified runtime details')
+      if(!one('.runtimeOnline').disabled)throw Error('online release lookup enabled offline')
+      click('.verifyRuntime')
+      await wait(()=>one('.runtimeKey'))
+      const enter=value=>{
+        one('.runtimeKey').value=value
+        one('.runtimeKey').dispatchEvent(new Event('input'))
+        click('.checkRuntime')
+      }
+      enter('incomplete')
+      if(!one('.runtimeError')?.textContent || one('.runtimeKey').getAttribute('aria-invalid')!=='true')
+        throw Error('malformed runtime key accepted')
+      enter(publicKey)
+      await wait(()=>one('.runtimeChecked'))
+      const report=one('dialog').innerText
+      for(const item of [version,target,digest,'Unresolved','No programs were run.']){
+        if(!report.includes(item))throw Error('runtime report missing '+item)
+      }
+      if(report.includes(publicKey) || one('.runtimeRelease'))throw Error('unexpected runtime disclosure')
+      """, arguments: [
+        "version": CommandLine.arguments[3], "target": CommandLine.arguments[4],
+        "digest": CommandLine.arguments[5], "publicKey": CommandLine.arguments[6],
+      ]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0,
+          observedOperations.filter({ $0 == "engines" }).count == 2,
+          !observedOperations.contains("checkengines")
+        else { exit(10) }
+        print("Offline runtime inventory and signature verification passed")
+        exit(0)
+    }
+    return
+  }
+  if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--runtime-online" {
+    let env = ProcessInfo.processInfo.environment
+    guard env["RLQ_RUNTIME_SMOKE"] == "1", env["RELIQUARY_OFFLINE"] != "1" else { exit(10) }
+    check(openRuntimes + """
+
+      if(one('.runtimeOnline').disabled || one('.runtimeRelease'))throw Error('unexpected release status')
+      click('.runtimeOnline')
+      await wait(()=>one('.confirmRuntimeOnline'))
+      click('dialog .actions button:first-child')
+      await wait(()=>one('.runtimeOnline'))
+      if(one('.runtimeRelease'))throw Error('cancelled release check')
+      click('.runtimeOnline')
+      await wait(()=>one('.confirmRuntimeOnline'))
+      """) {
+      guard !observedOperations.contains("checkengines") else { exit(10) }
+      check("""
+        click('.confirmRuntimeOnline')
+        await wait(()=>one('.runtimeRelease'),1200)
+        const values=Array.from(document.querySelectorAll('.runtimeRelease > .fact bdi'),cell=>cell.textContent)
+        if(!/^v[0-9]+[.][0-9]+[.][0-9]+$/.test(values[0]) || !/^[0-9a-f]{40}$/.test(values[1]))
+          throw Error('missing stable runtime tag or commit')
+        const groups=[]
+        for(const selector of ['.runtimeStandard','.runtimeExtended']){
+          const group=one(selector)
+          const missing=Array.from(group.querySelectorAll('.runtimeMissing bdi'),row=>row.textContent)
+          if(!!group.querySelector('.runtimeComplete')!==(missing.length===0) ||
+              new Set(missing).size!==missing.length ||
+              missing.some(text=>!/^(macos|linux|windows)-(arm64|x64)-(metal|cpu|vulkan|cuda|cudart)$/.test(text)))
+            throw Error('unexpected release target coverage '+selector)
+          groups.push(missing)
+        }
+        if(!groups[0].every(id=>groups[1].includes(id)))throw Error('inconsistent missing targets')
+        """) {
+          try? host.input.fileHandleForWriting.close()
+          host.process.waitUntilExit()
+          guard host.process.terminationStatus == 0,
+            observedOperations.filter({ $0 == "checkengines" }).count == 1
+          else { exit(10) }
+          print("Explicit runtime release metadata check passed")
+          exit(0)
+      }
     }
     return
   }

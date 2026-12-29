@@ -28,6 +28,14 @@ enum Request {
     List {
         drive: Option<String>,
     },
+    Engines {
+        drive: String,
+        key: Option<String>,
+    },
+    Checkengines {
+        drive: String,
+        key: Option<String>,
+    },
     Kits {
         drive: String,
     },
@@ -309,9 +317,9 @@ impl Session {
             self.path(self.selected.as_deref().ok_or(Fault::Missing)?)?,
         )
     }
-    // Kit controls belong to the selected row in Drives, which need not
+    // Drive controls belong to the selected row in Drives, which need not
     // be the active collection. Never fall back to a remembered path.
-    fn kit_context(&self, drive: &str) -> Result<Context> {
+    fn connected_context(&self, drive: &str) -> Result<Context> {
         if !picker_id(drive) {
             return Err(Fault::Invalid);
         }
@@ -320,8 +328,21 @@ impl Session {
         }
         Context::desktop(self.home.clone(), self.path(drive)?)
     }
+    fn engines(&self, drive: &str, check: bool, key: Option<&str>) -> Result<Value> {
+        let context = self.connected_context(drive)?;
+        let mut report = context.desktop_engines(check, key)?;
+        self.connected_context(drive)?;
+        let fields = report.as_object_mut().ok_or(Fault::Changed)?;
+        if fields.get("checked_online").and_then(Value::as_bool) != Some(check)
+            || fields.contains_key("vault_id")
+        {
+            return Err(Fault::Changed);
+        }
+        fields.insert("vault_id".into(), json!(drive));
+        Ok(report)
+    }
     fn kits(&self, drive: &str, verify: Option<(&str, &str)>) -> Result<Value> {
-        let context = self.kit_context(drive)?;
+        let context = self.connected_context(drive)?;
         let mut report = context.recovery_kits(verify.map(|v| v.0), verify.map(|v| v.1))?;
         self.path(drive)?;
         let rows = report
@@ -434,10 +455,15 @@ impl Session {
         let candidates = std::mem::take(&mut self.candidates);
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
+            Request::Engines { drive, key } => return self.engines(&drive, false, key.as_deref()),
+            Request::Checkengines { drive, key } => {
+                return self.engines(&drive, true, key.as_deref());
+            }
             Request::Kits { drive } => return self.kits(&drive, None),
             Request::Verifykit { drive, id, key } => return self.kits(&drive, Some((&id, &key))),
             Request::Addkit { drive, folder, key } => {
-                let review = DesktopReview::add_kit(self.kit_context(&drive)?, folder.into(), key)?;
+                let review =
+                    DesktopReview::add_kit(self.connected_context(&drive)?, folder.into(), key)?;
                 self.path(&drive)?;
                 if review.plan().vault_id.as_ref() != Some(&drive) {
                     return Err(Fault::Changed);
@@ -789,7 +815,7 @@ impl Session {
                 let review = pending.ok_or(Fault::Replay)?;
                 if matches!(review.plan().input, Input::AddKit) {
                     let id = review.plan().vault_id.as_deref().ok_or(Fault::Changed)?;
-                    self.kit_context(id)?;
+                    self.connected_context(id)?;
                 }
                 let urls = review
                     .plan()

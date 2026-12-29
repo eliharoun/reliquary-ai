@@ -54,6 +54,7 @@ func document() throws -> String {
     \(try read("desktop/recovery.mjs"))
     \(try read("desktop/emergency.mjs"))
     \(try read("desktop/kits.mjs"))
+    \(try read("desktop/runtimes.mjs"))
     \(try read("desktop/history.mjs"))
     \(try read("desktop/undo.mjs"))
     \(try read("desktop/preferences.mjs"))

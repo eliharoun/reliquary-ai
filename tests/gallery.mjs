@@ -375,3 +375,76 @@ test('kit approval requires a dedicated offline plan for the picked media and va
   for (const change of [{source:'/elsewhere'},{key:'other'},{id:'abc'},{present:true},{missing:[]}])
     assert.ok(!check({...plan,kit:{...kitDetail,...change}}))
 })
+
+import { runtimeMatches, runtimeReleaseMatches } from '../desktop/runtimes.mjs'
+
+const storedRuntime = {
+  target: 'macos-arm64-metal', execution: false, manifest_sha256: 'f'.repeat(64),
+  static_dependencies: 'unresolved', commit: 'a'.repeat(40), recovery_verified: false,
+}
+const runtimeRow = {
+  version: 'v1.2.3', directories: [storedRuntime.target], verified: false,
+  source_present: false, source: null, inventories: [storedRuntime],
+}
+const runtimeData = {
+  checked_online: false, vault_id: 'drive', engine_versions: [runtimeRow],
+  conversion_kits: [], pending_removals: [],
+}
+test('runtime inventory distinguishes unchecked directories from signed target records', () => {
+  const matches = (row, checked = true) =>
+    runtimeMatches({...runtimeData,engine_versions:[row]}, 'drive', checked, false)
+  assert.ok(matches(runtimeRow))
+  assert.ok(!matches(runtimeRow,false))
+  assert.ok(matches({...runtimeRow,inventories:[]},false))
+  for (const change of [{source_present:true},{verified:true},{inventories:[]},{directories:['other']}])
+    assert.ok(!matches({...runtimeRow,...change}))
+  for (const change of [{execution:true},{cache_key:'private'},{target:'other'},{manifest_sha256:''},
+    {release_comparison:'sha256_matched'}, {static_dependencies:'ready'}])
+    assert.ok(!matches({...runtimeRow,inventories:[{...storedRuntime,...change}]}))
+  assert.ok(!runtimeMatches(runtimeData,'other',true,false))
+  assert.ok(!runtimeMatches(runtimeData,'drive',true,true))
+  assert.ok(!runtimeMatches({...runtimeData,latest:{}},'drive',true,false))
+})
+test('online inventory binds the release tag and distinguishes missing assets from absent digests', () => {
+  const group = {complete:false,missing:['macos-arm64-metal'],without_digest:['windows-x64-cpu']}
+  const latest = {tag:'v1.2.0',commit:'b'.repeat(40),tag_commit_checked:true,annotation_sha:null,
+    standard:group,extended:group}
+  assert.ok(runtimeReleaseMatches(latest))
+  assert.ok(runtimeMatches({...runtimeData,checked_online:true,latest},'drive',true,true))
+  const complete = {complete:true,missing:[],without_digest:[]}
+  assert.ok(runtimeReleaseMatches({...latest,standard:complete,extended:complete}))
+  for (const change of [{tag:'nightly'},{tag_commit_checked:false},{commit:'main'},{annotation_sha:'x'},
+    {standard:{...group,complete:true}},{extended:complete},{standard:{...group,candidates:[]}},
+    {standard:{...group,without_digest:group.missing}},{extended:{...group,missing:['unknown']}}])
+    assert.ok(!runtimeReleaseMatches({...latest,...change}))
+})
+
+test('desktop release coverage accepts all supported platform IDs from the engine matrix', () => {
+  const source = readFileSync(new URL('../crates/rlq-engine/src/release.rs',import.meta.url),'utf8')
+  const ids = (part) => [...part.matchAll(/"((?:windows|linux|macos)-(?:arm64|x64)-[a-z]+)"/g)].map((m) => m[1])
+  const standard = ids(source.split('pub const EXTRA')[0])
+  const extended = ids(source.split('fn asset_name')[0])
+  assert.equal(standard.length,5)
+  assert.equal(extended.length,17)
+  assert.ok(runtimeReleaseMatches({tag:'v1.2.0',commit:'a'.repeat(40),tag_commit_checked:true,
+    annotation_sha:'b'.repeat(40),standard:{complete:false,missing:standard,without_digest:[]},
+    extended:{complete:false,missing:extended,without_digest:[]}}))
+})
+test('runtime comparison requires the same signed commit and never treats a conversion kit as qualified', () => {
+  const group = {complete:true,missing:[],without_digest:[]}
+  const latest = {tag:runtimeRow.version,commit:storedRuntime.commit,tag_commit_checked:true,
+    annotation_sha:null,standard:group,extended:group}
+  const signed = {...storedRuntime,release_comparison:'sha256_matched'}
+  const row = {...runtimeRow,inventories:[signed],source_present:true,source_commit_matched:true,
+    source:{commit:latest.commit,manifest_sha256:'c'.repeat(64),execution:false,recovery_verified:true}}
+  const kit = {target:'aarch64-apple-darwin',release:latest.tag,execution:false}
+  const evidence = {...kit,manifest_sha256:'e'.repeat(64),qualified:false,recovery_verified:true}
+  const matches = (version,proof) => runtimeMatches({...runtimeData,latest,checked_online:true,
+    engine_versions:[version],conversion_kits:[{...kit,evidence:proof}]},'drive',true,true)
+  assert.ok(matches(row,evidence))
+  assert.ok(!matches({...row,source_commit_matched:false},evidence))
+  assert.ok(!matches({...row,inventories:[{...signed,commit:'b'.repeat(40)}]},evidence))
+  assert.ok(!matches(row,{...evidence,qualified:true}))
+  assert.ok(!matches(row,{...evidence,execution:true}))
+  assert.ok(!matches(row,{...evidence,target:'other'}))
+})

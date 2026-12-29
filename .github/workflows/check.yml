@@ -105,6 +105,7 @@ jobs:
           python3 -B tests/gallery_donors.py
           python3 -B tests/gallery_emergency.py
           python3 -B tests/gallery_kits.py
+          python3 -B tests/gallery_engines.py
           RLQ_RETAINED_GALLERY_TEST=1 cargo test --offline --locked -p rlq-vault --lib disk::publish::tests::c01_c06_c07_c08_c16 -- --exact
           python3 -B tests/manage.py
       - name: Check gallery downloads against isolated HTTPS metadata
@@ -129,7 +130,11 @@ jobs:
           python3 -B tests/runtime_inventory.py
           python3 -B tests/compare.py
           python3 -B tests/engine_add.py
-          python3 -B tests/conversion_kit.py
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            RLQ_GALLERY_INVENTORY=1 python3 -B tests/conversion_kit.py
+          else
+            python3 -B tests/conversion_kit.py
+          fi
       - name: Test the supervised gateway and socket policy
         if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         shell: bash

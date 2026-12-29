@@ -137,6 +137,10 @@ tasks:
         picker = [str(chosen)]
     test = root / "main.swift"
     host = Path("desktop/Host.swift").read_text()
+    # Observe operation names at dispatch without retaining request arguments.
+    dispatch = "    let packet = data"
+    assert host.count(dispatch) == 1
+    host = host.replace(dispatch, "    observedOperations.append(op)\n" + dispatch)
     if "RLQ_FIXTURE_PORT" in env:
         host = host.replace("target/debug/examples/gallery", "target/fixture-gallery")
     elif "RLQ_SMOKE_BUNDLE" in env:
@@ -251,7 +255,8 @@ tasks:
 
         def originals_snapshot(*trees):
             return {
-                path: (path.stat().st_mtime_ns, sha256(path.read_bytes()).digest() if path.is_file() else None)
+                path: (path.stat().st_mtime_ns, path.stat().st_mode,
+                       sha256(path.read_bytes()).digest() if path.is_file() else None)
                 for tree in trees for path in tree.rglob("*")
             }
 
@@ -335,6 +340,43 @@ tasks:
         media.rename(fixture / "disconnected-media")
         verified = cli(fixture, "vault", "kits", "--verify-key", kit["key"], "--id", kit["id"])
         assert verified["recovery_kits"] == [expected]
+
+        from runtime_inventory import KEY, SIG, fixture as signed_runtime
+
+        fixture = root / "runtime"
+        fixture.mkdir()
+        cli(fixture, "vault", "create", "--yes")
+        files, raw = signed_runtime()
+        record = json.loads(raw)
+        version, target = record["release"], record["target"]
+        directory = fixture / "vault/engines/llama.cpp" / version / target
+        for name, (_, data) in files.items():
+            member = directory / "payload" / name
+            member.parent.mkdir(parents=True, exist_ok=True)
+            member.write_bytes(data)
+            member.chmod(0o600)
+        (directory / "engine.json").write_bytes(raw)
+        (directory / "engine.json.sig").write_bytes(SIG)
+        before_runtime = originals_snapshot(fixture / "vault", fixture / "local")
+        subprocess.run(
+            [str(root / "preview"), str(output), "--runtime", version, target, sha256(raw).hexdigest(), KEY],
+            env={**env, **environment(fixture)}, timeout=60, check=True,
+        )
+        assert originals_snapshot(fixture / "vault", fixture / "local") == before_runtime
+
+        if env.get("RLQ_RUNTIME_SMOKE") == "1":
+            if env.get("RELIQUARY_OFFLINE") == "1":
+                raise ValueError("Live runtime metadata checks conflict with offline mode")
+            live = root / "runtime-online"
+            live.mkdir()
+            cli(live, "vault", "create", "--yes")
+            before_release = originals_snapshot(live / "vault", live / "local")
+            subprocess.run(
+                [str(root / "preview"), str(output), "--runtime-online"],
+                env={**env, "HOME": str(live), "RELIQUARY_HOME": str(live / "local")},
+                timeout=90, check=True,
+            )
+            assert originals_snapshot(live / "vault", live / "local") == before_release
 
         # A fresh process must be able to read remembered history with no mounted vault.
         catalogue = root / "home" / "drives.json"
