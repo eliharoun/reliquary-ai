@@ -3,10 +3,11 @@ mod backup_check;
 mod conversion;
 mod desktop;
 mod organizer;
+mod vault_trash;
 pub use desktop::DesktopReview;
 #[cfg(feature = "https")]
 pub use desktop::{desktop_repository, desktop_search};
-pub use organizer::Organization;
+
 mod engine_add;
 pub use engine_add::EngineRequest;
 mod engine_cache;
@@ -25,7 +26,7 @@ mod reuse;
 mod storage;
 pub use storage::{StorageHint, storage_hints};
 mod transcripts;
-pub use transcripts::{clear_history, clear_history_plan};
+pub use transcripts::{clear_history, clear_history_plan, desktop_clear_plan};
 mod profile;
 use profile::Profile;
 
@@ -1021,6 +1022,7 @@ impl Context {
         let mut cache_destination = None;
         let mut client_destination = None;
         let mut cleanup_destination = None;
+        let mut vault_contents = std::collections::BTreeMap::new();
         let mut copy_bytes = 0u64;
         #[cfg(feature = "https")]
         let mut fetch_bytes = 0u64;
@@ -1113,6 +1115,40 @@ impl Context {
             }
         }
         let (root, vault_id, baseline, peak) = match &input {
+            Input::Organize { revision, edit } => {
+                if self.caller != "cli" {
+                    return Err(Fault::Restricted);
+                }
+                let v = self.open()?;
+                let preview = self.preview_organization(revision, edit.clone())?;
+                (v.root, Some(v.id.to_string()), digest(&preview)?, 0)
+            }
+            Input::UpdateWish { repo, replacement } => {
+                wishes::validate(repo)?;
+                if !catalogue.wishes.contains(repo) {
+                    return Err(Fault::Missing);
+                }
+                if let Some(new) = replacement {
+                    wishes::validate(new)?;
+                    if catalogue.wishes.contains(new) {
+                        return Err(Fault::Invalid);
+                    }
+                }
+                let v = self.open()?;
+                (v.root, Some(v.id.to_string()), digest(&input)?, 0)
+            }
+            Input::TrashVault { vault }
+            | Input::RestoreVault { vault }
+            | Input::PurgeVault { vault } => {
+                let r = self.vault_review(&catalogue, vault, &input, id)?;
+                if matches!(input, Input::PurgeVault { .. }) {
+                    effect = Effect::Permanent;
+                }
+                vault_contents = r.tree.sizes().map(|(k, v)| (k.to_owned(), v)).collect();
+                cleanup_destination =
+                    Some(r.destination.to_str().ok_or(Fault::Invalid)?.to_owned());
+                (r.root, Some(vault.clone()), r.baseline, 0)
+            }
             Input::DiscardRepair { job } => {
                 if self.caller != "cli" {
                     return Err(Fault::Invalid);
@@ -1521,7 +1557,8 @@ impl Context {
             }
             Input::Forget { vault } => {
                 let local = self.local(false)?.ok_or(Fault::Missing)?;
-                if catalogue.requires_drive_record(vault)
+                if catalogue.vault_trash.contains_key(vault)
+                    || catalogue.requires_drive_record(vault)
                     || preferences::read(&local)?.as_ref() == Some(vault)
                 {
                     return Err(Fault::Changed);
@@ -1643,13 +1680,19 @@ impl Context {
                 }
                 (d, Some(v.id.to_string()), digest(&(m, c.observation))?, 0)
             }
-            Input::Undo => {
+            Input::Undo | Input::RestoreTrash { .. } => {
                 let v = self.open()?;
                 let item = catalogue
                     .trash
                     .iter()
                     .rev()
-                    .find(|x| !x.from_add && x.vault == v.id.to_string())
+                    .find(|x| {
+                        x.vault == v.id.to_string()
+                            && match &input {
+                                Input::RestoreTrash { model } => x.original.id == *model,
+                                _ => !x.from_add,
+                            }
+                    })
                     .ok_or(Fault::Missing)?;
                 let (group, leaf) = item
                     .original
@@ -1673,6 +1716,14 @@ impl Context {
                 (v.root, Some(v.id.to_string()), baseline, 0)
             }
             Input::Create { name } => {
+                if catalogue.vault_trash.keys().any(|id| {
+                    catalogue
+                        .drives
+                        .get(id)
+                        .is_some_and(|d| Path::new(&d.path) == self.vault)
+                }) {
+                    return Err(Fault::Changed);
+                }
                 if !rlq_vault::paths::component(name) {
                     return Err(Fault::Invalid);
                 }
@@ -1738,6 +1789,7 @@ impl Context {
         );
         let mut p = Plan {
             adoption,
+            vault_contents,
             removal_history: vec![],
             evidence_storage,
             trust_change: kit.is_some()
@@ -1767,9 +1819,17 @@ impl Context {
             caller: self.caller.clone(),
             private_context: binding,
             destination: match &input {
+                Input::Organize { .. } => "RELIQUARY_HOME/organizer.json".into(),
+                Input::UpdateWish { .. } | Input::Wish { .. } => {
+                    "RELIQUARY_HOME/drives.json".into()
+                }
                 Input::DiscardRepair { job } => format!("VAULT/.reliquary/staging/{job}"),
                 Input::Adopt { .. } => self.home.to_str().ok_or(Fault::Invalid)?.into(),
-                Input::FinishDeletion { .. } | Input::RemoveEngine { .. }
+                Input::TrashVault { .. }
+                | Input::RestoreVault { .. }
+                | Input::PurgeVault { .. }
+                | Input::FinishDeletion { .. }
+                | Input::RemoveEngine { .. }
                     if cleanup_destination.is_some() =>
                 {
                     cleanup_destination.ok_or(Fault::Changed)?
@@ -2070,7 +2130,7 @@ impl Context {
         let mut fit = None;
         let mut rescue = None;
         let mut identity_sha256 = None;
-        let deletion_authority = |v: &Vault| {
+        let vault_authority = |v: &Vault| {
             named(&self.vault, v)?;
             if p.vault_id != Some(v.id.to_string())
                 || (p.device, p.directory) != (v.root.identity().device, v.root.identity().inode)
@@ -2080,10 +2140,37 @@ impl Context {
             Ok(())
         };
         let (vault_id, model_id) = match effective {
+            Input::Organize { revision, edit } => {
+                let v = self.open()?;
+                vault_authority(&v)?;
+                let preview = self.preview_organization(revision, edit.clone())?;
+                if bound(digest(&preview)?)? != p.baseline {
+                    return Err(Fault::Changed);
+                }
+                self.edit_organization(&local, revision, edit.clone(), Some(&_lock))?;
+                (v.id, None)
+            }
+            Input::UpdateWish { repo, replacement } => {
+                let v = self.open()?;
+                vault_authority(&v)?;
+                if bound(digest(input)?)? != p.baseline || !catalogue.wishes.remove(repo) {
+                    return Err(Fault::Changed);
+                }
+                if let Some(new) = replacement {
+                    catalogue.wishes.insert(new.clone());
+                }
+                (v.id, None)
+            }
+            Input::TrashVault { vault }
+            | Input::RestoreVault { vault }
+            | Input::PurgeVault { vault } => {
+                self.apply_vault_review(&mut catalogue, vault, p, &local, &verify_profile)?;
+                (records::id(vault).map_err(|_| Fault::Invalid)?, None)
+            }
             Input::DiscardRepair { job } => {
                 let v = self.open()?;
                 let verify = || {
-                    deletion_authority(&v)?;
+                    vault_authority(&v)?;
                     let now = Timestamp::now().as_second();
                     if now < p.created_at || now >= p.expires_at {
                         return Err(Failure::io(ErrorKind::TimedOut));
@@ -2111,7 +2198,7 @@ impl Context {
             }
             Input::FinishDeletion { model } => {
                 let v = self.open()?;
-                let verify = || deletion_authority(&v);
+                let verify = || vault_authority(&v);
                 let tx = v.guarded_writer(host, &verify)?;
                 let review = disposal::review(&v, &local, &catalogue, model)?;
                 if self.caller != "cli"
@@ -2869,16 +2956,13 @@ impl Context {
                 (change.commit(&mut catalogue, &_lock, p)?, None)
             }
             Input::Forget { vault } => {
-                if catalogue.requires_drive_record(vault)
+                if catalogue.vault_trash.contains_key(vault)
+                    || catalogue.requires_drive_record(vault)
                     || bound(digest(&catalogue)?)? != p.baseline
                 {
                     return Err(Fault::Changed);
                 }
-                catalogue.drives.remove(vault);
-                catalogue.engine_recovery.remove(vault);
-                catalogue.capacity.remove(vault);
-                catalogue.source_alerts.remove(vault);
-                catalogue.inverse.retain(|k,i| !matches!(i,Inverse::DefaultVault{previous,..} if k==vault || previous.as_ref()==Some(vault)));
+                catalogue.forget_drive(vault);
                 (records::id(vault).map_err(|_| Fault::Invalid)?, None)
             }
             Input::CopyGoal { model, copies } => {
@@ -3132,7 +3216,7 @@ impl Context {
             }
             Input::Destroy { .. } | Input::EmptyTrash { .. } => {
                 let v = self.open()?;
-                let verify = || deletion_authority(&v);
+                let verify = || vault_authority(&v);
                 let tx = v.guarded_writer(host, &verify)?;
                 let (selected, targets) = self.deletion_set(&v, &local, &catalogue, input)?;
                 if selected != p.deletions
@@ -3215,14 +3299,20 @@ impl Context {
                 tx.record(id, rlq_vault::fsx::Phase::Completed, "remove")?;
                 (v.id, Some(m.id))
             }
-            Input::Undo => {
+            Input::Undo | Input::RestoreTrash { .. } => {
                 let v = self.open()?;
                 let verify = || named(&self.vault, &v);
                 let tx = v.guarded_writer(host, &verify)?;
                 let idx = catalogue
                     .trash
                     .iter()
-                    .rposition(|item| !item.from_add && item.vault == v.id.to_string())
+                    .rposition(|item| {
+                        item.vault == v.id.to_string()
+                            && match effective {
+                                Input::RestoreTrash { model } => item.original.id == *model,
+                                _ => !item.from_add,
+                            }
+                    })
                     .ok_or(Fault::Missing)?;
                 let item = catalogue.trash.get(idx).cloned().ok_or(Fault::Missing)?;
                 let (group, leaf) = item
@@ -3336,7 +3426,12 @@ impl Context {
                     | Input::FinishDeletion { .. }
                     | Input::ExportTails { .. }
                     | Input::SaveComparison { .. }
+                    | Input::Organize { .. }
+                    | Input::UpdateWish { .. }
                     | Input::Forget { .. }
+                    | Input::TrashVault { .. }
+                    | Input::RestoreVault { .. }
+                    | Input::PurgeVault { .. }
                     | Input::ProbeNvidia { .. }
                     | Input::RememberFit
                     | Input::SourceAlerts { .. }
@@ -4085,6 +4180,7 @@ impl Emergency {
             removal: None,
             backup: None,
             adoption: None,
+            vault_contents: Default::default(),
             removal_history: vec![],
             evidence_storage: None,
             batch: vec![],

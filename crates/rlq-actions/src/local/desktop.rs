@@ -17,9 +17,20 @@ impl Context {
 impl DesktopReview {
     pub fn prepare(context: Context, input: Input) -> Result<Self> {
         let allowed = match &input {
-            Input::Create { .. } | Input::Register | Input::Check { .. } | Input::Copy { .. } => {
-                true
-            }
+            Input::TrashVault { .. }
+            | Input::RestoreVault { .. }
+            | Input::Forget { .. }
+            | Input::Wish { .. }
+            | Input::UpdateWish { .. }
+            | Input::CopyGoal { .. }
+            | Input::Priority { .. }
+            | Input::DefaultVault { .. }
+            | Input::Remove { .. }
+            | Input::RestoreTrash { .. }
+            | Input::Create { .. }
+            | Input::Register
+            | Input::Check { .. }
+            | Input::Copy { .. } => true,
             Input::Add {
                 kind, item: None, ..
             } => kind == "folder",
@@ -45,6 +56,29 @@ impl DesktopReview {
             || plan.trust_change
             || plan.permanent
             || !plan.deletions.is_empty()
+        {
+            return Err(Fault::Restricted);
+        }
+        Ok(Self { context, plan })
+    }
+    pub fn purge(context: Context, input: Input) -> Result<Self> {
+        if context.caller != "desktop"
+            || !context.offline
+            || context.kit.is_some()
+            || !matches!(
+                input,
+                Input::PurgeVault { .. } | Input::EmptyTrash { model: Some(_) }
+            )
+        {
+            return Err(Fault::Restricted);
+        }
+        let plan = context.plan(input)?;
+        if !plan.permanent
+            || plan.network
+            || plan.execution
+            || plan.disclosure
+            || plan.trust_change
+            || matches!(&plan.input,Input::EmptyTrash{model:Some(m)} if plan.deletions.len()!=1 || plan.confirmation()?!=m)
         {
             return Err(Fault::Restricted);
         }
@@ -144,11 +178,30 @@ impl DesktopReview {
 
     /// Consume even a rejected approval. Dropping a review has no side effects.
     pub fn approve(self, displayed_hash: &str, events: impl FnMut(Event)) -> Result<Output> {
+        self.approve_typed(displayed_hash, None, events)
+    }
+    pub fn approve_typed(
+        self,
+        displayed_hash: &str,
+        typed: Option<&str>,
+        events: impl FnMut(Event),
+    ) -> Result<Output> {
         let p = &self.plan;
         if p.caller != "desktop" || p.plan_hash != displayed_hash {
             return Err(Fault::Changed);
         }
-        let approval = Approval::desktop(p)?;
+        let approval = match typed {
+            Some(text)
+                if matches!(
+                    p.input,
+                    Input::PurgeVault { .. } | Input::EmptyTrash { model: Some(_) }
+                ) =>
+            {
+                Approval::permanent(p, text)?
+            }
+            Some(_) => return Err(Fault::Invalid),
+            None => Approval::desktop(p)?,
+        };
         self.context
             .apply_guarded(&p.input, p, approval, events, |_| Ok(()), &|_| Ok(()))
     }

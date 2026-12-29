@@ -1068,3 +1068,14 @@ dialog .addCollection {
     font-size: 13px;
   }
 }
+
+button.danger,
+button.link.danger {
+  color: var(--fault);
+}
+dialog .confirmation {
+  font-family: monospace;
+}
+dialog .option:has(.restoreModel) {
+  display: block;
+}

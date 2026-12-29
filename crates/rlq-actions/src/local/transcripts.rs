@@ -131,6 +131,7 @@ fn snapshot(home: &Directory, data: Option<&[u8]>, id: Uuid, time: i64) -> Resul
         removal: None,
         backup: None,
         adoption: None,
+        vault_contents: Default::default(),
         removal_history: vec![],
         evidence_storage: None,
         batch: vec![],
@@ -148,6 +149,19 @@ fn snapshot(home: &Directory, data: Option<&[u8]>, id: Uuid, time: i64) -> Resul
         stamps,
     })
 }
+fn desktop_plan(plan: &mut Plan) -> Result<()> {
+    if plan.input != Input::ClearHistory {
+        return Err(Fault::Invalid);
+    }
+    plan.caller = "desktop".into();
+    plan.plan_hash = plan.digest()?;
+    Ok(())
+}
+pub fn desktop_clear_plan(home: &Path) -> Result<Plan> {
+    let mut plan = clear_history_plan(home, None)?;
+    desktop_plan(&mut plan)?;
+    Ok(plan)
+}
 fn apply(home: &Directory, data: Option<&[u8]>, plan: &Plan, approval: Approval) -> Result<()> {
     let id = records::id(&plan.plan_id).map_err(|_| Fault::Invalid)?;
     if !approval.matches(plan) || plan.digest()? != plan.plan_hash {
@@ -162,7 +176,10 @@ fn apply(home: &Directory, data: Option<&[u8]>, plan: &Plan, approval: Approval)
         if optional(home.read(&receipt))?.is_some() {
             return Err(Fault::Replay);
         }
-        let review = snapshot(home, data, id, plan.created_at)?;
+        let mut review = snapshot(home, data, id, plan.created_at)?;
+        if plan.caller == "desktop" {
+            desktop_plan(&mut review.plan)?;
+        }
         if review.plan.plan_hash != plan.plan_hash {
             return Err(Fault::Changed);
         }

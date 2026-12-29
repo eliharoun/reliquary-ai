@@ -1579,6 +1579,16 @@ impl Directory {
         dirs: &std::collections::BTreeMap<String, Object>,
         verify: impl Fn(Option<&str>) -> Result<()>,
     ) -> Result<()> {
+        self.unlink_members(files, dirs, &verify)?;
+        verify(None)?;
+        self.unlink_empty()
+    }
+    fn unlink_members(
+        &self,
+        files: &std::collections::BTreeMap<String, Stamp>,
+        dirs: &std::collections::BTreeMap<String, Object>,
+        verify: impl Fn(Option<&str>) -> Result<()>,
+    ) -> Result<()> {
         for (path, stamp) in files {
             let (parent, name) = self.parent_of(path, false)?;
             let file = parent.read(name)?;
@@ -1595,8 +1605,7 @@ impl Directory {
             ensure(dir.identity() == *identity)?;
             dir.unlink_empty()?;
         }
-        verify(None)?;
-        self.unlink_empty()
+        Ok(())
     }
     fn unlink_empty(&self) -> Result<()> {
         let (parent, name) = self.parent.as_ref().ok_or(INVALID)?;
@@ -2386,3 +2395,5 @@ fn agent_key_must_remain_current_during_record_verification()
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+mod vault_trash;
+pub use vault_trash::VaultTree;

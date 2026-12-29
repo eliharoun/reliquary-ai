@@ -51,9 +51,50 @@ enum Request {
         revision: String,
         change: Organization,
     },
+    Remove {
+        model: String,
+    },
+    Restore {
+        model: String,
+    },
+    Purge {
+        model: String,
+    },
+    Trashvault {
+        drive: String,
+    },
+    Restorevault {
+        drive: String,
+    },
+    Purgevault {
+        drive: String,
+    },
+    Forget {
+        drive: String,
+    },
+    Defaultvault {
+        choice: String,
+    },
+    Wish {
+        repo: String,
+    },
+    Updatewish {
+        repo: String,
+        replacement: Option<String>,
+    },
+    Copies {
+        model: String,
+        count: Option<String>,
+    },
+    Priority {
+        model: String,
+        level: String,
+    },
+    Clearchats,
     Cancel,
     Approve {
         hash: String,
+        confirmation: Option<String>,
     },
     Create {
         folder: String,
@@ -87,6 +128,7 @@ struct Session {
     drives: Vec<ConnectedVault>,
     selected: Option<String>,
     review: Option<DesktopReview>,
+    chat_clear: Option<Plan>,
     candidates: Vec<LocalCandidate>,
 }
 impl Session {
@@ -97,6 +139,18 @@ impl Session {
             .ok_or(Fault::Missing)?
             .confirm(&self.home)
     }
+    fn registered(&self, id: &str) -> Result<Context> {
+        Context::desktop(
+            self.home.clone(),
+            history(&self.home)?
+                .drives
+                .get(id)
+                .ok_or(Fault::Missing)?
+                .path
+                .clone()
+                .into(),
+        )
+    }
     fn current(&self) -> Result<Context> {
         Context::desktop(
             self.home.clone(),
@@ -105,6 +159,13 @@ impl Session {
     }
     fn list(&mut self, drive: Option<String>) -> Result<Value> {
         let catalogue = history(&self.home)?;
+        let prefs = settings(&self.home)?;
+        let annotations = catalogue.drives.values().next().and_then(|d| {
+            Context::desktop(self.home.clone(), d.path.clone().into())
+                .ok()?
+                .organizer()
+                .ok()
+        });
         self.drives.clear();
         let mut rows = vec![];
         for (id, d) in &catalogue.drives {
@@ -113,7 +174,7 @@ impl Session {
                 .and_then(|mut v| v.pop());
             rows.push(
                 json!({"id":id,"label":connected.as_ref().map(|c|&c.label).or(d.label.as_ref()),
-                "path":d.path,"seen":d.seen,"free":connected.as_ref().map(|c|c.free_bytes)}),
+                "display_name":annotations.as_ref().and_then(|v|v.get("vault_names")?.get(id)),"default":prefs.get("default_vault").and_then(Value::as_str)==Some(id),"trashed":catalogue.vault_trash.contains_key(id),"purging":catalogue.vault_trash.get(id).is_some_and(|s|s.purging),"path":d.path,"seen":d.seen,"free":connected.as_ref().map(|c|c.free_bytes)}),
             );
             self.drives.extend(connected);
         }
@@ -143,7 +204,7 @@ impl Session {
                 let unfinished = cx.unfinished()?;
                 self.path(id)?;
                 Ok(
-                    json!({"id":id,"organizer":cx.organizer().ok(),"evidence":evidence,"models":models,"groups":groups,"unfinished":unfinished}),
+                    json!({"id":id,"wishes":catalogue.wishes,"trash":catalogue.trash.iter().filter(|x|x.vault==*id).map(|x|&x.original).collect::<Vec<_>>(),"organizer":cx.organizer().ok(),"evidence":evidence,"models":models,"groups":groups,"unfinished":unfinished}),
                 )
             };
             data = match inventory() {
@@ -164,6 +225,7 @@ impl Session {
     }
     fn handle(&mut self, req: Request) -> Result<Value> {
         let pending = self.review.take();
+        let chat = self.chat_clear.take();
         let candidates = std::mem::take(&mut self.candidates);
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
@@ -221,9 +283,75 @@ impl Session {
                 return self.current()?.organize(&revision, change);
             }
             Request::Cancel => return Ok(Value::Null),
-            Request::Approve { hash } => {
+            Request::Wish { repo } => (self.current()?, Input::Wish { repo }),
+            Request::Updatewish { repo, replacement } => {
+                (self.current()?, Input::UpdateWish { repo, replacement })
+            }
+            Request::Copies { model, count } => (
+                self.current()?,
+                Input::CopyGoal {
+                    model,
+                    copies: count
+                        .map(|n| n.parse().map_err(|_| Fault::Invalid))
+                        .transpose()?,
+                },
+            ),
+            Request::Priority { model, level } => (
+                self.current()?,
+                Input::Priority {
+                    model,
+                    high: match level.as_str() {
+                        "high" => true,
+                        "normal" => false,
+                        _ => return Err(Fault::Invalid),
+                    },
+                },
+            ),
+            Request::Remove { model } => (self.current()?, Input::Remove { model }),
+            Request::Restore { model } => (self.current()?, Input::RestoreTrash { model }),
+            Request::Purge { model } => {
+                return self.present(DesktopReview::purge(
+                    self.current()?,
+                    Input::EmptyTrash { model: Some(model) },
+                )?);
+            }
+            Request::Defaultvault { choice } => {
+                let cx = self.current()?;
+                let input = cx.default_input(&choice)?;
+                (cx, input)
+            }
+            Request::Trashvault { drive } => (
+                Context::desktop(self.home.clone(), self.path(&drive)?)?,
+                Input::TrashVault { vault: drive },
+            ),
+            Request::Restorevault { drive } => (
+                self.registered(&drive)?,
+                Input::RestoreVault { vault: drive },
+            ),
+            Request::Purgevault { drive } => {
+                return self.present(DesktopReview::purge(
+                    self.registered(&drive)?,
+                    Input::PurgeVault { vault: drive },
+                )?);
+            }
+            Request::Forget { drive } => (self.registered(&drive)?, Input::Forget { vault: drive }),
+            Request::Clearchats => {
+                let plan = desktop_clear_plan(&self.home)?;
+                let review = json!(plan);
+                self.chat_clear = Some(plan);
+                return Ok(review);
+            }
+            Request::Approve { hash, confirmation } => {
+                if let Some(plan) = chat {
+                    if hash != plan.plan_hash {
+                        return Err(Fault::Changed);
+                    }
+                    let grant =
+                        Approval::permanent(&plan, confirmation.as_deref().ok_or(Fault::Invalid)?)?;
+                    return clear_history(&self.home, &plan, grant);
+                }
                 let review = pending.ok_or(Fault::Replay)?;
-                let output = review.approve(&hash, |e| {
+                let output = review.approve_typed(&hash, confirmation.as_deref(), |e| {
                     let message = translate(&e.message_key);
                     let _ = emit(&json!({"event":e,"message":message}));
                 })?;
@@ -300,6 +428,7 @@ pub fn run() -> io::Result<()> {
         drives: vec![],
         selected: None,
         review: None,
+        chat_clear: None,
         candidates: Vec::new(),
     };
     #[cfg(feature = "https")]
@@ -319,6 +448,7 @@ pub fn run() -> io::Result<()> {
             Ok(request) => session.handle(request),
             Err(_) => {
                 session.review = None;
+                session.chat_clear = None;
                 Err(Fault::Invalid)
             }
         };

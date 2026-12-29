@@ -16,7 +16,7 @@ const calendar = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric',
 })
 const date = (n) => (n == null ? w.never : calendar.format(n * 1000))
-const label = (d) => safe(d?.label || d?.id || w.choose)
+const label = (d) => safe(d?.display_name || d?.label || d?.id || w.choose)
 function el(tag, cls, ...children) {
   const node = document.createElement(tag)
   node.className = cls
@@ -336,6 +336,7 @@ function render() {
   if (page === 'sources') return sourcePage(title)
   if (page === 'drives' || !active) {
     title.append(button(w.refresh, () => reload(active?.id)))
+    main.append(button(w.localData, localData, 'link localData'))
     if (!active) main.append(el('h2', '', drives.length ? w.choose : w.where), el('p', '', w.first))
     for (const d of drives) {
       const row = el(
@@ -346,15 +347,18 @@ function render() {
           '',
           el('h3', '', icon('drive'), label(d)),
           el('p', 'muted', safe(d.path), ' · ', d.id),
-          d.free == null
-            ? w.unavailable + ' · ' + w.seen + ' ' + date(d.seen)
-            : format('free', { size: bytes(d.free) }),
+          d.trashed
+            ? w.inTrash
+            : d.free == null
+              ? w.unavailable + ' · ' + w.seen + ' ' + date(d.seen)
+              : format('free', { size: bytes(d.free) }),
         ),
       )
       if (d.free != null)
         row.append(
           button(d === active ? w.active : w.view, () => reload(d.id, 'models'), 'link', 'arrow'),
         )
+      row.append(button(w.manage, () => manageDrive(d), 'link manageDrive'))
       main.append(row)
     }
     main.append(
@@ -394,6 +398,10 @@ function render() {
         : button(w.refresh, () => reload(active.id)),
     ),
   )
+  if (collection.trash.length)
+    main.append(
+      button(w.modelTrash + ' · ' + collection.trash.length, modelTrash, 'link openTrash'),
+    )
   if (collection.unfinished.length)
     main.append(warning(w.history), raw(w.unfinished, collection.unfinished))
   const issue = notice(rows)
@@ -501,7 +509,7 @@ function cover(m) {
   const img = el('img', '')
   img.alt = ''
   img.loading = 'lazy'
-  const key = m.name.toLowerCase()
+  const key = (m.originalName ?? m.name).toLowerCase()
   if (Object.hasOwn(assets.covers, key) && artURLs.has(key) && !m.duplicate)
     img.src = artURLs.get(key)
   else {
@@ -529,6 +537,8 @@ function tile(m) {
       ['inspect', w.inspect, () => details(m)],
       ['backup', w.backup, () => destinations(m)],
       ['details', w.details, () => details(m)],
+      ...(m.confirmed && collection.organizer ? [['rename', w.rename, () => editLabel(m)]] : []),
+      ...(m.confirmed ? [['remove', w.toTrash, () => managementReview('remove', active, m)]] : []),
       ...(m.confirmed ? [['specs', w.specs, () => specifications(m)]] : []),
       ...(collection.organizer && m.confirmed
         ? [['membership', w.addCollection, () => openCollections(m)]]
@@ -597,6 +607,11 @@ async function reload(drive, next = page) {
     query = ''
   }
   collection = data.collection
+  if (collection)
+    for (const m of [...collection.models, ...collection.trash]) {
+      m.originalName = m.name
+      m.name = collection.organizer?.model_names?.[m.content_id] ?? m.name
+    }
   for (const [key, url] of artURLs)
     if (key.length === 64) {
       URL.revokeObjectURL(url)
@@ -629,6 +644,13 @@ function details(m) {
     fact(w.fileCount, collection.evidence?.[m.id]?.files ?? w.unknown),
     fact(w.purpose, collection.evidence?.[m.id]?.purpose ?? w.unknown),
     fact(w.runs, w.untested),
+    m.confirmed ? button(w.modelSettings, () => modelSettings(m), 'link') : null,
+    m.confirmed && collection.organizer
+      ? button(w.rename, () => editLabel(m), 'link renameModel')
+      : null,
+    m.confirmed
+      ? button(w.toTrash, () => managementReview('remove', active, m), 'link danger trashModel')
+      : null,
     m.confirmed ? button(w.specs, () => specifications(m), 'link specs', 'arrow') : null,
     m.confirmed && collection.organizer
       ? button(w.addCollection, () => openCollections(m), 'link addCollection', 'layers')
@@ -638,6 +660,7 @@ function details(m) {
       'identity',
       el('summary', '', w.identityDetails),
       fact(w.identity, m.id),
+      fact(w.originalName, m.originalName ?? m.name),
       fact(w.content, m.content_id),
       fact(w.id, active.id),
       fact(w.location, safe(active.path) + ' / ' + safe(m.location)),

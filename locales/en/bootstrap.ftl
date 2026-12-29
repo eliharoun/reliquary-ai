@@ -43,6 +43,7 @@ help = Reliquary AI · Local model archives
     pack save FILE             Review and save all pinned entries. Use --index N
                                for one entry, starting at 1. Use full paths.
     save --plan 250GB --for coding,writing    Estimate backup space offline.
+    library wish OWNER/MODEL [NEW_OWNER/MODEL]    Remove or replace a wish.
     save --later OWNER/MODEL   Remember a repository locally.
     check --sources            Review public source changes with approval.
     check --drill              Verify every model offline and report gaps.
@@ -73,7 +74,12 @@ help = Reliquary AI · Local model archives
                                Copy signed data into private local storage.
                                --check contacts GitHub for release metadata.
     vault create PATH [--name LABEL]     Set up a new vault.
-    vault list | register PATH | forget ID
+    vault list | register PATH | forget ID | rename ID NAME
+    vault trash ID | restore ID | purge ID
+    Automated purge requires --yes --permanently and --confirm-id ID.
+    rename MODEL NAME         Set a local display name. Use "" to reset.
+    library list | create NAME | rename NAME NEW | delete NAME
+    library favorite MODEL | membership NAME MODEL      Toggle a selection.
     vault add-kit --kit DIR --kit-key KEY
     vault kits [--verify-key KEY [--id ID]]
         List recovery kits or check one with an independent public key.
@@ -86,7 +92,7 @@ help = Reliquary AI · Local model archives
     settings set history on|off|default
     clear-history --dry-run
     remove MODEL [--now] | trash list | trash empty [--model ID]
-    trash finish --model ID
+    trash finish --model ID | trash restore --model ID
     Permanent scripts require --yes and --permanently.
     undo | log | settings get
     recovery export-tails MODEL --to NEW_FOLDER
@@ -231,6 +237,17 @@ plan-recovery-restore = Restore to a separate location
 plan-vault-add-kit = Store a signed recovery kit
 plan-vault-create = Create a vault
 plan-vault-register = Remember a vault
+plan-library-edit = Change local display names, favorites or collections
+plan-library-wish = Update the local saved-for-later list
+wish-remove = Remove from saved for later
+vault-move-risk = This can take your last copy offline. Restore from Trash on the same drive.
+in-vault-trash = In vault trash
+plan-vault-trash = Move this entire vault to trash on the same drive. This frees no space.
+plan-vault-restore = Restore this vault to its original location
+plan-vault-purge = Permanently delete this entire vault
+vault-removed = The trash folder is gone. Only the local registration will be cleared.
+vault-risk = This removes all files including model trash, recovery files and any last copies. You cannot undo it.
+plan-trash-restore = Restore this model from trash
 plan-vault-forget = Forget a vault without deleting files
 plan-settings-priority = Change backup priority
 destination = Destination

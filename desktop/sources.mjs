@@ -121,6 +121,7 @@ function sourcePage(title) {
   main.append(
     el('div', 'sourceFind', el('label', 'search', icon('search'), field), submit, online),
     el('p', 'muted', offline ? w.offlineSources : w.hubPrivacy),
+    active ? button(w.wishes + ' · ' + collection.wishes.length, wishes, 'link wishes') : null,
     alert,
     list,
   )
@@ -294,6 +295,13 @@ async function repository({ repo, revision, file, preferred }) {
         ...info.files.slice(0, 100).map((f) => fact(safe(f.path), bytes(f.size))),
         raw(w.technical, info.files),
       ),
+      active && !collection.wishes.includes(info.repo)
+        ? button(
+            w.addWish,
+            () => managementReview('wish', active, null, { repo: info.repo }),
+            'link',
+          )
+        : null,
       actions(close(), active ? review : primary(w.drives, pickDestination)),
     )
   show()

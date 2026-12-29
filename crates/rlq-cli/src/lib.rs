@@ -36,6 +36,8 @@ struct Options {
     yes: bool,
     #[arg(long, global = true, conflicts_with = "dry_run")]
     permanently: bool,
+    #[arg(long, global = true, requires = "permanently")]
+    confirm_id: Option<String>,
     #[arg(long, global = true)]
     dry_run: bool,
     #[arg(long, requires = "yes")]
@@ -278,10 +280,18 @@ enum Cmd {
         now: bool,
         model: String,
     },
+    Rename {
+        model: String,
+        name: String,
+    },
+    Library {
+        #[command(subcommand)]
+        action: Library,
+    },
     Undo,
     Log,
     Trash {
-        #[arg(value_parser=["list","empty","finish"])]
+        #[arg(value_parser=["list","empty","finish","restore"])]
         action: String,
         #[arg(long)]
         model: Option<String>,
@@ -371,7 +381,45 @@ enum EngineCmd {
     },
 }
 #[derive(Subcommand)]
+enum Library {
+    Wish {
+        repo: String,
+        replacement: Option<String>,
+    },
+    List,
+    Create {
+        name: String,
+    },
+    Rename {
+        name: String,
+        new_name: String,
+    },
+    Delete {
+        name: String,
+    },
+    Favorite {
+        model: String,
+    },
+    Membership {
+        name: String,
+        model: String,
+    },
+}
+#[derive(Subcommand)]
 enum Drive {
+    Rename {
+        id: String,
+        name: String,
+    },
+    Trash {
+        id: String,
+    },
+    Restore {
+        id: String,
+    },
+    Purge {
+        id: String,
+    },
     AddKit,
     Kits {
         #[arg(long)]
@@ -489,11 +537,19 @@ fn show_drives(out: &mut String, map: &serde_json::Map<String, Value>) {
     out.push_str(&t("historical"));
     for (id, v) in map {
         let label = v
-            .get("label")
+            .get("display_name")
+            .filter(|v| v.is_string())
+            .or_else(|| v.get("label"))
             .and_then(Value::as_str)
             .map(safe)
             .unwrap_or_default();
         out.push_str(&format!("\n{label}  {}", safe(id)));
+        if let Some(path) = v.get("path").and_then(Value::as_str) {
+            out.push_str(&format!("  {}", safe(path)));
+        }
+        if v.get("trashed") == Some(&Value::Bool(true)) {
+            out.push_str(&format!("  {}", t("in-vault-trash")));
+        }
         if let Some(time) = v.get("seen").and_then(Value::as_i64).and_then(display_time) {
             out.push_str(&format!("\n  {}  {time}", t("last-seen")));
         }
@@ -1936,7 +1992,12 @@ fn text(data: &Value) -> String {
             ) {
                 out.push_str(&format!(
                     "\n{}  {:.2} MB\n  {}",
-                    safe(name),
+                    safe(
+                        m.get("content_id")
+                            .and_then(Value::as_str)
+                            .and_then(|key| data.get("model_names")?.get(key)?.as_str())
+                            .unwrap_or(name)
+                    ),
                     size as f64 / 1e6,
                     safe(id)
                 ));

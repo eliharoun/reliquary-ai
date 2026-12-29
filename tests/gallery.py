@@ -69,6 +69,19 @@ with tempfile.TemporaryDirectory() as tmp:
             rev = result["revision"]
             return result
 
+        assert (
+            organize("label_model", content=content, name="Cedar alias")["model_names"][
+                content
+            ]
+            == "Cedar alias"
+        )
+        assert (
+            organize("label_vault", vault=drive, name="Road")["vault_names"][drive]
+            == "Road"
+        )
+        assert send("list", drive=drive)["drives"][0]["display_name"] == "Road"
+        assert not organize("label_model", content=content, name="")["model_names"]
+        assert not organize("label_vault", vault=drive, name="")["vault_names"]
         initial = rev
         assert organize("favorite", content=content)["favorites"] == [content]
         send(
@@ -124,13 +137,19 @@ with tempfile.TemporaryDirectory() as tmp:
         ]
         payload.write_bytes(b"bad")
         scan = send("inspect", model=model)["scan"]
-        assert not scan["repair_candidate"] and scan["affected_files"][0]["reason"] == "changed"
+        assert (
+            not scan["repair_candidate"]
+            and scan["affected_files"][0]["reason"] == "changed"
+        )
         payload.write_bytes(b"two")
         for path, original in zip(indexes, saved):
             path.write_bytes(original)
         assert not send("inspect", model=model)["scan"]["seal_issues"]
         for value, reason in (
-            (None, "missing"), (b"x", "short"), (b"two!", "long"), (b"bad", "changed")
+            (None, "missing"),
+            (b"x", "short"),
+            (b"two!", "long"),
+            (b"bad", "changed"),
         ):
             if value is None:
                 payload.unlink()
@@ -139,10 +158,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 payload.chmod(0o600)
             result = send("inspect", model=model)
             assert result["issue"] == "DAMAGED", result
-            assert result["scan"]["affected_files"] == [dict(
-                path="files/weights.bin", reason=reason, expected_bytes=3,
-                actual_bytes=None if value is None else len(value),
-            )]
+            assert result["scan"]["affected_files"] == [
+                dict(
+                    path="files/weights.bin",
+                    reason=reason,
+                    expected_bytes=3,
+                    actual_bytes=None if value is None else len(value),
+                )
+            ]
             assert result["scan"]["omitted_files"] == 0
             assert result["scan"]["repair_candidate"] == (reason != "long")
             if reason == "long":
@@ -167,6 +190,7 @@ with tempfile.TemporaryDirectory() as tmp:
         )
         send("destroy", model=model, error="INVALID_INPUT")
         from shrink import gguf
+
         library = root / "Local"
         folder = library / "publisher" / "repo"
         folder.mkdir(parents=True)
@@ -177,5 +201,55 @@ with tempfile.TemporaryDirectory() as tmp:
         assert approve(send("import", index="0"))["model_id"]
         assert (folder / "model.gguf").read_bytes() == example
         send("import", index="0", error="PLAN_CHANGED")
+        approve(send("wish", repo="example/first"))
+        approve(send("updatewish", repo="example/first", replacement="example/other"))
+        assert send("list", drive=drive)["collection"]["wishes"] == ["example/other"]
+        approve(send("updatewish", repo="example/other"))
+        approve(send("priority", model=model, level="high"))
+        approve(send("copies", model=model, count="3"))
+        approve(send("copies", model=model))
+        approve(send("priority", model=model, level="normal"))
+        approve(send("remove", model=model))
+        assert send("list", drive=drive)["collection"]["trash"][0]["id"] == model
+        approve(send("restore", model=model))
+        assert payload.read_bytes() == b"two"
+        approve(send("trashvault", drive=spare))
+        assert not (root / "Spare").exists()
+        approve(send("restorevault", drive=spare))
+        assert next((root / "Spare").rglob("weights.bin")).read_bytes() == b"two"
+        approve(send("trashvault", drive=spare))
+        p = send("purgevault", drive=spare)
+        folder = Path(p["destination"])
+        send("approve", hash=p["plan_hash"], confirmation=drive, error="INVALID_INPUT")
+        assert folder.is_dir()
+        send("approve", hash=p["plan_hash"], confirmation=spare, error="PLAN_USED")
+        p = send("purgevault", drive=spare)
+        (folder / "extra").write_bytes(b"unreviewed")
+        (folder / "extra").chmod(0o600)
+        send("approve", hash=p["plan_hash"], confirmation=spare, error="PLAN_CHANGED")
+        (folder / "extra").unlink()
+        p = send("purgevault", drive=spare)
+        send("approve", hash=p["plan_hash"], confirmation=spare)
+        assert not folder.exists() and payload.read_bytes() == b"two"
+        assert all(d["id"] != spare for d in send("list")["drives"])
+        send("list", drive=drive)
+        approve(send("remove", model=model))
+        p = send("purge", model=model)
+        send("approve", hash=p["plan_hash"], confirmation=drive, error="INVALID_INPUT")
+        p = send("purge", model=model)
+        send("approve", hash=p["plan_hash"], confirmation=model)
+        assert not send("list", drive=drive)["collection"]["trash"]
+        chats = root / "home" / "chat-history"
+        chats.mkdir(mode=0o700)
+        entry = chats / f"chat-{model}.json"
+        entry.write_bytes(b"{}")
+        entry.chmod(0o600)
+        p = send("clearchats")
+        assert p["caller"] == "desktop"
+        send("approve", hash=p["plan_hash"], confirmation=model, error="INVALID_INPUT")
+        assert entry.exists()
+        p = send("clearchats")
+        send("approve", hash=p["plan_hash"], confirmation=p["plan_id"])
+        assert not entry.exists()
         process.stdin.close()
         assert process.wait(timeout=5) == 0

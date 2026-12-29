@@ -756,6 +756,37 @@
           "repo"
         ],
         "type": "object"
+      },
+      "VaultTrash": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "purging": {
+            "type": "boolean"
+          },
+          "root": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "parent",
+          "ticket",
+          "root",
+          "entries",
+          "purging"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -902,6 +933,12 @@
           "$ref": "#/$defs/Removed"
         },
         "type": "array"
+      },
+      "vault_trash": {
+        "additionalProperties": {
+          "$ref": "#/$defs/VaultTrash"
+        },
+        "type": "object"
       },
       "wishes": {
         "items": {
@@ -2015,6 +2052,151 @@
         ],
         "type": "object"
       },
+      "Organization": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "label_vault",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "vault": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "vault",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "label_model",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "content",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "favorite",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "content"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "membership",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "name",
+              "content"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "create",
+                "type": "string"
+              },
+              "content": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "rename",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "new_name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "name",
+              "new_name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "delete",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "name"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PackEntry": {
         "additionalProperties": false,
         "properties": {
@@ -2172,6 +2354,50 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "organize",
+            "type": "string"
+          },
+          "edit": {
+            "$ref": "#/$defs/Organization"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "revision",
+          "edit"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "update_wish",
+            "type": "string"
+          },
+          "replacement": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "repo"
+        ],
+        "type": "object"
+      },
       {
         "additionalProperties": false,
         "properties": {
@@ -3073,6 +3299,74 @@
         },
         "required": [
           "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "trash_vault",
+            "type": "string"
+          },
+          "vault": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "vault"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "restore_vault",
+            "type": "string"
+          },
+          "vault": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "vault"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "purge_vault",
+            "type": "string"
+          },
+          "vault": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "vault"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "restore_trash",
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "model"
         ],
         "type": "object"
       },
@@ -4429,6 +4723,50 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "organize",
+                "type": "string"
+              },
+              "edit": {
+                "$ref": "#/$defs/Organization"
+              },
+              "revision": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "revision",
+              "edit"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "update_wish",
+                "type": "string"
+              },
+              "replacement": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "repo": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "repo"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "remove_engine",
                 "type": "string"
               },
@@ -5333,6 +5671,74 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "trash_vault",
+                "type": "string"
+              },
+              "vault": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "vault"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "restore_vault",
+                "type": "string"
+              },
+              "vault": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "vault"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "purge_vault",
+                "type": "string"
+              },
+              "vault": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "vault"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "restore_trash",
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "model"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "forget",
                 "type": "string"
               },
@@ -5849,6 +6255,151 @@
           "confirmed"
         ],
         "type": "object"
+      },
+      "Organization": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "label_vault",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "vault": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "vault",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "label_model",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "content",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "favorite",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "content"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "membership",
+                "type": "string"
+              },
+              "content": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "name",
+              "content"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "create",
+                "type": "string"
+              },
+              "content": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "rename",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "new_name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "name",
+              "new_name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "delete",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "name"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "PackEntry": {
         "additionalProperties": false,
@@ -6491,6 +7042,14 @@
       },
       "trust_change": {
         "type": "boolean"
+      },
+      "vault_contents": {
+        "additionalProperties": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "object"
       },
       "vault_id": {
         "type": [

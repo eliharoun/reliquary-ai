@@ -480,7 +480,36 @@ fn summary(p: &Plan) -> String {
         }
         Input::Remove { model } | Input::Check { model } => field(&mut rows, "model-name", model),
         Input::Create { name } => field(&mut rows, "saved-as", name),
+        Input::TrashVault { vault }
+        | Input::RestoreVault { vault }
+        | Input::PurgeVault { vault } => {
+            field(&mut rows, "vault-id", vault);
+            field(
+                &mut rows,
+                "selected-files",
+                &p.vault_contents.len().to_string(),
+            );
+            if p.permanent {
+                rows.push(t(if p.destination == "RELIQUARY_HOME/drives.json" {
+                    "vault-removed"
+                } else {
+                    "vault-risk"
+                }));
+                field(&mut rows, "confirmation-id", vault);
+            }
+            for path in p.vault_contents.keys() {
+                field(&mut rows, "repair-stream-file", path);
+            }
+        }
+        Input::RestoreTrash { model } => field(&mut rows, "model-name", model),
         Input::Forget { vault } => field(&mut rows, "vault-id", vault),
+        Input::Organize { edit, .. } => rows.push(safe_json(&json!(edit))),
+        Input::UpdateWish { repo, replacement } => {
+            field(&mut rows, "wish-remove", repo);
+            if let Some(new) = replacement {
+                field(&mut rows, "wish-local", new);
+            }
+        }
         Input::Wish { repo } => field(&mut rows, "wish-local", repo),
         Input::SourceAlerts { targets: None } => rows.push(t("alerts-off")),
         Input::Sources { targets }

@@ -1,5 +1,14 @@
 # Implementation status
 
+## 3.8 • Library management in the gallery and CLI · 29 December 2026
+
+D528 adds [vault and model management](../README.md#manage-a-library), single-model restoration, reviewed whole-vault trash, restore and permanent removal. The private catalogue tracks pending cleanup. The actions schema includes the new reviews and optional fields. The portable vault format is unchanged. The CLI now shares the gallery’s local names, favorites and collection membership. Both interfaces can change repository bookmarks, backup preferences and the default vault, and clear all local chats. A display name follows the content across vaults on this computer. The original signed name remains available.
+
+- Disposable CLI fixtures passed plan replay and replay refusal, default safeguards, link refusal, occupied restore destinations, substituted folders, incorrect or missing confirmation and two simulated interruption states. For missing slots, a reviewed retry clears only the local association on the matching parent. These fixtures simulate catalogue states without performing a physical power-loss test.
+- The desktop protocol passed model purge, chat clearing, stale file membership, wrong-ID and consumed-review checks. The native macOS window passed bookmark creation and removal, model rename, trash and restore, vault trash, restore and typed purge. The picker used disposable fixture folders. Nine Node tests, Swift lint, plist lint, display-name checks, language checks and cargo-deny passed.
+- The first workspace run timed out in the engine orphan-prevention test during a concurrent build. The complete rerun with unchanged checks passed including that test, with 381 passed, 39 ignored, zero failures. Formatting, policy, regenerated schema comparison, workspace and feature Clippy, locked workspace build, portable archive checks, Homebrew syntax and diff checks exited 0. No release was published.
+- Keep the original profile and drive. Trash consumes space until purged. A changed identity, nested vault, link, unsupported permissions or directory, or excessive entry count can prevent a whole-vault operation. Whole-folder deletion includes any other files reviewed inside the vault. Chat clearing is profile-wide. Hardware and all acceptance gates remain pending.
+
 ## 3.8 • Reliquary AI display name · 29 December 2026
 
 The [display name inventory](DISPLAY-NAME.md) lists current surfaces, compatibility exceptions and verification. Build the development bundle with `./desktop/run --build-only`. The macOS app carries the worker and UI resources so it can reopen a registered library outside the checkout. This is a local development build. No installer or release was published.

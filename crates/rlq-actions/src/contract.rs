@@ -122,6 +122,14 @@ pub struct Alternative {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    Organize {
+        revision: String,
+        edit: Organization,
+    },
+    UpdateWish {
+        repo: String,
+        replacement: Option<String>,
+    },
     RemoveEngine {
         version: String,
         signer: String,
@@ -296,6 +304,18 @@ pub enum Input {
         item: Option<String>,
     },
     Register,
+    TrashVault {
+        vault: String,
+    },
+    RestoreVault {
+        vault: String,
+    },
+    PurgeVault {
+        vault: String,
+    },
+    RestoreTrash {
+        model: String,
+    },
     Forget {
         vault: String,
     },
@@ -356,6 +376,8 @@ impl Input {
             Self::Family { .. } => "save.family",
             Self::PackSave { .. } => "pack.save",
             Self::PackExport { .. } => "pack.export",
+            Self::Organize { .. } => "library.edit",
+            Self::UpdateWish { .. } => "library.wish",
             Self::Wish { .. } => "save.later",
             Self::Sources { .. } => "check.sources",
             Self::Adopt { .. } => "recovery.adopt",
@@ -367,6 +389,10 @@ impl Input {
             Self::Web { .. } | Self::Hub { .. } => "save",
             Self::Add { .. } => "add",
             Self::Register => "vault.register",
+            Self::TrashVault { .. } => "vault.trash",
+            Self::RestoreVault { .. } => "vault.restore",
+            Self::PurgeVault { .. } => "vault.purge",
+            Self::RestoreTrash { .. } => "trash.restore",
             Self::Forget { .. } => "vault.forget",
             Self::ClearHistory => "clear-history",
             Self::SaveChat => "chat.save",
@@ -560,6 +586,8 @@ pub struct EngineDamage {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vault_contents: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adoption: Option<Adoption>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -624,6 +652,15 @@ impl Plan {
             && self.files.is_empty()
     }
     pub fn confirmation(&self) -> Result<&str> {
+        if let Input::PurgeVault { vault } = &self.input {
+            if !matches!(self.caller.as_str(), "cli" | "desktop")
+                || self.vault_id.as_ref() != Some(vault)
+            {
+                return Err(Fault::Invalid);
+            }
+            records::id(vault).map_err(|_| Fault::Invalid)?;
+            return Ok(vault);
+        }
         if let Input::FinishDeletion { model } | Input::DiscardRepair { job: model } = &self.input {
             if self.caller != "cli" || !self.deletions.is_empty() {
                 return Err(Fault::Invalid);
@@ -651,7 +688,8 @@ impl Plan {
         if matches!(
             self.input,
             Input::ClearHistory | Input::CacheEngine { clear: true, .. }
-        ) && self.caller == "cli"
+        ) && (self.caller == "cli"
+            || (self.caller == "desktop" && self.input == Input::ClearHistory))
             && self.deletions.is_empty()
             && !self.files.is_empty()
         {
@@ -699,6 +737,7 @@ impl Approval {
                 && !matches!(
                     plan.input,
                     Input::ClearHistory
+                        | Input::PurgeVault { .. }
                         | Input::DiscardRepair { .. }
                         | Input::DiscardTails { .. }
                         | Input::FinishDeletion { .. }
@@ -1031,7 +1070,18 @@ pub struct PendingDefault {
 }
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct VaultTrash {
+    pub parent: String,
+    pub ticket: String,
+    pub root: String,
+    pub entries: BTreeMap<String, String>,
+    pub purging: bool,
+}
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Catalogue {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vault_trash: BTreeMap<String, VaultTrash>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) model_removals: BTreeMap<String, (String, String)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1667,4 +1717,35 @@ impl Inspection {
             None
         }
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Organization {
+    LabelVault {
+        vault: String,
+        name: String,
+    },
+    LabelModel {
+        content: String,
+        name: String,
+    },
+    Favorite {
+        content: String,
+    },
+    Membership {
+        name: String,
+        content: String,
+    },
+    Create {
+        name: String,
+        content: Option<String>,
+    },
+    Rename {
+        name: String,
+        new_name: String,
+    },
+    Delete {
+        name: String,
+    },
 }

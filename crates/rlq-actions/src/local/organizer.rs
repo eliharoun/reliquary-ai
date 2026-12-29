@@ -7,30 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Organizer {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    vault_names: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    model_names: BTreeMap<String, String>,
     favorites: BTreeSet<String>,
     collections: BTreeMap<String, BTreeSet<String>>,
-}
-#[derive(Deserialize)]
-#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Organization {
-    Favorite {
-        content: String,
-    },
-    Membership {
-        name: String,
-        content: String,
-    },
-    Create {
-        name: String,
-        content: Option<String>,
-    },
-    Rename {
-        name: String,
-        new_name: String,
-    },
-    Delete {
-        name: String,
-    },
 }
 fn valid_name(s: &str) -> bool {
     !s.is_empty()
@@ -50,6 +32,14 @@ impl Organizer {
         };
         let data: Self = serde_json::from_str(&raw).map_err(|_| Fault::Damage)?;
         if serde_json::to_string(&data).map_err(|_| Fault::Damage)? != raw
+            || data
+                .vault_names
+                .iter()
+                .any(|(k, v)| records::id(k).is_err() || !valid_name(v))
+            || data
+                .model_names
+                .iter()
+                .any(|(k, v)| validate_identity_digest(k).is_err() || !valid_name(v))
             || data.collections.keys().any(|name| !valid_name(name))
             || data
                 .favorites
@@ -66,7 +56,7 @@ impl Organizer {
     }
     fn view(&self, local: &Directory) -> Result<Value> {
         Ok(
-            json!({"revision":self.revision(local)?,"favorites":self.favorites,"collections":self.collections}),
+            json!({"revision":self.revision(local)?,"vault_names":self.vault_names,"model_names":self.model_names,"favorites":self.favorites,"collections":self.collections}),
         )
     }
     fn unique(&self, name: &str) -> Result<()> {
@@ -84,7 +74,7 @@ impl Organizer {
 
 impl Context {
     fn organization_home(&self) -> Result<Directory> {
-        if self.caller != "desktop" || !self.offline {
+        if self.caller != "cli" && (self.caller != "desktop" || !self.offline) {
             return Err(Fault::Restricted);
         }
         self.local(false)?.ok_or(Fault::Missing)
@@ -94,14 +84,34 @@ impl Context {
         Organizer::load(&local)?.0.view(&local)
     }
     pub fn organize(&self, revision: &str, change: Organization) -> Result<Value> {
+        if self.caller != "desktop" || !self.offline {
+            return Err(Fault::Restricted);
+        }
         let local = self.organization_home()?;
         let writer = local.lock(local.local_id(false)?)?;
-        let (mut data, stamp) = Organizer::load(&local)?;
-        if data.revision(&local)? != revision {
+        self.edit_organization(&local, revision, change, Some(&writer))
+    }
+    pub(super) fn preview_organization(
+        &self,
+        revision: &str,
+        change: Organization,
+    ) -> Result<Value> {
+        self.edit_organization(&self.organization_home()?, revision, change, None)
+    }
+    pub(super) fn edit_organization(
+        &self,
+        local: &Directory,
+        revision: &str,
+        change: Organization,
+        writer: Option<&rlq_vault::fsx::Writer<'_>>,
+    ) -> Result<Value> {
+        let (mut data, stamp) = Organizer::load(local)?;
+        if data.revision(local)? != revision {
             return Err(Fault::Changed);
         }
         let content = match &change {
-            Organization::Favorite { content }
+            Organization::LabelModel { content, .. }
+            | Organization::Favorite { content }
             | Organization::Membership { content, .. }
             | Organization::Create {
                 content: Some(content),
@@ -119,7 +129,27 @@ impl Context {
                 return Err(Fault::Changed);
             }
         }
+        let rename =
+            |map: &mut BTreeMap<String, String>, key: String, name: String| -> Result<()> {
+                if name.is_empty() {
+                    map.remove(&key);
+                } else if valid_name(&name) {
+                    map.insert(key, name);
+                } else {
+                    return Err(Fault::Invalid);
+                }
+                Ok(())
+            };
         match change {
+            Organization::LabelVault { vault, name } => {
+                if ConnectedVault::inspect(&self.catalogue()?, &vault)?.path != self.vault {
+                    return Err(Fault::Changed);
+                }
+                rename(&mut data.vault_names, vault, name)?;
+            }
+            Organization::LabelModel { content, name } => {
+                rename(&mut data.model_names, content, name)?
+            }
             Organization::Favorite { content } => toggle(&mut data.favorites, content),
             Organization::Membership { name, content } => toggle(
                 data.collections.get_mut(&name).ok_or(Fault::Missing)?,
@@ -142,13 +172,18 @@ impl Context {
         if bytes.len() > 1 << 20 {
             return Err(Fault::Invalid);
         }
-        writer.save_organizer(stamp, &bytes)?;
-        data.view(&local)
+        if let Some(writer) = writer {
+            writer.save_organizer(stamp, &bytes)?;
+        }
+        data.view(local)
     }
 
     /// Only open a pinned archive by exact ID. Inspect the first weight header,
     /// never execute code or infer capabilities from the filename.
     pub fn desktop_specs(&self, id: &str) -> Result<Value> {
+        if self.caller != "desktop" {
+            return Err(Fault::Restricted);
+        }
         self.organization_home()?;
         let (vault, dir, m) = self.resolve(id)?;
         if !m.confirmed || m.id != id {

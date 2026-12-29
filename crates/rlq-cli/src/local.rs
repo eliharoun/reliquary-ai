@@ -21,7 +21,25 @@ fn line(prompt: &str) -> Result<String> {
 use std::io::BufRead;
 fn drive_history(home: &std::path::Path, c: Catalogue) -> Result<Value> {
     let checks = historical_checks(home, &c, None)?;
-    Ok(json!({"drives":c.drives,"checks":checks}))
+    let mut rows = json!(c.drives);
+    let annotations = c.drives.values().next().and_then(|d| {
+        Context::new(home.to_owned(), d.path.clone().into(), true)
+            .ok()?
+            .organizer()
+            .ok()
+    });
+    for (id, row) in rows.as_object_mut().ok_or(Fault::Invalid)? {
+        if c.vault_trash.contains_key(id) {
+            row["trashed"] = json!(true);
+        }
+        if let Some(name) = annotations
+            .as_ref()
+            .and_then(|a| a.get("vault_names")?.get(id))
+        {
+            row["display_name"] = name.clone();
+        }
+    }
+    Ok(json!({"drives":rows,"checks":checks}))
 }
 pub(super) fn home_path() -> Result<PathBuf> {
     match std::env::var_os("RELIQUARY_HOME") {
@@ -735,6 +753,28 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             success(action, json!(discovery), &[t("unverified-candidates")]),
         ));
     }
+    if vault.is_none()
+        && let Some(
+            Input::TrashVault { vault: id }
+            | Input::RestoreVault { vault: id }
+            | Input::PurgeVault { vault: id }
+            | Input::Forget { vault: id }
+            | Input::Organize {
+                edit: Organization::LabelVault { vault: id, .. },
+                ..
+            },
+        ) = stored.as_ref().map(|p| &p.input)
+    {
+        vault = Some(
+            history(&home)?
+                .drives
+                .get(id)
+                .ok_or(Fault::Missing)?
+                .path
+                .clone()
+                .into(),
+        );
+    }
     if vault.is_none() {
         match &o.command {
             Some(Cmd::Vault {
@@ -755,7 +795,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 return Ok((0, success(id, data, &[])));
             }
             Some(Cmd::Vault {
-                action: Drive::Forget { id },
+                action:
+                    Drive::Forget { id }
+                    | Drive::Trash { id }
+                    | Drive::Purge { id, .. }
+                    | Drive::Restore { id }
+                    | Drive::Rename { id, .. },
             }) => {
                 let c = history(&home)?;
                 vault = Some(PathBuf::from(&c.drives.get(id).ok_or(Fault::Missing)?.path));
@@ -799,9 +844,68 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             return Ok((0, success($id, $data, &[])));
         }};
     }
+    let annotations = || Context::new(home_path()?, vault.clone(), true);
     let mut resume_check = None;
     let input = match o.command {
         Some(Cmd::ClearHistory | Cmd::VerifyPrograms { .. }) => return Err(Fault::Invalid),
+        Some(Cmd::Library {
+            action: Library::Wish { repo, replacement },
+        }) => Input::UpdateWish { repo, replacement },
+        cmd @ Some(
+            Cmd::Vault {
+                action: Drive::Rename { .. },
+            }
+            | Cmd::Rename { .. }
+            | Cmd::Library { .. },
+        ) => {
+            let profile = annotations()?;
+            let current = profile.organizer()?;
+            let revision = current
+                .get("revision")
+                .and_then(Value::as_str)
+                .ok_or(Fault::Damage)?;
+            let content = |model: &str| -> Result<String> {
+                let models = profile.list()?;
+                let id = select_model(&models, model)?;
+                Ok(models
+                    .into_iter()
+                    .find(|m| m.id == id && m.confirmed)
+                    .ok_or(Fault::Missing)?
+                    .content_id)
+            };
+            *action = "library.edit";
+            let edit = match cmd {
+                Some(Cmd::Vault {
+                    action: Drive::Rename { id, name },
+                }) => Organization::LabelVault { vault: id, name },
+                Some(Cmd::Rename { model, name }) => Organization::LabelModel {
+                    content: content(&model)?,
+                    name,
+                },
+                Some(Cmd::Library { action: choice }) => match choice {
+                    Library::Wish { .. } => return Err(Fault::Invalid),
+                    Library::List => look!("library.list", current),
+                    Library::Create { name } => Organization::Create {
+                        name,
+                        content: None,
+                    },
+                    Library::Rename { name, new_name } => Organization::Rename { name, new_name },
+                    Library::Delete { name } => Organization::Delete { name },
+                    Library::Favorite { model } => Organization::Favorite {
+                        content: content(&model)?,
+                    },
+                    Library::Membership { name, model } => Organization::Membership {
+                        name,
+                        content: content(&model)?,
+                    },
+                },
+                _ => return Err(Fault::Invalid),
+            };
+            Input::Organize {
+                revision: revision.into(),
+                edit,
+            }
+        }
         #[cfg(feature = "mcp")]
         Some(Cmd::Mcp {
             install: Some(client),
@@ -1388,6 +1492,13 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         | Input::SourceAlerts { .. }
                         | Input::ProbeNvidia { .. }
                         | Input::RememberFit
+                        | Input::Organize { .. }
+                        | Input::UpdateWish { .. }
+                        | Input::TrashVault { .. }
+                        | Input::RestoreVault { .. }
+                        | Input::PurgeVault { .. }
+                        | Input::Forget { .. }
+                        | Input::RestoreTrash { .. }
                         | Input::Wish { .. }
                         | Input::Sources { .. }
                         | Input::CopyGoal { .. }
@@ -1407,6 +1518,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 cx.recovery_kits(id.as_deref(), verify_key.as_deref())?
             ),
             Drive::Register { .. } => Input::Register,
+            Drive::Trash { id } => Input::TrashVault { vault: id },
+            Drive::Restore { id } => Input::RestoreVault { vault: id },
+            Drive::Purge { id } => Input::PurgeVault { vault: id },
+            Drive::Rename { .. } => return Err(Fault::Invalid),
             Drive::Forget { id } => Input::Forget { vault: id },
             Drive::List => look!("vault.list", drive_history(&home_path()?, cx.catalogue()?)?),
         },
@@ -1480,7 +1595,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             models.sort_by_key(|m| order.get(&m.content_id).copied());
             look!(
                 "list",
-                json!({"unconfirmed_fingerprint":unconfirmed_fingerprint,"journal":cx.journal_report()?,"unfinished":cx.unfinished()?,"evidence":evidence,"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
+                json!({"model_names":annotations()?.organizer().ok().and_then(|v|v.get("model_names").cloned()),"unconfirmed_fingerprint":unconfirmed_fingerprint,"journal":cx.journal_report()?,"unfinished":cx.unfinished()?,"evidence":evidence,"models":models,"remembered":c.drives,"high":c.high,"protection":protection,"offline":false})
             )
         }
         Some(Cmd::Check {
@@ -1733,6 +1848,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
         Some(Cmd::Remove { model, now: true }) => Input::Destroy { model },
         Some(Cmd::Remove { model, now: false }) => Input::Remove { model },
+        Some(Cmd::Trash { action, model }) if action == "restore" => Input::RestoreTrash {
+            model: model.ok_or(Fault::Invalid)?,
+        },
         Some(Cmd::Undo) => Input::Undo,
         Some(Cmd::Log) => look!("log", json!({"history":cx.catalogue()?.history})),
         Some(Cmd::Trash { action, model }) if action == "finish" => Input::FinishDeletion {
@@ -1864,6 +1982,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             vec![t("permanent-risk")]
         }
         Input::Undo if matches!(p.inverse, Some(Inverse::Added { .. })) => vec![t("risk")],
+        Input::PurgeVault { .. } if p.destination == "RELIQUARY_HOME/drives.json" => {
+            vec![t("vault-removed")]
+        }
+        Input::TrashVault { .. } | Input::PurgeVault { .. } => vec![t(if p.permanent {
+            "vault-risk"
+        } else {
+            "vault-move-risk"
+        })],
         Input::Remove { .. } => vec![t("risk")],
         Input::CopyAll { .. } => {
             let mut warnings = vec![t("independence"), t("copy-all")];
@@ -1957,7 +2083,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
         true
     } else if p.permanent {
-        o.yes && o.permanently
+        o.yes
+            && o.permanently
+            && (!matches!(p.input, Input::PurgeVault { .. })
+                || o.confirm_id.as_deref() == Some(p.confirmation()?))
     } else if o.yes {
         true
     } else if interactive {
@@ -1965,7 +2094,18 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             emit(true, w)?;
         }
         emit(true, &presentation::render(&json!(p), o.details))?;
-        let active = menu_rescue || p.execution || p.disclosure || p.trust_change || p.permanent;
+        let active = matches!(
+            input,
+            Input::TrashVault { .. }
+                | Input::Forget { .. }
+                | Input::Remove { .. }
+                | Input::Organize { .. }
+                | Input::UpdateWish { .. }
+        ) || menu_rescue
+            || p.execution
+            || p.disclosure
+            || p.trust_change
+            || p.permanent;
         let response = line(if active {
             "confirm-sensitive"
         } else {

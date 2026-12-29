@@ -1354,6 +1354,28 @@ and exits with code 6 even when the file details still match. The previous
 full-check date is historical. Quick checks and read-only checks leave this
 warning in place.
 
+### Manage a library
+
+In the [macOS gallery](desktop/README.md) choose **Drives → Manage**. Open a vault to rename it, change its default status or manage model trash. **Forget vault** disconnects the folder and preserves files. **Move to Trash** moves the entire folder on the same drive. Neither frees space. Clear the default first. Keep the original profile and drive for recovery.
+
+| Action | CLI |
+| --- | --- |
+| Find vault IDs, paths and Trash status | `rlq vault list` |
+| Set a local name | `rlq vault rename ID "Travel"` or `rlq rename MODEL_ID "Research"` |
+| Remove a local name | Repeat the rename with `""` |
+| Clear the default | `rlq --vault PATH settings set default-vault none` |
+| Disconnect without moving files | `rlq vault forget ID` |
+| Trash or restore a vault | `rlq vault trash ID` or `rlq vault restore ID` |
+| Review permanent vault removal | `rlq vault purge ID --dry-run` |
+| Trash or restore one model | `rlq remove MODEL_ID` or `rlq trash restore --model MODEL_ID` |
+| Manage collections | `rlq library list`, `rlq library create NAME`, `rlq library rename NAME NEW`, `rlq library delete NAME` |
+| Toggle favorite or membership | `rlq library favorite MODEL_ID` or `rlq library membership NAME MODEL_ID` |
+| Save, change or remove a repository bookmark | `rlq save --later OWNER/MODEL`, `rlq library wish OWNER/MODEL NEW/MODEL`, `rlq library wish OWNER/MODEL` |
+
+With multiple vaults, use `--vault PATH` for model and collection commands. Local model names follow content across copies. Signed names, IDs and paths stay unchanged. Use IDs for unambiguous CLI selection. Deleting a collection leaves its models in place.
+
+**Permanent vault deletion** is available only after moving a vault to Trash. Review the entire file list, including recovery data and any other files. Check a separate backup first. Remove `--dry-run` and type the full vault ID when prompted. Scripts require `--yes --permanently --confirm-id ID`. An interrupted purge can require a fresh review of the remaining files. Restore never overwrites another folder. A changed folder, unsafe file, pending operation or changed drive identity may block deletion. Trash is local to this application, separate from the operating system’s trash.
+
 ### Permanent deletion
 
 Use ordinary `remove MODEL` to retain the ability to undo. To preview

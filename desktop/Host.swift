@@ -45,6 +45,7 @@ func document() throws -> String {
     \(try read("desktop/artwork.mjs"))
     \(try read("desktop/organize.mjs"))
     \(try read("desktop/sources.mjs"))
+    \(try read("desktop/manage.mjs"))
     \(try read("desktop/gallery.mjs"))
     </script></body></html>
     """

@@ -355,6 +355,64 @@ func smoke(_ host: Host) {
         await wait(()=>innerWidth===width)
         if(document.documentElement.scrollWidth>width)throw Error('overflow '+width)
     }
+    await window.webkit.messageHandlers.resize.postMessage(1024)
+    await wait(()=>innerWidth===1024)
+    const done=async()=>{
+      await wait(()=>one('dialog .success'))
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]')&&!one('dialog .success'))
+    }
+    const review=async()=>{
+      await wait(()=>one('.confirmAction'))
+      click('.confirmAction')
+      await done()
+    }
+    click('[data-page=sources]')
+    click('.wishes')
+    click('dialog .primary')
+    one('dialog .rename').value='example/one'
+    click('dialog .primary')
+    await review()
+    click('.wishes')
+    if(!one('dialog').innerText.includes('example/one'))throw Error('missing wish')
+    click('dialog .danger')
+    await review()
+    click('[data-page=models]')
+    const cedar=()=>Array.from(document.querySelectorAll('.model')).find(b=>b.innerText.includes('cedar'))
+    cedar().click()
+    click('.renameModel')
+    one('.rename').value='New display name'
+    click('dialog .primary')
+    await wait(()=>!one('dialog[open]')&&one('main').innerText.includes('New display name'))
+    Array.from(document.querySelectorAll('.model')).find(b=>b.innerText.includes('New display name')).click()
+    click('.trashModel')
+    await review()
+    click('.openTrash')
+    click('.restoreModel')
+    await review()
+    if(!one('main').innerText.includes('New display name'))throw Error('name lost')
+    click('[data-page=drives]')
+    const archive=()=>Array.from(document.querySelectorAll('.driveRow')).find(d=>d.innerText.includes('Archive'))
+    const manage=()=>archive().querySelector('.manageDrive').click()
+    const vaultId=archive().innerText.match(/[a-f0-9-]{36}/)[0]
+    manage()
+    click('.trashVault')
+    await review()
+    manage()
+    click('.restoreVault')
+    await review()
+    manage()
+    click('.trashVault')
+    await review()
+    manage()
+    click('.purgeVault')
+    await wait(()=>one('.confirmation'))
+    const type=text=>{one('.confirmation').value=text;one('.confirmation').dispatchEvent(new Event('input'))}
+    type('wrong')
+    if(!one('.confirmAction').disabled)throw Error('unsafe approval')
+    type(vaultId)
+    await review()
+    if(archive())throw Error('vault remains')
     """
   check(
     """
