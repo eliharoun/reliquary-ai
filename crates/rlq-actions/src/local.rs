@@ -1729,9 +1729,7 @@ impl Context {
             root.require_vault_mount()
                 .map_err(file_limits::writer_fault)?;
         }
-        if peak.saturating_add(2u64 << 30) > free {
-            return Err(Fault::InsufficientSpace);
-        }
+        check_plan_space(peak, free)?;
         let direct = matches!(
             input,
             Input::Web { .. } | Input::PackSave { .. } | Input::Family { .. }
@@ -4587,4 +4585,34 @@ mod health_tests {
         q.unchanged = Some(false);
         assert_eq!(health(true, &q, now), Health::Changed);
     }
+}
+
+fn check_plan_space(peak: u64, free_bytes: u64) -> Result<()> {
+    let needed_bytes = peak
+        .checked_add(2u64 << 30)
+        .ok_or(Fault::InsufficientSpace)?;
+    if needed_bytes > free_bytes {
+        return Err(Fault::SpaceShortfall {
+            needed_bytes,
+            free_bytes,
+        });
+    }
+    Ok(())
+}
+
+#[test]
+fn plan_space_keeps_reserve_and_does_not_disclose_capacity_in_generic_faults() {
+    let free_bytes = (2u64 << 30) + 4;
+    assert_eq!(check_plan_space(4, free_bytes), Ok(()));
+    let fault = Fault::SpaceShortfall {
+        needed_bytes: free_bytes + 1,
+        free_bytes,
+    };
+    assert_eq!(check_plan_space(5, free_bytes), Err(fault.clone()));
+    assert_eq!(fault.status(), (8, "NOT_ENOUGH_SPACE"));
+    assert_eq!(serde_json::json!(fault), "INSUFFICIENT_SPACE");
+    assert_eq!(
+        check_plan_space(u64::MAX, u64::MAX),
+        Err(Fault::InsufficientSpace)
+    );
 }

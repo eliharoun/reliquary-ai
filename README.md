@@ -2,6 +2,8 @@
 
 This development build saves local folders, checks signed archives and repairs recoverable damage offline. Stages 1–4 have development work in place. All four acceptance gates remain open. Keep your originals and use disposable copies for testing. Native Windows writes and model execution are unavailable. See [the test ledger](docs/STATUS.md) before relying on this build.
 
+Start with [Download and store Qwen, DeepSeek and other public models](docs/MODEL-DOWNLOADS.md).
+
 On macOS, launch the [optional desktop gallery](desktop/README.md) with `./desktop/run`. Start with disposable copies. Saving, copying and repairing use real vault actions after review.
 
 Use `rlq vault list` to see remembered locations without selecting a vault.

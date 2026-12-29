@@ -106,7 +106,7 @@ function sheet(title, ...body) {
 }
 const actions = (...buttons) => el('div', 'actions', ...buttons)
 const close = () => button(w.close, dismiss)
-function problem(code, edit) {
+function problem(code, edit, detail) {
   const advice =
     {
       NOT_ENOUGH_SPACE: w.spaceHint,
@@ -122,7 +122,15 @@ function problem(code, edit) {
       : button(w.refreshDrives, () => reload(active?.id, 'drives'), 'link')
   const msg = el('div', 'error', w[code] || w.wrong)
   msg.role = 'alert'
-  sheet(w.failed, msg, el('p', '', advice), el('p', 'muted', safe(code)), actions(close(), recover))
+  const space =
+    code === 'NOT_ENOUGH_SPACE' && detail?.shortfall_bytes > 0
+      ? [
+          fact(w.requiredSpace, bytes(detail.needed_bytes)),
+          fact(w.available, bytes(detail.free_bytes)),
+          fact(w.shortfall, bytes(detail.shortfall_bytes)),
+        ]
+      : []
+  sheet(w.failed, msg, ...space, el('p', '', advice), el('p', 'muted', safe(code)), actions(close(), recover))
 }
 async function request(op, fields = {}, text = w.working, edit) {
   if (busy) return
@@ -135,7 +143,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
-      problem(reply.error, edit)
+      problem(reply.error, edit, reply)
       return
     }
     return reply.result

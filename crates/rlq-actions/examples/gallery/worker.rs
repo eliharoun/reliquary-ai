@@ -229,6 +229,15 @@ pub fn run() -> io::Result<()> {
         };
         emit(&match response {
             Ok(v) => json!({"result":v}),
+            Err(
+                e @ Fault::SpaceShortfall {
+                    needed_bytes,
+                    free_bytes,
+                },
+            ) => json!({
+                "error":e.status().1, "needed_bytes":needed_bytes, "free_bytes":free_bytes,
+                "shortfall_bytes":needed_bytes.saturating_sub(free_bytes)
+            }),
             Err(e) => json!({"error":e.status().1}),
         })?;
     }

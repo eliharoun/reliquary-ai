@@ -81,6 +81,8 @@
   "archive": "Archive only. Completeness, creator, uploader, licence and missing files are unconfirmed.",
   "local": "Local operation only. No download or model execution.",
   "expiry": "Review expires",
+  "requiredSpace": "Required including the 2 GiB reserve",
+  "shortfall": "Additional space needed",
   "peak": "Peak space",
   "bytes": "Bytes to copy",
   "available": "Available",

@@ -13,6 +13,7 @@ macro_rules! faults {
         #[schemars(from = "FaultName")]
         pub enum Fault {
             $($name,)+
+            SpaceShortfall { needed_bytes: u64, free_bytes: u64 },
             LongFiles,
             RepairDeficit(Vec<rlq_vault::inspect::WindowDeficit>),
             ModelAmbiguous(Vec<String>),
@@ -30,6 +31,7 @@ macro_rules! faults {
             fn from(value:Fault)->Self {
                 match value{
                     $(Fault::$name=>Self::$name,)+
+                    Fault::SpaceShortfall { .. } => Self::InsufficientSpace,
                     Fault::LongFiles|Fault::RepairDeficit(_)=>Self::Damage,
                     Fault::ContextExceeded(_)=>Self::Invalid,
                     Fault::WriterBusy(_)=>Self::Busy,
@@ -80,7 +82,9 @@ impl Fault {
             Self::Busy | Self::WriterBusy(_) => (9, "VAULT_BUSY"),
             Self::Storage | Self::StorageIssue(_) => (6, "CHECK_INCOMPLETE"),
             Self::Missing => (3, "NOT_FOUND"),
-            Self::InsufficientSpace | Self::FatLimit => (8, "NOT_ENOUGH_SPACE"),
+            Self::SpaceShortfall { .. } | Self::InsufficientSpace | Self::FatLimit => {
+                (8, "NOT_ENOUGH_SPACE")
+            }
             Self::Damage | Self::LongFiles | Self::RepairDeficit(_) => (6, "DAMAGED"),
             Self::UnknownIdentity => (4, "IDENTITY_UNCONFIRMED"),
             Self::Restricted => (10, "SOURCE_RESTRICTED"),

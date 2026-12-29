@@ -806,7 +806,7 @@ Engine, vault fsx, actions, CLI, locale, README and inert fixture tests updated.
 
 ## Outstanding work across Stages 1–4
 
-Updated through the macOS gallery and full inspection reports (D521). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
+Updated through the gallery, seal diagnostics and storage previews (D524). See the [model download walkthrough](MODEL-DOWNLOADS.md). The owner deferred all four gates and hardware trials. The work remains in development. None of the synthetic chat, provider or archive fixtures establishes live model behaviour.
 
 | Stage | Current engineering gaps | Deferred qualification |
 | --- | --- | --- |
@@ -2298,3 +2298,7 @@ After 401560c a regression test returned an unrelated name alongside an exact UU
 ### 1.5 Distinguish unknown block counts from zero and identify seal failures
 
 After ee4a5b5 the new gallery assertion caught a zero damaged-block count without a verified index. The corrected scan separates failed recovery checks from unverified recovery data. Updated the portable list assertion to require a measured count. Gallery worker, seven Node tests, macOS WebKit smoke, first encounter, portable verification and MSVC cross-target Clippy (vault plus no-default actions and CLI) exited 0. Before this change 21 separately enabled local tests passed for sockets, isolated browser, supervised generation and comparison handoff with inert fixtures. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (378 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. No model execution, hardware qualification or gate pass.
+
+### 1.7 Explain storage shortfalls and document verified model previews
+
+After 92e9683, a live public dry run gave exit 8 without the required and available byte counts. The updated CLI showed both counts and the deficit. After compiler cache cleanup and a rebuild, anonymous previews of Qwen chat, the pinned Unsloth DeepSeek R1 Distill Q4_K_M and SmolLM2 original all exited 0 separately on an empty temporary vault. They required 6,684,726,684, 6,684,765,884 and 3,308,013,068 free bytes respectively. No model weights downloaded or executed. The guide’s local save, check, copy and verification flow passed with a disposable payload and correctly reported shared storage. Seven Node tests, native gallery smoke, gallery worker, no-default MSVC actions and CLI Clippy passed. The earlier private TLS fixture passed real UTC scheduling, checkpoint gap and cancellation tests. Format, policy, schema, Clippy (workspace, gateway and MCP), locked build and workspace tests (380 passed, 39 ignored), portable archive, formula generator, language, diff and cargo deny checks exited 0. Hardware, live inference, usability and all stage gates remain pending.

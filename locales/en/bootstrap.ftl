@@ -974,3 +974,4 @@ file-unexpected = Unlisted files are present.
 seal-file-altered = Altered record or signature
 seal-file-failed = Failed verification
 seal-file-unverified = Could not verify
+space-required = Required free space including the 2 GiB reserve

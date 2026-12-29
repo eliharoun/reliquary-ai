@@ -2091,6 +2091,29 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             rlq_actions::StorageIssue::VaultPermissions => "device-vault-permissions",
         },
         Fault::Missing => "not-found",
+        Fault::SpaceShortfall {
+            needed_bytes,
+            free_bytes,
+        } => {
+            let shortfall = needed_bytes.saturating_sub(free_bytes);
+            let message = format!(
+                "{}\n{}  {}\n{}  {}\n{}  {}",
+                t("space"),
+                t("space-required"),
+                presentation::size(needed_bytes),
+                t("space-available"),
+                presentation::size(free_bytes),
+                t("drive-shortfall"),
+                presentation::size(shortfall)
+            );
+            return (
+                status,
+                json!({"schema":1,"action":action,"ok":false,"error":{
+                "code":code,"message":message,"safe":t("safe"),
+                "needed_bytes":needed_bytes,"free_bytes":free_bytes,"shortfall_bytes":shortfall,
+                "next":["rlq vault list"]},"warnings":[]}),
+            );
+        }
         Fault::InsufficientSpace => "space",
         Fault::FatLimit => "fat-limit",
         Fault::FatWrite => "fat-write",
@@ -2848,4 +2871,33 @@ fn display_fields_keep_direction_and_line_controls_visible() -> serde_json::Resu
     assert!(pretty.contains(r"\u2028\u2029"));
     assert_eq!(serde_json::from_str::<Value>(&pretty)?, data);
     Ok(())
+}
+
+#[test]
+fn preview_shortfall_has_exact_counts_and_localized_advice() {
+    let (code, report) = error(
+        "save",
+        Fault::SpaceShortfall {
+            needed_bytes: 6_000_000_001,
+            free_bytes: 6_000_000_000,
+        },
+    );
+    assert_eq!(code, 8);
+    assert_eq!(
+        report.pointer("/error/needed_bytes"),
+        Some(&json!(6_000_000_001u64))
+    );
+    assert_eq!(
+        report.pointer("/error/free_bytes"),
+        Some(&json!(6_000_000_000u64))
+    );
+    assert_eq!(report.pointer("/error/shortfall_bytes"), Some(&json!(1)));
+    let shown = output(&report, false, false);
+    assert!(shown.contains("2 GiB") && shown.contains("Additional local space needed  1 B"));
+    assert!(
+        error("save", Fault::InsufficientSpace)
+            .1
+            .pointer("/error/shortfall_bytes")
+            .is_none()
+    );
 }

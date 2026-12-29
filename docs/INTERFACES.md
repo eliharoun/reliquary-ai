@@ -105,6 +105,8 @@ One JSON object on stdout, typed progress as JSON Lines on stderr, no prompts, n
 {"ok":false,"action":"save","schema":1,"error":{"code":"NOT_ENOUGH_SPACE","message":"There is too little space on this drive.","safe":"Your saved models are unchanged.","needed_bytes":23205000000,"free_bytes":9000000000,"next":["reliquary vault list"]},"warnings":[]}
 ```
 
+When the common plan preflight finds insufficient space, the local CLI and gallery report `needed_bytes` including the 2 GiB reserve, `free_bytes` and `shortfall_bytes`. Exit 8 and the generic fault name are unchanged. A quota, unsupported file size or mid-transfer failure may have no reliable capacity estimate. Do not infer zero in that case.
+
 Generate input, output, plan, event and error schemas from the action types into docs/schema/. Use stable string IDs and explicit units. Success includes typed data. Failure includes error.code, message, safe, next and applicable details including needed/free bytes, affected files, phase, retryability, choices or plan. NEEDS_APPROVAL includes the exact plan. New optional fields are allowed within schema 1. Removal, changed meaning, tighter enum contracts or type changes require migration and a new major schema. Compare generated schemas with committed baselines and old response fixtures.
 
 | Exit | Representative stable code | Meaning |

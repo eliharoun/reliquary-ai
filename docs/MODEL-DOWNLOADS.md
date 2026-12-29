@@ -1,0 +1,104 @@
+# Download and store models on macOS
+
+Use Terminal to download from Hugging Face. The [gallery](../desktop/README.md) opens the same registered vaults for browsing, checking files and making backups. Keep the same private profile in both apps. This build is still under qualification. Keep another copy of anything irreplaceable.
+
+## Set up once
+
+Run these commands in the repository root. They build the CLI and show registered vaults.
+
+```sh
+cargo build --locked -p rlq-cli --bin rlq
+RLQ="$PWD/target/debug/rlq"
+"$RLQ" vault list
+```
+
+Choose an absolute physical path. For a new vault, choose a folder that does not exist yet under an existing private folder. On macOS use APFS. A mounted external drive can give you more space. Replace the example with the actual location you want. If you already have a registered vault, set `V` to its path and skip creation.
+
+```sh
+V="$HOME/ReliquaryModels"
+"$RLQ" vault create "$V" --dry-run
+"$RLQ" vault create "$V"
+```
+
+The last command asks for approval in an interactive terminal. Keep the profile containing your local keys outside the vault. If you set `RELIQUARY_HOME` for the gallery, use that same absolute path here. Set `RLQ` and `V` again in a new terminal.
+
+## Choose one model
+
+These examples require internet access. If you previously enabled offline mode, use `unset RELIQUARY_OFFLINE` in this terminal when ready to contact Hugging Face. A bare name searches for candidates. A dry run checks the selected source and estimates space without saving weights.
+
+### Qwen
+
+```sh
+"$RLQ" save qwen
+"$RLQ" --vault "$V" save qwen --variant chat --dry-run
+"$RLQ" --vault "$V" save qwen --variant chat
+```
+
+The built-in chat selection currently points to [Qwen2.5 1.5B Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF). Use `original` for the original selection or `both` to keep two separate archives. The chat selection describes a file format. Saving does not launch a model.
+
+### DeepSeek
+
+The following example selects one compact Q4_K_M quantization of the distilled 1.5B model from [Unsloth](https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF/tree/main). It is a third-party conversion.
+
+```sh
+REPO="unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF"
+REV="3cb4d15544a2a5e07439592b9a0965b6445fbd34"
+"$RLQ" --vault "$V" save "$REPO" --revision "$REV" --variant Q4_K_M --dry-run
+"$RLQ" --vault "$V" save "$REPO" --revision "$REV" --variant Q4_K_M
+```
+
+For [DeepSeek's original weights](https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B), preview this larger selection instead.
+
+```sh
+"$RLQ" --vault "$V" save deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B --revision main --variant original --dry-run
+```
+
+### Other public repositories
+
+Try a smaller model first if space is tight.
+
+```sh
+"$RLQ" save SmolLM2
+"$RLQ" --vault "$V" save HuggingFaceTB/SmolLM2-135M-Instruct --revision main --variant original --dry-run
+```
+
+Replace the repository with the exact owner and model. Use `--variant gguf` for a preferred GGUF family or an exact supported quantization. Omitting the variant can select an entire repository, including multiple copies at different precisions.
+
+## Read the plan before approving
+
+- Check the uploader, repository, licence, selected files, revision, destination and available space. Public weights can have different terms. Access restrictions still apply.
+- For a reproducible save, replace `main` with the full 40-character commit shown by the preview. The branch can change between commands. Repeat without `--dry-run` and approve only if the displayed selection matches.
+- A plan reserves room for staging, recovery, retries and 2 GiB of remaining space. At the December 2026 check, the two compact examples each needed about 6.68 GB free on an empty vault. DeepSeek's original selection needed about 16.46 GB. Check each plan independently.
+- After interruption, repeat the preview with the same vault, commit and selection. The CLI checks the source and revalidates staged ranges. Keep the staging files intact.
+
+## Verify and back up
+
+```sh
+"$RLQ" --vault "$V" list
+```
+
+Copy the model ID from the list. Use that ID in the next commands. A full read-only check can run without network access.
+
+```sh
+MODEL="replace-with-model-id"
+"$RLQ" --offline --vault "$V" check "$MODEL" --no-repair
+```
+
+For a second copy, use a different physical drive. Create a vault there once or use its existing registered path.
+
+```sh
+B="/Volumes/Backup/ReliquaryModels"
+"$RLQ" vault create "$B"
+"$RLQ" --vault "$V" copy "$B" --model "$MODEL" --dry-run
+"$RLQ" --vault "$V" copy "$B" --model "$MODEL"
+"$RLQ" vault list
+```
+
+Use the backup **vault ID** from the last command to verify both copies. Two folders on one drive can both pass file verification while sharing a single point of failure.
+
+```sh
+BACKUP_ID="replace-with-backup-vault-id"
+"$RLQ" --vault "$V" list "$MODEL" --verify-backup "$BACKUP_ID"
+```
+
+Open `./desktop/run` from the same terminal and select the vault under **Drives** to see your models.
