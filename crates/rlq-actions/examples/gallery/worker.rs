@@ -375,6 +375,8 @@ struct Session {
     candidates: Vec<LocalCandidate>,
     #[cfg(feature = "https")]
     inquiry: Option<DesktopLoaded>,
+    #[cfg(feature = "https")]
+    imported: Option<(String, String, LocalCandidate)>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     conversation: Option<DesktopConversation>,
 }
@@ -558,6 +560,8 @@ impl Session {
         let candidates = std::mem::take(&mut self.candidates);
         #[cfg(feature = "https")]
         let inquiry = self.inquiry.take();
+        #[cfg(feature = "https")]
+        let imported = self.imported.take();
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
         let conversation = self.conversation.take();
         let (cx, input) = match req {
@@ -592,6 +596,20 @@ impl Session {
                     _ => return Err(Fault::Invalid),
                 };
                 let cx = self.active_model_context(&drive, &model)?;
+                #[cfg(feature = "https")]
+                let candidates = match imported {
+                    Some((vault, saved, candidate)) => {
+                        if vault != drive
+                            || saved != model
+                            || engine != "ollama"
+                            || index.as_deref() != Some("0")
+                        {
+                            return Err(Fault::Changed);
+                        }
+                        vec![candidate]
+                    }
+                    None => candidates,
+                };
                 let candidate = index
                     .as_deref()
                     .map(|text| {
@@ -1171,6 +1189,8 @@ impl Session {
                     .iter()
                     .map(|item| item.source_url.clone())
                     .collect::<Vec<_>>();
+                #[cfg(feature = "https")]
+                let candidate = review.ollama_followup();
                 let output = review.approve_typed(&hash, confirmation.as_deref(), |e| {
                     if e.phase == "entry-sealed"
                         && let Some(url) = urls.get(self.sealed.len())
@@ -1180,6 +1200,18 @@ impl Session {
                     let message = translate(&e.message_key);
                     let _ = emit(&json!({"event":e,"message":message}));
                 })?;
+                #[cfg(feature = "https")]
+                if let (Some(candidate), Some(model)) = (candidate, output.model_id.as_ref())
+                    && output.ollama_tag == Some(format!("reliquary/{}", output.operation_id))
+                {
+                    let mut response = json!(output);
+                    self.imported = Some((output.vault_id, model.clone(), candidate));
+                    response
+                        .as_object_mut()
+                        .ok_or(Fault::Invalid)?
+                        .insert("continuation".into(), json!(true));
+                    return Ok(response);
+                }
                 return Ok(json!(output));
             }
             Request::Create { folder, name } => {
@@ -1340,6 +1372,8 @@ pub fn run() -> io::Result<()> {
         candidates: Vec::new(),
         #[cfg(feature = "https")]
         inquiry: None,
+        #[cfg(feature = "https")]
+        imported: None,
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
         conversation: None,
     };
@@ -1365,6 +1399,7 @@ pub fn run() -> io::Result<()> {
                 #[cfg(feature = "https")]
                 {
                     session.inquiry = None;
+                    session.imported = None;
                 }
                 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
                 {

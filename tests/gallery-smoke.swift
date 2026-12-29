@@ -560,6 +560,52 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--ollama-receipt" {
+    guard host.process.executableURL == URL(fileURLWithPath: CommandLine.arguments[5]),
+      host.process.arguments?.last == CommandLine.arguments[6]
+    else { exit(10) }
+    check("""
+      await wait(()=>one('.tile'))
+      click('.cover')
+      click('.providerCheck')
+      await wait(()=>one('.providerSubmit'))
+      one('.providerTokens').value='512'
+      click('.providerSubmit')
+      await wait(()=>one('.ollamaImport'))
+      click('.ollamaImport')
+      await wait(()=>one('.ollamaReview'))
+      const tag=one('.ollamaReview').textContent.match(/reliquary[/][0-9a-f-]{36}/)?.[0]
+      if(!tag)throw Error('missing proposed tag')
+      const field=one('.ollamaConfirmation')
+      field.value='127.0.0.1:11434'
+      field.dispatchEvent(new Event('input'))
+      click('.ollamaApprove')
+      await wait(()=>one('.ollamaImported'))
+      if(!one('.ollamaImported').textContent.includes(tag)||!one('.ollamaContinue')||
+        one('.ollamaChat')||one('.ollamaMemoryReview'))throw Error('receipt skipped separate memory review')
+      click('.ollamaContinue')
+      await wait(()=>one('.ollamaMemoryReview'))
+      const text=one('.ollamaMemoryReview').textContent
+      for(const value of [storePath,modelID,'512','127.0.0.1:11434','manifests/registry.ollama.ai/'+tag+'/latest']){
+        if(!text.includes(value))throw Error('continued with a different model, store or context')
+      }
+      if(document.activeElement!==one('.ollamaMemoryCancel')||!one('.ollamaMemoryApply').disabled||
+        one('.ollamaMemoryConfirmation').value||one('.ollamaLoad').checked||one('.ollamaUnload').checked)
+        throw Error('import approval carried over into memory review')
+      click('.ollamaMemoryCancel')
+      await wait(()=>one('.providerSubmit'))
+      """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 1,
+          observedOperations == ["list", "providercheck", "ollamafolder", "ollamaimport", "approve",
+            "providercheck", "cancel"]
+        else { print(observedOperations); exit(10) }
+        print("Synthetic Ollama receipt, matching store and separate memory consent passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--ollama-review" {
     check("""
       await wait(()=>one('.tile'))
@@ -2033,6 +2079,10 @@ host.pick = {
   picks += 1
   if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory"].contains(CommandLine.arguments[2]) {
     guard picks <= 3 else { return nil }
+    return CommandLine.arguments[3]
+  }
+  if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--ollama-receipt" {
+    guard picks == 1 else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--ollama-review" {

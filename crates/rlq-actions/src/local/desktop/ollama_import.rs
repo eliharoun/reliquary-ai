@@ -74,6 +74,33 @@ fn only_one_typed_ollama_import_is_authorized() -> Result<()> {
 }
 
 impl DesktopReview {
+    /// Prepare a private, unverified selection for the next offline comparison.
+    /// The worker may retain it only after successful approval of this plan.
+    #[cfg(feature = "https")]
+    pub fn ollama_followup(&self) -> Option<LocalCandidate> {
+        if !self.plan.is_desktop_ollama() {
+            return None;
+        }
+        let path = self.context.provider_folder.as_ref()?;
+        let root = Directory::absolute(path).ok()?;
+        let identity = root.identity();
+        if (identity.device, identity.inode) != (self.plan.device, self.plan.directory) {
+            return None;
+        }
+        let folder = path.to_str()?.to_owned();
+        let item = format!(
+            "manifests/registry.ollama.ai/reliquary/{}/latest",
+            self.plan.plan_id
+        );
+        Some(LocalCandidate {
+            discovery: candidate_binding("ollama", &folder, Some(&item), &root).ok()?,
+            source: "ollama".into(),
+            folder,
+            item: Some(item),
+            verified: false,
+        })
+    }
+
     /// Only this owned review can enable desktop execution of a local import.
     /// Resolving the source and planning the copy never contacts the service.
     pub fn import_ollama(mut context: Context, model: &str, folder: PathBuf) -> Result<Self> {

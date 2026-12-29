@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import shutil
 import subprocess
+from uuid import UUID
 
 
 def gallery_import(root, vault, models, port, model, data, server, *, apply):
@@ -125,8 +126,8 @@ def gallery_import(root, vault, models, port, model, data, server, *, apply):
             assert prior and blob.read_bytes() == data
             plan = preview()
             receipt = approve(plan, write=True)
-            spent(plan)
             operation = plan["plan_id"]
+            assert receipt["continuation"] is True
             assert receipt["operation_id"] == operation and receipt["vault_id"] == drive
             assert receipt["model_id"] == model and receipt["ollama_tag"] == "reliquary/" + operation
             assert (state / (operation + ".receipt")).read_text() == plan["plan_hash"]
@@ -137,4 +138,34 @@ def gallery_import(root, vault, models, port, model, data, server, *, apply):
                       if row["mediaType"] == "application/vnd.ollama.image.model"]
             assert layer["digest"] == "sha256:" + digest and layer["size"] == len(data)
             assert blob.read_bytes() == data and not list(state.glob("session-*"))
-            print("Gallery isolated import, explicit approval, stale object refusal and replay passed")
+
+            # The earlier CLI import has identical weights. Hide only its disposable
+            # manifest so an incorrect binding to that tag cannot pass this comparison.
+            previous, = prior
+            held = root / "prior-cli-manifest"
+            check = dict(drive=drive, model=model, engine="ollama", mode="copy", context=512, index="0")
+            previous.rename(held)
+            try:
+                result = send("providercheck", **check)
+            finally:
+                held.rename(previous)
+            assert previous.read_bytes() == prior[previous]
+            assert result["vault_id"] == drive and result["index"] == "0"
+            assert result["engine"] == "ollama" and result["mode"] == "copy"
+            report = result["report"]
+            assert report["model_id"] == model and report["inputs"]["context"] == 512
+            assert not report["execution"] and not report["history"]
+            provider = report["provider"]
+            assert provider["weight_match"] is True and provider["weight_copy_bytes"] == 0
+            assert not provider["import_approved"]
+            offer = result["inquiry"]
+            assert set(offer) == {"id", "address"} and offer["address"] == "127.0.0.1:11434"
+            assert UUID(offer["id"]).version == 7 and offer["id"] != operation
+            # Never grant a provider request. Even a rejected replay with an empty
+            # confirmation must see a spent token, not a still-pending inquiry.
+            send("cancel")
+            send("providerloaded", id=offer["id"], drive=drive, model=model, engine="ollama",
+                 confirmation="", error="PLAN_USED")
+            send("providercheck", **check, error="PLAN_CHANGED")
+            spent(plan)
+            print("Gallery isolated import, exact tag review, cancellation, stale object refusal and replay passed")

@@ -679,6 +679,8 @@
   "ollamaUnavailable": "Couldn’t prepare the import. Check the drive, the tested Ollama installation and the permissions on the selected models folder.",
   "ollamaImported": "Imported into Ollama",
   "ollamaChecked": "The imported weight file and the original were verified. Model loading and chat remain untested.",
+  "ollamaContinueHint": "Choose Manage Ollama memory to recheck this tag locally. Loading or unloading the model requires separate confirmation.",
+  "ollamaContinueFailed": "The import succeeded, but this model could not be rechecked. Compare the new tag in the Ollama library before managing memory.",
   "ollamaChatTitle": "Chat with Ollama",
   "ollamaManage": "Manage Ollama memory",
   "ollamaMemoryScope": "Ask Ollama to change what it keeps in memory. This sends no chat prompt and never deletes model files.",

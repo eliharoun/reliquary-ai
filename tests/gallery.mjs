@@ -609,7 +609,7 @@ test('private cache review binds the original, target, signer, action and destin
   assert.equal(engineCacheMatches({...finish,files:[{...files[0],path:'other'}]},pending),false)
 })
 
-import {providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
+import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {canChatOllama, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream} from '../desktop/ollama-chat.mjs'
@@ -715,8 +715,33 @@ test('Ollama import binds one GGUF, exact CLI, probe, costs, fixed service and u
     assert.ok(!ollamaImportMatches({...plan,input:{...input,...change}},fields))
   const receipt = {operation_id:id,vault_id:fields.drive,model_id:fields.model,ollama_tag:'reliquary/'+id}
   assert.ok(ollamaReceiptMatches(receipt,plan))
+  assert.ok(ollamaReceiptMatches({...receipt,continuation:true},plan))
+  for (const continuation of [null,false,'true',1,{}])
+    assert.ok(!ollamaReceiptMatches({...receipt,continuation},plan))
   for (const change of [{operation_id:'other'},{vault_id:'other'},{model_id:'other'},{ollama_tag:'reliquary/other'}])
     assert.ok(!ollamaReceiptMatches({...receipt,...change},plan))
+})
+
+test('post-import memory review needs the retained tag, exact estimated inputs and fresh eligible inquiry', () => {
+  const fields = {drive:'vault',model:'model',engine:'ollama',mode:'copy',index:'0',context:'512'}
+  const inputs = {context:512,weight_files:1,weight_bytes:123,inputs_sha256:'a'.repeat(64),template_sha256:'b'.repeat(64)}
+  const provider = {engine:'ollama',installation_checked:true,tested_cli_version:'0.35.1',
+    weight_match:true,weight_copy_bytes:0,requires_drive:false,import_approved:false}
+  const report = {model_id:fields.model,execution:false,history:false,status:'missing_runtime',inputs,provider}
+  const inquiry = {id:'0193a000-1111-7000-8000-1111ccdd1234',address:'127.0.0.1:11434'}
+  const result = {vault_id:fields.drive,engine:'ollama',mode:'copy',index:'0',report,inquiry}
+  const valid = change => ollamaContinuationMatches({...result,...change},fields,inputs)
+  assert.ok(valid({}))
+  assert.ok(!valid({index:'1'}))
+  assert.ok(!valid({inquiry:null}))
+  assert.ok(!valid({inquiry:{...inquiry,address:'localhost:11434'}}))
+  const noOffer = {...result}
+  delete noOffer.inquiry
+  assert.ok(!ollamaContinuationMatches(noOffer,fields,inputs))
+  for (const change of [{weight_bytes:124},{context:4096},{template_sha256:'c'.repeat(64)},{inputs_sha256:'d'.repeat(64)}])
+    assert.ok(!valid({report:{...report,inputs:{...inputs,...change}}}))
+  for (const change of [{weight_match:false,weight_copy_bytes:123},{tested_cli_version:'0.35.2'}])
+    assert.ok(!valid({report:{...report,provider:{...provider,...change}}}))
 })
 
 test('running app inventory is bound to the matched comparison and exact loopback address', () => {

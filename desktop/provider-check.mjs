@@ -33,7 +33,8 @@ export function ollamaImportMatches(p, {drive, model, version, weightBytes}) {
 
 export function ollamaReceiptMatches(receipt, plan) {
   return receipt?.operation_id === plan.plan_id && receipt.vault_id === plan.vault_id &&
-    receipt.model_id === plan.input.model && receipt.ollama_tag === 'reliquary/' + plan.plan_id
+    receipt.model_id === plan.input.model && receipt.ollama_tag === 'reliquary/' + plan.plan_id &&
+    (!('continuation' in receipt) || receipt.continuation === true)
 }
 
 function providerForm(model) {
@@ -158,7 +159,7 @@ function showProviderReport(model, {engine, mode, report, inquiry}, candidate, e
   sheet(w.providerCheck, section, warning(w.providerLimit), raw(w.technical, report),
     offer ? el('p', 'muted', w.ollamaChooseHint) : null,
     actions(close(), button(w.adjust, adjust, 'providerAdjust'),
-      offer ? button(w.ollamaImport, () => planOllama(model, p, edit), 'ollamaImport') : null,
+      offer ? button(w.ollamaImport, () => planOllama(model, report, edit), 'ollamaImport') : null,
       inquiry ? button(w.providerLoaded, review, 'providerLoaded') : null,
       chat ? button(w.ollamaManage, () => ollamaMemoryReview(model, candidate, inputs.context, inquiry, adjust),
         'ollamaMemoryManage') : null,
@@ -166,7 +167,7 @@ function showProviderReport(model, {engine, mode, report, inquiry}, candidate, e
         'ollamaChat') : null))
 }
 
-async function planOllama(model, provider, edit) {
+async function planOllama(model, {provider, inputs}, edit) {
   if (busy || !canImportOllama(provider, offline)) return
   const drive = active
   const fields = {drive:drive.id, model:model.id}
@@ -213,10 +214,18 @@ async function planOllama(model, provider, edit) {
       w.ollamaWorking, failure)
     operation = null
     if (out === undefined) return
-    if (!ollamaReceiptMatches(out, plan)) return failure({error:'CHECK_INCOMPLETE'})
+    if (!ollamaReceiptMatches(out, plan)) {
+      await request('cancel', {}, null)
+      return failure({error:'CHECK_INCOMPLETE'})
+    }
+    reviewing = out.continuation === true
+    const next = reviewing && !offline && active === drive
     sheet(w.ollamaImported, el('div', 'ollamaImported', success(out.ollama_tag)),
       fact(w.identity, out.model_id), fact(w.receipt, out.operation_id), fact(w.ollamaFolder, folder),
-      el('p', '', w.ollamaChecked), actions(close()))
+      el('p', '', w.ollamaChecked), next ? el('p', 'muted', w.ollamaContinueHint) : null,
+      actions(close(), next ? button(w.ollamaManage,
+        () => reviewImportedOllama(drive, model, folder, out.ollama_tag, inputs, edit),
+        'ollamaMemoryManage ollamaContinue') : null))
   })
   approve.classList.add('ollamaApprove')
   approve.disabled = true
@@ -230,6 +239,29 @@ async function planOllama(model, provider, edit) {
     raw(w.technical, plan), el('label', '', w.ollamaConfirm, typed), actions(cancel, approve))
   expireReview(approve, plan.expires_at)
   cancel.focus({preventScroll:true})
+}
+
+async function reviewImportedOllama(drive, model, folder, tag, inputs, edit) {
+  if (busy || !reviewing) return
+  reviewing = false
+  const fields = {drive:drive.id, model:model.id, engine:'ollama', mode:'copy',
+    context:String(inputs.context), index:'0'}
+  // The worker supplies the sole candidate. The folder and tag are display-only.
+  let issue
+  const data = active === drive && !offline ?
+    await request('providercheck', fields, w.drillWorking, reply => { issue = reply.error }) : null
+  if (offline || active !== drive || !ollamaContinuationMatches(data, fields, inputs)) {
+    await request('cancel', {}, null)
+    return sheet(w.ollamaImported, fact(w.ollamaTag, tag), el('p', 'error ollamaContinueError', w.ollamaContinueFailed),
+      issue ? el('p', 'muted', safe(issue)) : null, actions(close()))
+  }
+  reviewing = true
+  const candidate = {folder, item:'manifests/registry.ollama.ai/' + tag + '/latest'}
+  ollamaMemoryReview(model, candidate, inputs.context, data.inquiry, async () => {
+    if (busy || !reviewing) return
+    reviewing = false
+    if (await request('cancel', {}, null) !== undefined) edit()
+  })
 }
 
 function providerInquiry(model, engine, context, {id, address}, cancel, edit) {

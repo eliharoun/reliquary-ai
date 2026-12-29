@@ -82,6 +82,15 @@ export function providerMatches(result, {drive, model, engine, mode, context, in
     typeof p.tested_cli_version === 'string' && /^\d+\.\d+\.\d+$/.test(p.tested_cli_version)
 }
 
+export function ollamaContinuationMatches(data, fields, estimate) {
+  if (fields.engine !== 'ollama' || fields.mode !== 'copy' || fields.index !== '0' ||
+    !providerMatches(data, fields) || !data.inquiry) return false
+  const {inputs, provider} = data.report
+  return provider.weight_match === true && provider.installation_checked === true &&
+    provider.tested_cli_version === '0.35.1' &&
+    ['context','weight_files','weight_bytes','inputs_sha256','template_sha256'].every(k => inputs[k] === estimate[k])
+}
+
 function runCheckForm(model) {
   const drive = active
   const tokens = el('input', 'rename runTokens')

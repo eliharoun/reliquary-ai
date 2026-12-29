@@ -141,6 +141,25 @@ tasks:
     dispatch = "    let packet = data"
     assert host.count(dispatch) == 1
     host = host.replace(dispatch, "    observedOperations.append(op)\n" + dispatch)
+    # Only the test host can substitute this strict, network-free transcript
+    # reader. The receipt test verifies this substitution before clicking Approve.
+    start_worker = "    process.standardInput = input"
+    assert host.count(start_worker) == 1
+    host = host.replace(start_worker, '''
+    if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--ollama-receipt" {
+      process.executableURL = URL(fileURLWithPath: CommandLine.arguments[5])
+      process.arguments = ["-I", "-S", "-c", """
+        import json, sys
+        with open(sys.argv[1]) as transcript:
+            for request, result in json.load(transcript):
+                if json.loads(input()) != request:
+                    sys.exit(11)
+                print(json.dumps(dict(result=result)), flush=True)
+        if sys.stdin.read():
+            sys.exit(12)
+        """, CommandLine.arguments[6]]
+    }
+''' + start_worker)
     if env.get("RLQ_CHAT_SMOKE") == "1":
         interrupt = '      stop == ["op": "interrupt"], process.isRunning\n    {'
         assert host.count(interrupt) == 1
@@ -241,6 +260,51 @@ tasks:
                 subprocess.run(
                     [str(root / "preview"), str(output), "--ollama-review", str(store),
                      manifest["id"], sha256(originals["model.gguf"]).hexdigest()],
+                    env=review_env, timeout=90, check=True,
+                )
+                # Reuse only local read-only previews, never a live approval.
+                # The real process exits before any synthetic receipt is prepared.
+                replay = []
+                with subprocess.Popen(
+                    ["target/debug/examples/gallery"], env=review_env, text=True,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                ) as local:
+                    def capture(op, **fields):
+                        if op not in {"list", "providercheck", "cancel", "ollamaimport"}:
+                            raise ValueError("Expected a local preview")
+                        request = dict(op=op, **fields)
+                        print(json.dumps(request), file=local.stdin, flush=True)
+                        result = json.loads(local.stdout.readline())["result"]
+                        replay.append((request, result))
+                        return result
+
+                    binding = dict(drive=capture("list")["collection"]["id"], model=manifest["id"])
+                    query = dict(**binding, engine="ollama", mode="copy", context=512)
+                    estimate = capture("providercheck", **query)
+                    capture("cancel")  # native folder selection
+                    plan = capture("ollamaimport", folder=str(store), **binding)
+                    local.stdin.close()
+                    assert local.wait(timeout=10) == 0
+
+                plan["plan_hash"] = "0" * 64
+                tag = f'reliquary/{plan["plan_id"]}'
+                address = "127.0.0.1:11434"
+                receipt = dict(operation_id=plan["plan_id"], vault_id=binding["drive"],
+                               model_id=binding["model"], ollama_tag=tag, continuation=True)
+                estimate_copy = json.loads(json.dumps(estimate))
+                estimate_copy["report"]["provider"].update(weight_match=True, weight_copy_bytes=0)
+                estimate_copy.update(index="0", inquiry=dict(
+                    id="0193a000-1111-7000-8000-1111ccdd1234", address=address))
+                replay.extend([
+                    (dict(op="approve", hash=plan["plan_hash"], confirmation=address), receipt),
+                    (dict(op="providercheck", index="0", **query), estimate_copy),
+                    (dict(op="cancel"), True),
+                ])
+                transcript = root / "receipt.json"
+                transcript.write_text(json.dumps(replay))
+                subprocess.run(
+                    [str(root / "preview"), str(output), "--ollama-receipt", str(store),
+                     manifest["id"], sys.executable, str(transcript)],
                     env=review_env, timeout=90, check=True,
                 )
                 assert not select.select([guard], [], [], 0)[0], "Unexpected Ollama connection"

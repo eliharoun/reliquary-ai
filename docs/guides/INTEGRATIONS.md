@@ -98,7 +98,7 @@ Choose one intact, confirmed single-file chat GGUF that fits the host.
 2. Select **Ollama** and **Estimate space**. Leave the library comparison for checking a copy you already have.
 3. Select **Choose Ollama models folder** and pick the service’s models root. If you can’t see it in Finder, press **Command-Shift-G** and enter its path.
 4. Check the folder, new tag, weight digest and peak space. Cancel is selected by default. To proceed, type `127.0.0.1:11434` exactly and choose **Import into Ollama**.
-5. Keep the drive connected until verification finishes. Keep the displayed tag handy when you [load the model](#load-or-unload-an-ollama-import).
+5. Keep the drive connected until verification finishes. On the receipt, choose **Manage Ollama memory** to check the new tag and compare its weights offline. This can take a while for large models. Review the context length before confirming a load. If you close the receipt or the shortcut is unavailable, use the displayed tag to [find the model again](#load-or-unload-an-ollama-import).
 
 If the folder button is missing, check that offline mode is off, the storage estimate found a supported GGUF and the tested CLI version appears. A library comparison offers different actions. Return to the estimate to start a new import.
 
