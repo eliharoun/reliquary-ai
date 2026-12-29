@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Recheck conversion output directory identity · 29 December 2026
+
+D560 makes --check-output reject displaced directories and file replacements. Five focused tests including symlinks and identical replacements, shrink.py, derived_parent.py, formatting, Clippy and the D559 workspace run passed. No conversion tool ran.
+
 ## 3.5 • Let independent warm models serve queued requests · 29 December 2026
 
 D559 fixes a regression where a busy model blocked another ready runtime. The regression reproduced before the fix. Eight policy and heartbeat checks, twelve scheduled socket tests and all nineteen gateway socket tests passed locally including the supervised watcher. Workspace tests passed with 393 passed and 40 ignored. Formatting, policy, schema, Clippy, packaging, language and cargo-deny passed. Hardware, live inference and hosted CI remain pending.

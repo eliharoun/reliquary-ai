@@ -4,22 +4,68 @@ use rlq_vault::fsx::Stamp;
 const NAME: &str = "model.gguf";
 
 pub(super) enum Input {
-    Folder(Directory),
+    Folder(PathBuf),
     Derived(Directory, Model),
 }
 pub(super) struct Checked {
     pub report: ShrinkOutput,
-    directory: Directory,
-    stamp: Stamp,
+    observed: Observation,
 }
 impl Checked {
     pub fn verify(&self) -> Result<()> {
+        self.observed.verify()
+    }
+}
+
+struct Observation {
+    directory: Directory,
+    path: Option<PathBuf>,
+    file: std::fs::File,
+    stamp: Stamp,
+}
+
+impl Input {
+    fn open(self) -> Result<(Observation, Option<Model>)> {
+        let (directory, path, derived) = match self {
+            Self::Folder(path) => {
+                let directory = Directory::absolute(&path)?;
+                if directory.entries()? != [(NAME.to_owned(), false)] {
+                    return Err(Fault::Unsupported);
+                }
+                (directory, Some(path), None)
+            }
+            Self::Derived(directory, model) => (directory, None, Some(model)),
+        };
+        let file = directory.read(NAME)?;
+        let stamp = Stamp::read(&file)?;
+        Ok((
+            Observation {
+                directory,
+                path,
+                file,
+                stamp,
+            },
+            derived,
+        ))
+    }
+}
+
+impl Observation {
+    fn verify(&self) -> Result<()> {
         self.directory.verify()?;
-        if (self.report.derived_model_id.is_none()
-            && self.directory.entries()? != [(NAME.to_owned(), false)])
+        if (self.path.is_some() && self.directory.entries()? != [(NAME.to_owned(), false)])
+            || Stamp::read(&self.file)? != self.stamp
             || Stamp::read(&self.directory.read(NAME)?)? != self.stamp
         {
             return Err(Fault::Changed);
+        }
+        // Absolute handles have no retained parent. Even identical files in
+        // another folder must not stand in for the directory we inspected.
+        if let Some(path) = &self.path {
+            let named = Directory::absolute(path).map_err(|_| Fault::Changed)?;
+            if named.identity() != self.directory.identity() {
+                return Err(Fault::Changed);
+            }
         }
         Ok(())
     }
@@ -34,24 +80,16 @@ pub(super) fn review(
     evidence: &rlq_vault::records::QuantizationEvidence<'_>,
     (unit, free): (u64, u64),
 ) -> Result<Checked> {
-    let (directory, derived) = match input {
-        Input::Folder(directory) => {
-            if directory.entries()? != [(NAME.to_owned(), false)] {
-                return Err(Fault::Unsupported);
-            }
-            (directory, None)
-        }
-        Input::Derived(directory, model) => (directory, Some(model)),
-    };
-    let mut file = directory.read(NAME)?;
-    let stamp = Stamp::read(&file)?;
+    let (mut observed, derived) = input.open()?;
+    let stamp = observed.stamp;
+    let file = &mut observed.file;
     if stamp.len == 0 || stamp.len > ceiling {
         return Err(Fault::Unsupported);
     }
     let facts = layout
-        .check_output(&mut file)
+        .check_output(&mut *file)
         .map_err(|_| Fault::Unsupported)?;
-    if rlq_model::role(NAME, Some(&facts)) != Role::Weights || Stamp::read(&file)? != stamp {
+    if rlq_model::role(NAME, Some(&facts)) != Role::Weights || Stamp::read(file)? != stamp {
         return Err(Fault::Changed);
     }
     let estimate = estimate(stamp.len, 0, Some(&facts), Some(context), host)
@@ -67,7 +105,7 @@ pub(super) fn review(
     if bytes != stamp.len {
         return Err(Fault::InsufficientSpace);
     }
-    let sha256 = disk::checked_digest(file, stamp)?;
+    let sha256 = disk::checked_digest(file.try_clone().map_err(Failure::from)?, stamp)?;
     let projected_content_id = evidence
         .projected_content_id(&sha256)
         .map_err(|_| Fault::Unsupported)?;
@@ -78,8 +116,7 @@ pub(super) fn review(
         return Err(Fault::Changed);
     }
     let checked = Checked {
-        stamp,
-        directory,
+        observed,
         report: ShrinkOutput {
             projected_content_id,
             derived_model_id: derived.map(|model| model.id),
@@ -92,4 +129,31 @@ pub(super) fn review(
     };
     checked.verify()?;
     Ok(checked)
+}
+
+#[test]
+fn standalone_output_requires_the_original_named_directory() -> Result<()> {
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = Uuid::now_v7().to_string();
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let folder = tmp.join(name);
+    let path = folder.join("candidate");
+    root.mkdir("candidate")?.put_new(NAME, b"inert")?;
+    let (observed, _) = Input::Folder(path.clone()).open()?;
+    observed.verify()?;
+    std::fs::rename(&path, folder.join("original")).map_err(|_| Fault::Storage)?;
+    assert_eq!(observed.verify(), Err(Fault::Changed));
+    std::os::unix::fs::symlink("original", &path).map_err(|_| Fault::Storage)?;
+    assert_eq!(observed.verify(), Err(Fault::Changed));
+    std::fs::remove_file(&path).map_err(|_| Fault::Storage)?;
+    root.mkdir("candidate")?.put_new(NAME, b"inert")?;
+    assert_eq!(observed.verify(), Err(Fault::Changed));
+    let (new, _) = Input::Folder(path.clone()).open()?;
+    new.verify()?;
+    std::fs::rename(path.join(NAME), folder.join("old.gguf")).map_err(|_| Fault::Storage)?;
+    root.child("candidate")?.put_new(NAME, b"inert")?;
+    assert_eq!(new.verify(), Err(Fault::Changed));
+    std::fs::remove_dir_all(folder).map_err(|_| Fault::Storage)
 }

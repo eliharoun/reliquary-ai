@@ -811,7 +811,7 @@ impl Context {
                                 let path = host_path(path.into())?;
                                 separate(&path, &self.home)?;
                                 separate(&path, &self.vault)?;
-                                output::Input::Folder(Directory::absolute(&path)?)
+                                output::Input::Folder(path)
                             }
                             ShrinkCandidate::Derived(id) => {
                                 let (vault, child, model, check) = self.scan(id)?;
