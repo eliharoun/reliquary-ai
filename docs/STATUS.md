@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Keep archive records outside the model deletion payload limit · 29 December 2026
+
+D571 reproduced InvalidData for a deletion inventory seeded with 65535 payload stamps and one real payload. The boundary and overflow tests passed with all nine real metadata files, rejection of an unexpected repair file and a separate cleanup capacity check. No full 65536-file deletion was attempted. Deep path, removal history, management, interrupted restore and interrupted engine removal tests passed. Locked workspace exited 0 with 400 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Whole-vault Trash still fails a separate deep path trial. Physical interruption and gates remain pending.
+
 ## 1.8 • Inspect saved checks and activity for disconnected vaults in the gallery · 29 December 2026
 
 D570 adds Drives → Manage → View history, worker and native tests, guide and CI. Verified offline and reattached disposable vaults, unchanged catalogue, CLI parity, paging, isolation, private data exclusion, damaged evidence and approval invalidation. Native smoke, gallery protocol and undo, history, removal, vault picker and 14 Node tests passed. Locked workspace exited 0 with 398 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. Both macOS jobs on published 51784ab failed at the same vault picker assertion addressed locally in 9fefcc2. Hosted retry, physical media and gates remain pending.

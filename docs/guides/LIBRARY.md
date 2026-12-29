@@ -74,6 +74,11 @@ Interactive deletion requires typing the displayed model ID for one item
 or the vault ID for a batch. In a script both `--yes` and `--permanently`
 are required, including when applying an approved plan. Only intact,
 authenticated entries with private, unlinked contents are eligible.
+For each model, Reliquary records the files and folders it would need to
+recognize after an interruption. If that record would exceed the private
+catalogue limit or cover more than 131,072 entries, removal stops before
+moving that model. Leave the archive intact and keep the original profile.
+
 Permanent deletion cannot be undone. It makes no guarantee of secure
 erasure or space reclaimed. A device failure can leave an incomplete batch
 or residual files in private staging. Stop and inspect the drive before

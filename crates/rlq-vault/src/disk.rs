@@ -2547,6 +2547,53 @@ pub fn refresh_replica(
     Ok(())
 }
 
+#[test]
+fn disposal_keeps_the_full_payload_allowance() -> Result<()> {
+    let temp = std::env::temp_dir().canonicalize()?;
+    let name = format!("rlq-disposal-{}", Uuid::now_v7());
+    let dir = Directory::absolute(&temp)?.mkdir(&name)?;
+    let result = (|| -> Result<()> {
+        let payload = dir.mkdir("files")?;
+        let repair = dir.mkdir("repair")?;
+        dir.put_new("README.txt", archive_text()?.as_bytes())?;
+        for path in ["SHA256SUMS", "model.json", "model.json.sig"] {
+            dir.put_new(path, b"fixture")?;
+        }
+        for path in [
+            "model.json.copy",
+            "model.json.sig.copy",
+            "index.bin",
+            "index.copy.bin",
+            "recovery.bin",
+        ] {
+            repair.put_new(path, b"fixture")?;
+        }
+        payload.put_new("last", b"fixture")?;
+        // Simulate a walk that has already collected every payload except
+        // the final file. The last file and all nine control files are real.
+        let stamp = Stamp::read(&payload.read("last")?)?;
+        let mut files: BTreeMap<_, _> =
+            (0..65_535).map(|i| (format!("files/{i}"), stamp)).collect();
+        publish::disposal_files(&dir, &mut files)?;
+        assert_eq!(files.len(), 65_536 + 9);
+        assert_eq!(files.get("files/last"), Some(&stamp));
+        assert!(files.contains_key("repair/recovery.bin"));
+        assert!(files.contains_key("SHA256SUMS"));
+        files.retain(|name, _| name.starts_with("files/") && name != "files/last");
+        assert_eq!(files.len(), 65_535);
+        payload.put_new("overflow", b"fixture")?;
+        assert_eq!(publish::disposal_files(&dir, &mut files), Err(BAD));
+        repair.put_new("unreviewed", b"fixture")?;
+        assert_eq!(
+            publish::disposal_files(&dir, &mut BTreeMap::new()),
+            Err(BAD)
+        );
+        Ok(())
+    })();
+    std::fs::remove_dir_all(temp.join(name))?;
+    result
+}
+
 /// Locate one authenticated archive below models or this vault's trash.
 /// Callers must bind the observation and model to the permanent approval.
 pub struct Disposal {
@@ -2571,10 +2618,8 @@ impl Disposal {
         };
         let check = inspect(v, local, &dir)?;
         ensure(check.intact())?;
-        publish::shape(&dir)?;
         let mut files = BTreeMap::new();
-        // This walk includes the files/ directory above the payload.
-        walk(&dir, "", &mut files, crate::paths::PAYLOAD_DEPTH + 1)?;
+        publish::disposal_files(&dir, &mut files)?;
         dir.checked_tree(&files)?;
         let bytes = files
             .values()

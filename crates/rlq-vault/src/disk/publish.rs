@@ -206,40 +206,60 @@ pub fn unfinished(vault: &Vault, local: Option<&Directory>) -> Result<Vec<(Uuid,
     Ok(jobs.into_iter().collect())
 }
 
+const ROOT_FILES: [&str; 4] = ["README.txt", "SHA256SUMS", "model.json", "model.json.sig"];
+const REPAIR_FILES: [&str; 5] = [
+    "model.json.copy",
+    "model.json.sig.copy",
+    "index.bin",
+    "index.copy.bin",
+    "recovery.bin",
+];
+
 // The record signatures cover payload and protection. The generated guide
 // and surrounding directory entries also have to match before promotion.
 pub(super) fn shape(dir: &Directory) -> Result<()> {
-    let expected = |items: &[(&str, bool)]| {
-        items
+    let expected = |files: &[&str], dirs: &[&str]| {
+        files
             .iter()
-            .map(|(s, b)| (s.to_string(), *b))
+            .map(|s| (s.to_string(), false))
+            .chain(dirs.iter().map(|s| (s.to_string(), true)))
             .collect::<BTreeSet<_>>()
     };
     ensure(
         dir.entries()?.into_iter().collect::<BTreeSet<_>>()
-            == expected(&[
-                ("files", true),
-                ("repair", true),
-                ("README.txt", false),
-                ("SHA256SUMS", false),
-                ("model.json", false),
-                ("model.json.sig", false),
-            ]),
+            == expected(&ROOT_FILES, &["files", "repair"]),
     )?;
     ensure(
         dir.child("repair")?
             .entries()?
             .into_iter()
             .collect::<BTreeSet<_>>()
-            == expected(&[
-                ("model.json.copy", false),
-                ("model.json.sig.copy", false),
-                ("index.bin", false),
-                ("index.copy.bin", false),
-                ("recovery.bin", false),
-            ]),
+            == expected(&REPAIR_FILES, &[]),
     )?;
     ensure(limited(dir, "README.txt", 65536)?.as_deref() == Some(archive_text()?.as_bytes()))
+}
+
+// The file and depth limits apply below files/. Include every fixed record
+// in the later whole-tree identity check without spending the payload budget.
+pub(super) fn disposal_files(dir: &Directory, files: &mut BTreeMap<String, Stamp>) -> Result<()> {
+    shape(dir)?;
+    walk(
+        &dir.child("files")?,
+        "files/",
+        files,
+        crate::paths::PAYLOAD_DEPTH,
+    )?;
+    let repair = dir.child("repair")?;
+    for (folder, prefix, names) in [
+        (dir, "", ROOT_FILES.as_slice()),
+        (&repair, "repair/", REPAIR_FILES.as_slice()),
+    ] {
+        for name in names {
+            let stamp = Stamp::read(&folder.read(name)?)?;
+            ensure(files.insert(format!("{prefix}{name}"), stamp).is_none())?;
+        }
+    }
+    Ok(())
 }
 
 fn work_record(

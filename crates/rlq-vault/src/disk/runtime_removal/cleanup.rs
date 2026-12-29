@@ -38,6 +38,21 @@ fn statement(data: &str) -> Vec<u8> {
     .concat()
 }
 
+// A crash can leave every signed entry in staging. Do not sign a new
+// selection which the bounded recovery scan could never finish.
+fn cleanup_capacity(dirs: usize, files: usize) -> Result<()> {
+    ensure(dirs.checked_add(files).is_some_and(|n| n <= 131_072))
+}
+
+#[test]
+fn cleanup_budget_includes_all_parents_and_records() -> Result<()> {
+    let files = 65_536 + 9;
+    cleanup_capacity(131_072 - files, files)?;
+    assert_eq!(cleanup_capacity(131_073 - files, files), Err(BAD));
+    assert_eq!(cleanup_capacity(usize::MAX, 1), Err(BAD));
+    Ok(())
+}
+
 #[derive(Default, PartialEq)]
 struct Remaining {
     dirs: BTreeMap<String, Object>,
@@ -50,7 +65,8 @@ impl Remaining {
         dir.controlled()?;
         for (name, folder) in dir.entries()? {
             let path = format!("{prefix}{name}");
-            ensure(path.len() <= 4096 && self.dirs.len() + self.files.len() < 131072)?;
+            ensure(path.len() <= 4096)?;
+            cleanup_capacity(self.dirs.len(), self.files.len().checked_add(1).ok_or(BAD)?)?;
             if folder {
                 let child = dir.child(&name)?;
                 ensure(ticket.dirs.get(&path) == Some(&id(&child)))?;
@@ -99,6 +115,7 @@ impl Ticket {
         key: &records::Identity,
         digest: impl Fn(&str) -> Result<String>,
     ) -> Result<String> {
+        cleanup_capacity(0, files.len())?;
         root.checked_tree(files)?;
         let mut dirs = BTreeMap::new();
         for path in files.keys() {
@@ -107,6 +124,7 @@ impl Ticket {
                 if dirs.contains_key(prefix) {
                     break;
                 }
+                cleanup_capacity(dirs.len().checked_add(1).ok_or(BAD)?, files.len())?;
                 dirs.insert(prefix.to_owned(), id(&root.relative(prefix, false)?));
                 part = prefix;
             }
