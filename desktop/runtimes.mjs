@@ -79,7 +79,7 @@ function runtimeEvidence(item) {
     raw(w.technical, item))
 }
 
-function runtimeVersionView(row) {
+function runtimeVersionView(row, d, key) {
   const commit = row.source?.commit || row.inventories[0]?.commit
   return el('section', 'workItem', el('h3', '', row.version),
     commit ? fact(w.runtimeCommit, commit) : null,
@@ -87,7 +87,8 @@ function runtimeVersionView(row) {
     row.source ? runtimeEvidence(row.source) : row.source_present ? fact(w.runtimeSource, w.runtimeUnverified) : null,
     ...row.inventories.map(runtimeEvidence),
     ...(row.inventories.length ? [] : row.directories.map((id) => fact(w.runtimeUnverified, id))),
-    !row.directories.length ? el('p', 'muted', w.runtimeNoTargets) : null)
+    !row.directories.length ? el('p', 'muted', w.runtimeNoTargets) :
+      actions(button(w.repairEngine, () => engineRepairForm(d, row, key), 'repairEngine')))
 }
 
 async function runtimeInventory(d, key, online = false) {
@@ -122,7 +123,7 @@ async function runtimeInventory(d, key, online = false) {
       key ? el('div', 'runtimeChecked', success(w.runtimeFilesChecked)) : el('p', '', w.runtimeHint),
     el('p', 'muted', w.runtimeLimits),
     ...data.pending_removals.map((v) => fact(w.runtimePendingRemoval, v)),
-    ...data.engine_versions.map(runtimeVersionView),
+    ...data.engine_versions.map((row) => runtimeVersionView(row, d, key)),
     ...data.conversion_kits.map((k) => el('section', 'workItem', el('h3', '', w.runtimeConversion),
       fact(w.runtimeChecked, k.release), k.evidence ? runtimeEvidence(k.evidence) : fact(w.runtimeUnverified, k.target))),
     offline ? el('p', 'muted', w.offline) : null,

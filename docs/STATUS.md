@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Repair stored runtime versions offline in the Mac gallery · 29 December 2026
+
+D581 adds Check and repair runtime, the native fingerprint check and guidance. The renderer test failed before the module existed. Tests on macOS arm64 covered healthy and blocked previews, swapped receipts, wrong signer, changed damage, cancellation, replay and repair after removing the original media. Native cancellation left damaged files and profile untouched. Approval restored original hashes and non-executable server files. Standard, extended and two CUDA gallery sets rebuilt missing indexes. CLI matrix, inventory, gallery, vault picker, native window tests, two focused Rust tests and 29 Node tests passed. Locked workspace exited 0 with 411 passed and 40 ignored. Formatting, Clippy, schema, policy, language, cargo-deny and diff checks passed. All fixtures were disposable. Hosted verification, production runtimes, physical media and gates remain pending.
+
 ## 2.1 • Store a signed offline runtime from the Mac gallery · 29 December 2026
 
 D580 adds Add signed runtime to Local runtimes, the guide and worker CI. The initial worker and module tests failed before implementation. Signed inert fixtures passed the focused Rust test, gallery installation and CLI matrices, renderer checks for five and seventeen targets and Windows x64 and Linux ARM64 CUDA pairs, stale review and replay refusals, inventory, kits, gallery, 28 Node tests and native Mac window tests including cancellation and verification after source disconnection. Locked workspace exited 0 with 410 passed and 40 ignored. Formatting, Clippy, policy, language, schema, cargo-deny and diff checks passed. Both macOS jobs in run 52468568078 failed on the vault_picker assertion addressed locally in 9fefcc2. Hosted recheck, production trust, live execution and gates remain pending.

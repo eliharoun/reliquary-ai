@@ -573,6 +573,8 @@ By default the CLI action `engines repair VERSION --verify-key KEY` requires the
 
 On apply the command repeats preflight under the writer lock, checks each affected manifest again before repair, and finally verifies the signed source archive, payloads and recovery artifacts before journalling completion. A stale or consumed plan cannot authorise further writes. This flow cannot replace a missing signed inventory or recover an absent target directory. It neither enables execution nor changes the trust policy.
 
+The Mac gallery uses the same version-wide checks with local installation receipts only. A dedicated offline review binds the selected drive, version and independently supplied public key. The native host computes the fingerprint separately. The renderer compares that fingerprint and the full set of platform names with the review. A clean or unrepairable version permits inspection only. Approval requires a fresh desktop plan and exact signer confirmation. Changing the selection or closing the review retires the pending plan.
+
 ### Detached runtime recovery records
 
 Runtime repair checks the original private profile lock, host ID, vault path and the observed local catalogue, identity key and external receipt file. Check before journal intent, between components, during patch reconstruction, before each payload patch, before replacing repair metadata and before recording completion. A failed check stops subsequent changes. Retain any completed patches for fresh inspection. Do not remove a substituted sibling after an interrupted replacement. Local observations stay in memory. External trust still comes from the independent record digest and runtime signer.

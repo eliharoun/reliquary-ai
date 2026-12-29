@@ -1055,10 +1055,17 @@ impl Approval {
     }
     #[cfg(unix)]
     pub(crate) fn desktop_engine(plan: &Plan, typed: Option<&str>) -> Result<Self> {
-        if !plan.is_desktop_engine()
-            || !matches!(&plan.input, Input::AddEngine { signer, .. } if typed == Some(signer.as_str()))
-        {
-            return Err(Fault::Restricted);
+        match &plan.input {
+            Input::AddEngine { signer, .. }
+                if typed == Some(signer.as_str()) && plan.is_desktop_engine() => {}
+            Input::RepairEngine { signer, .. }
+                if typed == Some(signer.as_str()) && plan.is_desktop_engine_repair() =>
+            {
+                if plan.engine_damage.iter().all(|d| d.intact) {
+                    return Err(Fault::Changed);
+                }
+            }
+            _ => return Err(Fault::Restricted),
         }
         Ok(Self {
             permanent: false,
@@ -1072,6 +1079,7 @@ impl Approval {
                 plan.input,
                 Input::AddKit
                     | Input::AddEngine { .. }
+                    | Input::RepairEngine { .. }
                     | Input::PackExport { .. }
                     | Input::ExportTails { .. }
                     | Input::DiscardTails { .. }

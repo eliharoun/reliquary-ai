@@ -57,6 +57,7 @@ func document() throws -> String {
     \(try read("desktop/kits.mjs"))
     \(try read("desktop/runtimes.mjs"))
     \(try read("desktop/install.mjs"))
+    \(try read("desktop/engine-repair.mjs"))
     \(try read("desktop/history.mjs"))
     \(try read("desktop/undo.mjs"))
     \(try read("desktop/preferences.mjs"))
@@ -260,9 +261,11 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     enginePick = nil
     var pickedPath: String?
     var selectedEngine: [String: String]?
-    switch op {
-    case "enginefolder":
-      guard Set(request.keys) == ["op", "drive", "key", "version", "selection"],
+    let repairSigner: String?
+    if op == "enginefolder" || op == "repairengine" {
+      var fields: Set<String> = ["op", "drive", "key", "version"]
+      if op == "enginefolder" { fields.insert("selection") }
+      guard Set(request.keys) == fields,
         let key = request["key"], key.hasPrefix("ed25519:"),
         let bytes = Data(base64Encoded: String(key.dropFirst(8))), bytes.count == 32,
         "ed25519:" + bytes.base64EncodedString() == key
@@ -270,17 +273,24 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
       }
-      busy = true
-      let path = pick()
-      busy = false
-      if let path {
-        request["op"] = "addengine"
-        enginePick = (request, path)
-        let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        selectedEngine = ["folder": path, "signer": fingerprint]
-      } else {
-        pickedPath = ""
+      let fingerprint = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+      repairSigner = op == "repairengine" ? fingerprint : nil
+      if op == "enginefolder" {
+        busy = true
+        let path = pick()
+        busy = false
+        if let path {
+          request["op"] = "addengine"
+          enginePick = (request, path)
+          selectedEngine = ["folder": path, "signer": fingerprint]
+        } else {
+          pickedPath = ""
+        }
       }
+    } else {
+      repairSigner = nil
+    }
+    switch op {
     case "addengine":
       guard let grant, request == grant.fields else {
         replyHandler(["error": "INVALID_INPUT"], nil)
@@ -425,7 +435,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
             } else {
               DispatchQueue.main.async {
                 self.busy = false
-                if edited && response["error"] == nil {
+                if let repairSigner, let plan = response["result"], response["error"] == nil {
+                  replyHandler(["result": ["plan": plan, "signer": repairSigner]], nil)
+                } else if edited && response["error"] == nil {
                   if let chosenEngine {
                     replyHandler(["result": chosenEngine], nil)
                   } else if let chosenPath {

@@ -413,6 +413,33 @@ tasks:
         log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
         assert [row[1] for row in log] == ["vault.create", "engines.add"]
 
+        # Exercise both recovery groups and the redundant index without source media.
+        def installed_hashes():
+            return {p.relative_to(installed): sha256(p.read_bytes()).digest()
+                    for p in installed.rglob("*") if p.is_file()}
+
+        intact = installed_hashes()
+        server = installed / target / "payload/bin/llama-server"
+        server.unlink()
+        (installed / target / "repair/index.bin").unlink()
+        (installed / "source.tar.gz").write_bytes(b"short")
+        repair = ("engines", "repair", version, "--verify-key", install_key, "--dry-run")
+        damage = cli(fixture, *repair)["engine_damage"]
+        assert {row["target"]: row["damaged_blocks"] for row in damage} == {target: 2, "source": 1}
+        assert all(row["repairable"] for row in damage)
+        damaged = originals_snapshot(fixture / "vault", fixture / "local")
+        for choice in ("cancel", "approve"):
+            subprocess.run(
+                [str(root / "preview"), str(output), "--repair-runtime", choice, json.dumps(info)],
+                env={**env, **environment(fixture)}, timeout=90, check=True,
+            )
+            if choice == "cancel":
+                assert originals_snapshot(fixture / "vault", fixture / "local") == damaged
+        assert installed_hashes() == intact and not server.stat().st_mode & 0o111
+        assert all(row["intact"] for row in cli(fixture, *repair)["engine_damage"])
+        log = json.loads((fixture / "local/drives.json").read_bytes())["history"]
+        assert [row[1] for row in log] == ["vault.create", "engines.add", "engines.repair"]
+
         if env.get("RLQ_RUNTIME_SMOKE") == "1":
             if env.get("RELIQUARY_OFFLINE") == "1":
                 raise ValueError("Live runtime metadata checks conflict with offline mode")

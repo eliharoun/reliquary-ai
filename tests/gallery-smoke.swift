@@ -723,6 +723,49 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--repair-runtime" {
+    check(openRuntimes + """
+
+      const {key,version,target,commit,manifests}=JSON.parse(installation)
+      if(!one('.runtimeOnline').disabled || !one('dialog').innerText.includes(version))
+        throw Error('expected installed offline runtime')
+      click('.repairEngine')
+      await wait(()=>one('.repairKey'))
+      one('.repairKey').value=key
+      one('.repairKey').dispatchEvent(new Event('input'))
+      click('.reviewEngineRepair')
+      await wait(()=>one('.approveEngineRepair'))
+      const review=one('dialog').innerText
+      for(const item of [version,target,...manifests]){
+        if(!review.includes(item))throw Error('missing runtime repair detail '+item)
+      }
+      if(choice==='cancel'){
+        click('.cancelEngineRepair')
+        await wait(()=>one('.repairKey') && !one('.approveEngineRepair'))
+      }else{
+        if(choice!=='approve')throw Error('unexpected repair choice')
+        click('.approveEngineRepair')
+        await wait(()=>one('.engineRepaired'))
+        click('.verifyRepaired')
+        await wait(()=>one('.runtimeChecked'))
+        const report=one('dialog').innerText
+        for(const item of [version,target,commit,...manifests,'No programs were run.']){
+          if(!report.includes(item))throw Error('missing repaired runtime detail '+item)
+        }
+        if(report.includes(key))throw Error('runtime key retained after repair')
+      }
+      """, arguments: ["installation": CommandLine.arguments[4], "choice": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0,
+          observedOperations.filter({ $0 == "approve" }).count == (CommandLine.arguments[3] == "approve" ? 1 : 0),
+          !observedOperations.contains("checkengines")
+        else { exit(10) }
+        print("Offline runtime repair passed", CommandLine.arguments[3])
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--runtime-online" {
     let env = ProcessInfo.processInfo.environment
     guard env["RLQ_RUNTIME_SMOKE"] == "1", env["RELIQUARY_OFFLINE"] != "1" else { exit(10) }

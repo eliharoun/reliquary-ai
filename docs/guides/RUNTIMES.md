@@ -271,10 +271,31 @@ source blocks verification. No local kit or engine key is trusted automatically.
 
 ## Repair a stored runtime version
 
-By default, use the installation computer with its original private catalogue
-and identity. For recovery on another computer, export the recovery record
-while the installation is healthy. Check the external signing key independently. Review the damage
-report and peak space before approving the second command.
+Keep an untouched copy on a separate drive before repairing files in place.
+Use the original installation computer and profile. To prepare for recovery
+on another computer, [export a recovery record](#prepare-a-second-computer-for-offline-runtime-recovery)
+while the installation is healthy.
+
+### Check and repair on a Mac
+
+1. Choose **Drives → Manage → Local runtimes** on the affected vault.
+   Find the version and choose **Check and repair runtime**. If a previous
+   verification failed, choose **Refresh from drive** to see the versions again.
+2. Enter the publisher’s independently confirmed public key and choose
+   **Review repair**. This offline check uses the original installation
+   receipts. It checks the source and every installed platform together.
+3. Review the damage and remaining space. If everything matches, close the
+   report. If any component lacks enough recovery data, keep the files and
+   look for a verified backup. Neither case offers a repair button.
+4. For recoverable damage, check the destination, version and signer
+   fingerprint. Choose **Repair this version** and leave the drive connected.
+   After completion, choose **Verify stored files** for a separate check of
+   all versions with the same key.
+
+### Repair from the command line
+
+Check the external signing key independently. Review the damage report
+and peak space before approving the second command.
 
 ```sh
 rlq --offline --json engines repair VERSION --verify-key KEY --dry-run > repair.json

@@ -484,3 +484,31 @@ test('offline installation ties review to signer, selection, version, archive se
     {all:true},{staging:'other'},{commit:'main'},{missing_digests:['unrelated']},{reuse_staged:true}])
     assert.ok(!installMatches({...plan,input:{...input,...changes}},selected))
 })
+
+import { engineRepairState } from '../desktop/engine-repair.mjs'
+
+test('local engine repair requires the exact signer, drive and complete recoverable components', () => {
+  const version = 'v1.2.3', signer = 'a'.repeat(64), drive = 'vault'
+  const selected = {drive, version, signer, directories:['linux-x64-cpu']}
+  const source = {target:'source', manifest_sha256:'c'.repeat(64), intact:true, repairable:true,
+    valid_indexes:[true,true], damaged_blocks:0, damaged_recovery:0, differing_files:0, deficit:0,
+    lengths_changed:0, long_files:0, sums_match:true, recovery_length_changed:false}
+  const cpu = {...source,target:'linux-x64-cpu'}
+  const input = {action:'repair_engine', version, signer}
+  const plan = {input,vault_id:drive,offline:true,caller:'desktop',network:false,execution:false,permanent:false,
+    trust_change:false,disclosure:false,effect:'costly',destination:'VAULT/engines/llama.cpp/'+version,
+    copy_bytes:0,download_bytes:0,peak_bytes:0,free_bytes:5000,engine_damage:[source,cpu]}
+  const state = (change) => engineRepairState({...plan,...change},selected)
+  assert.equal(state({}),'clean')
+  const damaged = {...cpu, intact:false, damaged_blocks:1}
+  assert.equal(state({engine_damage:[damaged,source]}),'repair')
+  assert.equal(state({engine_damage:[source,{...damaged,repairable:false,deficit:1}]}),'blocked')
+  for (const change of [{network:true},{execution:true},{offline:false},{trust_change:true},{permanent:true},
+    {caller:'cli'},{download_bytes:1},{destination:'other'},{vault_id:'else'},{input:{...input,signer:'d'.repeat(64)}},
+    {input:{...input,recovery_sha256:'e'.repeat(64)}},{input:{...input,version:'v1.2.4'}},
+    {engine_damage:[source]},{engine_damage:[cpu,cpu]},{engine_damage:[source,cpu,cpu]}])
+    assert.equal(state(change),null)
+  for (const change of [{long_files:1},{manifest_sha256:''},{valid_indexes:[1,true]},{deficit:1},
+    {damaged_recovery:-1},{intact:true},{target:'linux-arm64-cpu'}])
+    assert.equal(state({engine_damage:[source,{...damaged,...change}]}),null)
+})

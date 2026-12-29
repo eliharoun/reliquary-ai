@@ -112,10 +112,8 @@ mod tests {
         };
     }
 
-    #[test]
-    fn desktop_engine_install_only_accepts_the_original_local_selection() -> Result<()> {
+    fn engine_fixture() -> Result<PathBuf> {
         let root = desktop_fixture()?;
-        let source = root.join("bundle");
         let dir = Directory::absolute(&root)?.mkdir("bundle")?;
         dir.put_new("source.json", fixture!("source/source.json"))?;
         dir.put_new("source.json.sig", fixture!("source/source.json.sig"))?;
@@ -124,6 +122,14 @@ mod tests {
         target.put_new("engine.json", fixture!("stage/tar.json"))?;
         target.put_new("engine.json.sig", fixture!("source/tar.sig"))?;
         target.put_new(ASSET, fixture!("stage/tar.bin"))?;
+        Ok(root)
+    }
+
+    #[test]
+    fn desktop_engine_install_only_accepts_the_original_local_selection() -> Result<()> {
+        let root = engine_fixture()?;
+        let source = root.join("bundle");
+        let target = Directory::absolute(&source)?.child(TARGET)?;
         let desktop = || Context::desktop(root.join("private"), root.join("vault"));
         let add = |cx, selected: Option<&str>, all| {
             DesktopReview::add_engine(
@@ -242,6 +248,119 @@ mod tests {
             Some(&serde_json::json!(false))
         );
         assert!(matches!(review(), Err(Fault::Changed)));
+        std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+    }
+
+    #[test]
+    fn desktop_engine_repair_uses_only_local_receipts_and_requires_the_signer() -> Result<()> {
+        let root = engine_fixture()?;
+        let desktop = || Context::desktop(root.join("private"), root.join("vault"));
+        let install = DesktopReview::add_engine(
+            desktop()?,
+            VERSION.into(),
+            root.join("bundle"),
+            KEY.into(),
+            Some(TARGET.into()),
+            false,
+        )?;
+        let hash = install.plan().plan_hash.clone();
+        let Input::AddEngine { signer, .. } = install.plan().input.clone() else {
+            return Err(Fault::Invalid);
+        };
+        install.approve_typed(&hash, Some(&signer), |_| {})?;
+        let review = || DesktopReview::repair_engine(desktop()?, VERSION.into(), KEY.into());
+        let cli = Context::new(root.join("private"), root.join("vault"), true)?;
+        assert!(matches!(
+            DesktopReview::repair_engine(cli, VERSION.into(), KEY.into()),
+            Err(Fault::Restricted)
+        ));
+        let mut online = desktop()?;
+        online.offline = false;
+        assert!(matches!(
+            DesktopReview::repair_engine(online, VERSION.into(), KEY.into()),
+            Err(Fault::Restricted)
+        ));
+        assert!(
+            desktop()?
+                .select_engine_repair(VERSION.into(), KEY.into(), None, None)
+                .is_err()
+        );
+        let intact = review()?;
+        let plan = intact.plan().clone();
+        assert!(plan.engine_damage.iter().all(|d| d.intact));
+        assert!(matches!(
+            desktop()?.plan(plan.input.clone()),
+            Err(Fault::Restricted)
+        ));
+        assert!(matches!(
+            DesktopReview::prepare(desktop()?, plan.input.clone()),
+            Err(Fault::Restricted)
+        ));
+        assert!(matches!(Approval::desktop(&plan), Err(Fault::Restricted)));
+        assert_eq!(
+            intact
+                .approve_typed(&plan.plan_hash, Some(&signer), |_| {})
+                .err(),
+            Some(Fault::Changed)
+        );
+
+        let path = root
+            .join("vault/engines/llama.cpp")
+            .join(VERSION)
+            .join(TARGET)
+            .join("payload");
+        let dir = Directory::absolute(&path)?;
+        let license = path.join("LICENSE");
+        let change = |bytes: &[u8]| -> Result<()> {
+            std::fs::rename(&license, root.join(Uuid::now_v7().to_string()))
+                .map_err(|_| Fault::Storage)?;
+            dir.put_new("LICENSE", bytes)?;
+            Ok(())
+        };
+        change(b"damaged-data")?;
+        for typed in [None, Some(KEY)] {
+            let denied = review()?;
+            let hash = denied.plan().plan_hash.clone();
+            assert_eq!(
+                denied.approve_typed(&hash, typed, |_| {}).err(),
+                Some(Fault::Restricted)
+            );
+        }
+        let stale = review()?;
+        let hash = stale.plan().plan_hash.clone();
+        change(b"more-damage!")?;
+        assert_eq!(
+            stale.approve_typed(&hash, Some(&signer), |_| {}).err(),
+            Some(Fault::Changed)
+        );
+        let repair = review()?;
+        let plan = repair.plan().clone();
+        assert!(!plan.trust_change && plan.offline && !plan.execution && !plan.network);
+        assert!(
+            plan.engine_damage
+                .iter()
+                .any(|d| d.target == TARGET && d.repairable && !d.intact)
+        );
+        let mut forged = plan.clone();
+        if let Input::RepairEngine {
+            recovery_sha256, ..
+        } = &mut forged.input
+        {
+            *recovery_sha256 = Some("a".repeat(64));
+        }
+        assert!(matches!(
+            Approval::desktop_engine(&forged, Some(&signer)),
+            Err(Fault::Restricted)
+        ));
+        repair.approve_typed(&plan.plan_hash, Some(&signer), |_| {})?;
+        assert!(review()?.plan().engine_damage.iter().all(|d| d.intact));
+        change(b"longer than original")?;
+        let blocked = review()?;
+        let hash = blocked.plan().plan_hash.clone();
+        assert_eq!(
+            blocked.approve_typed(&hash, Some(&signer), |_| {}).err(),
+            Some(Fault::Damage)
+        );
         std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
     }
 }

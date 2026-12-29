@@ -99,7 +99,16 @@ impl Context {
         else {
             return Err(Fault::Invalid);
         };
-        if self.caller != "cli" || self.kit.is_some() || !rlq_engine::release::stable_tag(version) {
+        if self.caller != "cli"
+            && (!self.offline_desktop()
+                || self.desktop_repair_version.as_ref() != Some(version)
+                || self.engine_source.is_some()
+                || self.engine_evidence.is_some()
+                || recovery_sha256.is_some())
+        {
+            return Err(Fault::Restricted);
+        }
+        if self.kit.is_some() || !rlq_engine::release::stable_tag(version) {
             return Err(Fault::Invalid);
         }
         let key = self.engine_key.as_deref().ok_or(Fault::UnknownIdentity)?;
@@ -112,6 +121,9 @@ impl Context {
             return Err(Fault::UnknownIdentity);
         }
         let v = self.open()?;
+        if self.offline_desktop() {
+            file_limits::writer(&v)?;
+        }
         let state = self.receipt_state()?;
         let current_authority = || {
             if let Some((approval, _, _)) = &apply {

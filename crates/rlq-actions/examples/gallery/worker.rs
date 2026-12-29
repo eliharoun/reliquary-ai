@@ -43,6 +43,11 @@ enum Request {
         key: String,
         selection: String,
     },
+    Repairengine {
+        drive: String,
+        version: String,
+        key: String,
+    },
     Kits {
         drive: String,
     },
@@ -495,6 +500,15 @@ impl Session {
                 )?;
                 return self.present_for_drive(&drive, review);
             }
+            Request::Repairengine {
+                drive,
+                version,
+                key,
+            } => {
+                let review =
+                    DesktopReview::repair_engine(self.connected_context(&drive)?, version, key)?;
+                return self.present_for_drive(&drive, review);
+            }
             Request::Kits { drive } => return self.kits(&drive, None),
             Request::Verifykit { drive, id, key } => return self.kits(&drive, Some((&id, &key))),
             Request::Addkit { drive, folder, key } => {
@@ -845,7 +859,10 @@ impl Session {
                     return clear_history(&self.home, &plan, grant);
                 }
                 let review = pending.ok_or(Fault::Replay)?;
-                if matches!(review.plan().input, Input::AddKit | Input::AddEngine { .. }) {
+                if matches!(
+                    review.plan().input,
+                    Input::AddKit | Input::AddEngine { .. } | Input::RepairEngine { .. }
+                ) {
                     let id = review.plan().vault_id.as_deref().ok_or(Fault::Changed)?;
                     self.connected_context(id)?;
                 }
