@@ -36,3 +36,22 @@ python3 tests/gallery-smoke.py "$(mktemp -d)/screens"
 ```
 
 The tests use temporary homes and vaults. The worker test deliberately damages one fixture. The UI smoke test exercises layout and workflows against local data. Physical drive independence, manual picker interaction, VoiceOver, human usability and non-macOS delivery remain unqualified.
+
+## Large gallery rehearsal
+
+See the [step-by-step walkthrough](WALKTHROUGH.md). To create a fresh demo, build the gallery worker as above and run the following from the repository root.
+
+```sh
+cargo build --locked -p rlq-cli --bin rlq
+python3 tests/gallery-demo.py
+```
+
+The first line of output from the Python script is a new temporary directory. Wait for `Ready 108`. Substitute that directory for the placeholder below. The native test uses the prepared library for read-only checks, reviews and screenshots. The normal smoke test uses its own disposable profile for writes.
+
+```sh
+demo="/path/printed/by/the/script"
+python3 tests/gallery-smoke.py "$(mktemp -d)/screens" "$demo"
+RELIQUARY_HOME="$demo/profile" ./desktop/run
+```
+
+The extra picker folder is `$demo/Samples/silver-pine`. Each launch with this profile sees the changes made in the previous session. Keep these temporary fixtures separate from real vaults.

@@ -6,10 +6,8 @@ function bytes(n) {
   const unit = Math.min(4, Math.floor(Math.log10(Math.max(n, 1)) / 3))
   return (n / 1000 ** unit).toLocaleString('en', { maximumFractionDigits: 1 }) + ' ' + w.units[unit]
 }
-const date = (n) =>
-  n == null
-    ? w.never
-    : new Date(n * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+const calendar = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+const date = (n) => (n == null ? w.never : calendar.format(n * 1000))
 const label = (d) => safe(d?.label || d?.id || w.choose)
 function el(tag, cls, ...children) {
   const node = document.createElement(tag)
@@ -33,6 +31,11 @@ function primary(text, action, glyph) {
   return button(el('span', 'face', glyph ? icon(glyph) : null, text), action, 'primary')
 }
 const fact = (k, v) => el('div', 'fact', el('span', 'muted', k), el('bdi', '', safe(v)))
+function success(text) {
+  const result = el('div', 'success', icon('check'), el('strong', '', text))
+  result.role = 'status'
+  return result
+}
 const warning = (text) => el('div', 'caution', icon('warning'), text)
 const raw = (title, value) => {
   const details = el('details', '', el('summary', '', title))
@@ -99,29 +102,36 @@ function sheet(title, ...body) {
 }
 const actions = (...buttons) => el('div', 'actions', ...buttons)
 const close = () => button(w.close, dismiss)
-function problem(code) {
+function problem(code, edit) {
+  const advice =
+    {
+      NOT_ENOUGH_SPACE: w.spaceHint,
+      NOT_FOUND: w.checkHint,
+      CHECK_INCOMPLETE: w.checkHint,
+      VAULT_BUSY: w.busyHint,
+      PLAN_CHANGED: w.sourceHint,
+      PLAN_EXPIRED: w.sourceHint,
+    }[code] || w.again
+  const recover =
+    code === 'INVALID_INPUT' && edit
+      ? button(w.fixName, edit, 'link')
+      : button(w.refreshDrives, () => reload(active?.id, 'drives'), 'link')
   const msg = el('div', 'error', w[code] || w.wrong)
   msg.role = 'alert'
-  sheet(
-    w.failed,
-    msg,
-    el('p', '', safe(code)),
-    el('p', '', w.fallback + ' ' + w.again),
-    actions(close()),
-  )
+  sheet(w.failed, msg, el('p', '', advice), el('p', 'muted', safe(code)), actions(close(), recover))
 }
-async function request(op, fields = {}, text = w.working) {
+async function request(op, fields = {}, text = w.working, edit) {
   if (busy) return
   busy = true
   try {
     if (text) {
-      const status = el('div', 'progress', w.wait)
+      const status = el('div', 'progress', w.wait, el('progress', ''))
       status.role = 'status'
       sheet(text, operation?.summary, status)
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
-      problem(reply.error)
+      problem(reply.error, edit)
       return
     }
     return reply.result
@@ -146,7 +156,7 @@ window.progress = (e, message) => {
     bar.max = e.total_bytes
     bar.value = e.completed_bytes
     status.append(' / ' + bytes(e.total_bytes), bar)
-  }
+  } else status.append(el('progress', ''))
 }
 function closeMenu(restore = false) {
   if (!popup) return
@@ -200,6 +210,7 @@ function menuButton(text, title, options, selected, cls = '') {
     },
     cls,
   )
+  b.title = title
   b.setAttribute('aria-label', title)
   b.setAttribute('aria-haspopup', 'menu')
   b.setAttribute('aria-expanded', 'false')
@@ -239,6 +250,7 @@ function theme() {
     mode,
     'theme',
   )
+  appearance.title = w.appearance + ' · ' + w[current]
   header.querySelector('.theme')?.replaceWith(appearance)
 }
 scheme.onchange = () => {
@@ -307,6 +319,7 @@ function render() {
     )
     return
   }
+  title.classList.add('browse')
   const field = el('input', '')
   field.type = 'search'
   field.autocomplete = 'off'
@@ -315,6 +328,7 @@ function render() {
   field.setAttribute('aria-label', w.search)
   field.oninput = () => {
     query = field.value
+    if (scrollY > title.offsetTop) window.scrollTo(0, title.offsetTop)
     draw()
   }
   field.onkeydown = (e) => {
@@ -366,9 +380,17 @@ function render() {
   const top = el('div', 'subhead'),
     grid = el('ul', page === 'models' ? 'grid' : 'checks')
   main.append(top, grid)
+  const tiles = new Map()
+  function cachedTile(m) {
+    if (!tiles.has(m.id)) tiles.set(m.id, tile(m))
+    return tiles.get(m.id)
+  }
   function draw() {
     const list = search(rows, query, order)
-    live.textContent = w.saved + ' ' + list.length
+    const count = query.trim()
+      ? format('matches', { count: list.length, total: rows.length })
+      : String(list.length)
+    live.textContent = w.saved + ' ' + count
     const sort = menuButton(
       el('span', 'sort', w[order], icon('chevron')),
       w.sort + ' · ' + w[order],
@@ -383,14 +405,16 @@ function render() {
       ]),
       order,
     )
-    top.replaceChildren(el('h2', '', w.saved, el('span', 'muted', String(list.length))), sort)
-    grid.replaceChildren(...list.map(tile))
+    top.replaceChildren(el('h2', '', w.saved, el('span', 'muted', count)), sort)
+    grid.replaceChildren(...list.map(cachedTile))
     if (!list.length)
       grid.append(
         el(
           'li',
           'empty',
-          query ? w.none : w.empty,
+          icon(query ? 'search' : 'layers'),
+          el('h3', '', query ? w.none : w.empty),
+          el('p', 'muted', query ? w.hint : w.startHere),
           query
             ? button(
                 w.clear,
@@ -401,12 +425,20 @@ function render() {
                 },
                 'link',
               )
-            : null,
+            : button(w.save, () => choose('save'), 'link', 'plus'),
         ),
       )
   }
   draw()
   main.append(el('footer', '', w.offline, el('span', '', w.dates)))
+}
+// One decoded resource per illustration for the lifetime of this document.
+// Short URLs keep base64 data out of every tile and search redraw.
+const artURLs = new Map()
+for (const [key, src] of Object.entries(assets.covers)) {
+  const binary = atob(src.split(',').pop())
+  const pixels = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+  artURLs.set(key, URL.createObjectURL(new Blob([pixels], { type: 'image/png' })))
 }
 function cover(m) {
   const img = el('img', '')
@@ -416,12 +448,12 @@ function cover(m) {
   const key = names.includes(m.name.toLowerCase())
     ? m.name.toLowerCase()
     : names[parseInt(m.content_id.slice(-4), 16) % 4]
-  if (assets.covers[key]) img.src = assets.covers[key]
+  if (artURLs.has(key)) img.src = artURLs.get(key)
   return img
 }
 function tile(m) {
   const open = button(safe(m.name), () => details(m), 'model')
-  if (rows.some((other) => other.id !== m.id && other.name === m.name)) {
+  if (m.duplicate) {
     open.append(el('span', 'muted', m.id.slice(0, 8)))
     open.setAttribute('aria-label', safe(m.name) + ' · ' + m.id)
   }
@@ -438,6 +470,7 @@ function tile(m) {
     'more',
   )
   const li = el('li', 'tile')
+  li.dataset.id = m.id
   if (page === 'models') {
     const art = button(cover(m), () => details(m), 'cover')
     art.setAttribute('aria-label', safe(m.name))
@@ -500,12 +533,21 @@ function details(m) {
   const alternatives = m.copies?.filter((c) => c.id !== m.id) ?? []
   sheet(
     safe(m.name),
-    modelInfo(m),
-    fact(w.content, m.content_id),
+    el('div', '', el('div', 'thumb', cover(m), label(active), ' · ', bytes(m.total_bytes))),
+    fact(w.drive, label(active)),
     fact(w.status, w[m.status] || w.unknown),
     fact(w.checked, date(m.last_full)),
     fact(w.origin, w.unknown),
     fact(w.runs, w.untested),
+    el(
+      'details',
+      'identity',
+      el('summary', '', w.identityDetails),
+      fact(w.identity, m.id),
+      fact(w.content, m.content_id),
+      fact(w.id, active.id),
+      fact(w.location, safe(active.path) + ' / ' + safe(m.location)),
+    ),
     alternatives.length
       ? el(
           'div',
@@ -525,7 +567,7 @@ function details(m) {
             .join(', '),
         )
       : null,
-    warning(w.risk),
+    warning(format('consequence', { drive: label(active) })),
     button(w.backup, () => destinations(m), 'link'),
     button(w.verify, () => destinations(m, 'verify'), 'link'),
     el('p', 'muted', w.checkRead),
@@ -542,7 +584,7 @@ async function inspect(m) {
   sheet(
     w.report,
     modelInfo(m),
-    issue ? warning(w[issue] || w.damaged) : el('strong', '', w.intact),
+    issue ? warning(w[issue] || w.damaged) : success(w.checkedHere),
     raw(w.technical, scan),
     issue ? el('p', '', w.repairRisk) : null,
     button(w.verify, () => destinations(m, 'verify'), 'link'),
@@ -594,7 +636,9 @@ function destinations(m, kind = 'backup', donor) {
     w[kind],
     modelInfo(m),
     donor ? fact(w.donor, driveInfo(donor)) : null,
-    el('p', '', options.length ? w.pick : w.connect),
+    options.length
+      ? el('p', '', kind === 'backup' ? w.pickHint : w.pick)
+      : el('div', 'empty', icon('drive'), el('h3', '', w.noChoice), el('p', 'muted', w.connect)),
     el('p', 'muted', w.reviewRead),
     group,
     actions(
@@ -621,7 +665,7 @@ function verifyReview(m, d) {
     actions(
       close(),
       primary(w.verify, async () => {
-        const r = await request('verify', { model: m.id, target: d.id }, w.ready)
+        const r = await request('verify', { model: m.id, target: d.id }, w.backupWorking)
         if (!r) return
         const row = r.backup_checks.find((c) => c.model_id === m.id)
         const count = r.copy_counts.find((c) => c.content_id === m.content_id)
@@ -629,6 +673,7 @@ function verifyReview(m, d) {
           w.report,
           modelInfo(m),
           fact(w.destination, driveInfo(d)),
+          row?.source === 'verified' && row.backup === 'verified' ? success(w.both) : warning(w.notBoth),
           fact(w.source, w[row?.source] || w.unknown),
           fact(w.target, w[row?.backup] || w.unknown),
           fact(w.count, count?.verified_vaults ?? w.unknown),
@@ -652,17 +697,34 @@ async function choose(op) {
   if (op === 'register') return plan(op, {})
   const field = el('input', 'rename')
   field.autocomplete = 'off'
-  const show = () =>
+  const show = () => {
+    const nameError = el('div', 'error')
+    nameError.role = 'alert'
+    const review = primary(w.review, () => {
+      if (!field.value.trim()) {
+        field.focus()
+        nameError.textContent = w.invalidName
+        return
+      }
+      plan(op, { name: field.value }, null, null, null, show)
+    })
+    field.oninput = () => {
+      nameError.textContent = ''
+    }
+    field.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing) review.click()
+    }
     sheet(
       w[op],
       fact(w.source, path),
       el('label', '', op === 'save' ? w.name : w.newName, field),
+      nameError,
       op === 'save' ? warning(w.personal) : el('p', '', w.folder),
-      actions(
-        close(),
-        primary(w.review, () => plan(op, { name: field.value }, null, null, null, show)),
-      ),
+      actions(close(), review),
     )
+    field.focus()
+    field.select()
+  }
   if (op === 'save')
     return plan(op, {}, null, null, null, (name) => {
       field.value = name
@@ -671,12 +733,17 @@ async function choose(op) {
   show()
 }
 async function plan(op, fields, m, d, donor, edit) {
-  const p = await request(op, fields, w.pending)
+  const p = await request(op, fields, w.pending, edit ? () => edit(fields.name ?? '') : null)
   if (!p) return
   reviewing = true
   if (op === 'save') fields.name = p.input.name
   const b = p.backup
-  const title = b ? w['copy_' + b.mode] : w[op + 'Review'] || w[op]
+  const title =
+    b?.mode === 'create'
+      ? format('whereCopy', { name: m.name, drive: label(d) })
+      : b
+        ? w['copy_' + b.mode]
+        : w[op + 'Review'] || w[op]
   const caption =
     op === 'save'
       ? format('start', { drive: label(active) })
@@ -694,17 +761,30 @@ async function plan(op, fields, m, d, donor, edit) {
       id: p.plan_id,
       summary: el('p', '', title, ' · ', safe(fields.name || m?.name), ' · ', safe(p.destination)),
     }
-    const out = await request('approve', { hash: p.plan_hash })
+    const out = await request(
+      'approve',
+      { hash: p.plan_hash },
+      op === 'save' ? w.saveWorking : b?.mode === 'create' ? w.copyWorking : w.working,
+    )
     operation = null
     if (!out) return
     const target = ['create', 'register'].includes(op) ? out.vault_id : active.id
-    const finish = () => {
-      query = ''
-      reload(target, 'models')
+    const finish = async () => {
+      const keep = m && target === active?.id
+      if (!keep) query = ''
+      await reload(target, keep ? page : 'models')
+      if (keep)
+        main.querySelectorAll('.tile').forEach((node) => {
+          if (node.dataset.id === m.id) node.querySelector('.model')?.focus({ preventScroll: true })
+        })
     }
     sheet(
-      w.passed,
-      el('strong', '', title, ' · ', safe(fields.name || m?.name)),
+      op === 'save'
+        ? format('savedOk', { drive: label(active) })
+        : b?.mode === 'create'
+          ? format('copiedOk', { drive: label(d) })
+          : { create: w.createdOk, register: w.registeredOk, repair: w.repairOk }[op] || w.passed,
+      success(safe(fields.name || m?.name || title)),
       fact(w.destination, p.destination),
       fact(w.id, out.vault_id),
       out.model_id ? fact(w.identity, out.model_id) : null,
@@ -725,6 +805,7 @@ async function plan(op, fields, m, d, donor, edit) {
     donor ? fact(w.donor, driveInfo(donor)) : null,
     fact(w.destination, p.destination),
     p.vault_id ? fact(w.id, p.vault_id) : null,
+    op === 'save' ? fact(w.fileCount, p.files.length) : null,
     fact(w.bytes, bytes(p.copy_bytes)),
     fact(w.peak, bytes(p.peak_bytes)),
     fact(w.available, bytes(p.free_bytes)),

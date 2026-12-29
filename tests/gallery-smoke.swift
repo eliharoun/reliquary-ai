@@ -6,7 +6,7 @@ func smoke(_ host: Host) {
     web.callAsyncJavaScript(
       """
       const wait=async f=>{
-          for(let i=0;i<200;i++){
+          for(let i=0;i<500;i++){
               if(f())return
               await new Promise(r=>setTimeout(r,50))
           }
@@ -34,6 +34,71 @@ func smoke(_ host: Host) {
       do { try data.write(to: dir.appendingPathComponent(name + ".png")) } catch { exit(3) }
       next()
     }
+  }
+  if CommandLine.arguments.count == 2 {
+    let browse = """
+      await wait(()=>document.querySelectorAll('.tile').length===108)
+      if(new Set(Array.from(document.images, i=>i.src)).size!==4)throw Error('cover cache')
+      for(const width of [1440,1024,768,360]) {
+        await window.webkit.messageHandlers.resize.postMessage(width)
+        await wait(()=>innerWidth===width)
+        if(document.documentElement.scrollWidth>width)throw Error('overflow '+width)
+      }
+      await window.webkit.messageHandlers.resize.postMessage(1440)
+      await wait(()=>innerWidth===1440)
+      const field=one('input[type=search]')
+      const search=value=>{field.value=value;field.dispatchEvent(new Event('input'))}
+      window.scrollTo(0,document.documentElement.scrollHeight)
+      await new Promise(r=>setTimeout(r,150))
+      if(field.getBoundingClientRect().top<0)throw Error('search out of reach')
+      search('chat alpine')
+      if(document.querySelectorAll('.tile').length!==1||one('.model').textContent!=='alpine-chat')throw Error('terms')
+      click('.model')
+      if(!one('dialog .identity')||one('dialog .identity').open)throw Error('details')
+      click('dialog .identity summary')
+      click('dialog .actions button')
+      search('missing-demo-name')
+      if(!one('.empty'))throw Error('empty')
+      click('.empty button')
+      click('.subhead button')
+      click('.menu button:nth-child(3)')
+      if(one('.model').textContent!=='alpine-chat')throw Error('order')
+      search('dune')
+      click('.tile>.link')
+      click('dialog .primary')
+      await wait(()=>one('dialog .success')&&one('dialog .caution'))
+      click('dialog .actions button')
+      search('cedar')
+      click('.tile>.risk')
+      click('dialog input[type=radio]')
+      click('dialog .primary')
+      await wait(()=>one('dialog details')&&one('dialog .primary'))
+      if(!one('dialog').innerText.includes('Shared storage'))throw Error('backup risk')
+      click('dialog .actions button:first-child')
+      await new Promise(r=>setTimeout(r,200))
+      search('')
+      window.scrollTo(0,0)
+      document.activeElement.blur()
+      await Promise.all(Array.from(document.images).slice(0,8).map(i=>i.decode()))
+      await new Promise(r=>setTimeout(r,300))
+      """
+    check("""
+      await wait(()=>document.querySelectorAll('.tile').length===108)
+      click('.theme');click('.menu button:nth-child(2)')
+      """ + "\n" + browse) {
+        snapshot("light") {
+          check("click('.theme');click('.menu button:nth-child(3)');\n" + browse) {
+            snapshot("dark") {
+              try? host.input.fileHandleForWriting.close()
+              host.process.waitUntilExit()
+              guard host.process.terminationStatus == 0 else { exit(4) }
+              print("108 archives passed in light and dark")
+              exit(0)
+            }
+          }
+        }
+      }
+    return
   }
   let flows = """
     for(const width of [1440,1024,768,360]) {
@@ -73,6 +138,8 @@ func smoke(_ host: Host) {
     click('nav button:nth-child(2)')
     click('main .actions .primary')
     await wait(()=>one('dialog .rename'))
+    click('dialog .primary')
+    if(!one('dialog .error').textContent)throw Error('name validation')
     one('dialog .rename').value='Archive'
     click('dialog .primary')
     await wait(()=>one('dialog details') && one('dialog .primary'))
@@ -145,6 +212,7 @@ host.web.configuration.userContentController.addScriptMessageHandler(
 var picks = 0
 host.pick = {
   picks += 1
+  guard CommandLine.arguments.count==3 else {return nil}
   let source = URL(fileURLWithPath: CommandLine.arguments[2])
   return picks <= 2 ? source.path : source.deletingLastPathComponent().path
 }

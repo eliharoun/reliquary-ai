@@ -639,3 +639,166 @@ label.option input {
   accent-color: var(--action);
   flex: none;
 }
+
+/* Keep the collection tools within reach without pinning the warning strip. */
+@media (min-width: 840px) and (min-height: 600px) {
+  .browse {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--canvas);
+    box-shadow: 0 8px 8px -5px var(--canvas);
+  }
+  html {
+    scroll-padding-top: 80px;
+  }
+}
+.cover,
+.theme,
+.more,
+.option,
+.menu button,
+.search,
+.driveRow {
+  transition:
+    background-color 120ms,
+    color 100ms,
+    box-shadow 140ms,
+    border-color 120ms;
+}
+.more,
+.theme {
+  border-radius: 12px;
+}
+.more[aria-expanded='true'],
+.theme[aria-expanded='true'],
+.search:focus-within {
+  color: var(--action);
+  border-color: var(--action);
+}
+@media (hover: hover) {
+  .more:hover,
+  .theme:hover,
+  .more[aria-expanded='true'],
+  .theme[aria-expanded='true'] {
+    background: var(--selection);
+  }
+  .tile:has(.model:hover) .cover,
+  .cover:hover {
+    box-shadow:
+      0 0 0 2px var(--canvas),
+      0 0 0 4px var(--action);
+  }
+  summary:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .menu,
+  .success,
+  dialog[open] > h2 {
+    animation: enter 0.14s ease-out;
+  }
+  body,
+  dialog,
+  .notice {
+    transition:
+      background-color 140ms,
+      color 120ms;
+  }
+}
+.empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  border: 1px dashed var(--edge);
+  border-radius: 12px;
+  padding: 32px 16px;
+  gap: 8px;
+}
+.empty button {
+  margin: 0;
+}
+.empty > .icon {
+  color: var(--action);
+  margin-bottom: 4px;
+}
+.empty svg {
+  width: 26px;
+  height: 26px;
+}
+.success,
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--reminder);
+  color: var(--text);
+  font-size: 14px;
+}
+.success .icon {
+  color: var(--action);
+}
+.progress {
+  display: block;
+  line-height: 1.6;
+}
+.progress progress {
+  margin-top: 10px;
+}
+dialog .identity {
+  margin-top: 6px;
+}
+dialog .identity .fact {
+  font-size: 13px;
+}
+dialog .actions {
+  background: var(--surface);
+}
+dialog .error:empty {
+  display: none;
+}
+dialog .error {
+  margin: 8px 0;
+}
+dialog .caution {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--warningSurface);
+  font-size: 14px;
+}
+dialog .caution .icon {
+  margin-top: 1px;
+}
+dialog .option input {
+  height: 16px;
+  width: 16px;
+}
+dialog .option:has(:checked) {
+  box-shadow: inset 3px 0 var(--action);
+}
+dialog .option {
+  margin-block: 4px;
+}
+dialog .option .muted {
+  margin-top: 4px;
+  font-size: 13px;
+}
+dialog .option > div {
+  min-width: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cover,
+  .theme,
+  .more,
+  .option,
+  .menu button,
+  .search,
+  .driveRow {
+    transition: none;
+  }
+}

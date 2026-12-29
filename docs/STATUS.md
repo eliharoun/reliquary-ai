@@ -1,5 +1,13 @@
 # Implementation status
 
+## 3.8 • Large gallery UX rehearsal · 28 December 2026
+
+See the [walkthrough](../desktop/WALKTHROUGH.md) and [fixture instructions](../desktop/README.md#large-gallery-rehearsal). D519 covers the search, presentation and review changes. The local WebKit host shares four in-memory cover resources. The gallery keeps search accessible on wide screens, supports words in any order, distinguishes duplicate names, shows filtered totals, and offers recovery from empty results and invalid input. Model details, backup plans, progress and receipts keep file checks distinct from storage independence.
+
+- A new search test failed before implementation. All four Node cases then passed. The native macOS run with 108 synthetic archives exercised both light and dark at 1440, 1024, 768 and 360 pixels. It checked sticky search, mixed-word search, identity disclosure, clearing an empty result, name sorting, shared-storage verification and cancellation of a backup review. Captures in both appearances were reviewed.
+- The separate temporary write test covered form validation, save, drive creation, backup and verification. The Python protocol test also exercised changed data, replay refusal, recovery and repair. Both tests, Swift compilation with warnings denied, formatting, workspace Clippy with warnings denied, policy, schema comparison, dependency checks and locked workspace tests exited 0. **376 passed, 39 ignored.**
+- Next, use the consented five-person exercise and manual accessibility checks. The test picker supplied a fixture folder. No independent disk, release or stage acceptance is claimed.
+
 ## 3.8 • macOS preservation preview · 28 December 2026
 
 The [gallery and launch guide](../desktop/README.md) implement the [approved Slate Blue design](ui/HANDOFF.md) in light, dark and system modes. AppKit hosts an offline WebKit view with bundled covers, tokens, icons and English strings. A private rlq-actions worker handles drive selection, inventory, folder saves, checks, backup verification, recovery and repair. D518 records the desktop approval boundary. The terminal remains available.

@@ -6,11 +6,17 @@ export function safe(value) {
 }
 
 export function inventory({ models, groups }) {
+  const names = new Map()
+  for (const m of models) names.set(m.name, (names.get(m.name) ?? 0) + 1)
   const byContent = new Map(groups.map((g) => [g.content_id, { ...g, copies: [] }]))
   for (const m of models) {
     if (!byContent.has(m.content_id)) byContent.set(m.content_id, { copies: [], at_risk: true })
     const group = byContent.get(m.content_id)
-    group.copies.push({ ...m, ...group.current_models?.find((c) => c.model_id === m.id) })
+    group.copies.push({
+      ...m,
+      duplicate: names.get(m.name) > 1,
+      ...group.current_models?.find((c) => c.model_id === m.id),
+    })
   }
   return Array.from(byContent.values())
     .filter((g) => g.copies.length)
@@ -31,6 +37,7 @@ export function notice(rows) {
 
 export function search(rows, query, order) {
   const q = query.trim().toLowerCase()
+  const terms = q.split(/\s+/u)
   const matches = []
   for (const group of rows) {
     if (!q || group.content_id === q) {
@@ -38,7 +45,12 @@ export function search(rows, query, order) {
       continue
     }
     const exact = group.copies.find((m) => m.id === q)
-    const found = exact ?? group.copies.find((m) => safe(m.name).toLowerCase().includes(q))
+    const found =
+      exact ??
+      group.copies.find((m) => {
+        const name = safe(m.name).toLowerCase()
+        return terms.every((term) => name.includes(term))
+      })
     if (found) matches.push({ ...group, ...found })
   }
   const sort = {

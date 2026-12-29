@@ -36,3 +36,20 @@ test('search selects the requested copy, even with a different primary', () => {
   assert.equal(rows[0].id, 'a')
   assert.equal(notice([{ ...rows[0], status: 'changed' }]).action, 'inspect')
 })
+
+test('match words in any order and separate a repeated name from its exact ID', () => {
+  const rows = inventory({
+    models: [
+      { ...model, name: 'alpine-vision' },
+      { ...model, id: 'b', content_id: 'B', name: 'alpine-chat' },
+      { ...model, id: 'c', content_id: 'C', name: 'alpine-chat' },
+    ],
+    groups: [],
+  })
+  assert.deepEqual(
+    search(rows, '  CHAT alpine ', 'name').map((m) => m.id),
+    ['b', 'c'],
+  )
+  assert.equal(rows.find((m) => m.id === 'c').duplicate, true)
+  assert.equal(rows.find((m) => m.id === 'a').duplicate, false)
+})

@@ -23,7 +23,7 @@ func document() throws -> String {
   return """
     <!doctype html><html lang="en"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
     <style>\(try read("desktop/gallery.css"))</style><body>
     <script nonce="\(nonce)" type="module">
     const assets=\(String(decoding:assets,as:UTF8.self))
