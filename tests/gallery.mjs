@@ -6,6 +6,35 @@ import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
 import { approvalPageMatches, clientInstallMatches, clientInstallPhrase, clientInstallReceipt } from '../desktop/jobs.mjs'
 import { clientChangeMatches, clientChangePhrase, clientChangeReceipt, transferUsageMatches } from '../desktop/jobs.mjs'
 import { sourceAlertState, alertPlanMatches, alertReceiptMatches } from '../desktop/sources.mjs'
+import { drillExportMatches, drillSavedMatches } from '../desktop/readiness.mjs'
+
+test('drill export binds the displayed result and a fresh folder in the selected destination', () => {
+  const drive = {id:'0193a000-1111-7000-8000-1111ccdd1234',path:'/vault'}
+  const id = drive.id.replace('1234','abcd')
+  const row = {model_id:id.replace('abcd','9876'),execution:false,history:false,status:'archive_only'}
+  const failed = {...row,model_id:'',status:'failed_verification'}
+  const report = {offline:true,isolation_verified:false,capability_passes:0,protection:'missing',
+    recovery_kit:'missing',isolation:{application_offline:true,method:'none'},outcomes:[row,failed]}
+  const plan = {id,vault_id:drive.id,folder:'drill-'+id,bytes:16384,hash:'1'.repeat(64),external:false,
+    report:{...report,isolation:{method:'none',application_offline:true},outcomes:[{...row},{...failed}]}}
+  const matches = patch => drillExportMatches({...plan,...patch},drive,report,false)
+  assert.ok(matches({}))
+  for (const patch of [{id:drive.id},{id:'abc'},{folder:'../'+plan.folder},{vault_id:id},{hash:'g'.repeat(64)},
+    {bytes:0},{bytes:-1},{bytes:1.1},{bytes:Number.MAX_SAFE_INTEGER+1},{external:true},{destination:drive.path},
+    {report:null},{report:{...report,protection:'enforced'}},{report:{...report,outcomes:[failed,row]}},
+    {report:{...report,outcomes:[row]}},{report:{...report,outcomes:[{...row,execution:true},failed]}},
+    {report:{...report,isolation:{...report.isolation,method:'other'}}},{report:{...report,extra:true}}])
+    assert.ok(!matches(patch))
+  const external = {...plan,external:true,destination:'/private/reports'}
+  assert.ok(drillExportMatches(external,drive,report,true))
+  assert.ok(!drillExportMatches(plan,drive,report,true))
+  for (const destination of [null,'','relative','/x/../y',drive.path,drive.path+'/sub','/x\n/y'])
+    assert.ok(!drillExportMatches({...external,destination},drive,report,true))
+  const receipt = {saved:true,folder:plan.folder}
+  assert.ok(drillSavedMatches(receipt,plan))
+  for (const patch of [{saved:false},{saved:'true'},{folder:'drill-'+drive.id},{path:'/private'}])
+    assert.ok(!drillSavedMatches({...receipt,...patch},plan))
+})
 import { validAlternative, webPlanMatches } from '../desktop/library.mjs'
 
 test('a missing public file requires its own review, URL binding and web archive receipt', () => {

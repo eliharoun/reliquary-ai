@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Save approved offline drill reports from the CLI and Mac gallery · 29 December 2026
+
+D673 Added offline export actions, vault journal events, CLI flags, native picker and review, guides, fixtures and CI. Corrected CLI flag conflicts, test indexing and the placement of the mixed export fixture outside the read-only assertion. CLI and worker exports, first encounter with unchanged source and absent profile, mixed results, picker cancellation, replay, stale targets and both native Mac destinations passed. An initial workspace run also timed out in diagnostic_private_channel. Three isolated reruns passed. Locked workspace rerun with four test threads exited 0 with 604 passed and 65 ignored. Passed 85 JS tests, Clippy, formatting, dependencies, schema, policy, language and diff checks. The diagnostic timeout remains unexplained. Physical read-only media, Windows writing, real execution and gates remain pending.
+
 ## 4.1 • Show daily agent transfer usage in the CLI and Mac gallery · 29 December 2026
 
 D672 The old CLI and worker rejected usage inspection. Both CLI names, worker and native Mac window now pass disposable offline checks for UTC rollover, reservations, malformed records and refresh. Job controls, delegation, MCP scope and local TLS agent save passed including interruption and retry charges. Workspace passed 601 tests with 65 ignored. All 84 JS tests, formatting, Clippy, dependency, policy, schema, language and diff checks passed. No qualification gate attempted.

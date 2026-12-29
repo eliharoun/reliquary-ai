@@ -1660,6 +1660,41 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       replyHandler(["result": folder ?? ""], nil)
       return
     }
+    // A report destination belongs to this preview alone. Never fall back
+    // to a previous selection or to the vault if the picker is cancelled.
+    let drillDestination: String?
+    if op == "drillexport" {
+      folder = nil
+      guard request == ["op": op] || request == ["op": op, "external": "true"] else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      if request.removeValue(forKey: "external") != nil {
+        busy = true
+        let selected = pick()
+        busy = false
+        guard let selected else {
+          replyHandler(["result": false], nil)
+          return
+        }
+        guard selected.hasPrefix("/") else {
+          replyHandler(["error": "INVALID_INPUT"], nil)
+          return
+        }
+        request["folder"] = selected
+        drillDestination = selected
+      } else {
+        drillDestination = nil
+      }
+    } else {
+      drillDestination = nil
+    }
+    if op == "drillsave" {
+      guard Set(request.keys) == ["op", "hash"], valid("hash", "[a-f0-9]{64}") else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     if op == "adopt" {
       // Only the native picker supplies the evidence path. Consume the
       // selection even when the review request is malformed.
@@ -1817,6 +1852,14 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
                     self.sizingReview = consent
                   }
                   replyHandler(response, nil)
+                } else if let drillDestination, response["error"] == nil {
+                  guard var plan = response["result"] as? [String: Any], plan["destination"] == nil,
+                    plan["external"] as? Bool == true else {
+                    replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                    return
+                  }
+                  plan["destination"] = drillDestination
+                  replyHandler(["result": plan], nil)
                 } else if let sourceDigest, let plan = response["result"], response["error"] == nil {
                   replyHandler(["result": plan, "source_digest": sourceDigest], nil)
                 } else if cancelledRuntimePlan && response["error"] == nil {

@@ -77,6 +77,61 @@ func smoke(_ host: Host) {
       }
     }
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
+    check("""
+      await wait(()=>one('.tile'))
+      click('[data-page=drives]')
+      const refuse=async fields=>{
+        const reply=await window.webkit.messageHandlers.library.postMessage(fields).catch(error=>{
+          if(!String(error).includes('INVALID_INPUT'))throw error
+          return {error:'INVALID_INPUT'}
+        })
+        if(reply.error!=='INVALID_INPUT')throw Error('unexpected report grant')
+      }
+      for(const extra of [{folder:other},{Folder:other},{destination:other},{external:other},
+        {external:'false'},{external:'true',path:other},{external:'true',unknown:'x'}])
+        await refuse({op:'drillexport',...extra})
+      await refuse({op:'drillsave',hash:'f'.repeat(64),destination:other})
+      for(const action of ['cancel','vault','external']){
+        click('.manageDrive')
+        click('.drill')
+        click('dialog .primary')
+        await wait(()=>one('.drillSaveVault'))
+        if(!one('.drillRow')||one('.approveDrillSave'))throw Error('expected read-only results')
+        if(action==='cancel'){
+          const before=one('.drillSaveFolder')
+          before.click()
+          await wait(()=>!before.isConnected&&one('.drillSaveFolder'))
+          if(one('.approveDrillSave'))throw Error('picker dismissal created review')
+        }
+        const target=action==='vault'?vault:other
+        click(action==='vault'?'.drillSaveVault':'.drillSaveFolder')
+        await wait(()=>one('.drillExportReview'))
+        const review=one('.drillExportReview').textContent
+        for(const fact of [target+'/drill-','report.json','report.txt','model IDs'])
+          if(!review.includes(fact))throw Error('missing report disclosure')
+        if(!one('.cancelDrillSave:focus'))throw Error('unsafe report default')
+        if(action==='cancel') click('.cancelDrillSave')
+        else {
+          click('.approveDrillSave')
+          await wait(()=>one('.drillSaved'))
+          if(!one('.drillSaved').textContent.includes(target+'/drill-'))throw Error('wrong receipt')
+          click('dialog .actions button')
+        }
+        await wait(()=>!one('dialog[open]'))
+      }
+      """, arguments: ["vault": CommandLine.arguments[3], "other": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard picks == 3, host.process.terminationStatus == 0,
+          observedOperations == ["list", "drill", "drillexport", "cancel",
+                                 "drill", "drillexport", "drillsave", "drill", "drillexport", "drillsave"]
+        else { print(observedOperations); exit(10) }
+        print("Native drill review, cancellation and both report destinations passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--transfer-usage" {
     check("""
       const expected = JSON.parse(summary)
@@ -3532,6 +3587,10 @@ host.pickPack = {
 }
 host.pick = {
   picks += 1
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
+    guard picks <= 3 else { exit(10) }
+    return picks == 1 ? nil : CommandLine.arguments[4]
+  }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--runtime-plan" {
     guard CommandLine.arguments[5] == "folder", picks <= 2 else { exit(10) }
     return picks == 1 ? nil : CommandLine.arguments[3]

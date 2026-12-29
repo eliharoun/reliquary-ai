@@ -89,7 +89,80 @@ function fitResult(row, names) {
   return section
 }
 
+// WebKit may reorder object keys. Require every result and its array position
+// to match the original drill, including the technical evidence.
+function sameDrillData(a, b, depth = 0) {
+  if (depth > 16) return false
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' ||
+      Array.isArray(a) !== Array.isArray(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length &&
+    keys.every(k => Object.hasOwn(b,k) && sameDrillData(a[k],b[k],depth+1))
+}
+
+export function drillExportMatches(p, drive, report, external) {
+  const validPath = path => typeof path === 'string' && path.startsWith('/') &&
+    !/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069]/u.test(path) &&
+    (path === '/' || path.slice(1).split('/').every(s => s && s !== '.' && s !== '..'))
+  if (!shrinkID(drive?.id) || !validPath(drive.path) || p?.vault_id !== drive.id ||
+      !shrinkID(p.id) || p.id === drive.id || !shrinkHash(p.hash) || p.folder !== 'drill-' + p.id ||
+      !Number.isSafeInteger(p.bytes) || p.bytes <= 0 || typeof external !== 'boolean' ||
+      p.external !== external || Object.keys(p).length !== (external ? 8 : 7) ||
+      (external && (!validPath(p.destination) || p.destination === drive.path ||
+        p.destination.startsWith(drive.path + '/')))) return false
+  return report?.offline === true && report.isolation_verified === false && report.capability_passes === 0 &&
+    Array.isArray(report.outcomes) && report.outcomes.every(row => row?.execution === false && row.history === false) &&
+    sameDrillData(report,p.report)
+}
+
+export function drillSavedMatches(receipt, p) {
+  return shrinkID(p?.id) && p.folder === 'drill-' + p.id && receipt?.saved === true &&
+    receipt.folder === p.folder && Object.keys(receipt).length === 2
+}
+
+async function exportDrill(drive, report, external, restore) {
+  if (busy || active !== drive) return
+  const p = await request('drillexport', external ? {external:'true'} : {}, w.pending)
+  if (p === false && external && active === drive) return restore()
+  if (p === undefined) return
+  const matches = () => active === drive && drillExportMatches(p,drive,report,external)
+  async function reject() {
+    reviewing = false
+    await request('cancel', {}, null)
+    problem('PLAN_CHANGED')
+  }
+  if (!matches()) return reject()
+  reviewing = true
+  const base = external ? p.destination : drive.path
+  const destination = (base === '/' ? '' : base) + '/' + p.folder
+  const cancel = button(w.cancel, dismiss, 'cancelDrillSave')
+  const approve = primary(w.drillSaveApprove, async () => {
+    if (!reviewing || busy || approve.disabled || !approve.isConnected) return
+    if (!matches()) return reject()
+    reviewing = false
+    approve.disabled = true
+    const receipt = await request('drillsave', {hash:p.hash})
+    if (receipt === undefined) return
+    if (active !== drive || !drillSavedMatches(receipt,p)) return problem('CHECK_INCOMPLETE')
+    sheet(w.drillResults,
+      el('section', 'drillSaved', success(w.drillSaved), fact(w.destination, destination),
+        el('p', 'muted', w.drillContents)),
+      actions(button(w.done,dismiss)))
+  })
+  approve.classList.add('approveDrillSave')
+  sheet(w.drillSaveReview,
+    el('section', 'drillExportReview',
+      fact(w.drive, driveInfo(drive)), fact(w.destination, destination),
+      el('p', '', w.drillContents), fact(w.bytes, format('sizeBytes',{count:p.bytes})),
+      warning(w.drillDisclosure), el('p', 'muted', w.drillPending),
+      raw(w.technical, report)),
+    actions(cancel,approve))
+  cancel.focus({preventScroll:true})
+}
+
 function drillReview() {
+  const drive = active
   const key = el('input', 'rename runtimeKey')
   const version = el('input', 'rename runtimeVersion')
   for (const field of [key, version]) {
@@ -125,7 +198,7 @@ function drillReview() {
     error.textContent = ''
     const report = await request('drill', fields, w.drillWorking, invalid)
     if (!report) return
-    if (!drillRuntimeMatches(report, fields)) return problem('CHECK_INCOMPLETE')
+    if (drive !== active || !drillRuntimeMatches(report, fields)) return problem('CHECK_INCOMPLETE')
     const names = new Map(collection.models.map((m) => [m.id, m.name]))
     const rows = report.outcomes.map((row) => {
       const status = w['drill_' + row.status] || w.unknown
@@ -149,11 +222,18 @@ function drillReview() {
       }
       return item
     })
-    sheet(w.drillResults, fact(w.drive, driveInfo(active)),
+    const results = () => sheet(w.drillResults, fact(w.drive, driveInfo(drive)),
       warning(w.drillPending),
       fields.key ? null : el('p', 'muted', w.drillSkipped),
       fact(w.drillKit, w['kit_' + report.recovery_kit] || w.unknown),
-      ...rows, raw(w.technical, report), actions(close(), button(w.adjust, show)))
+      ...rows, raw(w.technical, report),
+      el('section', 'workItem',
+        el('h3', '', w.drillSave), el('p', 'muted', w.drillOptionalSave),
+        el('div', 'driveChoices',
+          button(w.drillSaveVault, () => exportDrill(drive, report, false, results), 'drillSaveVault'),
+          button(w.drillSaveFolder, () => exportDrill(drive, report, true, results), 'drillSaveFolder'))),
+      actions(close(), button(w.adjust, show)))
+    results()
   }
   show()
 }

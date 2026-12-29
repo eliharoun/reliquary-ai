@@ -1,0 +1,12 @@
+Reliquary AI · Offline recovery drill
+
+Vault             {vault}
+Recovery kit      {kit}
+Protection        {protection}
+Isolation verified  {verified}
+Capability passes   {passes}
+
+This snapshot records inspection results. It does not authorize a launch.
+A skipped check is not a pass. See report.json for individual measurements.
+
+Model ID                               Status

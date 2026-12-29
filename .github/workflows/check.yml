@@ -109,6 +109,7 @@ jobs:
           python3 -B tests/gallery.py
           python3 -B tests/gallery_jobs.py
           python3 -B tests/transfer_usage.py
+          python3 -B tests/drill_export.py
           python3 -B tests/gallery_undo.py
           python3 -B tests/gallery_history.py
           python3 -B tests/gallery_finish.py

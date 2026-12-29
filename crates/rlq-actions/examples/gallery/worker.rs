@@ -297,6 +297,13 @@ enum Request {
     Import {
         index: String,
     },
+    Drillexport {
+        #[serde(default, deserialize_with = "selected_value")]
+        folder: Option<PathBuf>,
+    },
+    Drillsave {
+        hash: String,
+    },
     Drill {
         key: Option<String>,
         version: Option<String>,
@@ -623,6 +630,8 @@ struct Session {
     review: Option<DesktopReview>,
     #[cfg(target_os = "macos")]
     client_change: Option<(String, ClientChange)>,
+    drill: Option<DrillSnapshot>,
+    export: Option<DrillExport>,
     sizing: Option<SizingReview>,
     conversion: Option<ConversionReview>,
     emergency: Option<DesktopEmergency>,
@@ -829,6 +838,8 @@ impl Session {
         self.present(DesktopReview::preference(context, input, &expected)?)
     }
     fn handle(&mut self, req: Request) -> Result<Value> {
+        let drill = self.drill.take();
+        let export = self.export.take();
         let pending = self.review.take();
         #[cfg(target_os = "macos")]
         let client_change = self.client_change.take();
@@ -1492,13 +1503,34 @@ impl Session {
                 return self.present(review);
             }
             Request::Drill { key, version } => {
-                let cx = self.current()?;
-                let report = match (key, version) {
-                    (None, None) => cx.drill()?,
-                    (Some(key), pin) => cx.drill_with_runtime(&key, pin.as_deref())?,
-                    _ => return Err(Fault::Invalid),
-                };
-                return Ok(json!(report));
+                let snapshot = self
+                    .current()?
+                    .drill_snapshot(key.as_deref(), version.as_deref())?;
+                let report = json!(snapshot.report());
+                self.drill = Some(snapshot);
+                return Ok(report);
+            }
+            Request::Drillexport { folder } => {
+                self.current()?;
+                let review = drill.ok_or(Fault::Changed)?.review(folder)?;
+                let mut value = review.preview().clone();
+                value
+                    .as_object_mut()
+                    .ok_or(Fault::Invalid)?
+                    .insert("report".into(), json!(review.report()));
+                self.export = Some(review);
+                return Ok(value);
+            }
+            Request::Drillsave { hash } => {
+                self.current()?;
+                let review = export.ok_or(Fault::Changed)?;
+                let folder = review
+                    .preview()
+                    .get("folder")
+                    .cloned()
+                    .ok_or(Fault::Invalid)?;
+                review.approve(&hash)?;
+                return Ok(json!({"saved":true,"folder":folder}));
             }
             Request::Helpers { drive } => {
                 let report = self.connected_context(&drive)?.helper_preview()?;
@@ -2464,6 +2496,8 @@ pub fn run() -> io::Result<()> {
         review: None,
         #[cfg(target_os = "macos")]
         client_change: None,
+        drill: None,
+        export: None,
         sizing: None,
         conversion: None,
         emergency: None,
@@ -2504,6 +2538,8 @@ pub fn run() -> io::Result<()> {
                 {
                     session.client_change = None;
                 }
+                session.drill = None;
+                session.export = None;
                 session.sizing = None;
                 session.conversion = None;
                 session.candidates.clear();

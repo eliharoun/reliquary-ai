@@ -2,6 +2,7 @@
 mod comparison;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod diagnostic;
+mod drill;
 mod resume;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod serving;
@@ -440,6 +441,8 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
         2 => Some(Cmd::Check {
             model: Some(line("choose-model")?),
             drill: false,
+            save_report: false,
+            report_to: None,
             verify_key: None,
             engine_version: None,
             sources: false,
@@ -490,6 +493,8 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
         11 => Some(Cmd::Check {
             model: Some(menu_required("choose-model")?),
             drill: false,
+            save_report: false,
+            report_to: None,
             verify_key: None,
             engine_version: None,
             sources: false,
@@ -572,6 +577,17 @@ fn comparison_unavailable() -> (u8, Value) {
 
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    // Reject saved plans and piped input before loading any approval.
+    if let Some(Cmd::Check {
+        save_report,
+        report_to,
+        ..
+    }) = &o.command
+        && (*save_report || report_to.is_some())
+    {
+        *action = "check.drill";
+        return drill::export(o, interactive && io::stdout().is_terminal());
+    }
     // Never consume a stored approval or read a prompt from a pipe for execution.
     if !o.dry_run
         && matches!(
@@ -1916,6 +1932,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Check {
             model,
             drill,
+            save_report,
+            report_to,
             verify_key,
             engine_version,
             sources,
@@ -1924,7 +1942,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             from,
             restore_to,
         }) => {
-            if (!drill && (verify_key.is_some() || engine_version.is_some()))
+            if save_report
+                || report_to.is_some()
+                || (!drill && (verify_key.is_some() || engine_version.is_some()))
                 || (engine_version.is_some() && verify_key.is_none())
             {
                 return Err(Fault::Invalid);
@@ -1936,7 +1956,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             } else {
                 if drill {
                     *action = "check.drill";
-                    if stored.is_some() || o.yes || o.dry_run {
+                    if stored.is_some() || o.yes || o.dry_run || o.permanently {
                         return Err(Fault::Invalid);
                     }
                     let report = match verify_key {

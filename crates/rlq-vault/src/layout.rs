@@ -218,6 +218,9 @@ impl Transaction<'_> {
     pub fn record(&self, operation: Uuid, phase: Phase, action: &str) -> Result<()> {
         self.record_as(operation, phase, action, "cli")
     }
+    pub fn drill_event(&self, operation: Uuid, phase: Phase, caller: &str) -> Result<()> {
+        self.record_as(operation, phase, "drill_export", caller)
+    }
     pub(crate) fn record_as(
         &self,
         operation: Uuid,

@@ -1,4 +1,6 @@
 mod adoption;
+mod drill_export;
+pub use drill_export::{DrillExport, DrillSnapshot};
 mod backup_check;
 mod conversion;
 mod desktop;

@@ -380,7 +380,21 @@ with tempfile.TemporaryDirectory() as tmp:
             dict(path="repair/recovery.bin", status="unverified"),
         ]
         payload.write_bytes(b"bad")
+        reports = root / "reports"
+        reports.mkdir(mode=0o700)
+
+        def save_drill(snapshot):
+            preview = send("drillexport", folder=str(reports))
+            assert preview["report"] == snapshot
+            assert send("drillsave", hash=preview["hash"])["saved"]
+            bundle = reports / preview["folder"]
+            assert json.loads((bundle / "report.json").read_bytes())["report"] == snapshot
+            summary = (bundle / "report.txt").read_text()
+            for item in snapshot["outcomes"]:
+                assert item["model_id"] in summary and item["status"] in summary
+
         mixed = send("drill")
+        save_drill(mixed)
         assert sorted(row["status"] for row in mixed["outcomes"]) == [
             "archive_only", "failed_verification"
         ]
@@ -607,6 +621,7 @@ tasks:
             send("compare", **dict(comparison, **invalid), error="INVALID_INPUT")
         send("compare", **dict(pinned, key="bad"), error="IDENTITY_UNCONFIRMED")
         assert unchanged == saved_state()
+        save_drill(send("drill", key=KEY, version="v1.0.0"))
         assert (folder / "model.gguf").read_bytes() == example
         send("import", index="0", error="PLAN_CHANGED")
         approve(send("wish", repo="example/first"))

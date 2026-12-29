@@ -311,6 +311,12 @@ enum Cmd {
         model: Option<String>,
         #[arg(long,conflicts_with_all=["model","no_repair","quick","from","restore_to"])]
         drill: bool,
+        #[cfg(unix)]
+        #[arg(long, requires = "drill", conflicts_with_all=["model","no_repair","quick","from","restore_to","sources","report_to"])]
+        save_report: bool,
+        #[cfg(unix)]
+        #[arg(long, requires = "drill", value_name = "FOLDER", conflicts_with_all=["model","no_repair","quick","from","restore_to","sources","save_report"])]
+        report_to: Option<PathBuf>,
         #[arg(long, requires = "drill", conflicts_with_all=["model","sources"])]
         verify_key: Option<String>,
         #[arg(long, requires = "verify_key")]
@@ -521,16 +527,20 @@ enum Setting {
     },
 }
 
-#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
-fn judge_id(value: &str) -> std::result::Result<String, String> {
-    let canonical = value.len() == 36
+#[cfg(unix)]
+fn canonical_id(value: &str) -> bool {
+    value.len() == 36
         && value.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
             14 => b == b'7',
             19 => matches!(b, b'8' | b'9' | b'a' | b'b'),
             _ => b.is_ascii_hexdigit() && !b.is_ascii_uppercase(),
-        });
-    if canonical {
+        })
+}
+
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+fn judge_id(value: &str) -> std::result::Result<String, String> {
+    if canonical_id(value) {
         Ok(value.to_owned())
     } else {
         Err(t("compare-judge-id-error"))

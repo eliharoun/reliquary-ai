@@ -77,6 +77,11 @@ help = Reliquary AI · Local model archives
     save --later OWNER/MODEL   Remember a repository locally.
     check --sources            Review public source changes with approval.
     check --drill              Verify every model offline and report gaps.
+    check --drill --vault PATH --save-report
+                               Review saving both reports in the vault.
+    check --drill --vault PATH --report-to FOLDER
+                               Review saving them under an existing folder.
+                               Both options require terminal approval.
     open                       Show local requirements if chat cannot start.
     shrink MODEL --dry-run     Inspect the precision of the stored weights.
     shrink MODEL --check-imatrix DIR --dry-run
@@ -509,6 +514,15 @@ drill-kit-unverified = Recovery kit not verified. Run vault kits with an indepen
 drill-kit-unreadable = Cannot inspect recovery kits. Check the recovery folder and keep separate media.
 drill-identity = Files match the signed record. The model identity is unconfirmed.
 drill-incomplete = Offline drill incomplete. The app stayed offline. No runtime was launched. Network access, DNS, inherited handles and local sockets remain untested.
+drill-export-title = Review saving report.txt and report.json in a new folder
+drill-export-count = Models checked
+drill-export-bytes = Combined size in bytes
+drill-export-privacy = Anyone who can read these files can see vault and model
+    IDs, verification results and any runtime or device measurements.
+    The reports exclude prompts, local paths and credentials.
+drill-export-hash = Report plan hash
+drill-export-type = Type the full report plan hash to save both files. Enter cancels.
+drill-export-saved = Saved both drill reports.
 space-preview = Existing backups to consider on a separate drive. Allow more for
     filesystem overhead. Refresh the estimates before saving.
     A projected copy offers no protection yet.

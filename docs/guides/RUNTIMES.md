@@ -174,6 +174,23 @@ uses the runtime key to check recovery media. Use `vault kits --verify-key KEY`
 with an independently obtained kit key to check an archive. Keep separate
 offline recovery media even when every model passes verification.
 
+### Save an offline drill report
+
+The check leaves no report files by default. In the Mac results, find **Keep a copy** and choose **Save report to vault** or **Choose another folder**. Review the destination and select **Save report**. For a read-only vault, choose a writable folder outside your vaults and private profile.
+
+On Unix, use one of these commands in a terminal. Replace the example paths with existing absolute paths.
+
+```sh
+rlq --vault /Volumes/Travel check --drill --save-report
+rlq --vault /Volumes/Travel check --drill --report-to /Volumes/Backup/Reports
+```
+
+Check the destination, then enter the full report plan hash shown in the terminal. Press Enter without a hash to cancel. Each review expires after five minutes. If it expires, run the check again.
+
+Open the new `drill-<id>` folder to read `report.txt` or inspect `report.json` for detailed results. Anyone with access can see vault and model IDs, check outcomes and any collected runtime and performance details. Choose a private folder and check its sync settings.
+
+**Saving an incomplete drill still returns exit 6.** Look for “Saved both drill reports” to confirm the files were saved. A report records what the check observed at the time. Run a new check after changes. An interrupted save may leave a hidden folder ending in `.partial`. Keep it separate from completed reports.
+
 ## Fetch a runtime for a separate offline installation
 
 This development workflow needs an eligible **latest stable** release and
