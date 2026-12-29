@@ -199,6 +199,11 @@ nonstandard selection. The fetch preview contacts GitHub for metadata.
 Only approval allows the archives to transfer. The source archive comes
 from the exact commit on codeload.github.com. Runtime archives come from
 GitHub releases and may use release-assets.githubusercontent.com.
+Choose a private destination outside all vaults, sealed models, recovery
+exports and the Reliquary AI profile. A disconnected drive’s remembered
+location is still protected. Leave both folders in place during the transfer.
+Replacing a signed record with an identical copy requires a new preview.
+
 Keep the original signed records available until the fetch finishes. The
 command reopens and authenticates them between archives and before renaming
 the completed folder. If a record changes or disappears, review the current

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Bind runtime downloads to reviewed records and protected destinations · 29 December 2026
+
+D607 updates engine, actions, vault promotion, runtime guides and transfer tests. Old fixture accepted a disconnected path and a replaced signed input directory. New loopback tests stop on path, permission, marker and identical record changes, including before delivery. The anonymous public metadata check still found v1.2.0 missing all five standard and seventeen extended assets. No runtime qualified. Workspace passed 454 with 41 ignored. Signed fetch, interrupted install and removal matrix, runtime inventory, Mach-O and cache checks, provider review with runtime selection, builds, formatting, Clippy, policy, schema regeneration and comparison, language, cargo-deny and diff checks exited 0. Intel macOS HTTPS actions and Linux x64 and ARM64 engine and vault tests compiled only. Actual publisher, native loader, live inference, hosted CI, hardware and gates remain pending.
+
 ## 1.4 • Refuse nested vault creation and protected backup targets · 29 December 2026
 
 D606 updates vault layout, filesystem, actions, backup guide, CI and nested vault tests. Before the change, a nested vault created inside sealed files accepted a backup and the enclosing model then failed verification. New disposable tests rejected creation and moved targets under protected folders, stale single and batch approvals and a case variant of a disconnected path. Sibling backup and source verification passed. Workspace passed 452 with 41 ignored. Backup, backup checks, management, gallery, desktop donors, emergency and multi-rescue passed. Workspace and gallery builds, format, Clippy, schema regeneration and comparison, policy, language, dependency, diff and offline action compile checks for Intel macOS and both Linux targets exited 0. Hosted CI, hardware and gates remain pending.

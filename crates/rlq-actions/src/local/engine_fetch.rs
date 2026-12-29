@@ -9,6 +9,24 @@ use rlq_source::hub;
 use rlq_vault::fsx::Stamp;
 use std::collections::BTreeMap;
 
+// Absolute handles survive a rename. Bind both ends to the paths the user
+// selected, including across metadata lookups and delivery redirects.
+fn locations(input: &Directory, path: &Path, output: &Directory, to: &str) -> Result<()> {
+    let (named, leaf) = parent(Path::new(to)).map_err(|_| Fault::Changed)?;
+    if named.identity() != output.identity()
+        || Directory::absolute(path)
+            .map_err(|_| Fault::Changed)?
+            .identity()
+            != input.identity()
+    {
+        return Err(Fault::Changed);
+    }
+    output.require_local_write().map_err(|_| Fault::Changed)?;
+    output
+        .require_restore_location(leaf)
+        .map_err(|_| Fault::Changed)
+}
+
 #[derive(Default)]
 struct Prior {
     staging: Option<(Directory, FetchSnapshot)>,
@@ -213,7 +231,7 @@ impl Context {
         let binding = profile.binding(self)?;
         let vault = self.open()?;
         let generation = vault.generation(&self.vault)?;
-        let (parent, _) = self.fetch_dirs(&path, &to)?;
+        let (parent, _) = self.fetch_dirs(&path, &to, saved.is_some())?;
         let signer = records::digest(
             records::public(&key)
                 .map_err(|_| Fault::UnknownIdentity)?
@@ -234,11 +252,11 @@ impl Context {
             }) => (missing_digests.clone(), annotation.clone()),
             Some(_) => return Err(Fault::Changed),
             None => publisher(&version, &set, || {
-                parent.verify()?;
                 prior.verify(&set)?;
                 set.verify_records(&dir, &key).map_err(|_| Fault::Changed)?;
                 generation.verify()?;
-                profile.verify(self, &binding)
+                profile.verify(self, &binding)?;
+                locations(&dir, &path, &parent, &to)
             })?,
         };
         let input = Input::FetchEngine {
@@ -261,8 +279,14 @@ impl Context {
         Ok(input)
     }
 
-    fn fetch_dirs(&self, path: &Path, to: &str) -> Result<(Directory, String)> {
+    fn fetch_dirs(&self, path: &Path, to: &str, reviewed: bool) -> Result<(Directory, String)> {
         let dst = host_path(to.into())?;
+        let refusal = if reviewed {
+            Fault::Changed
+        } else {
+            Fault::Invalid
+        };
+        outside_remembered(&self.raw_catalogue()?, &dst).map_err(|_| refusal.clone())?;
         let root = dst.parent().ok_or(Fault::Invalid)?;
         separate(path, root)?;
         for reserved in [&self.vault, &self.home] {
@@ -270,6 +294,7 @@ impl Context {
             separate(root, reserved)?;
         }
         let (dir, name) = parent(&dst)?;
+        dir.require_restore_location(name).map_err(|_| refusal)?;
         dir.require_local_write()?;
         if dir
             .entries()?
@@ -316,7 +341,7 @@ impl Context {
         let path = self.engine_source.as_ref().ok_or(Fault::Invalid)?;
         let profile = Profile::capture(self)?;
         let binding = profile.binding(self)?;
-        let (root, name) = self.fetch_dirs(path, to)?;
+        let (root, name) = self.fetch_dirs(path, to, apply.is_some() || recheck.is_some())?;
         let v = self.open()?;
         let dir = Directory::absolute(path)?;
         let set = FetchSet::review(&dir, version, key, *all, target.as_deref()).map_err(fault)?;
@@ -334,11 +359,11 @@ impl Context {
             prior.verify(&set)?;
             set.verify_records(&dir, key).map_err(|_| Fault::Changed)?;
             generation.verify()?;
-            root.verify()?;
             profile.verify(self, &binding)?;
             if let Some(approval) = &apply {
                 (approval.verify_profile)()?;
             }
+            locations(&dir, path, &root, to)?;
             if let Some(p) = expected {
                 let now = Timestamp::now().as_second();
                 if now < p.created_at || now >= p.expires_at {
@@ -391,6 +416,7 @@ impl Context {
             path,
             dir.identity().device,
             dir.identity().inode,
+            set.record_snapshot(),
             v.descriptor_digest(),
             &files,
             prior.staging.as_ref().map(|(_, snapshot)| snapshot),
@@ -498,15 +524,28 @@ impl Context {
                 sink.finish()?;
             }
             verify_profile()?;
-            set.audit(&stage, &root, version, key).map_err(fault)?;
-            current()?;
-            root.promote(&tmp, stage.identity(), &root, &name)?;
+            let checked = set.audit(&stage, &root, version, key).map_err(fault)?;
+            let mut refusal = None;
+            let promoted = root.promote_guarded(&tmp, stage.identity(), &root, &name, || {
+                current()
+                    .and_then(|()| {
+                        set.verify_snapshot(&stage, &checked)
+                            .map_err(|_| Fault::Changed)
+                    })
+                    .map_err(|reason| {
+                        refusal = Some(reason);
+                        Failure::io(ErrorKind::Interrupted)
+                    })
+            });
+            promoted.map_err(|error| refusal.unwrap_or_else(|| error.into()))?;
             let published = root.child(&name)?;
             if published.identity() != stage.identity() {
                 return Err(Fault::Changed);
             }
             set.audit(&published, &root, version, key).map_err(fault)?;
             current()?;
+            set.verify_snapshot(&published, &checked)
+                .map_err(|_| Fault::Changed)?;
         }
         Ok(Fetch {
             root,

@@ -306,12 +306,28 @@ impl Directory {
         destination: &Directory,
         final_name: &str,
     ) -> Result<()> {
+        self.promote_guarded(name, expected, destination, final_name, || Ok(()))
+    }
+    /// Refresh the caller's authority after syncing the stage. Recheck both
+    /// named directories before committing the exclusive rename.
+    pub fn promote_guarded(
+        &self,
+        name: &str,
+        expected: Object,
+        destination: &Directory,
+        final_name: &str,
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         ensure(
             paths::component(final_name) && self.identity.device == destination.identity.device,
         )?;
         let staged = self.child(name)?;
         ensure(staged.identity == expected)?;
         staged.file.sync_all()?;
+        destination.verify()?;
+        destination.check_alias(final_name)?;
+        staged.verify()?;
+        authorize()?;
         destination.verify()?;
         destination.check_alias(final_name)?;
         staged.verify()?;
@@ -2270,6 +2286,41 @@ impl Directory {
         parent.file.sync_all()?;
         Ok(())
     }
+}
+
+#[test]
+fn promotion_rechecks_authority_and_named_directories() -> Result<()> {
+    let temp = std::env::temp_dir().canonicalize()?;
+    let name = super::temporary()?;
+    let root = Directory::absolute(&temp)?.mkdir(&name)?;
+    let path = temp.join(name);
+    let stage = root.mkdir("stage")?;
+    let dest = root.mkdir("destination")?;
+    let denied = Failure::io(io::ErrorKind::PermissionDenied);
+    assert_eq!(
+        root.promote_guarded("stage", stage.identity(), &dest, "final", || Err(denied)),
+        Err(denied)
+    );
+    stage.verify()?;
+    assert!(dest.entries()?.is_empty());
+    for leaf in ["stage", "destination"] {
+        let original = path.join(leaf);
+        let moved = path.join("moved");
+        let result = root.promote_guarded("stage", stage.identity(), &dest, "final", || {
+            std::fs::rename(&original, &moved)?;
+            root.mkdir(leaf)?;
+            Ok(())
+        });
+        assert!(result.is_err());
+        std::fs::remove_dir(&original)?;
+        std::fs::rename(&moved, &original)?;
+        stage.verify()?;
+        assert!(dest.entries()?.is_empty());
+    }
+    std::fs::remove_dir(path.join("stage"))?;
+    std::fs::remove_dir(path.join("destination"))?;
+    std::fs::remove_dir(path)?;
+    Ok(())
 }
 
 #[test]

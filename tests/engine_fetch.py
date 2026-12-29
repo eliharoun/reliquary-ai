@@ -2,6 +2,7 @@
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -29,6 +30,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith(API):
             s.metadata.append(self.path)
         if self.path == API+"releases/latest":
+            if s.mode=="replace-records" and len(s.metadata)==1:
+                original=s.records.with_name("original-records")
+                s.records.rename(original)
+                shutil.copytree(original,s.records)
             if s.mode=="resume-metadata":
                 (s.resume/TARGET/ASSET).write_bytes(ARCHIVE[:13])
             if s.mode=="metadata-host":
@@ -57,6 +62,13 @@ class Handler(BaseHTTPRequestHandler):
                 (s.records/"source.json.sig").rename(s.records/"withdrawn")
         elif self.path == PATH:
             s.requests.append("github")
+            if s.mode=="move-output":
+                s.output.rename(s.output.with_name("moved-output"))
+                s.output.mkdir(mode=0o700)
+            if s.mode=="mark-output":
+                (s.output/".reliquary").mkdir()
+            if s.mode=="expose-output":
+                s.output.chmod(0o755)
             if s.mode=="resume-redirect":
                 (s.resume/"unlisted").write_bytes(b"extra")
             if s.mode=="redirect-stage":
@@ -110,8 +122,8 @@ def exercise(root,s):
     (src/TARGET/"engine.json.sig").write_bytes((FIX/"source/tar.sig").read_bytes())
     env=dict(HOME=str(root), RELIQUARY_HOME=str(root/"state"), RLQ_FIXTURE_CA=(root/"ca.pem").read_text(),
              RLQ_FIXTURE_PORT=str(s.server_port))
-    def call(*args, fail=False):
-        p=subprocess.run([BIN,"--vault",vault,"--json",*args],env=env,capture_output=True,timeout=40)
+    def call(*args, fail=False, drive=vault, profile=env):
+        p=subprocess.run([BIN,"--vault",drive,"--json",*args],env=profile,capture_output=True,timeout=40)
         assert (p.returncode!=0)==fail,(args[:2],p.returncode,p.stdout[:500],p.stderr[:250])
         for secret in [b"private-sentinel",KEY.encode(),str(src).encode()]:
             assert secret not in p.stdout+p.stderr
@@ -121,6 +133,77 @@ def exercise(root,s):
     s.mode="ok"
     s.metadata=[]
     s.requests=[]
+
+    s.records=src
+    s.output=dest.parent
+    s.mode="replace-records"
+    error=call(*args,"--dry-run",fail=True)["error"]
+    assert error["code"]=="PLAN_CHANGED" and s.metadata==[API+"releases/latest"],error
+    src.rename(root/"replacement-records")
+    (root/"original-records").rename(src)
+    for s.mode in ("move-output","mark-output","expose-output"):
+        s.requests=[]
+        error=call(*args,"--yes",fail=True)["error"]
+        assert error["code"]=="PLAN_CHANGED" and s.requests==["source","github"],(error,s.requests)
+        if s.mode=="move-output":
+            assert not list(s.output.iterdir())
+            s.output.rmdir()
+            (root/"moved-output").rename(s.output)
+        if s.mode=="mark-output":
+            (s.output/".reliquary").rmdir()
+        s.output.chmod(0o700)
+        assert not dest.exists()
+        assert all(p.name.endswith(".partial") for p in s.output.iterdir())
+    s.mode="ok"
+    s.metadata=[]
+    s.requests=[]
+
+    def protected(folder):
+        fetch=[*args[:6],folder/"download",*args[7:]]
+        for mode in ["--dry-run","--yes"]:
+            before=folder.stat().st_mtime_ns
+            error=call(*fetch,mode,fail=True)["error"]
+            assert error["code"]=="INVALID_INPUT",error
+            assert not s.metadata and not s.requests
+            assert folder.stat().st_mtime_ns==before and not (folder/"download").exists()
+
+    # A blank mount point still belongs to the disconnected drive.
+    remembered=root/"remembered"
+    call("vault","create","--yes",drive=remembered)
+    remembered.rename(root/"disconnected")
+    remembered.mkdir(mode=0o700)
+    protected(remembered)
+
+    # An unregistered vault must also be recognised without the private profile.
+    other=root/"other"
+    profile=dict(env,RELIQUARY_HOME=str(root/"other-state"))
+    call("vault","create","--yes",drive=other,profile=profile)
+    protected(other/"models")
+
+    # A damaged detached seal appears above the unchanged output directory
+    # after review. Never contact even the release metadata endpoint.
+    sample=root/"sample"
+    sample.mkdir()
+    (sample/"data").write_bytes(b"example")
+    call("add",sample,"--yes",drive=other,profile=profile)
+    model,=(other/"models/sample").iterdir()
+    detached=root/"detached"
+    folder=detached/"files"
+    folder.mkdir(parents=True,mode=0o700)
+    fetch=[*args[:6],folder/"download",*args[7:]]
+    stale=root/"detached-fetch.json"
+    stale.write_text(json.dumps(call(*fetch,"--dry-run")["data"]))
+    s.metadata=[]
+    (detached/"repair").mkdir()
+    marker="repair/model.json.sig.copy"
+    (detached/marker).write_bytes((model/marker).read_bytes())
+    modified=folder.stat().st_mtime_ns
+    error=call("--apply-plan",stale,"--yes",*fetch,fail=True)["error"]
+    assert error["code"]=="PLAN_CHANGED",error
+    assert not s.metadata and not s.requests
+    assert folder.stat().st_mtime_ns==modified and not list(folder.iterdir())
+    protected(folder)
+
     before={p:p.stat().st_mtime_ns for p in root.rglob("*")}
     plan=call(*args,"--dry-run")["data"]
     assert plan["network"] and not plan["execution"] and plan["download_bytes"]==len(SOURCE)+len(ARCHIVE)
@@ -137,11 +220,23 @@ def exercise(root,s):
     saved.write_text(json.dumps(plan))
     record=src/TARGET/"engine.json"
     raw=record.read_bytes()
+    s.metadata=[]
+    old=record.with_name("original")
+    record.rename(old)
+    record.write_bytes(raw)
+    error=call("--apply-plan",saved,"--yes",*args,fail=True)["error"]
+    assert error["code"]=="PLAN_CHANGED" and not s.metadata and not s.requests,error
+    old.replace(record)
     record.write_bytes(raw+b" ")
     call("--apply-plan",saved,"--yes",*args,fail=True)
     record.write_bytes(raw)
+    # Refresh the saved approval after the deliberate record changes so
+    # publisher failures exercise the online check rather than a stale plan.
+    saved.write_text(json.dumps(call(*args,"--dry-run")["data"]))
     for s.mode in ["mismatch","unstable","missing","tag","lost-checksum"]:
+        s.metadata=[]
         call("--apply-plan",saved,"--yes",*args,fail=True)
+        assert s.metadata and s.metadata[0]==API+"releases/latest",s.mode
     assert not s.requests and not dest.exists()
     s.records=src
     s.profile=root/"state"
