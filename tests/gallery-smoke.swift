@@ -1530,6 +1530,9 @@ func smoke(_ host: Host) {
       one('.toolKey').dispatchEvent(new Event('input'))
       click('.checkShrinkTool')
       await wait(()=>one('.quantizerCacheManage'))
+      const staging=one('.quantizerStaging').innerText
+      if(!staging.includes('Required bundled libraries')||!staging.includes('Temporary private space for startup files'))
+        throw Error(staging)
       const result=one('.quantizerCache').innerText
       if(!result.includes(cached?'Private copy verified':'No private copy on this Mac')||
          result.includes('Space for a private copy')===cached)throw Error(result)

@@ -144,6 +144,8 @@ pub struct QuantizerInventory {
     pub imports_matched: bool,
     /// Unpacked executable and statically imported bundled libraries only.
     pub startup_code_bytes: Option<u64>,
+    pub startup_library_count: Option<usize>,
+    pub session_peak_bytes: Option<u64>,
     pub companion_sha256: Option<String>,
     /// Additional space in the private profile, excluding the reserve.
     /// A paired target has no single verified cache.
@@ -167,6 +169,7 @@ pub fn quantizer_inventory(
         source,
         items,
         cache,
+        tool,
     } = installed(root, version, signer, false, Some(target), Some(home))?;
     let main = items.iter().find(|e| e.target == target).ok_or(Payload)?;
     let companion_sha256 = items
@@ -181,15 +184,30 @@ pub fn quantizer_inventory(
             .iter()
             .all(|e| e.static_dependencies == DependencyStatus::Matched),
         startup_code_bytes: main.quantizer_startup_bytes,
+        startup_library_count: tool.as_ref().map(|t| t.libraries()),
+        session_peak_bytes: tool.as_ref().map(|t| t.peak()),
         companion_sha256,
         cache,
     })
 }
 
 struct Installed {
+    tool: Option<quantizer::Tool>,
     source: SourceEvidence,
     items: Vec<Evidence>,
     cache: Option<CacheCost>,
+}
+
+pub(super) fn reviewed_tool(
+    root: &Directory,
+    home: &Directory,
+    version: &str,
+    signer: &str,
+    target: &str,
+) -> Result<quantizer::Tool, Failure> {
+    installed(root, version, signer, false, Some(target), Some(home))?
+        .tool
+        .ok_or(Payload)
 }
 
 fn installed(
@@ -218,6 +236,7 @@ fn installed(
     // CachePlan. Never report a partial copy as a match for that pair.
     let single_home = home.filter(|_| ids.len() == 1);
     let mut cache = None;
+    let mut tool = None;
     for id in ids {
         let dir = root.child(id)?;
         dir.require_local_write()?;
@@ -233,7 +252,18 @@ fn installed(
             return Err(Payload);
         }
         let (evidence, stamps) = if let Some(home) = single_home {
-            let copy = CachePlan::review_checked(&dir, home, version, signer, item)?;
+            if item.quantizer_imports.is_some() {
+                tool = Some(quantizer::Tool::select(
+                    &item,
+                    home.available()?.0,
+                    &initial,
+                    &dir,
+                )?);
+            }
+            let mut copy = CachePlan::review_checked(&dir, home, version, signer, item)?;
+            if let Some(tool) = &mut tool {
+                tool.snapshot = copy.snapshot.take();
+            }
             cache = Some(CacheCost {
                 verified: copy.present(),
                 peak_bytes: copy.peak_bytes(),
@@ -261,6 +291,7 @@ fn installed(
     }
     root.verify()?;
     Ok(Installed {
+        tool,
         source,
         items,
         cache,

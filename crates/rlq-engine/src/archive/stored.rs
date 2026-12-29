@@ -8,7 +8,9 @@ mod fetch;
 pub use fetch::{FetchSet, FetchSnapshot};
 mod code;
 pub(crate) use code::{Asset, SelectedCode};
+mod quantizer;
 pub(crate) mod selection;
+pub use quantizer::{QuantizerPlan, QuantizerSession};
 mod set;
 pub use selection::select;
 mod source;
@@ -381,6 +383,7 @@ fn startup_imports_are_transitive_and_cycle_safe() {
 }
 
 struct Checked {
+    quantizer_imports: Option<BTreeSet<String>>,
     required: BTreeSet<String>,
     roles: Vec<File>,
     proof: Option<rlq_vault::disk::assets::AssetProof>,
@@ -515,7 +518,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
     let quantizer_sha256 = quantizer.map(|f| f.sha256.clone());
     // Separate executables in one signed archive have different import graphs.
     // A companion archive needs cross-archive resolution before we can count it.
-    let quantizer_startup_bytes = match quantizer {
+    let (quantizer_imports, quantizer_startup_bytes) = match quantizer {
         Some(tool) if review.is_some() && !target.ends_with("-cuda") => {
             let graph = if tool_review.is_some() {
                 &tool_edges
@@ -523,18 +526,18 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
                 &edges
             };
             let imports = startup_imports(&tool.path, graph).ok_or(Payload)?;
-            Some(
-                imports
-                    .iter()
-                    .try_fold(tool.size, |total, path| {
-                        total.checked_add(*inv.files.get(path)?)
-                    })
-                    .ok_or(Payload)?,
-            )
+            let size = imports
+                .iter()
+                .try_fold(tool.size, |total, path| {
+                    total.checked_add(*inv.files.get(path)?)
+                })
+                .ok_or(Payload)?;
+            (Some(imports), Some(size))
         }
-        _ => None,
+        _ => (None, None),
     };
     Ok(Checked {
+        quantizer_imports,
         required,
         roles: m.files,
         proof,

@@ -2029,6 +2029,8 @@ pub struct QuantizerProof {
     pub imports_matched: bool,
     /// Unpacked executable and statically imported bundled libraries only.
     pub startup_code_bytes: Option<u64>,
+    pub startup_library_count: Option<usize>,
+    pub session_peak_bytes: Option<u64>,
     pub cache_verified: Option<bool>,
     pub cache_peak_bytes: Option<u64>,
     pub companion_sha256: Option<String>,

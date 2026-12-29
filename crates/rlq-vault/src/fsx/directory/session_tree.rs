@@ -168,6 +168,27 @@ impl SessionTree {
         self.root.checked_tree(&self.files)
     }
 
+    /// Require a private, non-executable tree and independently re-read each
+    /// staged file against its expected digest. Never accept a subset.
+    pub fn verify_data(
+        &self,
+        path: &std::path::Path,
+        expected: &BTreeMap<String, (u64, String)>,
+    ) -> Result<()> {
+        self.verify(path)?;
+        ensure(self.files.len() == expected.len())?;
+        self.root.checked_data_tree(&self.files)?;
+        for (name, (size, digest)) in expected {
+            let stamp = self.files.get(name).ok_or(INVALID)?;
+            ensure(*size == stamp.len)?;
+            let file = self.root.read_path(name)?;
+            ensure(Stamp::read(&file)? == *stamp)?;
+            ensure(crate::records::hex_digest(crate::disk::sha(file)?) == *digest)?;
+        }
+        self.root.checked_data_tree(&self.files)?;
+        self.verify(path)
+    }
+
     pub fn remove(&mut self) -> Result<()> {
         if self.removed {
             return Ok(());
@@ -228,6 +249,12 @@ fn staged_copy_cleanup() -> std::result::Result<(), Box<dyn std::error::Error>> 
         result?;
         stage.copy("bin/library", home.read("data")?, stamp, &sha, || false)?;
         stage.verify(&root)?;
+        let mut expected = BTreeMap::from([("bin/server".to_owned(), (stamp.len, sha.clone()))]);
+        assert!(stage.verify_data(&root, &expected).is_err());
+        expected.insert("bin/library".to_owned(), (stamp.len, "0".repeat(64)));
+        assert!(stage.verify_data(&root, &expected).is_err());
+        expected.insert("bin/library".to_owned(), (stamp.len, sha.clone()));
+        stage.verify_data(&root, &expected)?;
         let server = root.join("bin/server");
         assert_eq!(server.metadata()?.mode() & 0o7777, 0o600);
         assert_ne!(server.metadata()?.ino(), stamp.inode);
@@ -242,6 +269,7 @@ fn staged_copy_cleanup() -> std::result::Result<(), Box<dyn std::error::Error>> 
                 std::fs::write(root.join("external"), b"keep")?;
             }
             assert!(stage.verify(&root).is_err());
+            assert!(stage.verify_data(&root, &expected).is_err());
             assert!(stage.remove().is_err());
             drop(stage);
             assert!(root.exists());

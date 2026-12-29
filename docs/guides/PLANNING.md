@@ -276,6 +276,25 @@ to approve the copy, then repeat the quantizer check. Unresolved library
 dependencies block copying. A damaged private copy stops the check even
 when the vault copy is intact.
 
+### Allow space for temporary quantizer files
+
+A verified private copy can show **0 B** of additional cache space while
+the quantizer still needs temporary space. When one signed archive contains
+the tool and its required bundled libraries, and the library checks match,
+the report shows two more figures.
+
+- **Required bundled libraries** (`quantizer.startup_library_count`) counts
+  the libraries that would be copied with the quantizer. Zero means the
+  tool needs no libraries from the bundle.
+- **Temporary private staging space** (`quantizer.session_peak_bytes`)
+  includes the quantizer, those libraries and their directories. Each file
+  size rounds up to the local filesystem’s allocation unit.
+
+Budget separately for any missing cache copy, the 2 GiB reserve, input
+and output files, and conversion scratch space. The report omits these
+two estimates for CUDA pairs and unresolved dependencies. The check
+creates no temporary copy and runs no tool.
+
 ### Estimate a target and compare an output
 
 Check an output folder separately. Its provenance cannot be inferred from

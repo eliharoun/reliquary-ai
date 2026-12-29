@@ -1,0 +1,222 @@
+//! Copy only the independently reviewed quantizer startup set. This is
+//! private data, with no executable lease or launch authority.
+use super::*;
+use rlq_vault::fsx::{Object, SessionTree};
+use std::path::{Path, PathBuf};
+
+#[derive(PartialEq)]
+struct Selection {
+    source: Vec<Stamp>,
+    directory: Object,
+    installed: BTreeMap<String, Stamp>,
+    files: BTreeMap<String, (u64, String)>,
+    peak: u64,
+    manifest: String,
+}
+
+pub(super) struct Tool {
+    selection: Selection,
+    pub(super) snapshot: Option<Box<cache::Snapshot>>,
+}
+
+fn allocation<'a>(unit: u64, files: impl Iterator<Item = (&'a str, u64)>) -> Result<u64, Failure> {
+    if unit == 0 {
+        return Err(Payload);
+    }
+    let mut dirs = BTreeSet::new();
+    let mut blocks = 0u64;
+    for (path, size) in files {
+        if !paths::valid(path) || size == 0 {
+            return Err(Payload);
+        }
+        dirs.extend(Path::new(path).ancestors().skip(1));
+        blocks = blocks.checked_add(size.div_ceil(unit)).ok_or(Payload)?;
+    }
+    blocks
+        .checked_add(dirs.len() as u64)
+        .and_then(|v| v.checked_mul(unit))
+        .ok_or(Payload)
+}
+
+impl Tool {
+    pub(super) fn select(
+        item: &Checked,
+        unit: u64,
+        source: &[Stamp],
+        dir: &Directory,
+    ) -> Result<Self, Failure> {
+        let imports = item.quantizer_imports.as_ref().ok_or(Payload)?;
+        let mut files = BTreeMap::new();
+        let mut size = 0u64;
+        for file in &item.roles {
+            match file.role {
+                Role::Quantizer => (),
+                Role::Library if imports.contains(&file.path) => (),
+                _ => continue,
+            }
+            size = size.checked_add(file.size).ok_or(Payload)?;
+            files.insert(file.path.clone(), (file.size, file.sha256.clone()));
+        }
+        if files.len() != imports.len() + 1 || Some(size) != item.evidence.quantizer_startup_bytes {
+            return Err(Payload);
+        }
+        let peak = allocation(unit, files.iter().map(|(p, (n, _))| (p.as_str(), *n)))?;
+        Ok(Self {
+            snapshot: None,
+            selection: Selection {
+                source: source.to_vec(),
+                directory: dir.identity(),
+                installed: item.stamps.clone(),
+                files,
+                peak,
+                manifest: item.evidence.manifest_sha256.clone(),
+            },
+        })
+    }
+    pub(super) fn peak(&self) -> u64 {
+        self.selection.peak
+    }
+    pub(super) fn libraries(&self) -> usize {
+        self.selection.files.len().saturating_sub(1)
+    }
+}
+
+/// Single-use binding to one signed installation and an existing, private,
+/// verified cache. Only the caller can bind this to its approved model plan.
+pub struct QuantizerPlan<'a> {
+    root: &'a Directory,
+    home: &'a Directory,
+    version: &'a str,
+    signer: &'a str,
+    target: &'a str,
+    selection: Selection,
+    snapshot: Box<cache::Snapshot>,
+}
+
+impl<'a> QuantizerPlan<'a> {
+    pub fn review(
+        root: &'a Directory,
+        home: &'a Directory,
+        version: &'a str,
+        signer: &'a str,
+        target: &'a str,
+    ) -> Result<Self, Failure> {
+        let tool = set::reviewed_tool(root, home, version, signer, target)?;
+        Ok(Self {
+            root,
+            home,
+            version,
+            signer,
+            target,
+            selection: tool.selection,
+            snapshot: tool.snapshot.ok_or(Payload)?,
+        })
+    }
+    pub fn manifest_sha256(&self) -> &str {
+        &self.selection.manifest
+    }
+    pub fn peak_bytes(&self) -> u64 {
+        self.selection.peak
+    }
+    fn current(&self) -> Result<(), Failure> {
+        self.snapshot.check_home(self.home)?;
+        let fresh =
+            set::reviewed_tool(self.root, self.home, self.version, self.signer, self.target)?;
+        if fresh.selection != self.selection || fresh.snapshot.is_none() {
+            return Err(Payload);
+        }
+        self.snapshot.check_home(self.home)
+    }
+    /// Consume after approval. Cancellation is checked before private writes,
+    /// during every copy and on both sides of the final revalidation.
+    pub fn stage(
+        self,
+        home_path: &Path,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<QuantizerSession<'a>, Failure> {
+        if cancelled() || Directory::absolute(home_path)?.identity() != self.home.identity() {
+            return Err(Payload);
+        }
+        self.current()?;
+        let payload = self.snapshot.open_payload(self.home)?;
+        let (_, free) = self.home.available()?;
+        if self
+            .peak_bytes()
+            .checked_add(2 << 30)
+            .is_none_or(|n| n > free)
+        {
+            return Err(Failure::Space);
+        }
+        if cancelled() {
+            return Err(Payload);
+        }
+        let mut tree = SessionTree::new(self.home)?;
+        let path = home_path.join(tree.name());
+        for (relative, (size, digest)) in &self.selection.files {
+            let stamp = self
+                .snapshot
+                .stamps
+                .get(&format!("payload/{relative}"))
+                .ok_or(Payload)?;
+            if stamp.len != *size || cancelled() {
+                return Err(Payload);
+            }
+            tree.copy(
+                relative,
+                payload.read_path(relative)?,
+                *stamp,
+                digest,
+                &mut cancelled,
+            )?;
+        }
+        if cancelled() {
+            return Err(Payload);
+        }
+        let session = QuantizerSession {
+            tree,
+            path,
+            plan: self,
+        };
+        session.verify()?;
+        if cancelled() {
+            return Err(Payload);
+        }
+        Ok(session)
+    }
+}
+
+/// No path or file handle can be supplied to a launcher through this type.
+pub struct QuantizerSession<'a> {
+    tree: SessionTree,
+    path: PathBuf,
+    plan: QuantizerPlan<'a>,
+}
+impl QuantizerSession<'_> {
+    pub fn verify(&self) -> Result<(), Failure> {
+        self.plan.current()?;
+        self.tree
+            .verify_data(&self.path, &self.plan.selection.files)?;
+        Ok(())
+    }
+    pub fn remove(mut self) -> Result<(), Failure> {
+        self.tree.remove()?;
+        Ok(())
+    }
+}
+
+#[test]
+fn allocation_counts_each_parent_once_and_rounds_files_separately() {
+    let files = [
+        ("bin/llama-quantize", 4097),
+        ("lib/a", 1),
+        ("lib/deps/b", 2),
+        ("lib/deps/c", 4096),
+    ];
+    assert_eq!(allocation(4096, files.into_iter()).ok(), Some(9 * 4096));
+    for unit in [0, u64::MAX] {
+        assert!(allocation(unit, files.into_iter()).is_err());
+    }
+    for path in ["../escape", "/absolute", "lib//a"] {
+        assert!(allocation(4096, [(path, 1)].into_iter()).is_err());
+    }
+}

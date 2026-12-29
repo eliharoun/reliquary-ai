@@ -491,6 +491,9 @@ shrink-quantizer-inventory = Quantizer files verified. Sizing and execution rema
 shrink-cache-missing = No private copy of this runtime was found.
 shrink-cache-space = Additional space for a private copy
 shrink-cache-pair = Private cache checking is unavailable for this CUDA pair.
+shrink-stage-libraries = Required bundled libraries
+shrink-stage-space = Temporary private staging space
+shrink-stage-scope = Includes rounded file sizes and directories. Allow separately for the private cache, 2 GiB reserve, inputs, outputs and scratch space.
 shrink-tool = No verified quantizer is available. Compression can reduce quality.
     Keep room for both copies and temporary files. The original is unchanged.
 shrink-format = Only one complete F16, BF16 or Q8 GGUF set can be considered.

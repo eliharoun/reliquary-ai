@@ -56,6 +56,8 @@ pub(super) fn quantizer_proof(
         source_sha256: proof.source_sha256,
         imports_matched: proof.imports_matched,
         startup_code_bytes: proof.startup_code_bytes,
+        startup_library_count: proof.startup_library_count,
+        session_peak_bytes: proof.session_peak_bytes,
         companion_sha256: proof.companion_sha256,
         cache_verified: proof.cache.as_ref().map(|c| c.verified),
         cache_peak_bytes: proof.cache.map(|c| c.peak_bytes),

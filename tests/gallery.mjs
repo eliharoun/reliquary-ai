@@ -661,7 +661,8 @@ test('shrink proof is static, bound to the exact parent and scoped to just one t
     tensor_count:1,free_bytes:5000,budget_bytes:0,workspace_bytes:null,output_bytes:null,quantizer_verified:false}
   const safe = {...base,input_kind:'safetensors',eligible_precision:false,conversion_kit_verified:true,conversion_kit:kit}
   const quant = {...proof,target:'macos-arm64-metal',imports_matched:true,executable_sha256:'e'.repeat(64),
-    companion_sha256:null,startup_code_bytes:50,cache_verified:false,cache_peak_bytes:4096}
+    companion_sha256:null,startup_code_bytes:50,session_peak_bytes:8192,startup_library_count:2,
+    cache_verified:false,cache_peak_bytes:4096}
   const gguf = {...base,input_kind:'gguf',eligible_precision:true,conversion_kit_verified:false,quantizer:quant,
     target:{context:512,hypothetical:true,kv_bytes:12,memory_ceiling_bytes:0,weight_ceiling_bytes:0,
       retained_bytes:0,repair_at_ceiling_bytes:0,peak_with_reserve_bytes:0}}
@@ -678,21 +679,30 @@ test('shrink proof is static, bound to the exact parent and scoped to just one t
   for (const change of [{qualified:true},{python:'unknown'},{source_sha256:'bad'},{manifest_sha256:''}])
     assert.equal(shrinkToolMatches({...safe,conversion_kit:{...kit,...change}},fields),false)
   for (const change of [{imports_matched:1},{imports_matched:false},{startup_code_bytes:null},{startup_code_bytes:-1},{executable_sha256:'bad'},{companion_sha256:signer},
+    {session_peak_bytes:null},{session_peak_bytes:undefined},{session_peak_bytes:49},{session_peak_bytes:50.5},
+    {session_peak_bytes:Number.MAX_SAFE_INTEGER+1},{startup_library_count:null},{startup_library_count:undefined},
+    {startup_library_count:4096},{startup_library_count:-1},{startup_library_count:0.5},{startup_library_count:false},
     {cache_verified:1},{cache_verified:null},{cache_verified:undefined},{cache_peak_bytes:null},
     {cache_peak_bytes:-1},{cache_peak_bytes:0.5},{cache_peak_bytes:Number.MAX_SAFE_INTEGER+1},
     {cache_peak_bytes:0},{cache_peak_bytes:49},{cache_verified:true},{cache_key:signer},{cache_verified:null,cache_peak_bytes:null}])
     assert.equal(shrinkToolMatches({...gguf,quantizer:{...quant,...change}},selected),false)
   const cached = {...quant,cache_verified:true,cache_peak_bytes:0}
   assert.ok(shrinkToolMatches({...gguf,quantizer:cached},selected))
-  assert.ok(shrinkToolMatches({...gguf,quantizer:{...quant,imports_matched:false,startup_code_bytes:null}},selected))
+  for (const count of [0,4095])
+    assert.ok(shrinkToolMatches({...gguf,quantizer:{...quant,startup_library_count:count,session_peak_bytes:50}},selected))
+  const unresolved = {...quant,imports_matched:false,startup_code_bytes:null,session_peak_bytes:null,startup_library_count:null}
+  assert.ok(shrinkToolMatches({...gguf,quantizer:unresolved},selected))
+  for (const change of [{session_peak_bytes:0},{session_peak_bytes:8192},{startup_library_count:0}])
+    assert.equal(shrinkToolMatches({...gguf,quantizer:{...unresolved,...change}},selected),false)
   assert.equal(shrinkToolMatches({...gguf,conversion_kit:kit},selected),false)
   assert.equal(shrinkToolMatches({...safe,quantizer:quant},fields),false)
   assert.equal(shrinkToolMatches(gguf,{...selected,context:1024}),false)
   assert.equal(shrinkToolMatches(gguf,{...selected,on:undefined}),false)
-  const cuda = {...quant,target:'linux-x64-cuda',imports_matched:false,startup_code_bytes:null,companion_sha256:signer,
+  const cuda = {...unresolved,target:'linux-x64-cuda',companion_sha256:signer,
     cache_verified:null,cache_peak_bytes:null}
   assert.ok(shrinkToolMatches({...gguf,quantizer:cuda},{...selected,target:cuda.target}))
   for (const change of [{companion_sha256:null},{cache_verified:false},{cache_peak_bytes:0},
+    {session_peak_bytes:50},{startup_library_count:0},
     {cache_verified:true,cache_peak_bytes:0},{cache_verified:false,cache_peak_bytes:4096}])
     assert.equal(shrinkToolMatches({...gguf,quantizer:{...cuda,...change}},{...selected,target:cuda.target}),false)
 })

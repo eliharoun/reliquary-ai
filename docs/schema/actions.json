@@ -8889,6 +8889,14 @@
           "release": {
             "type": "string"
           },
+          "session_peak_bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "signer_sha256": {
             "type": "string"
           },
@@ -8898,6 +8906,14 @@
           "startup_code_bytes": {
             "description": "Unpacked executable and statically imported bundled libraries only.",
             "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "startup_library_count": {
+            "format": "uint",
             "minimum": 0,
             "type": [
               "integer",

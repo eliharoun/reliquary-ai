@@ -970,6 +970,35 @@ fn cache_summary(out: &mut String, item: &Value, flag: &str) {
 }
 
 #[test]
+fn quantizer_staging_requires_a_matched_single_archive() {
+    let render = |matched: bool, companion: bool, count: Option<u64>| {
+        text(&json!({
+            "eligible_precision":true, "execution":false, "quantizer_verified":false,
+            "quantizer":{
+                "imports_matched":matched, "companion_sha256":companion.then(|| "a".repeat(64)),
+                "cache_verified":true, "cache_peak_bytes":0,
+                "session_peak_bytes":2 << 20, "startup_library_count":count
+            }
+        }))
+    };
+    for n in [0, 3] {
+        let output = render(true, false, Some(n));
+        assert!(output.contains(&format!("{}  {n}", t("shrink-stage-libraries"))));
+        assert!(output.contains(&format!("{}  2.00 MiB", t("shrink-stage-space"))));
+        assert!(output.contains(&t("shrink-stage-scope")));
+        assert!(output.contains(&format!("{}  0 B", t("shrink-cache-space"))));
+    }
+    for output in [
+        render(false, false, Some(3)),
+        render(true, true, Some(3)),
+        render(true, false, None),
+    ] {
+        assert!(!output.contains(&t("shrink-stage-space")));
+        assert!(!output.contains(&t("shrink-stage-libraries")));
+    }
+}
+
+#[test]
 fn shrink_distinguishes_private_copy_space_from_cuda_pair_limit() {
     let render = |cached: Option<bool>, peak: Option<u64>, companion: Option<&str>| {
         let target = if companion.is_some() {
@@ -1327,6 +1356,18 @@ fn text(data: &Value) -> String {
                     t("shrink-cache-space"),
                     memory_size(peak)
                 ));
+                if tool.get("imports_matched") == Some(&Value::Bool(true))
+                    && let Some(staging) = tool.get("session_peak_bytes").and_then(Value::as_u64)
+                    && let Some(count) = tool.get("startup_library_count").and_then(Value::as_u64)
+                {
+                    lines.push(format!("{}  {count}", t("shrink-stage-libraries")));
+                    lines.push(format!(
+                        "{}  {}",
+                        t("shrink-stage-space"),
+                        memory_size(staging)
+                    ));
+                    lines.push(t("shrink-stage-scope"));
+                }
             }
         }
         for (key, label) in [

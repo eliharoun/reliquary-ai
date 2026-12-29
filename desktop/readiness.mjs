@@ -389,7 +389,12 @@ async function shrinkToolForm(d, model, report, fields, tool, adjust) {
         kit ? fact(w.shrinkPython, proof.python) : fact(w.runtimeQuantizer, proof.executable_sha256),
         proof.companion_sha256 ? fact(w.shrinkCompanion, proof.companion_sha256) : null,
         kit ? null : fact(w.runtimeDependencies, proof.imports_matched ? w.dependencies_matched : w.dependencies_unresolved),
-        proof.startup_code_bytes ? fact(w.shrinkStartup, bytes(proof.startup_code_bytes)) : null,
+        kit ? null : proof.session_peak_bytes === null ? el('p', 'muted', w.quantizerStagingUnknown) :
+          el('div', 'quantizerStaging',
+            fact(w.quantizerLibraries, proof.startup_library_count),
+            fact(w.shrinkStartup, bytes(proof.startup_code_bytes)),
+            fact(w.quantizerStaging, bytes(proof.session_peak_bytes)),
+            el('p', 'muted', w.quantizerStagingHint)),
         kit ? null : quantizerCacheView(d, data, proof, key),
         warning(w.shrinkStatic), el('p', 'muted', kit ? w.conversionLimits : w.quantizerLimits)),
       fact(w.machine, fields.on || w.thisMac),

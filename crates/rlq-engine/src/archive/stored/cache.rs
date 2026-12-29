@@ -14,6 +14,15 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn open_payload(&self, home: &Directory) -> Result<Directory, Failure> {
+        self.check_home(home)?;
+        let dir = home.child(&self.name)?.child("payload")?;
+        if dir.identity() != self.payload {
+            return Err(Payload);
+        }
+        Ok(dir)
+    }
+
     fn check_tree(&self, root: &Directory) -> Result<(), Failure> {
         root.require_local_write()?;
         let payload = root.child("payload")?;
