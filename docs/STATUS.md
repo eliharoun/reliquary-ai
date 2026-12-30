@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Keep native drill export test promises reachable in WebKit · 30 December 2026
+
+D735 Intel job 163030830091 on b33508d reported an unreachable WebKit completion handler during native drill export and the missing source failure addressed in D720. Local offline export passed. After retaining promises, one Apple silicon run passed and one stopped on CSS focus. Following the active-element check, three consecutive native runs passed. Gallery 104, policy and diff checks passed. Rust unchanged since D734. Hosted confirmation pending.
+
 ## 2.7 • Start a fresh native Ollama chat without reloading the model · 30 December 2026
 
 D734 Apple silicon signed Ollama 0.35.1 and the pinned SmolLM2 135M Q8_0 passed two separately approved native chats with Paris in both answers, one load, verified unload, unchanged vault, store and profile and private shutdown. Ran download and exercise in phases. Removed temporary vault. Exact loopback messages, focused native memory scenario, app resources, diagnostic, clients, recovery and gallery 104 passed. First workspace and clients hit low space with concurrent fixtures. Separate reruns passed workspace 715 with 70 ignored and all client checks. Format, Clippy, dependencies, schema, policy, language and diff checks passed. Qwen restart variant and complete gallery smoke suite not run. D732 remains blocked.

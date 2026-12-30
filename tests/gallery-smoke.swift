@@ -273,14 +273,23 @@ func smoke(_ host: Host) {
     return
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
-    check("""
+    let drillScenario = """
       await wait(()=>one('.tile'))
       click('[data-page=drives]')
+      // Keep the exact promise returned by the native bridge reachable until
+      // WebKit delivers the rejection. Never retry a report operation.
       const refuse=async fields=>{
-        const reply=await window.webkit.messageHandlers.library.postMessage(fields).catch(error=>{
+        if(window.pendingDrillReply)throw Error('overlapping drill reviews')
+        window.pendingDrillReply=window.webkit.messageHandlers.library.postMessage(fields)
+        let reply
+        try {
+          reply=await window.pendingDrillReply
+        }catch(error){
           if(!String(error).includes('INVALID_INPUT'))throw error
-          return {error:'INVALID_INPUT'}
-        })
+          return
+        }finally{
+          delete window.pendingDrillReply
+        }
         if(reply.error!=='INVALID_INPUT')throw Error('unexpected report grant')
       }
       for(const extra of [{folder:other},{Folder:other},{destination:other},{external:other},
@@ -305,7 +314,11 @@ func smoke(_ host: Host) {
         const review=one('.drillExportReview').textContent
         for(const fact of [target+'/drill-','report.json','report.txt','model IDs'])
           if(!review.includes(fact))throw Error('missing report disclosure')
-        if(!one('.cancelDrillSave:focus'))throw Error('unsafe report default')
+        // A background WebKit window can have an active button without
+        // matching :focus. Never move focus from the test itself.
+        const cancel=one('.cancelDrillSave')
+        if(!cancel||cancel.disabled||document.activeElement!==cancel||
+           (document.hasFocus()&&!cancel.matches(':focus')))throw Error('unsafe report default')
         if(action==='cancel') click('.cancelDrillSave')
         else {
           click('.approveDrillSave')
@@ -317,6 +330,18 @@ func smoke(_ host: Host) {
           click('dialog .actions button')
         }
         await wait(()=>!one('dialog[open]'))
+      }
+      """
+    check("""
+      if(window.pendingDrillScenario)throw Error('overlapping drill scenarios')
+      window.pendingDrillScenario=(async()=>{
+        \(drillScenario)
+      })()
+      try {
+        await window.pendingDrillScenario
+        if(window.pendingDrillReply)throw Error('unfinished drill review')
+      }finally{
+        delete window.pendingDrillScenario
       }
       """, arguments: ["vault": CommandLine.arguments[3], "other": CommandLine.arguments[4]]) {
         try? host.input.fileHandleForWriting.close()
