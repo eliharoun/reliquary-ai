@@ -88,7 +88,9 @@ func smoke(_ host: Host) {
       switch result {
       case .success: next()
       case .failure(let error):
-        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
+        if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
+          print("Drill scenario did not start")
+        } else if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
           // WebKit exceptions can include the entire visible transcript.
           print("Public model window check failed", observedOperations)
         } else {
@@ -415,18 +417,22 @@ func smoke(_ host: Host) {
         await wait(()=>!one('dialog[open]'))
       }
       """
-    check("""
-      if(window.pendingDrillScenario)throw Error('overlapping drill scenarios')
-      window.pendingDrillScenario=(async()=>{
-        \(drillScenario)
-      })()
-      try {
-        await window.pendingDrillScenario
-        if(window.pendingDrillReply)throw Error('unfinished drill review')
-      }finally{
-        delete window.pendingDrillScenario
-      }
-      """, arguments: ["vault": CommandLine.arguments[3], "other": CommandLine.arguments[4]]) {
+    // The scenario belongs to the page. Never keep a WebKit completion handler
+    // across bridge requests or replay an operation when checking progress.
+    let deadline = DispatchTime.now() + 80
+    DispatchQueue.main.asyncAfter(deadline: deadline) {
+      print("Native drill scenario timed out")
+      exit(10)
+    }
+    func pollDrill() {
+      web.evaluateJavaScript("window.drillScenarioState") { value, error in
+        guard error == nil, let state = value as? String, DispatchTime.now() < deadline
+        else { print("Drill status unavailable"); exit(10) }
+        if state == "pending" {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { pollDrill() }
+          return
+        }
+        guard state == "passed" else { print("Native drill scenario failed"); exit(10) }
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard picks == 3, host.process.terminationStatus == 0,
@@ -435,7 +441,19 @@ func smoke(_ host: Host) {
         else { print(observedOperations); exit(10) }
         print("Native drill review, cancellation and both report destinations passed")
         exit(0)
+      }
     }
+    check("""
+      if(window.pendingDrillScenario)throw Error('overlapping drill scenarios')
+      window.drillScenarioState='pending'
+      window.pendingDrillScenario=(async()=>{
+        \(drillScenario)
+        if(window.pendingDrillReply)throw Error('unfinished drill review')
+      })()
+      window.pendingDrillScenario.then(
+        ()=>{window.drillScenarioState='passed'},
+        ()=>{window.drillScenarioState='failed'})
+      """, arguments: ["vault": CommandLine.arguments[3], "other": CommandLine.arguments[4]], pollDrill)
     return
   }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--disclosure" {

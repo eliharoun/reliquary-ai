@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Observe native drill completion without replaying exports · 30 December 2026
+
+D756 Intel job 163079431656 lost the asynchronous WebKit completion callback despite D735. Three consecutive disposable native export runs passed on Apple silicon. All 109 Node tests, policy and diff checks passed. Rust checks shared with D755. Intel rerun pending.
+
 ## 2.3 • Verify the live Landlock spawning thread before exchanging probe ports · 30 December 2026
 
 D755 Both ABI 8 jobs on 13946bd failed at worker-peer. The prior lookup targeted a process leader outside the confined domain. The new handshake uses the restricted thread while it is still alive. After the initial missing-function failure, short and invalid IDs, wrong acknowledgements, trailing bytes and the preserved request channel passed. Workspace 728 passed and 70 ignored, 30 Mac socket tests passed, both Linux cross-Clippy targets and all local static, schema, language and dependency checks passed. Native Linux parent membership and supervised launch pending hosted verification.
