@@ -334,9 +334,9 @@ enum Cmd {
         #[arg(long, requires = "provider_folder", group = "browser_source")]
         provider_item: Option<String>,
         #[arg(long, group = "browser_source", requires = "provider_folder",
-            conflicts_with_all = ["connected_drive", "check_loaded", "verify_key"])]
+            conflicts_with_all = ["connected_drive", "verify_key"])]
         find_copy: bool,
-        #[arg(long, requires = "provider_folder", conflicts_with_all = ["provider_item", "connected_drive", "browser", "verify_key"])]
+        #[arg(long, requires = "provider_folder", conflicts_with_all = ["connected_drive", "browser", "verify_key"])]
         check_loaded: bool,
         #[arg(long, requires = "engine")]
         connected_drive: bool,
@@ -3783,8 +3783,24 @@ fn ollama_copy_choice_is_exclusive() {
         }
     }
     assert!(Options::try_parse_from(run.into_iter().chain(["--find-copy", "--browser"])).is_ok());
-    for flag in ["--connected-drive", "--check-loaded"] {
-        assert!(Options::try_parse_from(run.into_iter().chain(["--find-copy", flag])).is_err());
+    assert!(
+        Options::try_parse_from(run.into_iter().chain(["--find-copy", "--connected-drive"]))
+            .is_err()
+    );
+    for choice in [&["--find-copy"][..], &["--provider-item", "item"][..]] {
+        let check = run.into_iter().chain(choice.iter().copied()).chain([
+            "--context",
+            "512",
+            "--check-loaded",
+        ]);
+        assert!(Options::try_parse_from(check.clone()).is_ok());
+        for invalid in [
+            &["--browser"][..],
+            &["--connected-drive"][..],
+            &["--verify-key", "key"][..],
+        ] {
+            assert!(Options::try_parse_from(check.clone().chain(invalid.iter().copied())).is_err());
+        }
     }
     assert!(
         Options::try_parse_from(["rlq", "run", "id", "--engine", "ollama", "--find-copy"]).is_err()

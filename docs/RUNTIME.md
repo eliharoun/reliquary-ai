@@ -662,6 +662,14 @@ For an eligible Ollama import on Apple silicon, the gallery can request a follow
 
 When that Ollama check finds a different positive context length, the gallery may display the reported count only for a unique, unaliased tag and matching manifest under the same local checks. Return no follow-up ID. The user can prefill a new local comparison. This carries no provider approval and sends no additional request. Other inventory checks still require the exact context.
 
+The Apple silicon CLI also supports a standalone Ollama inventory observation
+with `run --check-loaded`. Bind a canonical vault model ID, explicit context
+and one verified import to a terminal-only decision. Require the exact CHECK
+phrase before one GET to the fixed service. Confirm the local binding on both
+sides of the request. Report only absence or a verified token count. Reject
+conflicting aliases, remote markers and incomplete target metadata. Never
+carry this observation into an authorization to load, unload, ask or chat.
+
 ### Mac gallery Ollama memory controls
 
 An exact comparison on Apple silicon can also be consumed by a single load or unload. No operation is preselected. Bind the typed operation and address, profile, vault generation, pin, model, private store, manifest, referenced files and context. Require both tested executables, the same reported service version, the local tag and matching digest. Reject ambiguous aliases, remote metadata, conflicting names and mismatched loaded contexts before changing memory.

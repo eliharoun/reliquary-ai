@@ -671,12 +671,28 @@ fn ollama_details(model: &str, tag: &str, digest: &str, context: u64, address: &
     Ok(())
 }
 
+#[cfg(any(
+    test,
+    all(target_os = "macos", target_arch = "aarch64", feature = "https")
+))]
+fn inventory_result(requested: u64, observed: Option<u32>) -> String {
+    let Some(actual) = observed else {
+        return t("ollama-inventory-absent");
+    };
+    let status = if u64::from(actual) == requested {
+        "ollama-inventory-match"
+    } else {
+        "ollama-inventory-mismatch"
+    };
+    format!("{}  {actual}\n{}", t("ollama-inventory-context"), t(status))
+}
+
 fn terminal_provider_supported(command: &str, os: &str, arch: &str, https: bool) -> bool {
     https
         && matches!(
             (command, os, arch),
             (
-                "ollama-memory" | "ollama-ask" | "lmstudio-ask",
+                "ollama-memory" | "ollama-ask" | "lmstudio-ask" | "ollama-inventory",
                 "macos",
                 "aarch64"
             ) | ("lmstudio-ask", "linux", "x86_64" | "aarch64")
@@ -845,6 +861,30 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
     // No stored approval may substitute for consent at the local terminal.
     let terminal_provider = match &o.command {
+        Some(Cmd::Run {
+            check_loaded: true,
+            model,
+            engine,
+            context,
+            provider_item,
+            find_copy,
+            ..
+        }) => {
+            *action = "run";
+            match engine.as_deref() {
+                Some("lmstudio") if provider_item.is_none() && !find_copy => None,
+                Some("ollama")
+                    if provider_item.is_some() != *find_copy
+                        && provider_item
+                            .as_ref()
+                            .is_none_or(|item| !item.trim().is_empty())
+                        && context.is_some_and(|n| n > 0 && u32::try_from(n).is_ok()) =>
+                {
+                    Some(("ollama-inventory", model, None))
+                }
+                _ => return Err(Fault::Invalid),
+            }
+        }
         Some(Cmd::OllamaMemory { model, .. }) => Some(("ollama-memory", model, None)),
         Some(Cmd::OllamaAsk { question, .. }) => {
             Some(("ollama-ask", &question.model, question.prompt.as_ref()))
@@ -855,7 +895,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         _ => None,
     };
     if let Some((name, model, prompt)) = terminal_provider {
-        *action = name;
+        *action = if name == "ollama-inventory" {
+            "run"
+        } else {
+            name
+        };
         if prompt.is_some_and(|p| p.trim().is_empty() || clean_field(p) != p.as_str()) {
             return Err(Fault::Invalid);
         }
@@ -2001,6 +2045,53 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 )?;
                 if provider_item.is_none() {
                     return Ok(unresolved_copy(action));
+                }
+            }
+            if check_loaded && engine.as_deref() == Some("ollama") {
+                let context = context.ok_or(Fault::Invalid)?;
+                let folder = provider_folder.as_deref().ok_or(Fault::Invalid)?;
+                let item = provider_item.as_deref().ok_or(Fault::Invalid)?;
+                if o.dry_run {
+                    let review = cx.provider_review(
+                        &model,
+                        Some(context),
+                        "ollama",
+                        false,
+                        Some(folder),
+                        Some(item),
+                    )?;
+                    return Ok((
+                        0,
+                        success("run", json!(review), &[t("ollama-inventory-preview")]),
+                    ));
+                }
+                #[cfg(not(all(
+                    target_os = "macos",
+                    target_arch = "aarch64",
+                    feature = "https"
+                )))]
+                return Err(Fault::Unsupported);
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+                {
+                    let observed = cx.ollama_inventory(
+                        &model,
+                        context,
+                        (folder, item),
+                        |tag, digest, address| {
+                            emit(true, &t("ollama-inventory-review"))?;
+                            ollama_details(&model, tag, digest, context, address)?;
+                            let phrase = format!("CHECK {address}");
+                            emit(true, &safe(&phrase))?;
+                            if exact_line("ollama-memory-type")? != phrase {
+                                return Err(Fault::Cancelled);
+                            }
+                            install_interrupt()
+                        },
+                    )?;
+                    return Ok((
+                        0,
+                        success("run", json!(inventory_result(context, observed)), &[]),
+                    ));
                 }
             }
             if check_loaded {
@@ -3181,6 +3272,7 @@ mod confirmation {
                 ("lmstudio-ask", lm),
                 ("ollama-ask", ollama),
                 ("ollama-memory", ollama),
+                ("ollama-inventory", ollama),
                 ("unknown", false),
             ] {
                 assert_eq!(
@@ -3276,6 +3368,80 @@ mod confirmation {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn ollama_inventory_refuses_unbound_or_unattended_checks_before_vault_access()
+    -> super::Result<()> {
+        use super::{Fault, Options, Parser, dispatch};
+        let id = "0193a000-1111-7000-8000-1111ccdd1234";
+        let parse = |engine, model, selector: &[&str], flags: &[&str]| {
+            Options::try_parse_from(
+                ["rlq"]
+                    .into_iter()
+                    .chain(flags.iter().copied())
+                    .chain([
+                        "run",
+                        model,
+                        "--engine",
+                        engine,
+                        "--provider-folder",
+                        "store",
+                        "--check-loaded",
+                    ])
+                    .chain(selector.iter().copied()),
+            )
+            .map_err(|_| Fault::Invalid)
+        };
+        let reject = |options, failure| {
+            let mut action = "";
+            assert_eq!(dispatch(options, &mut action), Err(failure));
+            assert_eq!(action, "run");
+        };
+        let dry = ["--offline", "--json", "--dry-run"];
+        reject(
+            parse("ollama", id, &["--context", "512"], &dry)?,
+            Fault::Invalid,
+        );
+        for choice in [&["--find-copy"][..], &["--provider-item", "item"][..]] {
+            reject(parse("ollama", id, choice, &dry)?, Fault::Invalid);
+            for bad in ["0", "4294967296"] {
+                let args = [choice, &["--context", bad]].concat();
+                reject(parse("ollama", id, &args, &dry)?, Fault::Invalid);
+            }
+            let args = [choice, &["--context", "512"]].concat();
+            reject(parse("lmstudio", id, &args, &dry)?, Fault::Invalid);
+            reject(parse("ollama", "sample", &args, &dry)?, Fault::Invalid);
+            for flags in [
+                &["--yes"][..],
+                &["--apply-plan", "-", "--yes"][..],
+                &["--permanently"][..],
+            ] {
+                reject(parse("ollama", id, &args, flags)?, Fault::Invalid);
+            }
+            reject(parse("ollama", id, &args, &["--offline"])?, Fault::Offline);
+            let live = parse("ollama", id, &args, &["--json"])?;
+            reject(
+                live,
+                if super::offline_mode(false) {
+                    Fault::Offline
+                } else {
+                    Fault::Restricted
+                },
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ollama_inventory_distinguishes_context_and_absence() {
+        use super::inventory_result;
+        let matching = inventory_result(512, Some(512));
+        assert!(matching.contains("Reported context  512") && matching.contains("matches"));
+        let mismatch = inventory_result(512, Some(4096));
+        assert!(mismatch.contains("Reported context  4096") && mismatch.contains("fresh review"));
+        let absent = inventory_result(512, None);
+        assert!(absent.contains("not loaded") && !absent.contains("Reported context"));
     }
 
     #[test]

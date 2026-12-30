@@ -195,9 +195,16 @@ def cli_memory(root, vault, models, model, item, server, *, context=512):
         assert current["digest"] == row["digest"] and current["context_length"] == context
 
     idle()
+    terminal(root, vault, models, model, item, row, "check", idle, observed=None)
+    idle()
     terminal(root, vault, models, model, item, row, "load", idle, timeout=180, find_copy=True)
     loaded()
     pid = runner(server)
+    terminal(root, vault, models, model, item, dict(row, context_length=256), "check",
+             loaded, observed=context, find_copy=True)
+    loaded()
+    assert runner(server) == pid and snapshot(roots) == before
+    print("Terminal inventory confirmed absence and a different live context without changing residency", flush=True)
     terminal(root, vault, models, model, item, row, "unload", loaded, timeout=180, find_copy=True)
     exited(server, pid)
     idle()

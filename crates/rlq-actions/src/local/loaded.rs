@@ -334,12 +334,8 @@ impl DesktopLoaded {
         let Target::Ollama { tag, manifest } = &self.target else {
             return Err(Fault::Restricted);
         };
-        let (_, context) = helper::loaded_selection("ollama", tag, &doc)?;
-        let observed = context.ok_or(Fault::Changed)?.get();
         // Even a diagnostic must prove exact identity and exclude aliases.
-        if !memory::present(&doc, tag, manifest, observed)? {
-            return Err(Fault::Changed);
-        }
+        let observed = memory::observed_context(&doc, tag, manifest)?.ok_or(Fault::Changed)?;
         self.verify(cx)?;
         self.verify_installation()?;
         let mut report = self.inventory_report("ollama");
@@ -410,6 +406,39 @@ enum TerminalProvider<'a> {
     )
 ))]
 impl Context {
+    /// Compare a local import and consume one terminal decision for GET /api/ps.
+    /// Return only the observed token count or confirmed absence. Neither
+    /// outcome gives the caller a ticket to change residency or start a chat.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub fn ollama_inventory(
+        &self,
+        model: &str,
+        context: u64,
+        (folder, item): (&Path, &str),
+        approve: impl FnOnce(&str, &str, &str) -> Result<()>,
+    ) -> Result<Option<u32>> {
+        let review =
+            self.terminal_provider_review(model, context, TerminalProvider::Ollama(folder, item))?;
+        let Target::Ollama { tag, manifest } = &review.target else {
+            return Err(Fault::Restricted);
+        };
+        review.verify(self)?;
+        approve(tag, manifest, review.address())?;
+        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        let response = review.inventory(
+            self,
+            review.id(),
+            &review.drive,
+            model,
+            "ollama",
+            review.address(),
+        );
+        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        let observed = memory::observed_context(&response?, tag, manifest)?;
+        review.verify(self)?;
+        Ok(observed)
+    }
+
     fn terminal_provider_review(
         &self,
         model: &str,

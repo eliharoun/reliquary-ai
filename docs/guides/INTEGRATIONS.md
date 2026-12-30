@@ -261,6 +261,19 @@ address. Type `LOAD 127.0.0.1:11434` to proceed or press Enter to cancel.
 Loading can evict another model. [Start a chat](#chat-in-a-terminal-or-browser)
 while the model is loaded.
 
+If you forgot which context size you used, check the running service on
+Apple silicon with Ollama 0.35.1. Supply a valid context for comparison.
+
+```sh
+rlq run MODEL --engine ollama --provider-folder "$STORE" --find-copy --context 4096 --check-loaded
+```
+
+Review the import and type `CHECK 127.0.0.1:11434` for one inventory request.
+Press Enter to cancel. If Ollama reports a different size, use the reported
+number in your next chat or unload command. If the model is absent, there
+is nothing to unload. The check sends no chat message and leaves memory
+unchanged. Adding `--dry-run` checks only the files.
+
 To free memory after chatting, run the following command and type
 `UNLOAD 127.0.0.1:11434` when prompted. Unloading can interrupt other
 sessions. Both copies remain on disk.

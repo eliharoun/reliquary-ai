@@ -33,6 +33,57 @@ fn contradictory_residency_is_not_absence() -> Result<()> {
 }
 
 #[test]
+fn observed_context_is_only_for_an_exact_unique_resident() -> Result<()> {
+    let tag = "reliquary/0193a000-1111-7000-8000-1111ccdd1234:latest";
+    let digest = "b".repeat(64);
+    let observe = |rows: Value| observed_context(&json!({"models":rows}), tag, &digest);
+    let row = json!({"name":tag,"model":tag,"digest":digest,"context_length":4096,"size":923});
+    let other = json!({"name":"other","model":"other","digest":"c".repeat(64)});
+    assert_eq!(observe(json!([]))?, None);
+    assert_eq!(observe(json!([other]))?, None);
+    assert_eq!(observe(json!([other, row]))?, Some(4096));
+    let doc = json!({"models":[row]});
+    assert!(present(&doc, tag, &digest, 4096)?);
+    assert!(matches!(
+        present(&doc, tag, &digest, 512),
+        Err(Fault::Changed)
+    ));
+    assert!(observe(json!([row, row])).is_err());
+    assert!(observe(json!([row, null])).is_err());
+    assert!(observe(json!([row,{"name":"alias","model":"alias","digest":digest}])).is_err());
+    for name in [
+        tag.trim_end_matches(":latest").to_owned(),
+        tag.to_uppercase(),
+    ] {
+        assert!(observe(json!([{"name":name,"model":name,"digest":"c".repeat(64)}])).is_err());
+    }
+    for value in [
+        json!(0),
+        json!(-1),
+        json!(4294967296_u64),
+        json!("4096"),
+        Value::Null,
+    ] {
+        let mut bad = row.clone();
+        bad.as_object_mut()
+            .ok_or(Fault::Invalid)?
+            .insert("context_length".into(), value);
+        assert!(observe(json!([bad])).is_err());
+    }
+    let mut bad = row;
+    bad.as_object_mut()
+        .ok_or(Fault::Invalid)?
+        .remove("context_length");
+    assert!(observe(json!([bad])).is_err());
+    assert!(
+        observe(json!([{"name":tag,"model":tag,"digest":digest,"context_length":512,"size":0}]))
+            .is_err()
+    );
+    assert!(observed_context(&json!({"models":[],"remote_host":"remote"}), tag, &digest).is_err());
+    Ok(())
+}
+
+#[test]
 fn exact_empty_acknowledgement_only() {
     let row = json!({"model":"example","done":true,"done_reason":"load","response":""});
     assert!(acknowledged(&row, "example", "load"));
@@ -57,6 +108,14 @@ fn exact_empty_acknowledgement_only() {
 // Absence is a positive observation. A malformed or conflicting record must
 // never fall through to loading, or count as confirmation of an unload.
 pub(super) fn present(doc: &Value, tag: &str, digest: &str, context: u32) -> Result<bool> {
+    match observed_context(doc, tag, digest)? {
+        None => Ok(false),
+        Some(actual) if actual == context => Ok(true),
+        Some(_) => Err(Fault::Changed),
+    }
+}
+
+pub(super) fn observed_context(doc: &Value, tag: &str, digest: &str) -> Result<Option<u32>> {
     if helper::remote(doc) || doc.get("error").is_some() {
         return Err(Fault::Restricted);
     }
@@ -90,10 +149,16 @@ pub(super) fn present(doc: &Value, tag: &str, digest: &str, context: u32) -> Res
             return Err(Fault::Changed);
         }
     }
-    if found {
-        ollama::inventory::loaded(doc, tag, digest, context)?;
+    if !found {
+        return Ok(None);
     }
-    Ok(found)
+    // The scan above binds both names and rules out aliases. The shared
+    // selection check also rejects duplicate matches and validates size.
+    let (manifest, context) = helper::loaded_selection("ollama", tag, doc)?;
+    if manifest != digest {
+        return Err(Fault::Changed);
+    }
+    Ok(Some(context.ok_or(Fault::Changed)?.get()))
 }
 
 fn acknowledged(doc: &Value, tag: &str, action: &str) -> bool {

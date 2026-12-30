@@ -154,6 +154,11 @@ help = Reliquary AI · Local model archives
     run MODEL_ID --engine ollama --provider-folder DIR --find-copy
                                Find one import and verify its weights.
                                Add --dry-run to check files without chat.
+    run MODEL_ID --engine ollama --provider-folder DIR
+        (--provider-item ITEM | --find-copy) --context N --check-loaded
+                               Check the loaded context on Apple silicon.
+                               Approve a local service check in a terminal.
+                               Use --dry-run to compare files only.
     run MODEL --engine lmstudio --dry-run [--provider-folder PATH]
         Add --connected-drive to preview a link instead of a copy.
     run MODEL --engine lmstudio --provider-folder PATH --check-loaded
@@ -1363,6 +1368,12 @@ ollama-memory-manifest = Ollama manifest digest
 ollama-memory-service = Local Ollama address
 ollama-memory-disclosure = Verify the local service and store independently. Ollama receives the tag and settings and may retain or forward them. This sends no chat prompt and deletes no model files. If interrupted, check Ollama before trying again. The change may already have taken effect.
 ollama-memory-type = Type the exact line above or press Enter to cancel.
+ollama-inventory-preview = Local comparison only. No service inventory was requested.
+ollama-inventory-review = Check whether Ollama has this model loaded? Verify the local service independently. Reliquary AI will read service metadata and compare it locally. This sends no prompt, starts no chat and does not load or unload a model.
+ollama-inventory-context = Reported context
+ollama-inventory-match = The reported context matches the requested context.
+ollama-inventory-mismatch = The reported context differs from the requested context. Start a fresh review before using this model.
+ollama-inventory-absent = Ollama reports that this model is not loaded.
 ollama-memory-loaded = Ollama loaded the model.
 ollama-memory-unloaded = Ollama unloaded the model.
 ollama-memory-already-loaded = The model was already loaded.

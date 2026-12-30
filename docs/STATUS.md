@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Check Ollama residency and context from the terminal · 30 December 2026
+
+D808 Isolated signed Ollama with generated weights confirmed absence and 256 requested versus 512 loaded without changing the runner or files. CLI and gallery approval, cancellation, malformed metadata, stale selections, chat, Ask and unload passed. Workspace 764 passed and 74 ignored. Locked builds, native and Windows cross Clippy, format, policy, language, schema, deny and diff passed. Public release probe still missing five standard and seventeen extended assets at v1.2.0. Bundled inference, hardware and gates pending.
+
 ## 2.7 • Offer a fresh comparison when Ollama reports a different context size · 30 December 2026
 
 D807 Reproduced PLAN_CHANGED before the fix. Native Mac review and cancellation, 120 Node tests, worker refusal and replay, eight provider tests and Windows cross Clippy passed. Fixed two indexing lints and reran Clippy and worker checks. After a busy port cleared, isolated signed Ollama with generated test weights passed live 256 versus 512 mismatch, unchanged state, fresh review, unload, CLI chat and Ask. Workspace 761 passed and 74 ignored. Locked builds, format, language, policy, schema, deny and diff passed. Hardware, bundled inference and gates pending.
