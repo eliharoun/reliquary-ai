@@ -409,6 +409,27 @@ def exercise(root):
                 send("ollamaend", **binding, id=session, refuse=True)
                 assert server.loaded and len(server.chats) == 1
 
+                # Keep the model resident across two independently approved chats.
+                # Ending one chat must discard both sides of its transcript.
+                posts = len(server.posts)
+                session = start(inquiry())
+                first = send("ollamaturn", **binding, id=session, prompt="private-prompt-first")
+                assert first == dict(id=fresh(first["id"]), vault_id=drive, model_id=model,
+                                     turn=1, context=context, history=False)
+                offer = end(first["id"])
+                session = start(offer)
+                second = send("ollamaturn", **binding, id=session, prompt="private-prompt-second")
+                assert second == dict(id=fresh(second["id"]), vault_id=drive, model_id=model,
+                                      turn=1, context=context, history=False)
+                assert [body["messages"] for body in server.chats[1:]] == [
+                    [dict(role="user", content="private-prompt-first")],
+                    [dict(role="user", content="private-prompt-second")],
+                ]
+                offer = end(second["id"])
+                send("ollamachat", **binding, id=offer, confirmation="", refuse=True)
+                send("ollamachat", **binding, id=offer, confirmation=ADDRESS, refuse=True)
+                assert server.loaded and len(server.posts) == posts
+
                 for mode in ("version", "remote-version", "remote-tag", "alias-tag", "error-tag",
                              "changed-tag", "missing-tag", "remote", "digest", "context"):
                     identifier = inquiry()

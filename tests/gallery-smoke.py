@@ -297,7 +297,7 @@ tasks:
             assert not server.loaded
             assert set(server.calls) == {"/api/version", "/api/tags", "/api/ps", "/api/generate", "/api/chat"}
             assert [path for path in server.calls if path in {"/api/chat", "/api/generate"}] == [
-                "/api/generate", *(["/api/chat"] * 9), "/api/generate",
+                "/api/generate", *(["/api/chat"] * 10), "/api/generate",
             ]
             *limited, first, second = [json.loads(body["messages"][1]["content"]) for body in server.asks]
             assert [len(step["observations"]) for step in limited] == list(range(6))
@@ -307,7 +307,8 @@ tasks:
             assert check["action"] == "list_models" and manifest["id"] in check["result"]
             assert server.chats == [
                 dict(model=row["model"], stream=True, options=dict(num_ctx=512),
-                     messages=[dict(role="user", content="synthetic memory test")]),
+                     messages=[dict(role="user", content=prompt)])
+                for prompt in ("synthetic memory test", "fresh question")
             ]
             assert server.posts == [
                 dict(model=row["model"], stream=False, keep_alive="5m", options=dict(num_ctx=512)),

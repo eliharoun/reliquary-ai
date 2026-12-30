@@ -81,9 +81,9 @@ func smoke(_ host: Host) {
       switch result {
       case .success: next()
       case .failure(let error):
-        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
+        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-smollm", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
           // WebKit exceptions can include the entire visible transcript.
-          print("Qwen window check failed", observedOperations)
+          print("Public model window check failed", observedOperations)
         } else {
           print(error)
         }
@@ -1074,9 +1074,10 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-smollm", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
     let importQwen = CommandLine.arguments[2] == "--ollama-qwen-import"
-    let qwen = importQwen || CommandLine.arguments[2] == "--ollama-qwen"
+    let publicModel = importQwen || ["--ollama-qwen", "--ollama-smollm"].contains(CommandLine.arguments[2])
+    let restartTest = CommandLine.arguments[2] == "--ollama-memory" || (publicModel && !importQwen)
     if importQwen {
       // Foundation can shorten /private/tmp to /tmp on macOS.
       func canonical(_ path: String) -> Bool {
@@ -1092,12 +1093,12 @@ func smoke(_ host: Host) {
       else { exit(10) }
     }
     let history = dir.appendingPathComponent("state/chat-history").path
-    if qwen {
+    if publicModel {
       guard ProcessInfo.processInfo.environment["RELIQUARY_HOME"] == dir.appendingPathComponent("state").path,
         !FileManager.default.fileExists(atPath: history) else { exit(10) }
     }
     check("""
-      const deadline=qwen?2400:500
+      const deadline=publicModel?2400:500
       await wait(()=>one('.tile'),deadline)
       const selected=Array.from(document.querySelectorAll('.tile')).filter(tile=>tile.dataset.id===modelID)
       if(selected.length!==1)throw Error('expected one saved copy')
@@ -1108,7 +1109,7 @@ func smoke(_ host: Host) {
         field.value=value
         field.dispatchEvent(new Event('input'))
       }
-      if(qwen){
+      if(publicModel){
         click('.runCheck')
         await wait(()=>one('.runTokens'))
         enter('.runTokens','512')
@@ -1210,7 +1211,7 @@ func smoke(_ host: Host) {
       }
       confirm('LOAD')
       await expectResult(true)
-      if(!qwen){
+      if(!publicModel){
         const inspect=expectedReply!=='A'
         click('.ollamaAsk')
         await wait(()=>one('.ollamaAskReview'))
@@ -1253,52 +1254,72 @@ func smoke(_ host: Host) {
           throw Error('unexpected Ask result')
       }
       click('.ollamaChat')
-      await wait(()=>one('.ollamaChatReview'))
-      if(document.activeElement!==one('.ollamaChatCancel')||!one('.ollamaChatStart').disabled)
-        throw Error('load approval carried over into chat')
-      enter('.ollamaChatConfirmation',address)
-      click('.ollamaChatStart')
-      await wait(()=>one('.ollamaConversation')&&!one('.ollamaPrompt').disabled,deadline)
-      const prompt=qwen?'What is the capital of France? Reply with just the city name.':'synthetic memory test'
-      if(qwen&&!one('.ollamaConversation').textContent.includes('In memory only'))throw Error('history enabled')
-      enter('.ollamaPrompt',prompt)
-      click('.ollamaSend')
-      if(!one('.ollamaEndMemory').hidden)throw Error('offered memory management while sending')
-      await wait(()=>one('.ollamaAssistant')&&!one('.ollamaPrompt').disabled,deadline)
-      const answer=one('.ollamaAssistant').textContent
-      const answered=qwen?/\\bParis\\b/i.test(answer):answer===expectedReply
-      if(one('.ollamaUser').textContent!==prompt||document.querySelectorAll('.ollamaAssistant').length!==1)
-        throw Error('expected one exchange')
-      const transcript=one('.ollamaTranscript')
-      const draft=one('.ollamaPrompt')
-      if(transcript.textContent.includes('hidden-sentinel')||one('.ollamaEndMemory').hidden)
-        throw Error('invalid idle chat')
-      enter('.ollamaPrompt','never send this draft')
-      click('.ollamaEndMemory')
-      await checkMemory()
-      if(draft.value||transcript.textContent||one('.ollamaPrompt')||one('.ollamaTranscript')||
-        one('dialog').textContent.includes(prompt) ||
-        (answer.length>1 && one('dialog').textContent.includes(answer)))throw Error('chat leaked into memory review')
+      const fresh=restartTest
+      let answered=true
+      for(let round=0;round<(fresh?2:1);round++){
+        await wait(()=>one('.ollamaChatReview'),deadline)
+        const reviewText=one('.ollamaChatReview').textContent
+        if(document.activeElement!==one('.ollamaChatCancel')||!one('.ollamaChatStart').disabled||
+          one('.ollamaChatConfirmation').value||!reviewText.includes(modelID)||!reviewText.includes(address))
+          throw Error('expected a separate chat review without consent')
+        enter('.ollamaChatConfirmation',address)
+        click('.ollamaChatStart')
+        await wait(()=>one('.ollamaConversation')&&!one('.ollamaPrompt').disabled,deadline)
+        const prompt=publicModel?'What is the capital of France? Reply with just the city name.':
+          round?'fresh question':'synthetic memory test'
+        if(publicModel&&!one('.ollamaConversation').textContent.includes('In memory only'))throw Error('history enabled')
+        if(fresh&&(!one('.ollamaNewChat').hidden||one('.ollamaPrompt').value||one('.ollamaTranscript').textContent||
+          one('.ollamaUser')||one('.ollamaAssistant')))throw Error('new chat was not empty')
+        enter('.ollamaPrompt',prompt)
+        click('.ollamaSend')
+        if(!one('.ollamaEndMemory').hidden||(fresh&&!one('.ollamaNewChat').hidden))
+          throw Error('offered a session change while sending')
+        await wait(()=>one('.ollamaAssistant')&&!one('.ollamaPrompt').disabled,deadline)
+        const answer=one('.ollamaAssistant').textContent
+        answered=answered&&(publicModel?/\\bParis\\b/i.test(answer):answer===expectedReply)
+        if(one('.ollamaUser').textContent!==prompt||document.querySelectorAll('.ollamaAssistant').length!==1)
+          throw Error('expected one exchange')
+        const transcript=one('.ollamaTranscript')
+        const draft=one('.ollamaPrompt')
+        if(transcript.textContent.includes('hidden-sentinel')||one('.ollamaEndMemory').hidden||
+          (fresh&&(one('.ollamaNewChat').hidden||one('.ollamaNewChat').disabled)))
+          throw Error('invalid idle chat')
+        enter('.ollamaPrompt','never send this draft')
+        const restart=fresh&&round===0&&answered
+        if(restart){
+          click('.ollamaNewChat')
+          await wait(()=>one('.ollamaChatReview'),deadline)
+        }else{
+          click('.ollamaEndMemory')
+          await checkMemory()
+        }
+        if(draft.value||transcript.textContent||one('.ollamaPrompt')||one('.ollamaTranscript')||
+          one('dialog').textContent.includes(prompt)||one('dialog').textContent.includes('never send this draft')||
+          (answer.length>1&&one('dialog').textContent.includes(answer)))throw Error('chat leaked into next review')
+        if(!restart)break
+      }
       confirm('UNLOAD')
       await expectResult(false)
       click('dialog .actions button')
       await wait(()=>!one('dialog[open]'))
       if(!answered)throw Error('unexpected model reply')
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
-        "qwen": qwen, "importQwen": importQwen,
+        "publicModel": publicModel, "importQwen": importQwen, "restartTest": restartTest,
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         let selection = importQwen
           ? ["providercheck", "ollamafolder", "ollamaimport", "approve", "providercheck"]
           : ["discoverfolder", "providercheck", "cancel", "discoverfolder", "providercheck"]
-        let expected = (qwen ? ["list", "runcheck"] : ["list"]) +
+        let turn = ["ollamachat", "ollamaturn", "ollamaend"]
+        let chats = restartTest ? turn + turn : turn
+        let expected = (publicModel ? ["list", "runcheck"] : ["list"]) +
           selection + ["ollamamemory"] +
-          (qwen ? [] : ["ollamaask", "ollamaask"]) +
-          ["ollamachat", "ollamaturn", "ollamaend", "ollamamemory", "cancel"]
+          (publicModel ? [] : ["ollamaask", "ollamaask"]) +
+          chats + ["ollamamemory", "cancel"]
         guard host.process.terminationStatus == 0, picks == (importQwen ? 1 : 2),
           observedOperations == expected,
-          !qwen || !FileManager.default.fileExists(atPath: history)
+          !publicModel || !FileManager.default.fileExists(atPath: history)
         else { print(observedOperations); exit(10) }
         print("Ollama load, private turn, end and separate unload consent passed")
         exit(0)
@@ -4201,7 +4222,7 @@ host.pick = {
     guard picks == 1 else { return nil }
     return CommandLine.arguments[3]
   }
-  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-smollm"].contains(CommandLine.arguments[2]) {
     guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 4 : 2) else { return nil }
     return CommandLine.arguments[3]
   }

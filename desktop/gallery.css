@@ -1093,6 +1093,7 @@ dialog .option:has(.restoreModel) {
 .driveChoices button,
 .inspectAll,
 .manageDrive,
+.ollamaNewChat,
 dialog .actions > button:not(.primary),
 dialog .actions > .primary:not(:has(.face)) {
   border: 1px solid var(--edge);
@@ -1110,6 +1111,7 @@ dialog .actions > .primary:not(:has(.face)) {
 .driveChoices button:hover,
 .inspectAll:hover,
 .manageDrive:hover,
+.ollamaNewChat:enabled:hover,
 dialog .actions > button:not(.primary):enabled:hover {
   background: var(--selection);
   border-color: var(--action);

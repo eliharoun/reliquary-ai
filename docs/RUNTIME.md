@@ -334,6 +334,18 @@ The optional browser variables above add a private session without saving.
 This trial covers a particular local provider and model. It grants no
 built-in runtime approval or general helper qualification.
 
+### Check fresh chats with SmolLM2
+
+With the same Mac setup and HTTPS binaries as the Qwen trial, run
+`python3 -B tests/live_smollm.py --download-and-run`. This downloads
+the pinned SmolLM2 135M Instruct Q8_0 conversion and model card
+(144,821,399 bytes) to a temporary vault. The trial checks the pinned
+weights, imports a separate copy, then uses the Mac window to load the
+model once, ask a geography question in two independently confirmed
+chats and unload it. The test requires Paris in both replies. Model
+answers can vary. The separate loopback test in `tests/gallery_memory.py`
+checks the exact messages sent across a fresh chat boundary.
+
 ### Desktop inventory consent
 
 An offline comparison with matching weights may produce one private, five-minute inventory review when HTTPS support is present and offline mode is off. Bind it to the profile, vault generation, model selection and local trust record, library directory and verified files, provider and effective context. Any intervening worker request consumes the review. Require the exact service address as confirmation. Verify all bindings before the GET and again before returning a match. Fail closed on a changed selection or ambiguous response.
@@ -357,6 +369,8 @@ On Apple silicon with HTTPS support, a matching Ollama review can be used once f
 The worker holds the model selection, trust record stamp, vault generation, private profile, provider folder and file observations. Require the private store before and after service checks. Validate the evidence around every turn, at first visible output and periodically during streaming. Use the single-model gateway and the same restricted Ollama response conversion as terminal chat. Only a clean stop and EOF with successful final checks can advance the conversation. Rotate the single-use ID on each turn. A malformed request, another operation, cancellation or failed check consumes the session. Poll cancellation while waiting for HTTP metadata, headers or chunks without retrying a POST.
 
 Accept a nonblank prompt of at most 8,192 UTF-8 bytes. Permit tab and line feed but reject other controls. Limit the session to one hour, 16 turns and at most 512 KiB of serialized previous turns before submitting another message. Display only bounded plain text through ordered WebKit callbacks. Never save drafts or transcripts. The local service may retain or forward messages.
+
+After a completed reply the Mac window can end the idle conversation and offer a fresh chat review. Both this option and memory management consume the last chat ticket and discard the draft, turns and gateway. Recheck local evidence before returning a new review. Never forward a prompt, draft or approval to the new conversation. Require fresh address confirmation and recheck the loaded model before accepting another prompt. A new review requests no change to model residency.
 
 With the tested CLI present and port 11434 unused, run `python3 -B tests/gallery_chat.py` against the ordinary HTTPS gallery worker. Set `RLQ_CHAT_SMOKE=1` for the native window test. Both use test-owned listeners and synthetic replies. Neither qualifies actual generation.
 

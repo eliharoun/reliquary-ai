@@ -37,7 +37,8 @@ export function ollamaMemoryMatches(data, fields) {
 
 export function ollamaEndMatches(data, fields, seen) {
   return renewedOllamaReview(data, fields) && Object.keys(data).length === 6 &&
-    seen.has(fields.id) && !seen.has(data.inquiry.id)
+    seen.has(fields.id) && !seen.has(data.inquiry.id) &&
+    data.inquiry.id !== fields.drive && data.inquiry.id !== fields.model
 }
 
 export function ollamaSessionMatches(data, {drive, model, context, turn}, seen) {
@@ -422,7 +423,8 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
   const stop = button(w.ollamaStop, () => end(w.ollamaStopped), 'danger ollamaStop')
   const forget = button(vault ? w.vaultChatEnd : w.ollamaClose, () => end(w.ollamaStopped, true),
     vault ? 'vaultChatEnd' : 'ollamaClose')
-  const manage = button(w.ollamaEndMemory, endForMemory, 'ollamaEndMemory')
+  const manage = button(w.ollamaEndMemory, () => endForReview(ollamaMemoryReview), 'ollamaEndMemory')
+  const restart = button(w.ollamaNewChat, () => endForReview(ollamaChatReview), 'ollamaNewChat')
   const send = primary(w.ollamaSend, () => {
     if (pending || ending || turn >= 16 || !send.isConnected || !valid(prompt.value)) return
     if (stale()) return end(expired)
@@ -455,7 +457,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     }
   }
   const panel = el('div', 'ollamaOpening',
-    el('div', 'ollamaMeta', el('strong', '', safe(model.name)), status),
+    el('div', 'ollamaMeta', el('strong', '', safe(model.name)), status, vault ? null : restart),
     el('div', 'muted', vault ? w.vaultChatMemory : w.ollamaMemory), log, prompt, error,
     actions(forget, vault ? null : manage, stop, send))
   sheet(title, panel)
@@ -482,7 +484,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     idleTicket = null
     prompt.disabled = send.disabled = true
     stop.hidden = false
-    manage.hidden = send.hidden = true
+    restart.hidden = manage.hidden = send.hidden = true
     if (vault) forget.hidden = true
     if (next) status.textContent = vault ? w.vaultChatResponding : w.ollamaResponding
     let reply
@@ -512,6 +514,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     panel.className = vault ? 'vaultChat ollamaConversation' : 'ollamaConversation'
     stop.hidden = true
     forget.hidden = false
+    restart.hidden = vault || turn === 0
     manage.hidden = vault
     status.textContent = turn === 16 ? w.ollamaLimit : format('ollamaTurns', {turn})
     prompt.hidden = send.hidden = turn === 16
@@ -528,14 +531,17 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     prompt.value = ''
     log.replaceChildren()
     error.textContent = ''
-    prompt.disabled = stop.disabled = send.disabled = manage.disabled = true
+    prompt.disabled = stop.disabled = send.disabled = manage.disabled = restart.disabled = true
     status.textContent = w.stopping
   }
 
-  async function endForMemory() {
-    if (vault || busy || pending || ending || manage.hidden || !manage.isConnected) return
-    if (offline || active !== drive || Date.now() >= deadline) return end(w.ollamaExpired)
-    clearChat(w.ollamaEndFailed)
+  async function endForReview(review) {
+    const fresh = review === ollamaChatReview
+    const control = fresh ? restart : manage
+    if (vault || busy || pending || ending || control.hidden || !control.isConnected ||
+        (fresh && !turn)) return
+    if (stale()) return end(w.ollamaExpired)
+    clearChat(fresh ? w.ollamaRestartFailed : w.ollamaEndFailed)
     busy = true
     let reply
     try {
@@ -544,13 +550,13 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
       return finish()
     }
     // Close or Escape can supersede the review while the worker retires the chat.
-    if (closing || offline || active !== drive || Date.now() >= deadline ||
+    if (closing || stale() ||
       !ollamaEndMatches(reply?.result, {id, ...fields, context}, seen) || Object.keys(reply).length !== 1)
       return finish()
     currentChat = null
     busy = false
     reviewing = true
-    ollamaMemoryReview(model, candidate, context, reply.result.inquiry, dismiss)
+    review(model, candidate, context, reply.result.inquiry, dismiss)
   }
 
   function end(reason, close = false) {

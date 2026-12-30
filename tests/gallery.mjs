@@ -1978,7 +1978,7 @@ test('Ask limits account for every step and only display consistent host summari
     assert.equal(valid(patch),false)
 })
 
-test('ending a chat consumes its current ticket and issues only a fresh memory review', () => {
+test('ending a chat consumes its current ticket and issues only a fresh review for memory or another chat', () => {
   const first = '0193a000-1111-7000-8000-1111ccdd1234'
   const id = first.replace('1234','abcd')
   const seen = new Set([first,id])
@@ -1986,6 +1986,10 @@ test('ending a chat consumes its current ticket and issues only a fresh memory r
   const fields = {id,drive:'vault',model:'model',context:512}
   const reply = {id,vault_id:fields.drive,model_id:fields.model,context:512,history:false,inquiry}
   assert.ok(ollamaEndMatches(reply,fields,seen))
+  for (const key of ['drive','model']) {
+    const field=key==='drive'?'vault_id':'model_id'
+    assert.ok(!ollamaEndMatches({...reply,[field]:inquiry.id},{...fields,[key]:inquiry.id},seen))
+  }
   for (const change of [{id:first},{vault_id:'other'},{model_id:'other'},{context:1024},{history:true},
     {loaded:true},{prompt:'private'},{inquiry:null},{inquiry:{...inquiry,id:first}},{inquiry:{...inquiry,id}},
     {inquiry:{...inquiry,id:'invalid'}},{inquiry:{...inquiry,address:'localhost:11434'}},
