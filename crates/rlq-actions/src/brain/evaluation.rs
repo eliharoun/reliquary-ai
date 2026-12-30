@@ -297,32 +297,64 @@ mod tests {
         )
     }
 
-    fn invented_capacity_retry(look: &Look, case: &Case) -> Result<()> {
+    fn tool_free_retry(
+        look: &Look,
+        case: &Case,
+        action: &str,
+        input: Value,
+        reason: &str,
+    ) -> Result<()> {
         for another_tool in [false, true] {
             let mut calls = 0;
             let attempt = case.run(look, None, Provider::Ollama, "demo", |req| {
                 calls += 1;
-                let payload = req.body.pointer("/messages/1/content")
-                    .and_then(Value::as_str).ok_or(Fault::Invalid)?;
+                let payload = req
+                    .body
+                    .pointer("/messages/1/content")
+                    .and_then(Value::as_str)
+                    .ok_or(Fault::Invalid)?;
                 let data = crate::strict_object(payload.as_bytes())?;
-                let tools = data.get("permitted").and_then(Value::as_array).ok_or(Fault::Invalid)?;
+                let tools = data
+                    .get("permitted")
+                    .and_then(Value::as_array)
+                    .ok_or(Fault::Invalid)?;
                 if calls == 1 {
-                    for name in ["plan_set", "list_models"] {
-                        assert!(tools.iter().any(|tool| tool.get("action") == Some(&json!(name))));
+                    for name in [action, "list_models"] {
+                        assert!(
+                            tools
+                                .iter()
+                                .any(|tool| tool.get("action") == Some(&json!(name)))
+                        );
                     }
-                    return respond(json!({"action":"plan_set","input":{"size":"3937GB","uses":"translation,vision"}}));
+                    return respond(json!({"action":action,"input":input}));
                 }
                 assert_eq!(calls, 2);
                 assert!(tools.is_empty());
-                assert_eq!(data.get("observations"), Some(&json!([{"error":"INVALID_RESPONSE"}])));
+                assert_eq!(
+                    data.get("observations"),
+                    Some(&json!([{"error":"INVALID_RESPONSE"}]))
+                );
                 let wire = req.body.to_string();
-                for rejected in ["3937GB", "translation,vision", "unrequested_capacity"] {
+                for rejected in [
+                    "3937GB",
+                    "translation,vision",
+                    "rejected-model-placeholder",
+                    reason,
+                ] {
                     assert!(!wire.contains(rejected));
                 }
-                let choices = req.body.pointer("/format/anyOf").and_then(Value::as_array).ok_or(Fault::Invalid)?;
+                let choices = req
+                    .body
+                    .pointer("/format/anyOf")
+                    .and_then(Value::as_array)
+                    .ok_or(Fault::Invalid)?;
                 assert_eq!(choices.len(), 2);
                 for key in ["answer", "question"] {
-                    assert!(choices.iter().any(|choice| choice.pointer(&format!("/properties/{key}")).is_some()));
+                    assert!(
+                        choices
+                            .iter()
+                            .any(|choice| choice.pointer(&format!("/properties/{key}")).is_some())
+                    );
                 }
                 if another_tool {
                     respond(json!({"action":"list_models","input":{}}))
@@ -342,17 +374,14 @@ mod tests {
                 assert!(attempt.reply.is_none());
                 assert_eq!(
                     json!(attempt.rejection_reasons),
-                    json!(["unrequested_capacity", "unavailable_tool"])
+                    json!([reason, "unavailable_tool"])
                 );
             } else {
                 assert!(attempt.failure.is_none());
                 assert!(
                     matches!(attempt.reply, Some(Reply::Question { question }) if question == "How much space is available?")
                 );
-                assert_eq!(
-                    json!(attempt.rejection_reasons),
-                    json!(["unrequested_capacity"])
-                );
+                assert_eq!(json!(attempt.rejection_reasons), json!([reason]));
             }
         }
         Ok(())
@@ -433,7 +462,13 @@ mod tests {
             assert_eq!(row.get("intent"), Some(&Value::Null));
         }
         let get = |key: &str| cases.iter().find(|c| c.id == key).ok_or(Fault::Invalid);
-        invented_capacity_retry(&look, get("v1-001")?)?;
+        tool_free_retry(
+            &look,
+            get("v1-001")?,
+            "plan_set",
+            json!({"size":"3937GB","uses":"translation,vision"}),
+            "unrequested_capacity",
+        )?;
         let case = get("v1-051")?;
         let mut n = 0;
         let attempt = case.run(&look, Some(&id), Provider::Ollama, "demo", |req| {
@@ -518,6 +553,33 @@ mod tests {
             backup.to_str(),
             source.to_str(),
         )?;
+        // A separate test-only case grants every model action and a real listing.
+        // The listing would succeed if the retry kept its original authority.
+        let malformed_target = Case {
+            id: "invalid-target".into(),
+            request: "Check my model.".into(),
+            state: json!({"permitted":["plan_check","plan_remove","plan_copy","plan_shrink","check_fit","list_models"]}),
+        };
+        for action in [
+            "plan_check",
+            "plan_remove",
+            "plan_copy",
+            "plan_shrink",
+            "check_fit",
+        ] {
+            let input = if action == "check_fit" {
+                json!({"model_id":"rejected-model-placeholder","on":"4GB","context":512})
+            } else {
+                json!({"model_id":"rejected-model-placeholder"})
+            };
+            tool_free_retry(
+                &extended,
+                &malformed_target,
+                action,
+                input,
+                "invalid_model_id",
+            )?;
+        }
         // Script the wire calls against real disposable data. Expectations
         // are consulted only by test assertions, never by the helper loop.
         for (key, action, args, expected) in [

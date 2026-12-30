@@ -79,9 +79,10 @@ def main():
     chat = sys.argv[1] == "--save-and-chat"
     cpu = reviewing or sys.argv[1] in ("--cpu-preflight", "--cpu-rehearsal")
     if chat or cpu:
-        from contracts.live_ollama import verify
+        from contracts.live_ollama import require_free_port, verify
         import live_smollm
         verify()
+        require_free_port()
     with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
         root = Path(tmp).resolve()
         vault = root / "vault"

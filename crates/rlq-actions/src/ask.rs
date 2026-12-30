@@ -76,7 +76,14 @@ fn reply_prose(mut text: String) -> Result<String> {
 }
 
 pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
-    let reply: Reply = serde_json::from_value(strict_object(raw)?).map_err(|_| Fault::Invalid)?;
+    validate_reply(decode_reply(raw)?)
+}
+
+pub(super) fn decode_reply(raw: &[u8]) -> Result<Reply> {
+    serde_json::from_value(strict_object(raw)?).map_err(|_| Fault::Invalid)
+}
+
+pub(super) fn validate_reply(reply: Reply) -> Result<Reply> {
     match reply {
         Reply::Action { action, input } => {
             if !helper_tool(&action)

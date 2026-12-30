@@ -67,7 +67,7 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     replay(identifier)
 
     def ask(identifier, scope, replies, kind, text, inspections, prompt="private-prompt", *,
-            summary=None, capacity_retry=False):
+            summary=None, prose_retry=False):
         assert not server.answers
         server.answers.extend(replies)
         before = len(server.asks)
@@ -90,7 +90,7 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
             assert turn["request"] == prompt
             tools = [item["action"] for item in turn["permitted"]]
             assert len(tools) == len(set(tools))
-            if capacity_retry and contexts:
+            if prose_retry and contexts:
                 assert len(contexts) == 1 and turn["permitted"] == []
                 assert turn["observations"] == [dict(error="INVALID_RESPONSE")]
                 assert all(value not in str(body) for value in replies[0]["input"].values())
@@ -145,10 +145,16 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     # permitted list operation. The second reply can still ask for a size.
     budget = dict(action="plan_set", input=dict(size="3967GB", uses="translation,coding,vision"))
     prompt = "Plan a collection. What do you need from me?"
-    ask(offer, "inventory", [budget, models], None, "", [], prompt, capacity_retry=True)
+    ask(offer, "inventory", [budget, models], None, "", [], prompt, prose_retry=True)
     clarify = "How much storage is available?"
     offer, _ = ask(inquiry(), "inventory", [budget, dict(question=clarify)],
-                   "question", clarify, [], prompt, capacity_retry=True)
+                   "question", clarify, [], prompt, prose_retry=True)
+    # An invented identifier also consumes all inspection grants. A fresh
+    # inquiry still offers the original inventory scope for a new question.
+    target = dict(action="plan_check", input=dict(model_id="private-rejected-target"))
+    ask(offer, "inventory", [target, models], None, "", [], prose_retry=True)
+    offer, _ = ask(inquiry(), "inventory", [target, dict(question="Which model?")],
+                   "question", "Which model?", [], prose_retry=True)
     offer, _ = ask(offer, "question", [answer], "answer", "AB", [])
     listed = dict(completed_inspections=6, rejected_replies=0, approval_previews=0,
                   blocked_previews=0, unresolved=["no_final_reply"])

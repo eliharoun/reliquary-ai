@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Withdraw inspections after malformed model IDs and preserve explicit planner purposes · 30 December 2026
+
+D801 Six unscored Qwen3.5 2B CPU trials matched 63, 63, 57, 63, 63 and 67 of 70 expected actions. One extra attempt stopped on a busy port before inference. Free and occupied port checks passed. The final run matched all 20 estimates and missed two drive listings and one save preview. 100 cases, 200 exchanges, peak RSS 2956165120 bytes. No ordinary or hostile rejections. Vague and unrelated cases had 18 malformed targets and eight unrequested budgets. All 26 retries answered without inspection or clarification questions. Four other cases inspected first. Unloaded unchanged. No semantic verdict, qualification or gates. Workspace 756 passed and 74 ignored. Both local providers, gallery, 28 receipt tests, signed 1800 exchange campaign, locked builds, native and Windows cross Clippy, format, policy, language, schema, deny and diff passed.
+
 ## 2.7 • Compare a single LM Studio model folder directly in the Mac gallery · 30 December 2026
 
 D800 Direct and library comparisons passed native cancellation, malformed fields, offline mismatch, synthetic inventory and single-question consent. Worker tests passed CLI parity, no writes, private paths, changed folders and replay refusal. Workspace 754 passed and 74 ignored. All 114 Node tests, Swift typecheck, locked builds, native and cross gallery Clippy, format, policy, schema, language, deny and diff passed. The anonymous CLI release probe still found all 5 standard and 17 extended artifacts missing for v1.2.0. Installed LM Studio, trusted bundled execution, hardware and gates pending.

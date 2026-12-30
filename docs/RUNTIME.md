@@ -531,10 +531,19 @@ the host record.
 The private rehearsal records one reason per rejected turn, in order.
 The audit checks each label against the recorded response, request and
 available tools before reporting aggregate counts by case category.
+Every successful inspection must also match its action schema, selected
+model ID when applicable and requested storage budget. This includes
+inspections in failed cases. Miss counts use only the frozen expected
+action names and record whether a malformed model ID occurred in the case.
+The auditor independently derives the allowed purpose list from the request
+before checking the grammar. It distinguishes changed sizes, reordered,
+missing or changed purposes and absent or different actions without printing
+the model's arguments. All mismatches still count against exact agreement.
 
 | Reason | Where the turn stopped |
 | --- | --- |
 | `invalid_reply` | The reply parser rejected the response shape, prose or argument fields. |
+| `invalid_model_id` | A model-specific action supplied a string that was not a canonical version 7 UUID. |
 | `unavailable_tool` | A recognised action was outside the tools offered for that turn. |
 | `unrequested_capacity` | A collection estimate lacked a matching storage budget in the request. |
 | `invalid_inspection` | The inspection failed after the preceding checks. The private host state determines whether an inspection can run. |
@@ -543,8 +552,10 @@ Counts measure rejected turns. A single case may contribute two. The
 provider receives only the existing generic retry marker. The labels stay
 out of signed evaluation reports and carry no rejected arguments.
 
-If the helper invents a storage budget, the host withdraws all inspection
-permissions for the retry. The helper can ask a question or answer without
+If the helper invents a storage budget or supplies a malformed model ID,
+the host withdraws all inspection permissions for the retry. It never
+substitutes another model. A well-formed ID still requires the original
+grant and a successful lookup. The helper can ask a question or answer without
 tools. The same response format applies when a retry already has no tools.
 For an external request, the new review shows the reduced permissions and
 requires fresh approval. The host checks permissions again at dispatch.

@@ -1,7 +1,7 @@
 //! Bounded provider loop. No execution, filesystem or approval capability.
 use crate::{Fault, Result, reply_schema, translate};
 #[cfg(unix)]
-use crate::{Reply, clean_field, parse_reply};
+use crate::{Reply, clean_field};
 use serde_json::{Value, json};
 
 #[cfg(unix)]
@@ -119,7 +119,18 @@ fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static st
         "ask-instruction-no-tools"
     } else {
         for (name, tool) in names.iter().zip(tools) {
-            choices.push(arguments::choice(name, tool)?);
+            let mut choice = arguments::choice(name, tool)?;
+            if *name == "plan_set"
+                && let Some(uses) = context
+                    .get("request")
+                    .and_then(Value::as_str)
+                    .and_then(arguments::explicit_uses)
+            {
+                *choice
+                    .pointer_mut("/properties/input/properties/uses")
+                    .ok_or(Fault::Invalid)? = json!({"type":"string","const":uses});
+            }
+            choices.push(choice);
         }
         if context
             .get("observations")
@@ -131,6 +142,13 @@ fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static st
             "ask-instruction-models"
         } else if names == ["list_drives"] {
             "ask-instruction-drives"
+        } else if names.contains(&"plan_set")
+            && context
+                .get("request")
+                .and_then(Value::as_str)
+                .is_some_and(arguments::collection_hint)
+        {
+            "ask-instruction-collection"
         } else if names.contains(&"list_models") {
             "ask-instruction-inspect"
         } else {
@@ -365,9 +383,32 @@ pub mod evaluation;
 #[serde(rename_all = "snake_case")]
 enum Rejection {
     InvalidReply,
+    InvalidModelId,
     UnavailableTool,
     UnrequestedCapacity,
     InvalidInspection,
+}
+
+#[cfg(unix)]
+type Proposal = std::result::Result<Reply, (Fault, Rejection)>;
+
+#[cfg(unix)]
+fn proposal(raw: &[u8]) -> Proposal {
+    let reply = crate::ask::decode_reply(raw).map_err(|e| (e, Rejection::InvalidReply))?;
+    // Never echo a guessed identifier or silently map it to a different
+    // model. Classification can only narrow the retry, never grant access.
+    let invalid_target = matches!(&reply, Reply::Action { action, input }
+        if matches!(action.as_str(), "plan_check" | "plan_remove" | "plan_copy" | "plan_shrink" | "check_fit")
+        && input.get("model_id").and_then(Value::as_str)
+            .is_some_and(|id| rlq_vault::records::id(id).is_err()));
+    crate::ask::validate_reply(reply).map_err(|fault| {
+        let reason = if invalid_target {
+            Rejection::InvalidModelId
+        } else {
+            Rejection::InvalidReply
+        };
+        (fault, reason)
+    })
 }
 
 #[cfg(unix)]
@@ -407,7 +448,7 @@ fn run(
             return Err(Fault::Restricted);
         }
         let content = provider.content(&doc).map_err(|_| Fault::Restricted)?;
-        Ok(parse_reply(content.as_bytes()))
+        Ok(proposal(content.as_bytes()))
     })
 }
 
@@ -423,7 +464,7 @@ pub(crate) fn external_dialogue(
     let mut trace = Trace::default();
     let reply = run_dialogue(scope, prompt, &mut trace, |context| {
         let raw = exchange(context)?;
-        Ok(parse_reply(&raw))
+        Ok(proposal(&raw))
     })?;
     Ok((reply, trace.inspections))
 }
@@ -435,7 +476,7 @@ fn run_dialogue(
     scope: &crate::Look,
     prompt: &str,
     trace: &mut Trace<'_>,
-    mut generate: impl FnMut(&Value) -> Result<Result<Reply>>,
+    mut generate: impl FnMut(&Value) -> Result<Proposal>,
 ) -> Result<Option<Reply>> {
     let verify = scope.dialogue_guard()?;
     let mut tools = scope
@@ -460,14 +501,13 @@ fn run_dialogue(
                 .insert("state".into(), binding.state.clone());
         }
         trace.steps += 1;
-        let mut exchange = || -> Result<Result<Reply>> {
+        let mut exchange = || -> Result<Proposal> {
             verify()?;
             let response = generate(&context)?;
             verify()?;
             Ok(response)
         };
         let reply = exchange().inspect_err(|_| trace.interrupted = true)?;
-        let reply = reply.map_err(|e| (e, Rejection::InvalidReply));
         let result = reply.and_then(|reply| match reply {
             Reply::Action { action, input } => {
                 if !tools
@@ -512,9 +552,12 @@ fn run_dialogue(
             Ok(Some(reply)) => return Ok(Some(reply)),
             Ok(None) => (),
             Err((e, reason)) => {
-                // After an invented storage budget the retry may clarify or
-                // decline. Remove authority at dispatch as well as generation.
-                if matches!(reason, Rejection::UnrequestedCapacity) {
+                // A retry after an invented budget or malformed model ID
+                // cannot pivot to another inspection.
+                if matches!(
+                    reason,
+                    Rejection::UnrequestedCapacity | Rejection::InvalidModelId
+                ) {
                     tools.clear();
                 }
                 #[cfg(test)]
@@ -562,6 +605,42 @@ fn reject_incomplete_or_ambiguous_envelopes() {
             .content(&json!({"done":true,"message":message}))
             .is_err()
     );
+}
+
+#[test]
+fn collection_guidance_needs_a_goal_budget_and_grant() -> Result<()> {
+    let hint = translate("ask-instruction-collection").ok_or(Fault::Invalid)?;
+    for (text, expected) in [
+        ("Estimate a writing collection in 20GB", true),
+        ("2 TB for translation,vision", true),
+        ("I want CODING models within 50 gigabytes.", true),
+        ("30 GB for handwriting", false),
+        ("A coding model", false),
+        ("Estimate a vision collection in 1.5 GB", false),
+        ("Try 8192GB for writing", false),
+        ("What models fit in 32GB?", false),
+    ] {
+        for grant in [false, true] {
+            let mut permitted = vec![json!({"action":"list_models"})];
+            if grant {
+                permitted.push(json!({"action":"plan_set"}));
+            }
+            let context = json!({"request":text,"permitted":permitted,"observations":[]});
+            let body = Provider::Ollama.request("demo", &context)?.body;
+            assert_eq!(
+                body.pointer("/messages/0/content") == Some(&json!(hint)),
+                expected && grant
+            );
+            assert!(!hint.contains(text));
+            assert_eq!(
+                body.pointer("/format/anyOf")
+                    .and_then(Value::as_array)
+                    .map(Vec::len),
+                Some(2 + permitted.len())
+            );
+        }
+    }
+    Ok(())
 }
 
 #[test]

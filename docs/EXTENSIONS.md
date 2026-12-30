@@ -562,6 +562,18 @@ For local Ollama and LM Studio questions in the gallery and CLI, offer the two [
 
 Set `think: false` for structured Ollama questions. Offer only answers and clarification questions when the scope has no tools. Otherwise enumerate exactly the action names in the current host grant. Reject malformed, duplicate or unknown entries before sending. Validate the returned action and its arguments against the live scope independently of model generation.
 
+When a collection estimate is permitted and the request contains a supported
+purpose and an explicit budget, Ollama receives fixed instructions about the
+size and purpose fields. For a single explicit English list such as
+“for vision, coding”, the Ollama plan_set schema limits uses to the listed
+catalogue terms in order. The host constructs this constraint from fixed
+catalogue names. It never inserts arbitrary request text into the grammar.
+Unknown, repeated or conflicting terms leave the general grammar in place.
+The model may still ask a question or decline. No permissions are added.
+An invented budget or malformed model ID withdraws all inspections for the
+one permitted retry. The host checks this restriction even if the provider
+ignores the response schema.
+
 When Ollama reports `context_length` for the selected loaded tag, require a positive 32-bit unsigned integer. Carry it as `options.num_ctx` on every helper request, including retries. Compare its presence and value along with the model digest before and after each exchange. Older responses without the field keep the existing request shape. Do not infer a context for them or apply Ollama options to LM Studio.
 
 Bind each helper dialogue to the initial vault generation, local profile identity and approved inspection locations. Recheck the selected job and any signed cached save preview before disclosure. For a local helper, check the loaded model before each prompt and again before interpreting the response. Revalidate the scope around those lookups, including on the one permitted retry. Reject changed model identities, duplicate matches, conflicting Ollama names and remote markers in the provider inventory or response, including nested objects and arrays. A missing or ambiguous provider identity stops disclosure. Require a single JSON content type. Stop on inventory errors or an LM Studio model key that conflicts with a different loaded instance. A provider error, mixed provider envelope, incomplete response or tool call cannot trigger a second disclosure. Only the model output inside a verified envelope is eligible for a retry. A scope or identity failure stops the dialogue without retrying. These observations cannot authenticate the provider process or recall data already sent.

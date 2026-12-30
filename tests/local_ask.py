@@ -83,7 +83,7 @@ def trial(root,provider,port,inventory,chat):
             assert doc.get("format") or doc["response_format"]["type"]=="json_schema"
             ctx=json.loads(doc["messages"][1]["content"])
             if provider == "ollama":
-                check_format(doc["format"], ctx["permitted"])
+                check_format(doc["format"], ctx["permitted"], ctx["request"])
                 choices = doc["format"]["anyOf"]
                 keys = [tuple(option["required"]) for option in choices]
                 assert ("answer",) in keys and ("question",) in keys
@@ -122,9 +122,16 @@ def trial(root,provider,port,inventory,chat):
                 assert "private-rejected-target" not in json.dumps(doc)
                 if ctx["observations"]:
                     assert ctx["observations"] == [{"error": "INVALID_RESPONSE"}]
+                    assert ctx["permitted"] == []
+                    grammar = doc["format"] if provider == "ollama" else doc["response_format"]["json_schema"]["schema"]
+                    assert sorted(c["required"] for c in grammar["anyOf"]) == [["answer"], ["question"]]
                     reply = {"question": "Which model?"}
                 else:
-                    reply = {"action": "plan_check", "input": {"model_id": "private-rejected-target"}}
+                    assert action in [tool["action"] for tool in ctx["permitted"]]
+                    args = {"model_id": "private-rejected-target"}
+                    if action == "check_fit":
+                        args["on"] = "16GB Mac"
+                    reply = {"action": action, "input": args}
             if mode=="deny":
                 reply={"action":"apply_plan","input":{}}
             if mode in ("inventory","changed") and not ctx["observations"]:
@@ -324,11 +331,17 @@ def trial(root,provider,port,inventory,chat):
         mode = "invented-capacity"
         assert run("--allow-inventory")["reply"] == {"question": "How much space is available?"}
         assert [r[0] for r in requests] == [inventory, chat, inventory] * 2
-        if provider=="ollama":
-            mode = "rejected-target"
-            assert run("--allow-inventory")["reply"] == {"question": "Which model?"}
+        mode = "rejected-target"
+        for action in ("plan_check", "check_fit", "plan_remove", "plan_copy", "plan_shrink"):
+            flags = ["--allow-inventory"]
+            if action == "plan_copy":
+                flags.extend(["--copy-to", root/"backup"])
+            result = run(*flags)
+            assert result["reply"] == {"question": "Which model?"} and not result["inspections"]
+            assert "private-rejected-target" not in str(result)
             assert [r[0] for r in requests] == [inventory, chat, inventory] * 2
-            assert requests[1][1]["permitted"] == requests[4][1]["permitted"]
+            assert requests[1][1]["permitted"] and requests[4][1]["permitted"] == []
+        if provider=="ollama":
             mode = "context-stable"
             assert run()["reply"] == {"answer": "ok"}
             mode = "context-retry"

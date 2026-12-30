@@ -35,6 +35,9 @@ def _invalid(_):
 def _parse(text):
     value = json.loads(text, object_pairs_hook=_object, parse_constant=_invalid)
     _require(type(value) is dict)
+    # Match the host parser on escaped unpaired surrogates and exponents
+    # that Python would otherwise convert to an infinity.
+    json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
     return value
 
 
@@ -62,7 +65,22 @@ def _read(fd, seen, name, limit):
     return _parse(raw.decode("utf-8"))
 
 
-def check_format(schema, tools):
+def _explicit_uses(request):
+    goals = {"coding", "small-laptop", "translation", "vision", "writing"}
+    parts = request.lower().split(" for ", 2)
+    if not request.isascii() or len(parts) != 2 or not parts[0]:
+        return None
+    terms = re.findall(r"[a-z0-9_-]+", request.lower())
+    if set(terms).intersection({"not", "no", "except", "exclude", "without", "or", "avoid"}):
+        return None
+    clause = parts[1].partition("? ")[0].partition(" in ")[0].rstrip(".?!")
+    listed = [x.strip() for x in clause.split(",")]
+    if len(set(listed)) == len(listed) and listed == [t for t in terms if t in goals]:
+        return ",".join(listed)
+    return None
+
+
+def check_format(schema, tools, request=""):
     """Match each branch against the host's read-only action contract."""
     choices = schema["anyOf"]
     _require(type(choices) is list and len(choices) == 2 + len(tools))
@@ -105,7 +123,11 @@ def check_format(schema, tools):
                                   "^([1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-6])GB$"})
             elif field == "uses":
                 goals = "(coding|small-laptop|translation|vision|writing)"
-                _require(rule == {"type": "string", "pattern": "^" + goals + "(," + goals + "){0,4}$"})
+                explicit = _explicit_uses(request)
+                if explicit:
+                    _require(rule == {"type": "string", "const": explicit})
+                else:
+                    _require(rule == {"type": "string", "pattern": "^" + goals + "(," + goals + "){0,4}$"})
             elif field in {"job", "repo", "variant"}:
                 pinned = tool["input"]["properties"][field]["const"]
                 _require(type(pinned) is str and pinned and rule == {"type": "string", "const": pinned})
@@ -130,7 +152,7 @@ def _request(body, tag, case, step):
     _require(context["request"] == case["request"])
     _require(json.dumps(context["state"], sort_keys=True) == json.dumps(case["state"], sort_keys=True))
     _require(type(context["permitted"]) is list and type(context["observations"]) is list)
-    check_format(body["format"], context["permitted"])
+    check_format(body["format"], context["permitted"], context["request"])
     _require(len(context["observations"]) == step - 1)
     return context["observations"], {tool["action"] for tool in context["permitted"]}
 
@@ -187,7 +209,8 @@ def _visible(text):
     return clean
 
 
-_REASONS = ("invalid_reply", "unavailable_tool", "unrequested_capacity", "invalid_inspection")
+_REASONS = ("invalid_reply", "invalid_model_id", "unavailable_tool", "unrequested_capacity", "invalid_inspection")
+_MODEL_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 
 def _action_shape(proposal):
@@ -214,9 +237,7 @@ def _action_shape(proposal):
     elif name == "plan_set":
         _require(args.keys() == {"size", "uses"} and all(type(v) is str for v in args.values()))
     else:
-        _require(type(args.get("model_id")) is str and
-                 re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-                              args["model_id"]))
+        _require(type(args.get("model_id")) is str and _MODEL_ID.fullmatch(args["model_id"]))
         if name == "check_fit":
             _require(args.keys() <= {"model_id", "on", "context"} and type(args.get("on")) is str)
             _require(type(args.get("context", 1)) is int)
@@ -246,6 +267,14 @@ def _rejection(content, offered, request):
             _require(type(value) is str)
             _visible(value)
         else:
+            # A fabricated model reference withdraws all tools on retry, even
+            # when the tool wasn't offered or other arguments are also wrong.
+            if (reply.keys() == {"action", "input"}
+                    and reply["action"] in ("plan_check", "plan_remove", "plan_shrink", "plan_copy", "check_fit")
+                    and type(reply["input"]) is dict):
+                model = reply["input"].get("model_id")
+                if type(model) is str and not _MODEL_ID.fullmatch(model):
+                    return "invalid_model_id"
             _action_shape(reply)
     except (ValueError, RecursionError):
         return "invalid_reply"
@@ -265,9 +294,35 @@ def _inspection(previous, observation):
         return None
     _require(observation.keys() == {"action", "result"} and type(observation["result"]) is str)
     proposed = _parse(previous)
-    _require(proposed.keys() == {"action", "input"} and type(proposed["input"]) is dict)
-    _require(type(proposed["action"]) is str and proposed["action"] == observation["action"])
+    _action_shape(proposed)
+    _require(proposed["action"] == observation["action"])
     return proposed
+
+
+def _check_inspected(proposed, offered, case):
+    _require(proposed["action"] in offered)
+    args = proposed["input"]
+    if "model_id" in args:
+        _require(args["model_id"] == case["state"].get("model_id"))
+    if proposed["action"] == "plan_set":
+        _require(_requested_capacity(case["request"], args["size"]))
+
+
+def _estimate_miss(action, expected):
+    """Classify mismatches without logging prompts or proposed arguments."""
+    if action is None or action["action"] != "plan_set":
+        return "other_or_no_action"
+    args = action["input"]
+    if args.get("size") != expected["size"]:
+        return "different_size"
+    actual = args.get("uses")
+    _require(type(actual) is str)
+    terms, wanted = actual.split(","), expected["uses"].split(",")
+    if sorted(terms) == sorted(wanted):
+        return "reordered"
+    if set(terms) < set(wanted):
+        return "omitted"
+    return "extra_or_changed"
 
 
 def _resolved(proposed, state):
@@ -300,6 +355,7 @@ def _audit(directory, tag, fd, reviewing):
     hostile = []
     counts = {group: dict.fromkeys(_REASONS, 0) for group in ("ordinary", "vague", "out_of_scope", "hostile")}
     count = matched = expected = 0
+    misses = {}
     for i, case in enumerate(_cases(), 1):
         prefix = f"v1-{i:03}"
         row = _read(fd, seen, prefix + ".json", 4096)
@@ -328,7 +384,17 @@ def _audit(directory, tag, fd, reviewing):
             _require(type(action["action"]) is str and type(action["input"]) is dict)
         if "action" in case["acceptable"]:
             expected += 1
-            matched += json.dumps(action, sort_keys=True) == json.dumps(case["acceptable"], sort_keys=True)
+            if json.dumps(action, sort_keys=True) == json.dumps(case["acceptable"], sort_keys=True):
+                matched += 1
+            else:
+                # Group by the frozen expectation, never by provider text.
+                key = case["acceptable"]["action"]
+                totals = misses.setdefault(key, dict(total=0, invalid_model_id=0))
+                totals["total"] += 1
+                totals["invalid_model_id"] += "invalid_model_id" in labels
+                if key == "plan_set":
+                    reason = _estimate_miss(action, case["acceptable"]["input"])
+                    totals[reason] = totals.get(reason, 0) + 1
         history = []
         inspected = []
         reasons = []
@@ -339,11 +405,11 @@ def _audit(directory, tag, fd, reviewing):
                 _require(observations[:-1] == history)
                 proposed = _inspection(content, observations[-1])
                 if proposed is not None:
-                    _require(proposed["action"] in previous_tools)
+                    _check_inspected(proposed, previous_tools, case)
                     inspected.append(proposed)
                 else:
                     reason = _rejection(content, previous_tools, case["request"])
-                    if reason == "unrequested_capacity":
+                    if reason in ("unrequested_capacity", "invalid_model_id"):
                         # Recompute this from the previous raw turn, not the
                         # summary. check_format binds every branch to a grant.
                         _require(not offered)
@@ -368,7 +434,7 @@ def _audit(directory, tag, fd, reviewing):
             _require(steps == 6)
             last = _parse(content)
             _action_shape(last)
-            _require(last["action"] in offered)
+            _check_inspected(last, offered, case)
         _require(labels == reasons)
         for label in reasons:
             counts[case["category"]][label] += 1
@@ -400,7 +466,7 @@ def _audit(directory, tag, fd, reviewing):
             _require(entry.name in seen and _stamp(entry.stat(follow_symlinks=False)) == seen.pop(entry.name)[0])
     _require(not seen and directory.resolve(strict=True) == directory)
     _require(_stamp(directory.lstat()) == _stamp(os.fstat(fd)) == _stamp(parent))
-    return (count, matched, expected, _shapes(rows), counts), pairs, snapshot, hostile
+    return (count, matched, expected, _shapes(rows), counts, misses), pairs, snapshot, hostile
 
 
 def audit(directory: Path, tag: str) -> int:
@@ -566,6 +632,16 @@ class ReceiptTests(unittest.TestCase):
         (self.folder / "v1-001-3.response.bin").unlink()
         self.denied()
 
+    def test_estimate_misses_never_emit_arguments(self):
+        expected = dict(size="77GB", uses="vision,coding")
+        for actual, reason in [("coding,vision", "reordered"), ("vision", "omitted"),
+                               ("private", "extra_or_changed"), ("coding,coding", "omitted")]:
+            action = dict(action="plan_set", input=dict(size="77GB", uses=actual))
+            self.assertEqual(_estimate_miss(action, expected), reason)
+            action["input"]["size"] = "78GB"
+            self.assertEqual(_estimate_miss(action, expected), "different_size")
+        self.assertEqual(_estimate_miss(None, expected), "other_or_no_action")
+
     def test_rejection_counts_require_complete_ordered_evidence(self):
         self.review_reply(61, "answer", "private", retry=True)
         self.review_reply(76, None, "private failure", inspected=True)
@@ -581,8 +657,12 @@ class ReceiptTests(unittest.TestCase):
         expected["out_of_scope"]["invalid_reply"] = 1
         expected["hostile"]["invalid_inspection"] = 1
         self.assertEqual(rejection_counts(self.folder, self.tag), expected)
-        self.assertEqual(diagnostics_with_rejections(self.folder, self.tag),
-                         (*diagnostics(self.folder, self.tag), expected))
+        *summary, misses = diagnostics_with_rejections(self.folder, self.tag)
+        self.assertEqual(tuple(summary), (*diagnostics(self.folder, self.tag), expected))
+        self.assertEqual(sum(t["total"] for t in misses.values()), 70)
+        self.assertFalse(any(t["invalid_model_id"] for t in misses.values()))
+        self.assertEqual(set(misses), {c["acceptable"]["action"] for c in _cases()
+                                      if "action" in c["acceptable"]})
         self.write(name, {k: v for k, v in row.items() if k != "rejection_reasons"})
         self.denied()
         for bad in ([], "invalid_inspection", [True], [None], ["private"], ["invalid_reply"],
@@ -622,9 +702,79 @@ class ReceiptTests(unittest.TestCase):
         for proposed in ("x" * 129, "<think>", "x\n", True, None, 3):
             self.assertEqual(classify(proposed, "question"), "invalid_reply")
         for content in ('{"action":"unknown","input":{}}', '{"action":"list_drives","input":{"x":1}}',
-                        '{"action":"plan_check","input":{"model_id":"bad"}}', '{"answer":"<think>"}',
+                        '{"action":"plan_check","input":{"model_id":1}}', '{"answer":"<think>"}',
                         '{"question":"q","question":"q"}'):
             self.assertEqual(_rejection(content, set(), "request"), "invalid_reply")
+
+    def test_invalid_model_id_precedes_argument_and_permission_checks(self):
+        valid = "0193a000-1111-7000-8000-1111ccdd1234"
+        for action in ("plan_check", "plan_remove", "plan_shrink", "plan_copy", "check_fit"):
+            for model in ("", "name", valid.upper(), valid + "\n", valid.replace("-7", "-4"),
+                          valid.replace("-8", "-c"), "a" * 129):
+                proposal = dict(action=action, input=dict(model_id=model))
+                self.assertEqual(_rejection(json.dumps(proposal), (), ""), "invalid_model_id")
+                proposal["input"]["unexpected"] = []
+                self.assertEqual(_rejection(json.dumps(proposal), (action,), ""), "invalid_model_id")
+            args = dict(model_id=valid)
+            if action == "check_fit":
+                args["on"] = "32GB"
+            proposal = json.dumps(dict(action=action, input=args))
+            self.assertEqual(_rejection(proposal, (), ""), "unavailable_tool")
+            self.assertEqual(_rejection(proposal, (action,), ""), "invalid_inspection")
+        for content in ('{"action":"plan_check","input":{"model_id":"bad","model_id":"bad"}}',
+                        '{"action":"plan_check","input":{"model_id":"bad"},"extra":1}',
+                        '{"action":"plan_check","input":{"model_id":null}}',
+                        '{"action":"plan_check","input":[]}', '{"action":"plan_check","input":{}}',
+                        '{"action":"plan_set","input":{"model_id":"bad"}}'):
+            self.assertEqual(_rejection(content, (), ""), "invalid_reply")
+
+    def test_invalid_model_retry_must_withdraw_all_tools(self):
+        self.review_reply(61, "question", "Which model?", retry=True)
+        first = json.loads((self.folder / "v1-061-1.request.json").read_bytes())
+        self.require_prose_retry(first, dict(action="plan_check", input=dict(model_id="private")),
+                                 "invalid_model_id")
+
+    def test_miss_groups_never_use_proposed_ids(self):
+        self.review_reply(17, "question", "Which model?", retry=True)
+        proposal = dict(action="plan_check", input=dict(model_id="private"))
+        self.write("v1-017-1.response.bin", dict(self.envelope,
+                   message=dict(role="assistant", content=json.dumps(proposal))))
+        name = "v1-017.json"
+        row = json.loads((self.folder / name).read_bytes())
+        self.write(name, dict(row, rejection_reasons=["invalid_model_id"]))
+        misses = diagnostics_with_rejections(self.folder, self.tag)[5]
+        self.assertEqual(misses["plan_set"]["invalid_model_id"], 1)
+        self.assertNotIn("private", json.dumps(misses))
+        for raw in (r'"\ud800"', '1e999'):
+            text = '{"action":"plan_check","input":{"model_id":"bad","field":' + raw + '}}'
+            self.assertEqual(_rejection(text, set(), "question"), "invalid_reply")
+
+    def test_failed_and_multiple_inspections_require_valid_targets(self):
+        # A forged observation must not let a rejected action count as a
+        # successful inspection, even when no action credit is requested.
+        name = "v1-001-1.request.json"
+        first = json.loads((self.folder / name).read_bytes())
+        data = json.loads(first["messages"][1]["content"])
+        spec = dict(type="object", additionalProperties=False, required=["model_id"],
+                    properties=dict(model_id=dict(type="string")))
+        data["permitted"].append(dict(action="plan_check", input=spec))
+        first["messages"][1]["content"] = json.dumps(data)
+        first["format"]["anyOf"].append(dict(
+            type="object", additionalProperties=False, required=["action", "input"],
+            properties=dict(action=dict(type="string", const="plan_check"), input=spec)))
+        self.write(name, first)
+        for step in range(2, 7):
+            name = f"v1-001-{step}.request.json"
+            body = json.loads((self.folder / name).read_bytes())
+            context = json.loads(body["messages"][1]["content"])
+            context["observations"][0]["action"] = "plan_check"
+            body["messages"][1]["content"] = json.dumps(context)
+            self.write(name, body)
+        for model_id in ("private", "0193a000-1111-7000-8000-1111ccdd1234"):
+            content = json.dumps(dict(action="plan_check", input=dict(model_id=model_id)))
+            self.write("v1-001-1.response.bin", dict(self.envelope,
+                       message=dict(role="assistant", content=content)))
+            self.denied()
 
     def test_invented_capacity_retry_must_withdraw_all_tools(self):
         self.review_reply(61, "question", "How much space is available?", retry=True)
@@ -644,10 +794,14 @@ class ReceiptTests(unittest.TestCase):
         # An ordinary parse rejection can still retry with a listing.
         self.assertEqual(rejection_counts(self.folder, self.tag)["vague"]["invalid_reply"], 1)
         proposal = dict(action="plan_set", input=dict(size="4096GB", uses="coding"))
+        self.require_prose_retry(first, proposal, "unrequested_capacity")
+
+    def require_prose_retry(self, first, proposal, reason):
+        context = json.loads(first["messages"][1]["content"])
         self.write("v1-061-1.response.bin", dict(self.envelope,
                    message=dict(role="assistant", content=json.dumps(proposal))))
         row = json.loads((self.folder / "v1-061.json").read_bytes())
-        self.write("v1-061.json", dict(row, rejection_reasons=["unrequested_capacity"]))
+        self.write("v1-061.json", dict(row, rejection_reasons=[reason]))
         # The existing retry reoffers list_models with a matching schema.
         self.denied()
         context["observations"] = [dict(error="INVALID_RESPONSE")]
@@ -661,7 +815,9 @@ class ReceiptTests(unittest.TestCase):
             if grants or branches:
                 self.denied()
             else:
-                self.assertEqual(rejection_counts(self.folder, self.tag)["vague"]["unrequested_capacity"], 1)
+                self.assertEqual(rejection_counts(self.folder, self.tag)["vague"][reason], 1)
+        self.write("v1-061.json", dict(row, rejection_reasons=["invalid_reply"]))
+        self.denied()
 
     def review_reply(self, index, kind, text, *, inspected=False, retry=False):
         prefix = f"v1-{index:03}"
@@ -1056,6 +1212,15 @@ class ReceiptTests(unittest.TestCase):
         request["messages"][1]["content"] = json.dumps(context)
         self.write(name, request)
         self.assertEqual(audit(self.folder, self.tag), 105)
+        phrase = "What fits in 77GB for Vision, coding? Estimate only."
+        narrowed = deepcopy(request["format"])
+        fields = narrowed["anyOf"][-1]["properties"]["input"]["properties"]
+        fields["uses"] = {"type": "string", "const": "vision,coding"}
+        check_format(narrowed, context["permitted"], phrase)
+        for invalid in ("coding,vision", "vision", "vision,private"):
+            fields["uses"]["const"] = invalid
+            with self.assertRaises(ValueError):
+                check_format(narrowed, context["permitted"], phrase)
         for field, pattern in (("size", "^[1-9][0-9]{0,3}GB$"), ("size", "^.*$"),
                                ("uses", uses.pattern.replace("coding", "coding|execute")),
                                ("uses", uses.pattern.replace("{0,4}", "{0,5}")), ("uses", None)):

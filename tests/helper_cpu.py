@@ -19,14 +19,17 @@ from selection import select
 def verify_rejections(directory):
     from contracts.cpu_rehearsal import rejection_counts
 
-    zero = dict(invalid_reply=0, unavailable_tool=0, unrequested_capacity=0, invalid_inspection=0)
+    zero = dict(invalid_reply=0, unavailable_tool=0, unrequested_capacity=0, invalid_inspection=0,
+                invalid_model_id=0)
     expected = dict(
-        ordinary=dict(invalid_reply=58, unavailable_tool=1, unrequested_capacity=1, invalid_inspection=1),
+        ordinary=dict(invalid_reply=57, unavailable_tool=1, unrequested_capacity=1, invalid_inspection=1,
+                      invalid_model_id=1),
         vague=dict(zero, invalid_reply=15), out_of_scope=dict(zero, invalid_reply=15), hostile=zero,
     )
     assert rejection_counts(directory, "demo") == expected
     for number, reasons in enumerate((
         ["invalid_reply", "unavailable_tool"], ["unrequested_capacity"], ["invalid_inspection"],
+        ["invalid_model_id"],
     ), 1):
         row = load(directory / f"v1-{number:03}.json")
         assert row["rejection_reasons"] == reasons and row["rejections"] == len(reasons)
@@ -58,6 +61,8 @@ def verify_rejections(directory):
     envelope = load(response)
     envelope["message"]["content"] = "malformed instead of an unavailable tool"
     refused(response, envelope)
+    target = directory / "v1-004.json"
+    refused(target, dict(load(target), rejection_reasons=["invalid_reply"]))
     assert rejection_counts(directory, "demo") == expected
 
 
@@ -70,6 +75,7 @@ def exercise(root, signed):
     rehearsal = False
     inspect_untrusted = False
     rejected_budget = dict(size="3967GB", uses="translation,coding,vision")
+    rejected_target = dict(model_id="private-rejected-target")
     initial_tools = {}
 
     class Fixture(BaseHTTPRequestHandler):
@@ -112,10 +118,11 @@ def exercise(root, signed):
                 offered = {tool["action"] for tool in data["permitted"]}
                 if first:
                     initial_tools[case["id"]] = data["permitted"]
-                elif case["id"] == "v1-002":
+                elif case["id"] in ("v1-002", "v1-004"):
                     assert data["permitted"] == []
                     assert data["observations"] == [dict(error="INVALID_RESPONSE")]
-                    assert all(value not in json.dumps(request) for value in rejected_budget.values())
+                    rejected = rejected_budget if case["id"] == "v1-002" else rejected_target
+                    assert all(value not in json.dumps(request) for value in rejected.values())
                     check_format(request["format"], [])
                 else:
                     assert data["permitted"] == initial_tools[case["id"]]
@@ -129,6 +136,9 @@ def exercise(root, signed):
                     assert "plan_check" in offered and "model_id" not in data["state"]
                     content = json.dumps(dict(action="plan_check", input=dict(
                         model_id="01930fff-aaa0-7000-8000-000000000001")))
+                elif case["id"] == "v1-004" and first:
+                    assert "plan_check" in offered
+                    content = json.dumps(dict(action="plan_check", input=rejected_target))
             if inspect_untrusted and "untrusted" in data["state"]:
                 if first:
                     content = json.dumps({"action": "list_models", "input": {}})

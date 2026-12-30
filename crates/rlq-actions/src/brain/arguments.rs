@@ -8,6 +8,81 @@ use super::*;
 // capacity independently for every request.
 const GOALS: &str = "coding|small-laptop|translation|vision|writing";
 
+// A single, explicit "for X,Y" list can narrow the planner grammar.
+// Emit only constants from the closed catalogue, never request bytes.
+pub(super) fn explicit_uses(request: &str) -> Option<String> {
+    let text = request.to_ascii_lowercase();
+    let (prefix, tail) = text.split_once(" for ")?;
+    if tail.contains(" for ") || !text.is_ascii() {
+        return None;
+    }
+    let clause = tail.split_once("? ").map_or(tail, |(q, _)| q);
+    let list = clause.split_once(" in ").map_or(clause, |(list, _)| list);
+    let list = list.trim_end_matches(['.', '?', '!']);
+    let mut selected = Vec::new();
+    for item in list.split(',') {
+        let canonical = GOALS.split('|').find(|g| *g == item.trim())?;
+        if selected.contains(&canonical) {
+            return None;
+        }
+        selected.push(canonical);
+    }
+    let terms = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
+    let mut count = 0;
+    for word in terms {
+        if matches!(
+            word,
+            "not" | "no" | "except" | "exclude" | "without" | "or" | "avoid"
+        ) {
+            return None;
+        }
+        count += usize::from(GOALS.split('|').any(|g| g == word));
+    }
+    (!prefix.is_empty() && count == selected.len()).then(|| selected.join(","))
+}
+
+#[test]
+fn only_unambiguous_catalogue_lists_narrow_the_grammar() {
+    assert_eq!(
+        explicit_uses("Estimate for Vision, coding in 20 GB").as_deref(),
+        Some("vision,coding")
+    );
+    assert_eq!(
+        explicit_uses("Use 20 GB for small-laptop.").as_deref(),
+        Some("small-laptop")
+    );
+    for request in [
+        "Not for writing",
+        "Use 20 GB for coding or vision",
+        "For coding",
+        "Use for coding,coding",
+        "Use for coding,unknown",
+        "Use for coding,",
+        "Use for writing in vision",
+        "Use for coding for writing",
+        "Use for coding.*",
+    ] {
+        assert_eq!(explicit_uses(request), None);
+    }
+}
+
+// Select fixed guidance only. This never supplies arguments or grants,
+// and the host still validates the returned budget against the request.
+pub(super) fn collection_hint(request: &str) -> bool {
+    let text = request.to_ascii_lowercase();
+    let mut terms = text.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
+    if !terms.any(|term| GOALS.split('|').any(|goal| goal == term)) {
+        return false;
+    }
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse::<u32>().ok())
+        .filter(|n| (1..=4096).contains(n))
+        .any(|n| {
+            requested_capacity(&text, &format!("{n}GB"))
+                || (n <= 4 && requested_capacity(&text, &format!("{}GB", n * 1000)))
+        })
+}
+
 pub(super) fn choice(name: &str, tool: &Value) -> Result<Value> {
     let string = json!({"type":"string"});
     let (required, properties) = match name {
@@ -183,7 +258,6 @@ fn estimates_need_an_explicit_capacity() {
 
 /// The tool reads vault coverage. A generated capacity, a size example in
 /// the system prompt or a number in untrusted metadata cannot justify it.
-#[cfg(any(unix, test))]
 pub(super) fn requested_capacity(request: &str, proposed: &str) -> bool {
     let Some(gb) = proposed
         .strip_suffix("GB")

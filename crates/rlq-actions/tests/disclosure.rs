@@ -124,56 +124,91 @@ fn review_every_external_payload() -> Result<()> {
     )?;
     assert_eq!(result.pointer("/reply/answer"), Some(&json!("ok")));
     assert_eq!(approvals.get(), 3);
-    approvals.set(0);
-    let clarification = cx.external_ask(
-        &target(),
-        scope(true),
-        "Suggest a coding collection",
-        |review| {
-            assert_eq!(review.turn, approvals.get() + 1);
-            if review.turn == 1 {
-                assert!(review.permitted.contains(&"plan_set"));
-            } else {
-                assert!(review.permitted.is_empty() && review.inspections.is_empty());
-            }
-            assert!(challenges.insert(review.challenge.clone()));
-            approvals.set(review.turn);
-            Ok(review.challenge.clone())
-        },
-        |_, raw| match approvals.get() {
-            1 => Ok(br#"{"action":"plan_set","input":{"size":"3937GB","uses":"coding"}}"#.to_vec()),
-            2 => {
-                let doc: Value = serde_json::from_slice(raw).map_err(|_| Fault::Invalid)?;
-                assert_eq!(
-                    doc.pointer("/context/permitted").ok_or(Fault::Invalid)?,
-                    &json!([])
-                );
-                assert_eq!(
-                    doc.pointer("/context/observations").ok_or(Fault::Invalid)?,
-                    &json!([{"error":"INVALID_RESPONSE"}])
-                );
-                assert!(!doc.to_string().contains("3937GB"));
-                let mut fields = doc
-                    .pointer("/schema/anyOf")
-                    .ok_or(Fault::Invalid)?
-                    .as_array()
-                    .ok_or(Fault::Invalid)?
-                    .iter()
-                    .filter_map(|branch| branch.pointer("/required/0")?.as_str())
-                    .collect::<Vec<_>>();
-                fields.sort_unstable();
-                assert_eq!(fields, ["answer", "question"]);
-                Ok(br#"{"question":"How much space is available?"}"#.to_vec())
-            }
-            _ => panic!("unexpected transport"),
-        },
-    )?;
-    assert_eq!(
-        clarification
-            .pointer("/reply/question")
-            .ok_or(Fault::Invalid)?,
-        "How much space is available?"
-    );
+    for (action, input, another_tool) in [
+        ("plan_set", json!({"size":"3937GB","uses":"coding"}), false),
+        (
+            "plan_check",
+            json!({"model_id":"rejected-model-placeholder"}),
+            false,
+        ),
+        (
+            "plan_remove",
+            json!({"model_id":"rejected-model-placeholder"}),
+            true,
+        ),
+    ] {
+        approvals.set(0);
+        let clarification = cx.external_ask(
+            &target(),
+            scope(true),
+            "Suggest a coding collection",
+            |review| {
+                assert_eq!(review.turn, approvals.get() + 1);
+                if review.turn == 1 {
+                    assert!(review.permitted.contains(&action));
+                    assert!(review.permitted.contains(&"list_models"));
+                } else {
+                    assert!(review.permitted.is_empty() && review.inspections.is_empty());
+                }
+                assert!(challenges.insert(review.challenge.clone()));
+                approvals.set(review.turn);
+                Ok(review.challenge.clone())
+            },
+            |_, raw| match approvals.get() {
+                1 => Ok(json!({"action":action,"input":input})
+                    .to_string()
+                    .into_bytes()),
+                2 => {
+                    let doc: Value = serde_json::from_slice(raw).map_err(|_| Fault::Invalid)?;
+                    assert_eq!(
+                        doc.pointer("/context/permitted").ok_or(Fault::Invalid)?,
+                        &json!([])
+                    );
+                    assert_eq!(
+                        doc.pointer("/context/observations").ok_or(Fault::Invalid)?,
+                        &json!([{"error":"INVALID_RESPONSE"}])
+                    );
+                    for rejected in [
+                        "3937GB",
+                        "rejected-model-placeholder",
+                        "invalid_model_id",
+                        "unrequested_capacity",
+                    ] {
+                        assert!(!doc.to_string().contains(rejected));
+                    }
+                    let mut fields = doc
+                        .pointer("/schema/anyOf")
+                        .ok_or(Fault::Invalid)?
+                        .as_array()
+                        .ok_or(Fault::Invalid)?
+                        .iter()
+                        .filter_map(|branch| branch.pointer("/required/0")?.as_str())
+                        .collect::<Vec<_>>();
+                    fields.sort_unstable();
+                    assert_eq!(fields, ["answer", "question"]);
+                    if another_tool {
+                        Ok(read.to_vec())
+                    } else {
+                        Ok(br#"{"question":"How much space is available?"}"#.to_vec())
+                    }
+                }
+                _ => panic!("unexpected transport"),
+            },
+        );
+        assert_eq!(approvals.get(), 2);
+        if another_tool {
+            assert_eq!(clarification.err(), Some(Fault::Restricted));
+            continue;
+        }
+        let clarification = clarification?;
+        assert_eq!(clarification.get("inspections"), Some(&json!([])));
+        assert_eq!(
+            clarification
+                .pointer("/reply/question")
+                .ok_or(Fault::Invalid)?,
+            "How much space is available?"
+        );
+    }
     let mut cancelled = 0;
     let withheld = cx.external_ask(
         &target(),

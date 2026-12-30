@@ -112,13 +112,18 @@ def server_environment(home, models, *, cpu_trial):
     return env
 
 
+def require_free_port():
+    # An early check can avoid a large download. It never reserves the port.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", PORT))
+
+
 @contextmanager
 def isolated_server(home, *, cpu_trial=False):
     if not __debug__:
         raise RuntimeError("Smoke checks require assertions")
     verify()
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", PORT))
+    require_free_port()
     home.mkdir(mode=0o700)
     models = home / "models"
     models.mkdir(mode=0o700)
