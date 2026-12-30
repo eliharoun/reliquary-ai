@@ -2,6 +2,7 @@
 //! the candidate Windows backend. All filesystem changes use disposable data.
 #![forbid(unsafe_code)]
 
+mod metadata_order;
 mod promotion_order;
 #[cfg(windows)]
 #[path = "../../../../tests/windows-promotion/report.rs"]
@@ -73,6 +74,9 @@ mod windows_path;
 
 #[cfg(windows)]
 mod windows {
+    mod metadata {
+        include!("windows_metadata.rs");
+    }
     use super::*;
     use fs_at::os::windows::OpenOptionsExt as _;
     use std::{

@@ -54,7 +54,17 @@ cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target 
 python -B tests/windows_writer_evidence.py --promotion
 ```
 
-Record the OS and filesystem, exit codes, three portable results and eight named native checks including two directory flush observations. The portable tests cover the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.
+Record the OS and filesystem, exit codes, four portable results and twelve named native checks including two directory flush observations. The portable tests cover destination review on both sides of authorization, the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.
+
+For disposable metadata files, use the same isolated manifest with a single writer. No personal or signing data is permitted.
+
+- Create a file under its final name from the held sibling. Repeat with a competing file inserted after review. The atomic create must preserve the competitor and leave the staged bytes intact.
+- Replace a reviewed record and check the final identity and contents. Substitute a byte-identical file at either name during authorization and require refusal with both entries retained.
+- Simulate a lost response after successful creation and replacement. A fresh read must identify the original staged file at the destination, with the old name absent. Record an unacknowledged operation without retrying.
+
+These cases qualify rename behavior only. The replacement API cannot require the destination to match a specific file ID at the instant it replaces it. Keep production Windows writes disabled until concurrent changes are controlled, protected staging is integrated and parent sync and restart behavior are qualified.
+
+For directory promotion, require the following outcomes.
 
 - A successful move preserves the original directory identity and bytes and removes the original name.
 - A directory inserted at the destination after review retains its identity and contents. The source stays in place.

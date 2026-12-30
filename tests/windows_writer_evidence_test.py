@@ -27,7 +27,7 @@ class WindowsEvidence(unittest.TestCase):
         return log.getvalue()
 
     def test_supported_outcomes_are_scope_limited(self):
-        self.assertEqual(sum(not case.startswith("windows::") for case in PROMOTION), 3)
+        self.assertEqual(sum(not case.startswith("windows::") for case in PROMOTION), 4)
         self.assertIn("promotion_order::recovery_never_repeats_rename_or_skips_a_check", PROMOTION)
         common = ("accepted", "unsupported_destination", "unsupported_source")
         for value in (*common, "unsupported_stage"):
@@ -41,7 +41,12 @@ class WindowsEvidence(unittest.TestCase):
                         self.assertIn(f"{name} {explanation}", log)
                     self.assertNotIn("PASS " + FLUSH_PROBE, log)
                     self.assertNotIn("PASS " + RECOVERY_PROBE, log)
-                    self.assertEqual(log.count("PASS "), 9)
+                    self.assertEqual(log.count("PASS "), 14)
+
+    def test_promotion_requires_all_metadata_publication_cases(self):
+        self.assertIn("metadata_order::publication_requires_stable_review_and_readback", PROMOTION)
+        for name in ("create_and_collision", "replace_reviewed_file", "changed_review", "lost_response"):
+            self.assertIn("windows::metadata::" + name, PROMOTION)
 
     def test_missing_duplicate_malformed_or_misattributed_marker(self):
         for evidence in ([], [HEADER], [MARKER], [HEADER, MARKER, MARKER],

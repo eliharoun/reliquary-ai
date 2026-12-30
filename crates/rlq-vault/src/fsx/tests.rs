@@ -426,6 +426,113 @@ fn install_guarded_checks_synced_bytes_on_both_sides_of_authorization() -> Resul
 
 #[cfg(unix)]
 #[test]
+fn install_guarded_refuses_stale_destination_before_authorization() -> Result<(), Failure> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    for (replace, preexisting) in [(false, true), (false, false), (true, true)] {
+        let root = std::env::temp_dir().join(temporary()?);
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        let dir = File::open(&root)?;
+        let path = root.join("state.json");
+        let moved = root.join("previous");
+        let mut expected_inode = None;
+        if preexisting {
+            create(&dir, Record::State, b"original")?;
+            expected_inode = Some(fs::metadata(&path)?.ino());
+        }
+        let mut authorized = false;
+        let result = install_guarded(
+            &dir,
+            "state.json",
+            b"publish",
+            replace,
+            |step| {
+                if step == Step::Synced && (replace || !preexisting) {
+                    if replace {
+                        assert!(fs::rename(&path, &moved).is_ok());
+                    }
+                    assert!(create(&dir, Record::State, b"intervening").is_ok());
+                    expected_inode = fs::metadata(&path).ok().map(|meta| meta.ino());
+                }
+            },
+            || {
+                authorized = true;
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(Some(fs::metadata(&path)?.ino()), expected_inode);
+        if replace || !preexisting {
+            assert_eq!(fs::read(&path)?, b"intervening");
+        } else {
+            assert_eq!(fs::read(&path)?, b"original");
+        }
+        if replace {
+            assert_eq!(fs::read(&moved)?, b"original");
+        }
+        assert_eq!(fs::read_dir(&root)?.count(), 1 + usize::from(replace));
+        fs::remove_dir_all(root)?;
+        assert!(!authorized, "replace={replace} preexisting={preexisting}");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn install_guarded_refuses_reused_temp_name_after_rename() -> Result<(), Failure> {
+    use std::{
+        io::Write,
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    };
+    let root = std::env::temp_dir().join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = File::open(&root)?;
+    let mut temp = None;
+    let mut synced = false;
+    let result = install_guarded(
+        &dir,
+        "state.json",
+        b"published",
+        false,
+        |step| match step {
+            Step::Synced => {
+                temp = fs::read_dir(&root).ok().and_then(|mut entries| {
+                    let path = entries.next()?.ok()?.path();
+                    path.extension()
+                        .is_some_and(|ext| ext == "tmp")
+                        .then_some(path)
+                });
+            }
+            Step::Renamed => {
+                let Some(path) = &temp else {
+                    panic!("missing temporary file")
+                };
+                let created = fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(path)
+                    .and_then(|mut file| file.write_all(b"unrelated"));
+                assert!(created.is_ok());
+            }
+            Step::ParentSynced => synced = true,
+            _ => (),
+        },
+        || Ok(()),
+    );
+    assert!(synced);
+    assert_eq!(fs::read(root.join("state.json"))?, b"published");
+    assert_eq!(
+        fs::read(temp.ok_or(Failure::io(io::ErrorKind::NotFound))?)?,
+        b"unrelated"
+    );
+    assert_eq!(fs::read_dir(&root)?.count(), 2);
+    fs::remove_dir_all(root)?;
+    assert!(result.is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn r02_metadata_refuses_stale_target_and_changed_sibling() -> Result<(), Box<dyn std::error::Error>>
 {
     use std::os::unix::fs::DirBuilderExt;

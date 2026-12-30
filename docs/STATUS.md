@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Recheck metadata destinations and exercise Windows file publication · 29 December 2026
+
+D700 Reproduced stale destination authorization and false success on temporary name reuse. Apple silicon passed six focused cases, 680 workspace tests with 68 ignored, four portable publication cases and nine synthetic evidence groups. Locked build, formatting, Clippy, Linux vault and isolated Windows MSVC cross-Clippy, both dependency checks, policy, language, schema and diff checks exited 0. Added Windows create, collision, replacement, changed review and lost acknowledgement scenarios to CI. Native Windows execution, concurrent replacement protection, protected staging integration, parent durability, physical trials and gates remain pending.
+
 ## 1.4 • Verify staged metadata before and after final authorization · 29 December 2026
 
 D699 Reproduced premature authorization after changing the last byte of a synced sibling. Two sandbox socket checks also returned permission errors. All 20 focused filesystem tests passed with local sockets available. Apple silicon passed 677 workspace tests with 68 ignored. Locked build, formatting, Clippy, Linux and Windows MSVC vault cross-Clippy, eight synthetic evidence groups, dependency, policy, schema, language and diff checks exited 0. Windows CI now requires fifteen writer tests. Native Windows staging, publication, physical durability and gates remain pending.

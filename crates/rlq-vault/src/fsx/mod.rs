@@ -102,6 +102,8 @@ fn temporary() -> Result<String, Failure> {
 
 #[cfg(any(unix, all(windows, test)))]
 mod metadata;
+#[cfg(unix)]
+mod metadata_order;
 
 #[cfg(any(unix, all(windows, test)))]
 #[derive(PartialEq, Debug)]
@@ -184,25 +186,62 @@ fn install_guarded(
         OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         Mode::RUSR | Mode::WUSR,
     )?);
+    let absent = |entry: &str| match fs::statat(parent, entry, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(rustix::io::Errno::NOENT) => Ok(()),
+        Err(error) => Err(Failure::from(error)),
+        Ok(_) => Err(Failure::io(io::ErrorKind::AlreadyExists)),
+    };
+    let mut renamed = false;
     let result = (|| -> Result<(), Failure> {
         metadata::stage(&mut file, data, &mut observe, |held| {
             dir.check_private_file(&tmp, held)
         })?;
-        // Authorization can itself take time. Revalidate after it returns.
-        verify()?;
-        verify_metadata(&dir, &tmp, &file, data)?;
-        if let Some((expected, old)) = original {
-            dir.same(name, &old)?;
-            if Stamp::read(&old)? != expected {
-                return Err(Failure::io(io::ErrorKind::InvalidData));
-            }
-            fs::renameat(parent, &tmp, parent, name)?;
-        } else {
-            fs::renameat_with(parent, &tmp, parent, name, RenameFlags::NOREPLACE)?;
-        }
-        Ok(())
+        metadata_order::publish(
+            || {
+                if let Some((expected, old)) = &original {
+                    dir.same(name, old)?;
+                    if Stamp::read(old)? != *expected {
+                        return Err(Failure::io(io::ErrorKind::InvalidData));
+                    }
+                    Ok(())
+                } else {
+                    absent(name)
+                }
+            },
+            || {
+                verify()?;
+                verify_metadata(&dir, &tmp, &file, data)
+            },
+            || {
+                if replace {
+                    fs::renameat(parent, &tmp, parent, name)?;
+                } else {
+                    fs::renameat_with(parent, &tmp, parent, name, RenameFlags::NOREPLACE)?;
+                }
+                renamed = true;
+                Ok(())
+            },
+            |()| {
+                observe(Step::Renamed);
+                parent.sync_all()?;
+                observe(Step::ParentSynced);
+                verify_metadata(&dir, name, &file, data)?;
+                // A reused temporary name after publication is ambiguous,
+                // never report it as an ordinary destination collision.
+                absent(&tmp).map_err(|e| {
+                    if e.0 == io::ErrorKind::AlreadyExists {
+                        Failure::io(io::ErrorKind::InvalidData)
+                    } else {
+                        e
+                    }
+                })
+            },
+        )
     })();
     if let Err(error) = result {
+        if renamed {
+            return Err(error);
+        }
         // Never unlink a substituted sibling.
         if let (Ok(a), Ok(b)) = (
             fs::fstat(&file),
@@ -214,10 +253,7 @@ fn install_guarded(
         }
         return Err(error);
     }
-    observe(Step::Renamed);
-    parent.sync_all()?;
-    observe(Step::ParentSynced);
-    verify_metadata(&dir, name, &file, data)
+    Ok(())
 }
 
 #[cfg(not(unix))]
