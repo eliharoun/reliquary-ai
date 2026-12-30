@@ -63,6 +63,9 @@ jobs:
       - name: Install the private Cargo packages offline and test alias conflicts
         if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -B tests/cargo_package.py
+      - name: Detect transient edits during CPU trials
+        if: ${{ runner.os == 'macOS' && !cancelled() }}
+        run: python3 -B tests/contracts/trial_watch_test.py
       - name: Verify runner peak memory and exited process refusal
         if: ${{ runner.os == 'macOS' && runner.arch == 'ARM64' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -B tests/contracts/runner_peak.py

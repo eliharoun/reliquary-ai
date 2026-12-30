@@ -399,6 +399,23 @@ It checks the listener, runner executable and mapped weight around each
 exchange. The runner must answer after a single model listing. The test
 unloads the model and checks the original files and private store.
 
+Before preload, the Mac test host registers kernel file watches on the
+vault, profile, imported model store and, when present, the scenario tree.
+It holds them through unload and runner exit. At each service identity
+check the Rust harness requests a fresh observation over an inherited
+socket. macOS can report a metadata event when the runner maps a weight
+read-only. Only the pinned weight may report this event, with an advancing
+access time and unchanged identity, permissions, link count, size, change
+time and modification time. Any other watched event, lost observer or
+missing acknowledgment stops the trial. The host also compares file identities and metadata at the
+boundaries. Run `python3 -B tests/contracts/trial_watch_test.py` on macOS
+to exercise transient changes, child interruption and cleanup.
+
+These checks cover filesystem events in the watched trees. They cannot
+attribute a change to a particular process or establish that all other
+effects were absent. The provider's working files outside its model store
+and the host's private receipt directory are outside this watch.
+
 The observer holds one Mach task name for the verified runner and reads
 `MACH_TASK_BASIC_INFO.resident_size_max` in bytes. This is the runner's
 lifetime peak through the final read, including model loading. It excludes

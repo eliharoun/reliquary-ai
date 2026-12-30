@@ -1,5 +1,7 @@
 """Exercise the signed rehearsal grants without an inference service."""
+from contextlib import nullcontext
 import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,6 +10,7 @@ from cpu_fixtures import prepare
 from unittest.mock import patch
 
 from contracts.live_ollama import server_environment
+from contracts.trial_watch import watch
 from helper_residency import check_cpu_options, test_binary
 
 
@@ -34,17 +37,19 @@ def exercise():
         def snapshot():
             return {p: (s.st_ino, s.st_size, s.st_mtime_ns, s.st_mode)
                     for p in (root / "scenario").rglob("*") for s in [p.lstat()]}
-        before = snapshot()
-        output = subprocess.run(test, env=env, timeout=300, capture_output=True, text=True)
-        if output.returncode or "1 passed" not in output.stdout:
-            raise RuntimeError("Signed previews failed")
-        assert before == snapshot()
-        for key in ids:
-            changed = dict(env)
-            changed[key] = ids["RLQ_TRIAL_JOB" if key != "RLQ_TRIAL_JOB" else "RLQ_TRIAL_SAVE"]
-            rejected = subprocess.run(test, env=changed, timeout=30, capture_output=True, text=True)
-            assert rejected.returncode != 0 and "1 failed" in rejected.stdout
+        observer = watch([root / "scenario"]) if sys.platform == "darwin" else nullcontext()
+        with observer:
+            before = snapshot()
+            output = subprocess.run(test, env=env, timeout=300, capture_output=True, text=True)
+            if output.returncode or "1 passed" not in output.stdout:
+                raise RuntimeError("Signed previews failed")
             assert before == snapshot()
+            for key in ids:
+                changed = dict(env)
+                changed[key] = ids["RLQ_TRIAL_JOB" if key != "RLQ_TRIAL_JOB" else "RLQ_TRIAL_SAVE"]
+                rejected = subprocess.run(test, env=changed, timeout=30, capture_output=True, text=True)
+                assert rejected.returncode != 0 and "1 failed" in rejected.stdout
+                assert before == snapshot()
         print("25 offline inspections completed with signed grants. Swapped handles refused.")
 
 

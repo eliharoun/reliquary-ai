@@ -370,7 +370,28 @@ mod tests {
 #[ignore = "tests/helper_residency.py must first own the loopback listener and loaded GGUF"]
 fn live_cpu_preflight() -> Result<()> {
     use super::suite;
-    use std::{env, path::PathBuf, process::Command};
+    use std::{
+        env,
+        io::{Read, Write},
+        os::{fd::AsFd, unix::net::UnixStream},
+        path::PathBuf,
+        process::Command,
+        time::Duration,
+    };
+    // Only the parent holds the kernel watches. Require a fresh observation
+    // through the inherited socket at every service identity checkpoint.
+    let socket = std::io::stdin()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|_| Fault::Restricted)?;
+    let monitor = UnixStream::from(socket);
+    let deadline = Some(Duration::from_secs(5));
+    monitor
+        .set_read_timeout(deadline)
+        .map_err(|_| Fault::Restricted)?;
+    monitor
+        .set_write_timeout(deadline)
+        .map_err(|_| Fault::Restricted)?;
     let field = |name| env::var(name).map_err(|_| Fault::Missing);
     let root = PathBuf::from(field("RLQ_RESIDENCY_HOME")?);
     let pid = field("RLQ_RESIDENCY_PID")?
@@ -415,6 +436,15 @@ fn live_cpu_preflight() -> Result<()> {
                 .lines()
                 .any(|row| row == "n/Applications/Ollama.app/Contents/Resources/llama-server")
         {
+            return Err(Fault::Changed);
+        }
+        let mut status = [0u8];
+        let mut check = &monitor;
+        check
+            .write_all(b"?")
+            .and_then(|()| check.read_exact(&mut status))
+            .map_err(|_| Fault::Restricted)?;
+        if status != *b"+" {
             return Err(Fault::Changed);
         }
         Ok(())

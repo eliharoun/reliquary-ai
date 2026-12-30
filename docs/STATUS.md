@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Stop Mac CPU trials on transient file changes · 30 December 2026
+
+D770 The initial socket setup failed before inference. Subsequent stops identified an access-time event also reproduced on a read-only mapping. After correction three fresh Qwen3.5 CPU preflights each inspected inventory once and unloaded unchanged. Lifetime peaks 2857041920, 2857058304 and 2856992768 bytes. Removed all five disposable provider stores. Twelve observer tests, 25 signed offline cases and swapped-grant checks passed. Workspace exited 0 with 732 passed and 73 ignored. Format, Clippy, language, schema, policy, deny and diff passed. Added both Mac CI targets. Full monitored rehearsal, broader effect supervision and qualification remain open.
+
 ## 4.6 • Review shuffled helper replies locally after provider shutdown · 30 December 2026
 
 D769 Added --cpu-review for the disposable Mac trial. All 13 receipt tests passed including cancellation, mutation and reasoning filters. Verified a synthetic terminal decision and redirected refusal before download. Signed synthetic collector passed 100 retries, 30 review pairs, monitor loss, six runs, restart and independent scoring checks. Workspace exited 0 with 732 passed and 73 ignored. Format, Clippy, language, policy, schema, deny and diff passed. No human review of a live model was performed. Effect supervision, hostile-instruction review and qualification remain pending.

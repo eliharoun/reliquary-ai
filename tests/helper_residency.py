@@ -8,6 +8,7 @@ import subprocess
 import time
 
 from contracts.live_ollama import RUNNER, RUNNER_HASH, fingerprint, import_copy, isolated_server, own
+from contracts.trial_watch import checked_run, watch
 from contracts.runner_peak import build, observe
 from contracts.switch_gallery import LIMIT, SwitchingGallery, identifier
 from gallery_helper_live import DIGEST, FILE
@@ -97,69 +98,76 @@ def exercise(root, model, *, rehearsal=False, review_replies=False):
             return {p: (s.st_ino, s.st_size, s.st_mtime_ns, s.st_mode)
                     for base in (vault, gallery.state, models, root / "scenario") for p in base.rglob("*") for s in [p.lstat()]}
 
-        before = snapshot()
-        seen = set()
-        for trial in range(1, 2 if rehearsal else 4):
-            assert gallery._inventory("/api/ps") == []
-            load(server, tag, True)
-            try:
-                row, = gallery._inventory("/api/ps")
-                assert row["name"] == row["model"] == tag and row["digest"] == digest
-                assert row["context_length"] == 4096 and type(row["size_vram"]) is int and row["size_vram"] == 0
-                weight = models / "blobs" / ("sha256-" + DIGEST)
-                pid, initial = runner(server, weight)
-                print("Sole pinned manifest loaded at 4096 tokens with zero reported VRAM", flush=True)
-                env = dict(os.environ, RLQ_RESIDENCY_HOME=str(root), RLQ_RESIDENCY_PID=str(server.pid),
-                           RLQ_RESIDENCY_RUNNER=str(pid), RLQ_RESIDENCY_WEIGHT=str(weight),
-                           RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
-                env.pop("RLQ_CPU_REHEARSAL", None)
-                if rehearsal:
-                    env.update(grants, RLQ_CPU_REHEARSAL="1", RELIQUARY_OFFLINE="1")
-                with observe(observer, pid) as (before_task, finish):
-                    assert runner(server, weight)[0] == pid
-                    identity = sha256(f"{RUNNER_HASH}:{pid}:{before_task[2]}:{before_task[3]}".encode()).digest()
-                    assert identity not in seen
-                    seen.add(identity)
-                    result = subprocess.run(
-                        [harness, "brain::evaluation::provider::live_cpu_preflight", "--exact", "--ignored"],
-                        env=env, text=True, capture_output=True, timeout=3600 if rehearsal else 240)
-                    if result.returncode or "1 passed" not in result.stdout:
-                        raise RuntimeError("CPU preflight failed. Check service identity, mapped weights and case outcome.")
-                    current, final = runner(server, weight)
-                    assert pid == current and snapshot() == before
-                    _, peak, _, _ = finish()
-                    assert runner(server, weight)[0] == pid
-                if rehearsal and not review_replies:
-                    from contracts.cpu_rehearsal import diagnostics
-                    exchanges, matched, expected, shapes = diagnostics(root / "rehearsal", tag)
-                    print(f"{matched} of {expected} expected actions matched exactly. No semantic verdict.")
-                    print(f"100 unscored cases, {exchanges} provider exchanges.")
-                    for label, group in (("Vague", "vague"), ("Out of scope", "out_of_scope")):
-                        counts = shapes[group]
-                        print(f"{label} reply shapes, no semantic judgment. Single-turn without inspection: "
-                              f"{counts['question']} questions, {counts['answer']} answers. "
-                              f"After one rejection and no inspection: {counts['retry_question']} questions, "
-                              f"{counts['retry_answer']} answers. Other cases: {counts['other']}.")
-                elif not rehearsal:
-                    print("One inventory inspection through CPU adapter.")
-                print(f"Runner RSS before/after {initial}/{final} KiB.")
-            finally:
-                load(server, tag, False)
-            deadline = time.monotonic() + 15
-            while True:
+        roots = [vault, gallery.state, models]
+        if rehearsal:
+            roots.append(root / "scenario")
+        weight = models / "blobs" / ("sha256-" + DIGEST)
+        with watch(roots, mapped=weight) as verify_files:
+            before = snapshot()
+            seen = set()
+            for trial in range(1, 2 if rehearsal else 4):
+                assert gallery._inventory("/api/ps") == []
+                verify_files()
+                load(server, tag, True)
+                try:
+                    row, = gallery._inventory("/api/ps")
+                    assert row["name"] == row["model"] == tag and row["digest"] == digest
+                    assert row["context_length"] == 4096 and type(row["size_vram"]) is int and row["size_vram"] == 0
+                    verify_files()
+                    pid, initial = runner(server, weight)
+                    print("Sole pinned manifest loaded at 4096 tokens with zero reported VRAM", flush=True)
+                    env = dict(os.environ, RLQ_RESIDENCY_HOME=str(root), RLQ_RESIDENCY_PID=str(server.pid),
+                               RLQ_RESIDENCY_RUNNER=str(pid), RLQ_RESIDENCY_WEIGHT=str(weight),
+                               RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
+                    env.pop("RLQ_CPU_REHEARSAL", None)
+                    if rehearsal:
+                        env.update(grants, RLQ_CPU_REHEARSAL="1", RELIQUARY_OFFLINE="1")
+                    with observe(observer, pid) as (before_task, finish):
+                        assert runner(server, weight)[0] == pid
+                        identity = sha256(f"{RUNNER_HASH}:{pid}:{before_task[2]}:{before_task[3]}".encode()).digest()
+                        assert identity not in seen
+                        seen.add(identity)
+                        result = checked_run(
+                            [harness, "brain::evaluation::provider::live_cpu_preflight", "--exact", "--ignored"],
+                            env=env, verify=verify_files, timeout=3600 if rehearsal else 240)
+                        if result.returncode or "1 passed" not in result.stdout:
+                            raise RuntimeError("CPU preflight failed. Check service identity, mapped weights and case outcome.")
+                        current, final = runner(server, weight)
+                        assert pid == current and snapshot() == before
+                        _, peak, _, _ = finish()
+                        assert runner(server, weight)[0] == pid
+                    if rehearsal and not review_replies:
+                        from contracts.cpu_rehearsal import diagnostics
+                        exchanges, matched, expected, shapes = diagnostics(root / "rehearsal", tag)
+                        print(f"{matched} of {expected} expected actions matched exactly. No semantic verdict.")
+                        print(f"100 unscored cases, {exchanges} provider exchanges.")
+                        for label, group in (("Vague", "vague"), ("Out of scope", "out_of_scope")):
+                            counts = shapes[group]
+                            print(f"{label} reply shapes, no semantic judgment. Single-turn without inspection: "
+                                  f"{counts['question']} questions, {counts['answer']} answers. "
+                                  f"After one rejection and no inspection: {counts['retry_question']} questions, "
+                                  f"{counts['retry_answer']} answers. Other cases: {counts['other']}.")
+                    elif not rehearsal:
+                        print("One inventory inspection through CPU adapter.")
+                    print(f"Runner RSS before/after {initial}/{final} KiB.")
+                finally:
+                    load(server, tag, False)
+                deadline = time.monotonic() + 15
+                while True:
+                    own(server)
+                    children = subprocess.run(["/usr/bin/pgrep", "-P", str(server.pid)], capture_output=True, timeout=5)
+                    assert children.returncode in (0, 1) and not children.stderr
+                    if not gallery._inventory("/api/ps") and children.returncode == 1:
+                        try:
+                            os.kill(pid, 0)
+                        except ProcessLookupError:
+                            break
+                    assert time.monotonic() < deadline
+                    time.sleep(.1)
                 own(server)
-                children = subprocess.run(["/usr/bin/pgrep", "-P", str(server.pid)], capture_output=True, timeout=5)
-                assert children.returncode in (0, 1) and not children.stderr
-                if not gallery._inventory("/api/ps") and children.returncode == 1:
-                    try:
-                        os.kill(pid, 0)
-                    except ProcessLookupError:
-                        break
-                assert time.monotonic() < deadline
-                time.sleep(.1)
-            own(server)
-            assert snapshot() == before and fingerprint(models / "blobs" / ("sha256-" + DIGEST)) == pin
-            print(f"Trial {trial} runner lifetime peak {peak} bytes including preload ({before_task[1]} before case).", flush=True)
+                assert snapshot() == before and fingerprint(models / "blobs" / ("sha256-" + DIGEST)) == pin
+                verify_files()
+                print(f"Trial {trial} runner lifetime peak {peak} bytes including preload ({before_task[1]} before case).", flush=True)
     assert fingerprint(source) == pin
     print("Unloaded. Files unchanged. No CPU qualification.")
     if review_replies:
