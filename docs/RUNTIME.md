@@ -429,11 +429,26 @@ task. This needs no model or service. The live preflight produces no
 scores, signature or approval. Follow the [CPU campaign instructions](../evals/ask/README.md#automate-a-cpu-trial-on-a-trusted-unix-host)
 for independent monitoring and the full two-candidate evaluation.
 
+### Select the second pinned helper for a disposable test
+
+The same Mac test driver accepts either exact digest in
+[`data/helpers.json`](../data/helpers.json) for `--download`, `--cpu-preflight`,
+`--cpu-rehearsal` and `--cpu-review`. Each command makes a fresh download.
+Use `--download` for storage and verification alone. The chat walkthrough
+and hybrid cache assertions remain specific to Qwen.
+
+For Gemma 4 E2B the driver expects only the 2,841,481,184-byte Q4_0 weight
+and its 648-byte card. It checks the revision, paths, hashes and byte
+counts before approving that transfer in the temporary gallery. After
+saving, it checks the local weight hash, offline inventory, exact saved
+copy and integrity report. A CPU trial also needs space for a separate
+provider copy. Gemma runtime compatibility and qualification are pending.
+
 ### Exercise all 100 helper cases on one live runner
 
 For a longer diagnostic with the same download, isolation and memory checks,
 replace `--cpu-preflight` with `--cpu-rehearsal`. Allow up to an hour for
-inference. The test uses one fresh Qwen process for the entire frozen suite.
+inference. The test uses one fresh runner for the selected candidate for the entire frozen suite.
 It holds the offline vault and profile binding across cases. A lost monitor,
 changed scope or interrupted exchange stops the run.
 

@@ -11,7 +11,7 @@ from contracts.live_ollama import RUNNER, RUNNER_HASH, fingerprint, import_copy,
 from contracts.trial_watch import checked_run, watch
 from contracts.runner_peak import build, observe
 from contracts.switch_gallery import LIMIT, SwitchingGallery, identifier
-from gallery_helper_live import DIGEST, FILE
+from gallery_helper_live import DIGEST, WEIGHTS
 
 
 def check_cpu_options(args):
@@ -69,7 +69,7 @@ def test_binary():
     return binary
 
 
-def exercise(root, model, *, rehearsal=False, review_replies=False):
+def exercise(root, model, *, rehearsal=False, review_replies=False, weight_digest=DIGEST):
     if review_replies:
         from contracts.cpu_rehearsal import require_terminal, review, terminal_decision, terminal_assessment
         require_terminal()
@@ -77,8 +77,9 @@ def exercise(root, model, *, rehearsal=False, review_replies=False):
     if not __debug__ or root.resolve(strict=True) != root or root.stat().st_mode & 0o077:
         raise RuntimeError("A private disposable trial root and assertions are required")
     vault = root / "vault"
-    source, = vault.glob("models/*/*/files/" + FILE)
-    pin = (DIGEST, 1280835840)
+    filename, size = WEIGHTS[weight_digest]
+    source, = vault.glob("models/*/*/files/" + filename)
+    pin = (weight_digest, size)
     assert fingerprint(source) == pin
     harness = test_binary()
     grants = {}
@@ -101,7 +102,7 @@ def exercise(root, model, *, rehearsal=False, review_replies=False):
         roots = [vault, gallery.state, models]
         if rehearsal:
             roots.append(root / "scenario")
-        weight = models / "blobs" / ("sha256-" + DIGEST)
+        weight = models / "blobs" / ("sha256-" + weight_digest)
         with watch(roots, mapped=weight) as verify_files:
             before = snapshot()
             seen = set()
@@ -168,7 +169,7 @@ def exercise(root, model, *, rehearsal=False, review_replies=False):
                     assert time.monotonic() < deadline
                     time.sleep(.1)
                 own(server)
-                assert snapshot() == before and fingerprint(models / "blobs" / ("sha256-" + DIGEST)) == pin
+                assert snapshot() == before and fingerprint(models / "blobs" / ("sha256-" + weight_digest)) == pin
                 verify_files()
                 print(f"Trial {trial} runner lifetime peak {peak} bytes including preload ({before_task[1]} before case).", flush=True)
     assert fingerprint(source) == pin

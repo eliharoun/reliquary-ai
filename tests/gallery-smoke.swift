@@ -91,7 +91,9 @@ func smoke(_ host: Host) {
       switch result {
       case .success: next()
       case .failure(let error):
-        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
+        if CommandLine.arguments.count >= 3, ["--download-qwen","--download-gemma","--verified-helper","--verified-gemma"].contains(CommandLine.arguments[2]) {
+          print("Helper trial failed", observedOperations)
+        } else if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
           // WebKit exceptions can include the entire visible transcript.
           print("Public model window check failed", observedOperations)
         } else {
@@ -709,19 +711,42 @@ func smoke(_ host: Host) {
       next()
     }
   }
-  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--verified-helper" {
+  // Independent of the bundled catalogue and the Python driver's checks.
+  let helperPin = """
+    const pin=gemma ? {
+      repo:'ggml-org/gemma-4-E2B-it-GGUF', revision:'2a8538c2e2d4687953a86c422c7c623cfd022880',
+      path:'gemma-4-E2B-it-Q4_0.gguf', size:2841481184, total:2841481832,
+      digest:'8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52',
+      cardSize:648, cardHash:'2d7be82356300ede51384b06b9d8045fd7b7d932'
+    } : {
+      repo:'unsloth/Qwen3.5-2B-GGUF', revision:'f6d5376be1edb4d416d56da11e5397a961aca8ae',
+      path:'Qwen3.5-2B-Q4_K_M.gguf', size:1280835840, total:1280899899,
+      digest:'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223',
+      cardSize:64059, cardHash:'2780db422ff7e0da439d56b040e67cd53d931222'
+    }
+    const helperRow=()=>{
+      const rows=Array.from(document.querySelectorAll('.helperCandidate'))
+        .filter(row=>row.querySelector('h3')?.textContent===pin.repo)
+      if(rows.length!==1||![pin.revision,pin.path,pin.digest].every(v=>rows[0].textContent.includes(v)))
+        throw Error('unexpected helper identity')
+      return rows[0]
+    }
+    """
+  if CommandLine.arguments.count == 5, ["--verified-helper","--verified-gemma"].contains(CommandLine.arguments[2]) {
+    let gemma = CommandLine.arguments[2] == "--verified-gemma"
     guard let drive = UUID(uuidString: CommandLine.arguments[3]),
-          let model = UUID(uuidString: CommandLine.arguments[4]) else { exit(10) }
+          let model = UUID(uuidString: CommandLine.arguments[4]),
+          !gemma || ProcessInfo.processInfo.environment["RELIQUARY_OFFLINE"] == "1" else { exit(10) }
     check(
       """
+      \(helperPin)
       await wait(()=>one('[data-page=drives]'))
       click('[data-page=drives]')
       await wait(()=>one('.manageDrive'))
       click('.manageDrive')
       click('.helpers')
       await wait(()=>one('.helperInventory'),3600)
-      const candidate=Array.from(document.querySelectorAll('.helperCandidate'))
-        .find(row=>row.innerText.includes('unsloth/Qwen3.5-2B-GGUF'))
+      const candidate=helperRow()
       if(!candidate?.querySelector('.helperCopies')||candidate.querySelector('.helperDownload'))
         throw Error('missing verified helper')
       candidate.querySelector('.helperCopies').click()
@@ -730,12 +755,14 @@ func smoke(_ host: Host) {
       if(!identity?.includes(expectedModel)||!identity.includes(expectedDrive))
         throw Error('wrong helper identity')
       click('.inspectSaved')
-      await wait(()=>one('dialog .success')&&one('.runCheck'),3600)
+      await wait(()=>one('dialog .success')&&(gemma||one('.runCheck')),3600)
       click('dialog details summary')
       await wait(()=>one('dialog details pre'))
       const scan=JSON.parse(one('dialog details pre').textContent)
-      if(scan.model.id!==expectedModel||scan.vault_id!==expectedDrive||!scan.intact||!scan.integrity_matches)
+      if(scan.model.id!==expectedModel||scan.vault_id!==expectedDrive||scan.intact!==true||
+        scan.integrity_matches!==true||scan.model.confirmed!==true||scan.model.total_bytes!==pin.total)
         throw Error('helper inspection failed')
+      if(gemma)return true
       click('.runCheck')
       await wait(()=>one('.runSubmit'))
       one('.runTokens').value='512'
@@ -755,31 +782,31 @@ func smoke(_ host: Host) {
       }else if(report.status!=='too_large'||report.inputs||one('.runProvider')){
         throw Error('unexpected hybrid readiness status')
       }
-      """, arguments: ["expectedDrive": drive.uuidString.lowercased(), "expectedModel": model.uuidString.lowercased()]
+      """, arguments: ["expectedDrive": drive.uuidString.lowercased(), "expectedModel": model.uuidString.lowercased(), "gemma": gemma]
     ) {
       try? host.input.fileHandleForWriting.close()
       host.process.waitUntilExit()
       guard host.process.terminationStatus == 0,
-            observedOperations == ["list", "helpers", "helpercopies", "list", "inspect", "runcheck"]
+            observedOperations == ["list", "helpers", "helpercopies", "list", "inspect"] + (gemma ? [] : ["runcheck"])
       else { print(observedOperations); exit(10) }
-      print("Offline Qwen lookup and exact saved copy inspection passed")
+      print("Offline \(gemma ? "Gemma" : "Qwen") lookup and exact saved copy inspection passed")
       exit(0)
     }
     return
   }
-  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--download-qwen" {
+  if CommandLine.arguments.count == 4, ["--download-qwen","--download-gemma"].contains(CommandLine.arguments[2]) {
+    let gemma = CommandLine.arguments[2] == "--download-gemma"
     guard let drive = UUID(uuidString: CommandLine.arguments[3]) else { exit(10) }
     check(
       """
+      \(helperPin)
       await wait(()=>one('[data-page=drives]'))
       click('[data-page=drives]')
       await wait(()=>one('.manageDrive'))
       click('.manageDrive')
       click('.helpers')
       await wait(()=>one('.helperDownload'))
-      const candidate=()=>Array.from(document.querySelectorAll('.helperCandidate'))
-        .find(row=>row.innerText.includes('unsloth/Qwen3.5-2B-GGUF'))
-      candidate().querySelector('.helperDownload').click()
+      helperRow().querySelector('.helperDownload').click()
       click('.reviewHelperDownload')
       await wait(()=>one('.helperDownloadPlan') || one('dialog .error'),1200)
       if(!one('.helperDownloadPlan'))throw Error('helper metadata unavailable')
@@ -789,12 +816,13 @@ func smoke(_ host: Host) {
       const weight=plan.remote.selected.find(f=>f.role==='weights')
       const card=plan.remote.selected.find(f=>f.role==='card')
       if(plan.vault_id!==expectedDrive || plan.execution!==false || plan.disclosure!==false ||
-         plan.remote.selected.length!==2 || plan.download_bytes!==1280899899 ||
-         plan.input.repo!=='unsloth/Qwen3.5-2B-GGUF' ||
-         plan.input.revision!=='f6d5376be1edb4d416d56da11e5397a961aca8ae' ||
-         weight?.path!=='Qwen3.5-2B-Q4_K_M.gguf' || weight.size!==1280835840 ||
-         weight.hash!=='aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223' ||
-         card?.path!=='README.md'||card.size!==64059||card.hash!=='2780db422ff7e0da439d56b040e67cd53d931222')
+         plan.caller!=='desktop'||plan.input.action!=='hub'||plan.remote.reuse||
+         plan.remote.selected.length!==2||plan.download_bytes!==pin.total||plan.remote.bytes!==pin.total||
+         plan.input.repo!==pin.repo||plan.input.revision!==pin.revision||plan.input.variant!==pin.path||
+         plan.remote.revision!==pin.revision||plan.remote.variant!=='gguf'||
+         plan.remote.source_url!=='https://huggingface.co/'+pin.repo+'/tree/'+pin.revision||
+         weight?.path!==pin.path||weight.size!==pin.size||weight.algorithm!=='sha256'||weight.hash!==pin.digest||
+         card?.path!=='README.md'||card.size!==pin.cardSize||card.algorithm!=='git-blob-sha1'||card.hash!==pin.cardHash)
         throw Error('unexpected helper download')
       click('dialog .primary')
       await wait(()=>one('.openSaved') || one('dialog .error'),24000)
@@ -805,16 +833,17 @@ func smoke(_ host: Host) {
       click('.manageDrive')
       click('.helpers')
       await wait(()=>one('.helperInventory'),3600)
-      if(candidate().querySelector('.helperDownload') ||
-         !candidate().innerText.includes('Verified') || candidate().innerText.includes('Not verified'))
+      const saved=helperRow()
+      if(saved.querySelector('.helperDownload') || !saved.querySelector('.helperCopies') ||
+         !saved.innerText.includes('Verified') || saved.innerText.includes('Not verified'))
         throw Error('helper file or entry unverified')
-      """, arguments: ["expectedDrive": drive.uuidString.lowercased()]
+      """, arguments: ["expectedDrive": drive.uuidString.lowercased(), "gemma": gemma]
     ) {
       guard observedOperations.filter({ $0 == "approve" }).count == 1 else { exit(10) }
       try? host.input.fileHandleForWriting.close()
       host.process.waitUntilExit()
       guard host.process.terminationStatus == 0 else { exit(4) }
-      print("Live Qwen gallery approval, receipt and helper inventory passed")
+      print("Live \(gemma ? "Gemma" : "Qwen") gallery approval, receipt and helper inventory passed")
       exit(0)
     }
     return

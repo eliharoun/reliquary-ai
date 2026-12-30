@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Bind disposable gallery and CPU trials to either pinned helper · 30 December 2026
+
+D774 Checked public revision metadata for Gemma. Did not fetch its card or weights. Both pin selections and wrong-weight refusals passed offline. A fresh authorized Qwen gallery download passed receipt, independent hash, offline inventory, cache and native copy inspection. Signed scenario checks, 25 offline inspections, swapped grants, native drill, 109 gallery tests and diff passed. Shared workspace 733 passed, 73 ignored, format, Clippy, language, policy, schema and deny passed. Gemma live transfer and inference remain pending separate approval.
+
 ## 4.6 • Distinguish post-rejection inspections from successful clarification retries · 30 December 2026
 
 D773 Two isolated 100-case Qwen retry experiments each matched 61 of 70 expected actions versus 63 previously. The first added five inventory inspections after vague rejections and one on unrelated work. The second had zero failed attempts and no such extra inspections, but asked 14 questions on unrelated work and 12 on vague tasks. No semantic judgments. Both unloaded unchanged. Removed trial copies, scenarios and receipts. Final workspace exited 0 with 732 passed and 73 ignored. All 20 receipt tests, local Ollama and LM Studio, synthetic retries, observer loss, hostile cases, six synthetic runs, signature, restart, independent scorer, format, Clippy, language, policy, schema, deny and diff passed. Clarification and refusal reliability and qualification remain open.

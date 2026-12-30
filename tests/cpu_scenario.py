@@ -1,5 +1,6 @@
 """Exercise the signed rehearsal grants without an inference service."""
 from contextlib import nullcontext
+import json
 import os
 import sys
 from pathlib import Path
@@ -7,6 +8,8 @@ import subprocess
 import tempfile
 
 from cpu_fixtures import prepare
+import gallery_helper_live as trial
+import helper_residency
 from unittest.mock import patch
 
 from contracts.live_ollama import server_environment
@@ -14,7 +17,39 @@ from contracts.trial_watch import watch
 from helper_residency import check_cpu_options, test_binary
 
 
+def check_pins():
+    entries = json.loads(Path("data/helpers.json").read_bytes())["candidates"]
+    assert len(entries) == len(trial.WEIGHTS) == 2
+    assert {row["sha256"]: (row["path"], row["weight_bytes"]) for row in entries} == trial.WEIGHTS
+    for digest in trial.WEIGHTS:
+        for flag in ("--download", "--cpu-preflight", "--cpu-rehearsal", "--cpu-review"):
+            assert trial.selection([flag, digest]) == digest
+    assert trial.selection(["--save-and-chat", trial.DIGEST]) == trial.DIGEST
+    for args in ([], ["--download"], ["--download", trial.GEMMA, trial.DIGEST],
+                 ["--cpu-review", "0" * 64], ["--save-and-chat", trial.GEMMA], ["--unknown", trial.GEMMA]):
+        try:
+            trial.selection(args)
+        except SystemExit:
+            continue
+        raise AssertionError("Accepted an unpinned helper trial")
+    with tempfile.TemporaryDirectory() as tmp, patch.object(helper_residency, "test_binary") as build:
+        root = Path(tmp).resolve()
+        files = root / "vault/models/group/leaf/files"
+        files.mkdir(parents=True)
+        for digest, (filename, _) in trial.WEIGHTS.items():
+            (files / filename).write_bytes(b"wrong weight")
+            try:
+                helper_residency.exercise(root, "demo", weight_digest=digest)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError("Accepted mismatched weight")
+            build.assert_not_called()
+    print("Both helper pins checked. Unsupported modes and incorrect weights refused before launch.")
+
+
 def exercise():
+    check_pins()
     with patch.dict(os.environ, LLAMA_ARG_CACHE_RAM="8192", GGML_METAL_DEVICES="1"):
         ordinary = server_environment("home", "models", cpu_trial=False)
         cpu = server_environment("home", "models", cpu_trial=True)
