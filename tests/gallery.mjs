@@ -2901,3 +2901,37 @@ test('drill follow-ups keep copies separate and reject stale or ambiguous identi
   assert.equal(links([row],[b]).size,0)
   assert.equal(links([{...other,status:'failed_verification'}],[b]).get(b.id)?.action,'openSaved')
 })
+
+import {providerFromReadiness, sameProviderInputs} from '../desktop/run-check.mjs'
+
+test('local chat setup carries only the checked single weight and context, never prior authority', () => {
+  const drive='0193a000-1111-7000-8000-1111ccdd1234'
+  const model='0193a000-1111-7000-8000-1111ccdd5678'
+  const selected={id:model,confirmed:true}
+  const fields={drive,model,context:512,key:'unforwarded-key',signer:'unforwarded-signer',version:'v1.2.3'}
+  const inputs={context:512,weight_files:1,weight_bytes:42,inputs_sha256:'a'.repeat(64),template_sha256:'b'.repeat(64)}
+  const report={model_id:model,status:'missing_runtime',inputs,execution:false,history:false}
+  const result={vault_id:drive,report}
+  const check=(r=result,f=fields,m=selected)=>providerFromReadiness(r,f,m)
+  const bound=check()
+  assert.deepEqual(bound,{drive,model,...inputs})
+  assert.ok(sameProviderInputs(bound,fields,inputs))
+  assert.ok(sameProviderInputs(bound,{drive,model},{...inputs,context:1024}))
+  assert.ok(!sameProviderInputs(bound,{drive,model},{...inputs,context:0}))
+  assert.ok(sameProviderInputs(bound,{drive,model,context:'1024'},{...inputs,context:1024}))
+  for(const change of [{model:drive},{drive:model},{context:1024}])
+    assert.ok(!sameProviderInputs(bound,{...fields,...change},inputs))
+  for(const change of [{weight_files:2},{weight_bytes:43},{inputs_sha256:'c'.repeat(64)},
+    {template_sha256:'a'.repeat(64)},{context:2048}])
+    assert.ok(!sameProviderInputs(bound,fields,{...inputs,...change}))
+  for(const change of [{confirmed:false},{id:drive}])
+    assert.equal(check(result,fields,{...selected,...change}),null)
+  for(const change of [{execution:true},{history:true},{model_id:drive},{status:'unsupported'},
+    {status:'archive_only'},{status:'incomplete'},{status:'too_large'},{status:'runtime_checks_pending'},
+    {provider:null},{inputs:{...inputs,weight_files:2}},{inputs:{...inputs,context:4294967296}}])
+    assert.equal(check({...result,report:{...report,...change}}),null)
+  for(const change of [{vault_id:model},{inquiry:{}},{engine:'ollama'},{index:'0'}])
+    assert.equal(check({...result,...change}),null)
+  assert.equal(check(result,{...fields,context:511}),null)
+  assert.equal(check(result,{...fields,context:undefined}).context,512)
+})

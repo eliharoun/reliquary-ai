@@ -123,6 +123,16 @@ func smoke(_ host: Host) {
         if(!one('.runResults').textContent.includes(modelID)||
           one('.runStatus').textContent!=='No runtime has been verified for this model.'||
           one('.reviewVaultChat'))throw Error('unexpected readiness result')
+        click('.runProvider')
+        await wait(()=>one('.providerSubmit'))
+        if(!one('.providerTokens').value||!one('dialog').textContent.includes(modelID)||
+          one('dialog').textContent.includes(archiveID))throw Error('readiness selection lost')
+        one('.providerTokens').value=''
+        click('.providerSubmit')
+        await wait(()=>one('.providerResults'))
+        if(!one('.providerResults').textContent.includes(modelID)||one('.ollamaImport')||
+          one('.providerLoaded')||one('.ollamaChat')||one('.ollamaMemoryManage'))
+          throw Error('offline estimate granted an online action')
       }else if(!empty||rows.length||one('.fitRunCheck')||one('.runSubmit')){
         throw Error('repeated fit notice on the same computer')
       }
@@ -130,7 +140,7 @@ func smoke(_ host: Host) {
                         "archiveID": CommandLine.arguments[5]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        let expected = ["list", "rememberfit", "approve"] + (first ? ["list", "runcheck"] : [])
+        let expected = ["list", "rememberfit", "approve"] + (first ? ["list", "runcheck", "providercheck"] : [])
         guard host.process.terminationStatus == 0, observedOperations == expected
         else { print(observedOperations); exit(10) }
         print("Offline memory fit notice and explicit readiness check passed", CommandLine.arguments[3])
@@ -1077,13 +1087,23 @@ func smoke(_ host: Host) {
       const selected=Array.from(document.querySelectorAll('.tile')).filter(tile=>tile.dataset.id===modelID)
       if(selected.length!==1)throw Error('expected one saved copy')
       selected[0].querySelector('.cover').click()
-      click('.providerCheck')
       const address='127.0.0.1:11434'
       const enter=(selector,value)=>{
         const field=one(selector)
         field.value=value
         field.dispatchEvent(new Event('input'))
       }
+      if(qwen){
+        click('.runCheck')
+        await wait(()=>one('.runTokens'))
+        enter('.runTokens','512')
+        click('.runSubmit')
+        await wait(()=>one('.runResults'),deadline)
+        if(!one('.runResults').textContent.includes(modelID))throw Error('wrong model in run preview')
+        click('.runProvider')
+        await wait(()=>one('.providerSubmit'))
+        if(one('.providerTokens').value!=='512')throw Error('provider context was not carried forward')
+      }else click('.providerCheck')
       const review=async()=>{
         await wait(()=>one('.providerSubmit'))
         if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
@@ -1213,7 +1233,8 @@ func smoke(_ host: Host) {
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        let expected = ["list", "discoverfolder", "providercheck", "cancel",
+        let expected = (qwen ? ["list", "runcheck"] : ["list"]) +
+          ["discoverfolder", "providercheck", "cancel",
           "discoverfolder", "providercheck", "ollamamemory"] +
           (qwen ? [] : ["ollamaask", "ollamaask"]) +
           ["ollamachat", "ollamaturn", "ollamaend", "ollamamemory", "cancel"]
@@ -1817,7 +1838,7 @@ func smoke(_ host: Host) {
       const review=async()=>{
         click('.runSubmit')
         await wait(()=>one('.runResults'))
-        if(one('.runStatus').textContent!=='Saved for preservation only.' ||
+        if(one('.runProvider') || one('.runStatus').textContent!=='Saved for preservation only.' ||
            !one('.runResults').textContent.includes(modelID) || one('dialog').textContent.includes(publicKey))
           throw Error('incorrect archive run report')
       }

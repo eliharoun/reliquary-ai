@@ -37,7 +37,7 @@ export function ollamaReceiptMatches(receipt, plan) {
     (!('continuation' in receipt) || receipt.continuation === true)
 }
 
-function providerForm(model) {
+function providerForm(model, bound = null) {
   const drive = active
   const option = (value, text) => {
     const item = el('option', '', text)
@@ -54,6 +54,7 @@ function providerForm(model) {
   tokens.max = '4294967295'
   tokens.step = '1'
   tokens.placeholder = w.autoContext
+  if (bound) tokens.value = String(bound.context)
   const error = el('p', 'error providerError')
   error.role = 'alert'
   function refresh() {
@@ -118,6 +119,10 @@ function providerForm(model) {
     if (active !== drive || !providerMatches(data, {...fields, offline})) {
       if (data.inquiry) await request('cancel', {}, null)
       return problem('CHECK_INCOMPLETE')
+    }
+    if (bound && data.report.inputs && !sameProviderInputs(bound, fields, data.report.inputs)) {
+      if (data.inquiry) await request('cancel', {}, null)
+      return problem('PLAN_CHANGED')
     }
     showProviderReport(model, data, candidate, show)
   }

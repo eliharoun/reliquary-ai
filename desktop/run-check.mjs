@@ -317,6 +317,26 @@ export function ollamaContinuationMatches(data, fields, estimate) {
     ['context','weight_files','weight_bytes','inputs_sha256','template_sha256'].every(k => inputs[k] === estimate[k])
 }
 
+// A readiness check can prefill a local comparison. Never copy a signing
+// key, runtime selection, library index or approval into the provider flow.
+export function providerFromReadiness(result, fields, selected) {
+  if (selected?.confirmed !== true || selected.id !== fields?.model ||
+    !isInquiryId(fields.drive) || !isInquiryId(fields.model) || fields.drive === fields.model ||
+    !runMatches(result, fields) || result.report.status !== 'missing_runtime' ||
+    'provider' in result.report || ['inquiry','engine','index','mode','can_ask_lm'].some(k => k in result))
+    return null
+  const {context, weight_files, weight_bytes, inputs_sha256, template_sha256} = result.report.inputs
+  if (weight_files !== 1 || context > 4294967295) return null
+  return {drive:fields.drive, model:fields.model, context, weight_files, weight_bytes, inputs_sha256, template_sha256}
+}
+
+export function sameProviderInputs(bound, fields, inputs) {
+  return !!bound && !!inputs && fields.drive === bound.drive && fields.model === bound.model &&
+    Number.isSafeInteger(inputs.context) && inputs.context > 0 && inputs.context <= 4294967295 &&
+    (fields.context === undefined || inputs.context === Number(fields.context)) &&
+    ['weight_files','weight_bytes','inputs_sha256','template_sha256'].every(k => inputs[k] === bound[k])
+}
+
 function runCheckForm(model) {
   const drive = active
   const tokens = el('input', 'rename runTokens')
@@ -395,6 +415,17 @@ function showRunCheck(drive, model, data, fields, edit) {
     fact(w.runTemplate, inputs.template_sha256)))
   if (status === 'missing_runtime') section.append(el('p', '', !fields.key ? w.drillSkipped :
     fields.version ? format('runNoPin', {version:fields.version}) : w.runNoMatch))
+  const local = providerFromReadiness(data, fields, model)
+  if (local) {
+    const open = button(w.providerCheck, () => {
+      if (busy || reviewing || currentChat || !dialog.open || !open.isConnected) return
+      if (active !== drive || drive.id !== local.drive || model.id !== local.model ||
+          model.confirmed !== true) return problem('PLAN_CHANGED')
+      providerForm(model, local)
+    }, 'runProvider', 'arrow')
+    section.append(el('section', 'workItem', el('h3', '', w.runProviderTitle),
+      el('p', 'muted', offline ? w.runProviderOffline : w.runProviderHint), actions(open)))
+  }
   if (r) {
     section.append(el('section', 'workItem',
       el('h3', '', r.version + ' · ' + r.target),

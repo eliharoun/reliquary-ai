@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Open local provider checks from chat readiness · 30 December 2026
+
+D729 On Apple silicon the pinned Qwen 0.5B GGUF trial passed after a CLI import with signed Ollama 0.35.1. The native window carried context 512 from readiness, answered, cleared and unloaded. CLI, gallery worker, scoped Ask and original file checks passed. Archive-only, offline memory fit, duplicate names, damaged copy, provider and run previews passed. Workspace 715 passed with 69 ignored, gallery 103 passed. Mac build and resources, diagnostic, clients, standalone recovery, format, Clippy, dependency, policy, schema, language and diff checks exited 0. Gates pending.
+
 ## 2.1 • Check static runtime dependencies before installation · 30 December 2026
 
 D728 Signed 17-target fixture review passed on Apple silicon including independent Mach-O startup graphs, missing transitive library, complete and truncated Linux ELF and Windows PE on both architectures. Focused stored checks 27 passed and one ignored. Both CLI aliases, engine add, workspace 715 passed and 69 ignored, format, Clippy, dependencies, policy, language, schema and diff checks exited 0. No native cross-platform execution or production approval. The stable assets and independent signer remain pending.
