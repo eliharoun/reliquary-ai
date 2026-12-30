@@ -126,7 +126,7 @@ class SwitchingGallery:
                               inquiry=result["inquiry"])
         return self._inquiry(result)
 
-    def load(self, model, item):
+    def load(self, model, item, *, context=512):
         assert self.offer is None and self._inventory("/api/ps") == []
         pin, = self.state.glob(f"*-{identifier(model)}.pin")
         drive = identifier(pin.name.removesuffix(f"-{model}.pin"))
@@ -140,7 +140,7 @@ class SwitchingGallery:
         assert 0 < len(data) <= LIMIT
         self.digest = sha256(data).hexdigest()
         self.binding = dict(drive=drive, model=model)
-        self.status = dict(vault_id=drive, model_id=model, context=512, history=False)
+        self.status = dict(vault_id=drive, model_id=model, context=context, history=False)
         self.seen.update([drive, model, operation])
         assert sum(self._exact(row) for row in self._inventory("/api/tags")) == 1
         listing = self._send("list", drive=drive)
@@ -149,12 +149,12 @@ class SwitchingGallery:
         candidates = self._send("discover", kind="ollama", folder=str(self.models))["candidates"]
         index, = [str(i) for i, row in enumerate(candidates) if row["item"] == item]
         review = self._send("providercheck", **self.binding, engine="ollama", mode="copy",
-                            index=index, context=512)
+                            index=index, context=context)
         assert review["vault_id"] == drive and review["index"] == index
         assert review["engine"] == "ollama" and review["mode"] == "copy"
         report = review["report"]
         provider = report["provider"]
-        assert report["model_id"] == model and report["inputs"]["context"] == 512
+        assert report["model_id"] == model and report["inputs"]["context"] == context
         assert not report["history"] and not report["execution"]
         assert provider["weight_match"] and provider["tested_cli_version"] == "0.35.1"
         assert provider["weight_copy_bytes"] == 0 and not provider["import_approved"]
@@ -170,7 +170,7 @@ class SwitchingGallery:
     def check(self):
         assert self.offer is not None
         row, = self._inventory("/api/ps")
-        assert self._exact(row) and row["context_length"] == 512
+        assert self._exact(row) and row["context_length"] == self.status["context"]
 
     def turn(self):
         self.check()

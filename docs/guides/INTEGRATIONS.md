@@ -45,8 +45,19 @@ For **Qwen3.5 2B**, open **Drives → Manage → Local AI helpers**.
 Choose **Review helper download** for Unsloth’s
 `Qwen3.5-2B-Q4_K_M.gguf` or **Find verified copy** if you already saved it.
 Follow steps 3–5 with that copy. The pinned file answered the same question
-after import and in two fresh chats on Apple silicon. This is a manual chat.
-Automatic helper selection still requires separate evaluation.
+after import and in two fresh chats on Apple silicon.
+
+To try [Ask Ollama](#ask-ollama), load the import and first ask “What is
+the capital of France?” with inventory off. Check that the result shows
+no inspections. For a separate inventory question, use an 8,192-token
+context if the memory check allows it. In a vault with one confirmed
+model, try “What is the exact model ID of my only saved model? Give only
+the ID.” Allow inventory for that question and compare the answer with
+the model listing under the reply. If the model skips the check or gives
+a different ID, rely on the listing in **My models**.
+
+These steps use the model you selected. Automatic helper selection still
+requires separate evaluation.
 
 If a check stops, verify the model size, selected tag, context and service
 version. A successful file check alone does not establish compatibility.

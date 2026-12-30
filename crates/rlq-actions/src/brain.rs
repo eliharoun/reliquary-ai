@@ -50,6 +50,61 @@ impl Request {
         Ok(())
     }
 }
+fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static str> {
+    // Constrain generation to this turn's grants. The host still
+    // validates every action and input independently on receipt.
+    let tools = match context.get("permitted") {
+        None => &[][..],
+        Some(value) => value.as_array().ok_or(Fault::Invalid)?.as_slice(),
+    };
+    let mut names = Vec::new();
+    for tool in tools {
+        let name = tool
+            .get("action")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Invalid)?;
+        if !crate::helper_tool(name) || names.contains(&name) {
+            return Err(Fault::Invalid);
+        }
+        names.push(name);
+    }
+    let choices = schema
+        .get_mut("anyOf")
+        .and_then(Value::as_array_mut)
+        .ok_or(Fault::Invalid)?;
+    let instruction = if names.is_empty() {
+        choices.retain(|choice| choice.pointer("/properties/action").is_none());
+        if choices.len() != 2 {
+            return Err(Fault::Invalid);
+        }
+        "ask-instruction-no-tools"
+    } else {
+        let mut actions = choices
+            .iter_mut()
+            .filter_map(|choice| choice.pointer_mut("/properties/action"));
+        let action = actions
+            .next()
+            .and_then(Value::as_object_mut)
+            .ok_or(Fault::Invalid)?;
+        if actions.next().is_some() {
+            return Err(Fault::Invalid);
+        }
+        action.insert("enum".into(), json!(names));
+        if context
+            .get("observations")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| rows.iter().any(|row| row.get("result").is_some()))
+        {
+            "ask-instruction-observed"
+        } else if names.contains(&"list_models") {
+            "ask-instruction-inspect"
+        } else {
+            "ask-instruction"
+        }
+    };
+    Ok(instruction)
+}
+
 impl Provider {
     #[cfg(any(test, unix))]
     fn content<'a>(&self, doc: &'a Value) -> Result<&'a str> {
@@ -108,23 +163,8 @@ impl Provider {
             return Err(Fault::Invalid);
         }
         let mut schema = reply_schema();
-        let instruction = if matches!(self, Self::Ollama)
-            && context
-                .get("permitted")
-                .and_then(Value::as_array)
-                .is_some_and(Vec::is_empty)
-        {
-            // With no inspection grant the grammar must not offer an action.
-            // Host validation still applies to every response, including retries.
-            let choices = schema
-                .get_mut("anyOf")
-                .and_then(Value::as_array_mut)
-                .ok_or(Fault::Invalid)?;
-            choices.retain(|choice| choice.pointer("/properties/action").is_none());
-            if choices.len() != 2 {
-                return Err(Fault::Invalid);
-            }
-            "ask-instruction-no-tools"
+        let instruction = if matches!(self, Self::Ollama) {
+            ollama_instruction(context, &mut schema)?
         } else {
             "ask-instruction"
         };
@@ -132,7 +172,7 @@ impl Provider {
         Ok(match self {
             Self::Ollama => Request {
                 endpoint: "http://127.0.0.1:11434/api/chat",
-                body: json!({"model":model,"messages":messages,"stream":false,"format":schema,"options":{"temperature":0}}),
+                body: json!({"model":model,"messages":messages,"stream":false,"think":false,"format":schema,"options":{"temperature":0}}),
             },
             Self::LmStudio => Request {
                 endpoint: "http://127.0.0.1:1234/v1/chat/completions",
@@ -454,4 +494,56 @@ fn reject_incomplete_or_ambiguous_envelopes() {
             .content(&json!({"done":true,"message":message}))
             .is_err()
     );
+}
+
+#[test]
+fn ollama_action_choices_match_this_question_only() -> Result<()> {
+    let request = |permitted| Provider::Ollama.request("demo", &json!({"permitted":permitted}));
+    for names in [
+        vec![],
+        vec!["list_models"],
+        vec!["plan_check", "list_drives"],
+    ] {
+        let tools = names
+            .iter()
+            .map(|action| json!({"action":action}))
+            .collect::<Vec<_>>();
+        let req = request(json!(tools))?;
+        assert_eq!(req.body.get("think"), Some(&Value::Bool(false)));
+        let instruction = req
+            .body
+            .pointer("/messages/0/content")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Invalid)?;
+        assert_eq!(
+            instruction.contains(r#"{"action":"list_models","input":{}}"#),
+            names.contains(&"list_models")
+        );
+        let choices = req
+            .body
+            .pointer("/format/anyOf")
+            .and_then(Value::as_array)
+            .ok_or(Fault::Invalid)?;
+        let actions = choices
+            .iter()
+            .filter_map(|choice| choice.pointer("/properties/action"))
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            assert!(actions.is_empty());
+        } else {
+            let [action] = actions.as_slice() else {
+                return Err(Fault::Invalid);
+            };
+            assert_eq!(action.get("enum"), Some(&json!(names)));
+        }
+    }
+    for malformed in [
+        json!([{"action":"apply_plan"}]),
+        json!([{}]),
+        json!([{"action":"get_log"},{"action":"get_log"}]),
+        json!("list_models"),
+    ] {
+        assert!(request(malformed).is_err());
+    }
+    Ok(())
 }

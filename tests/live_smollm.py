@@ -44,9 +44,13 @@ def exercise(root, model, *, filename=FILE, pin=PIN, native_import=None):
         print("Offline CLI suggestion identified the exact imported manifest without changing files", flush=True)
         assert gallery._inventory("/api/ps") == []
         own(server)
-        subprocess.run([root / "preview", root, "--ollama-public", models, model],
-                       env=dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state)),
-                       stdin=subprocess.DEVNULL, check=True, timeout=420)
+        if native_import == "qwen35":
+            from contracts.qwen_gallery import exercise as qwen_surfaces
+            qwen_surfaces(root, vault, models, model, item, server, own, inventory=True)
+        else:
+            subprocess.run([root / "preview", root, "--ollama-public", models, model],
+                           env=dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state)),
+                           stdin=subprocess.DEVNULL, check=True, timeout=420)
         assert gallery._inventory("/api/ps") == [] and snapshot() == stored
     assert source.stat() == before and fingerprint(source) == pin
     assert not list((root / "state").glob("session-*"))

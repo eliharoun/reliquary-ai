@@ -121,6 +121,7 @@ def ask(gallery):
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
         assert result.returncode == 0, (preview, result.returncode, json.loads(result.stdout)["error"]["code"])
         report = json.loads(result.stdout)["data"]
+        gallery.check()
         assert report["model"] == gallery.tag and report["provider"] == "ollama"
         assert report["untrusted"] and not report["qualified"]
         assert not report["inventory"] and report["permitted"] == []
@@ -128,10 +129,43 @@ def ask(gallery):
         if not preview:
             assert not report["step_limit"] and report["inspections"] == []
             assert set(report["reply"]) == {"answer"} and ANSWER.search(report["reply"]["answer"])
+        else:
+            assert not report.get("reply") and not report.get("inspections")
     print("Qwen answered a scoped Ask request without inventory access")
 
 
-def exercise(root, vault, models, model, item, server, own):
+def inventory_question(gallery, model, prompt):
+    # The random UUID occurs only in the disposable vault. Neither the
+    # prompt nor the Ollama tag contains the answer.
+    assert model not in prompt and model not in gallery.tag
+    command = ["target/debug/rlq", "--vault", gallery.vault, "--json", "ask", prompt,
+               "--with", "ollama", "--local-model", gallery.tag, "--disclose-to", ADDRESS,
+               "--allow-inventory"]
+    for preview in (True, False):
+        gallery.check()
+        result = subprocess.run(command + (["--dry-run"] if preview else []),
+                                env=dict(HOME=str(gallery.root), RELIQUARY_HOME=str(gallery.state)),
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+        gallery.check()
+        assert result.returncode == 0, (preview, result.returncode, json.loads(result.stdout)["error"]["code"])
+        data = json.loads(result.stdout)["data"]
+        assert data["inventory"] and "list_models" in data["permitted"]
+        assert data["disclosed"] is not preview and data["execution"] is not preview
+        assert data["model"] == gallery.tag and data["untrusted"] and not data["qualified"]
+        if preview:
+            assert model.encode() not in result.stdout and not data.get("inspections")
+        else:
+            assert not data["step_limit"]
+            inspection, = data["inspections"]
+            assert inspection["action"] == "list_models"
+            row, = inspection["result"]["models"]
+            assert row["model_id"] == model
+            answer = data["reply"].get("answer", "")
+            assert data["reply"] == {"answer": model}, ("contains exact ID", model in answer, "length", len(answer))
+    print("Scoped Ask recovered the disposable model ID through one read-only inspection", flush=True)
+
+
+def exercise(root, vault, models, model, item, server, own, *, inventory=False):
     if not __debug__ or server.poll() is not None or ANSWER.search(QUESTION):
         raise RuntimeError("Expected an isolated live server and independent answer check")
     with SwitchingGallery(root, vault, models, server, own) as gallery:
@@ -156,10 +190,20 @@ def exercise(root, vault, models, model, item, server, own):
                 assert snapshot() == before
                 print("Private browser answered before and after clearing and closed without history")
             ask(gallery)
+            assert snapshot() == before
         finally:
             gallery.unload()
         assert gallery_ok, "Expected city absent from the gallery stream"
         assert cli_ok, "Expected city absent from the terminal reply"
+    if inventory:
+        with SwitchingGallery(root, vault, models, server, own) as scoped:
+            scoped.load(model, item, context=8192)
+            try:
+                inventory_question(scoped, model, "What is the exact model ID of my only saved model? Give only the ID.")
+                inventory_question(scoped, model, "Use list_models once with empty input. Answer with the exact model_id of the only saved model.")
+                inventory_question(scoped, model, "List my saved models. Return only the model_id.")
+            finally:
+                scoped.unload()
     own(server)
     assert snapshot() == before
     print("Qwen answered the capital question in the gallery and CLI, then unloaded without history")

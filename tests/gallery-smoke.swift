@@ -1261,6 +1261,7 @@ func smoke(_ host: Host) {
   if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
     let pin = trialImports[CommandLine.arguments[2]]
     let importing = pin != nil
+    let askQwen35 = CommandLine.arguments[2] == "--ollama-qwen35-import"
     let publicModel = importing || ["--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2])
     let restartTest = CommandLine.arguments[2] == "--ollama-memory" || (publicModel && !importing)
     if importing {
@@ -1406,7 +1407,29 @@ func smoke(_ host: Host) {
       }
       confirm('LOAD')
       await expectResult(true)
-      if(!publicModel){
+      let privateResult=null, askAnswered=true
+      if(askQwen35){
+        click('.ollamaAsk')
+        await wait(()=>one('.ollamaAskReview'),deadline)
+        const scope=one('.ollamaAskInventory'), field=one('.ollamaAskPrompt')
+        const typed=one('.ollamaAskConfirmation'), send=one('.ollamaAskSend')
+        const reviewText=one('.ollamaAskReview').textContent
+        if(document.activeElement!==one('.ollamaAskCancel')||scope.checked||field.value||typed.value||
+          !send.disabled||!reviewText.includes(modelID)||!reviewText.includes(address))
+          throw Error('expected a separate question-only review')
+        enter('.ollamaAskPrompt','What is the capital of France? Reply with just the city name.')
+        if(!send.disabled)throw Error('missing question consent')
+        enter('.ollamaAskConfirmation','ASK '+address)
+        if(scope.checked||send.disabled)throw Error('incorrect question scope')
+        click('.ollamaAskSend')
+        await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
+        privateResult=one('.ollamaAskResult')
+        if(!privateResult||field.value||typed.value||scope.checked||one('.ollamaAskInspection')||
+          !privateResult.textContent.includes('No inventory checks were performed.')||!one('.ollamaChat'))
+          throw Error('unexpected question result or inventory access')
+        askAnswered=one('#sheetTitle').textContent==='Ollama’s answer'&&
+          /^Paris[.]?$/i.test(one('.ollamaAskText')?.textContent.trim())
+      }else if(!publicModel){
         const inspect=expectedReply!=='A'
         click('.ollamaAsk')
         await wait(()=>one('.ollamaAskReview'))
@@ -1449,6 +1472,7 @@ func smoke(_ host: Host) {
           throw Error('unexpected Ask result')
       }
       click('.ollamaChat')
+      if(privateResult?.textContent)throw Error('question result retained during chat review')
       const fresh=restartTest
       let answered=true
       for(let round=0;round<(fresh?2:1);round++){
@@ -1497,10 +1521,10 @@ func smoke(_ host: Host) {
       await expectResult(false)
       click('dialog .actions button')
       await wait(()=>!one('dialog[open]'))
-      if(!answered)throw Error('unexpected model reply')
+      if(!askAnswered||!answered)throw Error('unexpected model reply')
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
         "digest": pin?.digest ?? "", "pinnedSize": pin?.bytes ?? 0,
-        "publicModel": publicModel, "importing": importing, "restartTest": restartTest,
+        "publicModel": publicModel, "importing": importing, "restartTest": restartTest, "askQwen35": askQwen35,
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
@@ -1510,9 +1534,9 @@ func smoke(_ host: Host) {
           : lookup + ["cancel"] + (publicModel ? ["providercheck"] : []) + lookup
         let turn = ["ollamachat", "ollamaturn", "ollamaend"]
         let chats = restartTest ? turn + turn : turn
+        let asks = askQwen35 ? ["ollamaask"] : (publicModel ? [] : ["ollamaask", "ollamaask"])
         let expected = (publicModel ? ["list", "runcheck"] : ["list"]) +
-          selection + ["ollamamemory"] +
-          (publicModel ? [] : ["ollamaask", "ollamaask"]) +
+          selection + ["ollamamemory"] + asks +
           chats + ["ollamamemory", "cancel"]
         guard host.process.terminationStatus == 0, picks == (importing ? 1 : 2),
           observedOperations == expected,

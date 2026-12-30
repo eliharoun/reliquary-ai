@@ -348,6 +348,24 @@ The optional browser variables above add a private session without saving.
 This trial covers a particular local provider and model. It grants no
 built-in runtime approval or general helper qualification.
 
+### Check Qwen3.5 2B with and without inventory access
+
+Use the same Apple silicon setup and leave port 11434 free. This test
+downloads a 1,280,835,840-byte GGUF into a temporary vault and imports a
+separate copy into the isolated Ollama store.
+
+```sh
+python3 -B tests/gallery_helper_live.py --save-and-chat aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223
+```
+
+The native window checks a question with inventory off, clears the answer
+and starts a separately confirmed chat. The trial also exercises streamed
+gallery and terminal chat, optional private browser chat and CLI Ask.
+After unloading, it requests an 8,192-token context for a separate CLI
+inventory trial. Each of three questions must produce the disposable
+model ID after exactly one model listing. The test checks for an empty provider memory list,
+unchanged files and no saved history. This does not qualify a default helper.
+
 ### Check fresh chats with SmolLM2
 
 With the same Mac setup and HTTPS binaries as the Qwen trial, run

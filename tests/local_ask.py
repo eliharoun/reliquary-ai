@@ -76,7 +76,9 @@ def trial(root,provider,port,inventory,chat):
                 options = {"temperature": 0}
                 if mode.startswith("context-"):
                     options["num_ctx"] = 512
-                assert doc["options"] == options
+                assert doc["options"] == options and doc["think"] is False
+            else:
+                assert "think" not in doc
             assert doc.get("format") or doc["response_format"]["type"]=="json_schema"
             ctx=json.loads(doc["messages"][1]["content"])
             if provider == "ollama":
@@ -84,6 +86,14 @@ def trial(root,provider,port,inventory,chat):
                 keys = [tuple(option["required"]) for option in choices]
                 assert ("answer",) in keys and ("question",) in keys
                 assert any("action" in key for key in keys) == bool(ctx["permitted"])
+                if ctx["permitted"]:
+                    action, = [c["properties"]["action"] for c in choices if "action" in c["properties"]]
+                    assert action["enum"] == [tool["action"] for tool in ctx["permitted"]]
+                    instruction = doc["messages"][0]["content"]
+                    observed = any("result" in row for row in ctx["observations"])
+                    assert ("Do not repeat completed checks" in instruction) == observed
+                    example = '{"action":"list_models","input":{}}'
+                    assert (example in instruction) == ("list_models" in action["enum"] and not observed)
                 assert all(option.get("additionalProperties") is False for option in choices)
             assert ctx["request"]=="sentinel" and str(root) not in str(doc)
             requests.append((self.path,ctx))
