@@ -654,6 +654,8 @@ On Apple Silicon with HTTPS enabled and the tested CLI installed, use an interac
 rlq run MODEL --engine ollama --provider-folder STORE --provider-item manifests/registry.ollama.ai/reliquary/ID/latest --context 4096 --no-history
 ```
 
+For a confirmed model ID and explicit store, `--find-copy` can replace `--provider-item ITEM` in the Ollama run and memory commands. It looks at up to 256 Reliquary AI receipts. A partial scan or anything other than one matching receipt stops selection with `OLLAMA_COPY_UNRESOLVED` and exit 4. The relative manifest name is advisory. Apply the same full comparison, service checks and consent as for an explicit item. Never select an ordinary provider tag by name.
+
 Dry runs stay local. A session requires typing the displayed loopback address. Scripts, JSON, offline mode and --yes cannot approve chat. No import, application startup or client configuration is performed. The service can retain or forward data. It can misrepresent its state or change between checks. The checks supply no proof of generation, effective template, isolation or offline operation.
 
 Both provider previews recheck the original model selection and any supplied provider folder identity after local comparison. Ollama import rechecks the selection before staging and before invoking the client. Its monitor verifies profile identity and the pin along with the source observation. Recheck the full selection after import.

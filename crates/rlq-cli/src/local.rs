@@ -630,6 +630,15 @@ fn decline_requires_matching_summary_and_exact_owner_input() -> Result<()> {
     Ok(())
 }
 
+fn unresolved_copy(action: &str) -> (u8, Value) {
+    (
+        4,
+        json!({"schema":1,"action":action,"ok":false,"warnings":[],
+        "error":{"code":"OLLAMA_COPY_UNRESOLVED","message":t("ollama-copy-unresolved"),
+        "safe":t("safe"),"next":["rlq add FOLDER --discover --source ollama --for-model MODEL_ID"]}}),
+    )
+}
+
 fn comparison_unavailable() -> (u8, Value) {
     (
         6,
@@ -1626,8 +1635,17 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             model,
             provider_folder,
             provider_item,
+            find_copy,
             context,
         }) => {
+            let provider_item = match (provider_item, find_copy) {
+                (Some(item), false) => item,
+                (None, true) => match cx.unique_ollama_receipt(&model, &provider_folder)? {
+                    Some(item) => item,
+                    None => return Ok(unresolved_copy(action)),
+                },
+                _ => return Err(Fault::Invalid),
+            };
             if o.dry_run {
                 let review = cx.provider_review(
                     &model,
@@ -1704,7 +1722,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             browser,
             connected_drive,
             provider_folder,
-            provider_item,
+            mut provider_item,
+            find_copy,
             check_loaded,
         }) => {
             *action = "run";
@@ -1720,6 +1739,23 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             }
             if stored.is_some() || (o.yes && o.dry_run) {
                 return Err(Fault::Invalid);
+            }
+            if find_copy {
+                if engine.as_deref() != Some("ollama")
+                    || !canonical_id(&model)
+                    || provider_item.is_some()
+                    || o.yes
+                    || o.permanently
+                {
+                    return Err(Fault::Invalid);
+                }
+                provider_item = cx.unique_ollama_receipt(
+                    &model,
+                    provider_folder.as_deref().ok_or(Fault::Invalid)?,
+                )?;
+                if provider_item.is_none() {
+                    return Ok(unresolved_copy(action));
+                }
             }
             if check_loaded {
                 if engine.as_deref() != Some("lmstudio") {

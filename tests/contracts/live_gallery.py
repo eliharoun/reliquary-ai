@@ -10,10 +10,11 @@ import time
 from uuid import UUID
 
 
-def terminal(env, vault, models, item, server):
+def terminal(env, vault, models, item, server, *, find_model=None):
     master, slave = pty.openpty()
-    cmd = ["target/debug/rlq", "--vault", vault, "run", "sample", "--engine", "ollama",
-           "--provider-folder", models, "--provider-item", item, "--context", "512", "--no-history"]
+    selection = ["--find-copy"] if find_model else ["--provider-item", item]
+    cmd = ["target/debug/rlq", "--vault", vault, "run", find_model or "sample", "--engine", "ollama",
+           "--provider-folder", models, *selection, "--context", "512", "--no-history"]
     try:
         with subprocess.Popen(cmd, env=dict(env, TERM="dumb"), stdin=slave,
                               stdout=slave, stderr=slave) as child:
@@ -183,10 +184,12 @@ def exercise(root, vault, models, port, model, item, server, own):
             assert end == dict(**status, id=turn["id"], inquiry=end["inquiry"])
             own(server)
             terminal(env, vault, models, item, server)
+            own(server)
+            terminal(env, vault, models, item, server, find_model=model)
             if browser:
                 from contracts.live_browser import exercise as browse
                 assert snapshot() == before
-                browse(root, vault, models, item, server, own, snapshot)
+                browse(root, vault, models, item, server, own, snapshot, model)
                 before = snapshot()
             own(server)
             ask(env, vault, tag, server)

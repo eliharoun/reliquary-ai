@@ -169,13 +169,70 @@ def exercise(root):
         discover("ollama")
         send("providercheck", index="0", error="CHECK_INCOMPLETE", **dict(base, engine="ollama"))
         send("providercheck", index="0", error="PLAN_CHANGED", **dict(base, engine="ollama"))
+        # A folder lookup must give the same full, read-only comparison as
+        # selecting the exact receipt manually. Never accept a hint as proof.
+        def lookup_args():
+            yield ["run", model, "--engine", "ollama"]
+            for operation in ("load", "unload"):
+                yield ["ollama-memory", operation, model, "--context", "512"]
+
+        def refuse_lookup(commands, *, unresolved=False):
+            before = snapshot()
+            for command in commands:
+                rejected = subprocess.run(
+                    ["target/debug/rlq", "--json", "--vault", vault, *command,
+                     "--provider-folder", ollama, "--find-copy", "--dry-run"],
+                    env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=45,
+                )
+                assert rejected.returncode != 0, command[:2]
+                if unresolved:
+                    reply = json.loads(rejected.stdout)
+                    assert rejected.returncode == 4 and not reply["ok"]
+                    assert reply["action"] == command[0] and reply["error"]["code"] == "OLLAMA_COPY_UNRESOLVED"
+                    assert "--for-model" in reply["error"]["next"][0]
+                assert str(root).encode() not in rejected.stdout + rejected.stderr
+            assert snapshot() == before
+
         # Manifest suggestions are not verification. A matching declaration
         # with a damaged blob must still fail the full comparison.
         tag = "manifests/registry.ollama.ai/reliquary/0193a000-1111-7000-8000-1111ccdd5678/latest"
         canonical = ollama / tag
         canonical.parent.mkdir(parents=True)
-        (ollama / write_ollama(ollama, data)).replace(canonical)
-        (ollama / "blobs" / ("sha256-" + sha256(data).hexdigest())).write_bytes(b"changed")
+        (ollama / item).unlink()
+        refuse_lookup(lookup_args())  # Empty manifest tree.
+        ordinary = ollama / write_ollama(ollama, data)
+        refuse_lookup(lookup_args())  # Matching ordinary tag, no Reliquary receipt.
+        ordinary.replace(canonical)
+        before = snapshot()
+        for command in lookup_args():
+            flags = [*command, "--provider-folder", ollama, "--dry-run"]
+            checked = cli(vault, *flags, "--find-copy")
+            assert checked == cli(vault, *flags, "--provider-item", tag)
+            assert checked["model_id"] == model and not checked["execution"] and not checked["history"]
+            assert checked["inputs"]["weight_bytes"] == len(data)
+            if command[0] == "ollama-memory":
+                assert checked["inputs"]["context"] == 512
+            provider = checked["provider"]
+            assert provider["weight_match"] is True and provider["weight_copy_bytes"] == 0
+            assert not provider["import_approved"] and str(root) not in json.dumps(checked)
+        assert snapshot() == before
+        refuse_lookup([["run", model, "--engine", "lmstudio"]])
+        refuse_lookup([cmd + ["--provider-item", tag] for cmd in lookup_args()])
+        duplicate = ollama / tag.replace("1111ccdd5678", "1111ccdd1234")
+        duplicate.parent.mkdir(parents=True)
+        duplicate.write_bytes(canonical.read_bytes())
+        refuse_lookup(lookup_args(), unresolved=True)  # Even byte-identical imports have distinct tags.
+        duplicate.write_bytes(b"bad")
+        query = ["add", ollama, "--discover", "--source", "ollama", "--for-model", model]
+        partial = cli(vault, *query)
+        assert partial["partial"] and [c["item"] for c in partial["candidates"]] == [tag]
+        refuse_lookup(lookup_args(), unresolved=True)  # A single match in an incomplete search is ambiguous.
+        duplicate.unlink()
+        duplicate.parent.rmdir()
+        blob = ollama / "blobs" / ("sha256-" + sha256(data).hexdigest())
+        blob.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        refuse_lookup(lookup_args())  # Even a same-length substitution must fail.
+        blob.write_bytes(b"changed")
         hints = dict(drive=drive, model=model)
         send("ollamahints", error="PLAN_CHANGED", **hints)
         discover()
@@ -184,7 +241,6 @@ def exercise(root):
         send("ollamahints", error="INVALID_INPUT", folder=str(ollama), **hints)
         send("discover", kind="ollama", folder=str(ollama))
         assert send("ollamahints", **hints) == dict(**hints, count=1, indices=[0], partial=False)
-        query = ["add", ollama, "--discover", "--source", "ollama", "--for-model", model]
         before = snapshot()
         result = cli(vault, *query)
         assert result == dict(possible_copies_for=model, partial=False, unavailable=[], candidates=[

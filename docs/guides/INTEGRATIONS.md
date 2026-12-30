@@ -86,7 +86,13 @@ For LM Studio, choose the library root above `publisher/model`. For example, if 
 
 ### From the command line
 
-To find likely Ollama copies of a saved GGUF, replace `MODEL` with the model ID from `rlq list`. Use one of these commands for the standard library or a custom folder.
+For a GGUF imported through Reliquary AI, replace `MODEL` with the model ID from `rlq list` and give the absolute path to your Ollama models folder.
+
+```sh
+rlq run MODEL --engine ollama --provider-folder /path/to/models --find-copy --dry-run
+```
+
+This checks the weight bytes locally when exactly one import matches the saved size and fingerprint. It stops if the search is incomplete or several tags match. To see the possible copies, use one of these commands for the standard library or a custom folder.
 
 ```sh
 rlq add --discover --source ollama --for-model MODEL
@@ -219,16 +225,20 @@ The app checks what Ollama reports before making a change. If the model is alrea
 
 ### Manage memory from the terminal
 
-Use the vault model ID for `MODEL` and the plan ID from the import tag for
-`PLAN_ID`. These are different IDs. Set `STORE` to the absolute path of
+Use the vault model ID from `rlq list` for `MODEL`. Set `STORE` to the absolute path of
 Ollama’s models folder. Use the same context length for loading, chatting
 and unloading. The example uses 4096 tokens.
 
 ```sh
-ITEM="manifests/registry.ollama.ai/reliquary/PLAN_ID/latest"
-rlq ollama-memory load MODEL --provider-folder "$STORE" --provider-item "$ITEM" --context 4096 --dry-run
-rlq ollama-memory load MODEL --provider-folder "$STORE" --provider-item "$ITEM" --context 4096
+rlq ollama-memory load MODEL --provider-folder "$STORE" --find-copy --context 4096 --dry-run
+rlq ollama-memory load MODEL --provider-folder "$STORE" --find-copy --context 4096
 ```
+
+If you have more than one matching import, replace `--find-copy` with
+`--provider-item manifests/registry.ollama.ai/reliquary/PLAN_ID/latest`
+using the plan ID from the import receipt. Use that same item for chat and
+unload. Each invocation checks the files again, so confirm the displayed tag
+before proceeding.
 
 The dry run compares local files without contacting Ollama. For the live
 command, review the model ID, tag, manifest digest, context and service
@@ -241,7 +251,7 @@ To free memory after chatting, run the following command and type
 sessions. Both copies remain on disk.
 
 ```sh
-rlq ollama-memory unload MODEL --provider-folder "$STORE" --provider-item "$ITEM" --context 4096
+rlq ollama-memory unload MODEL --provider-folder "$STORE" --find-copy --context 4096
 ```
 
 Each live action needs its own terminal confirmation. If you interrupt a
@@ -271,14 +281,13 @@ If you don’t see **Chat with Ollama**, confirm you have the tested Apple silic
 
 ### Chat in a terminal or browser
 
-Replace MODEL with the vault model ID and PLAN_ID with the ID in the tag
-returned by the import. Run in a private terminal. Omit `--browser` for
-terminal chat.
+Use the vault model ID and the same models folder you used to load the model.
+Run in a private terminal. Omit `--browser` for terminal chat. When several
+imports match, [specify the exact item](#manage-memory-from-the-terminal).
 
 ```sh
 rlq run MODEL --engine ollama --provider-folder "$STORE" \
-  --provider-item manifests/registry.ollama.ai/reliquary/PLAN_ID/latest \
-  --context 4096 --no-history --browser
+  --find-copy --context 4096 --no-history --browser
 ```
 
 Check the tag and type the displayed service address to allow this

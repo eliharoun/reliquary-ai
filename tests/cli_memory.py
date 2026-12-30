@@ -16,14 +16,15 @@ from local_chat import weights
 
 
 def terminal(root, vault, store, model, item, row, action, before_approval, *,
-             answer=None, status=0, changed=True, timeout=45, interrupt=None):
+             answer=None, status=0, changed=True, timeout=45, interrupt=None, find_copy=False):
     """Approve a single reviewed terminal request. Never log or return the transcript."""
     if not __debug__ or action not in ("load", "unload"):
         raise RuntimeError("Expected an explicit memory action and enabled assertions")
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"), TERM="dumb", NO_COLOR="1")
     cli = ["target/debug/rlq", "--vault", vault]
     context = str(row["context_length"])
-    args = [model, "--provider-folder", store, "--provider-item", item, "--context", context]
+    selection = ["--find-copy"] if find_copy else ["--provider-item", item]
+    args = [model, "--provider-folder", store, *selection, "--context", context]
     expected = f"{action.upper()} {ADDRESS}"
     master, slave = pty.openpty()
     try:
@@ -115,7 +116,7 @@ def exercise(root):
                 assert result.returncode == status, (flags, result.returncode)
         assert not server.calls and snapshot() == before
 
-        def session(action, *, answer=None, status=0, change=None, posts=0):
+        def session(action, *, answer=None, status=0, change=None, posts=0, find_copy=False):
             count, sent = len(server.calls), len(server.posts)
 
             def before_approval():
@@ -124,22 +125,23 @@ def exercise(root):
                     change()
 
             terminal(root, vault, store, model, item, row, action, before_approval,
-                     answer=answer, status=status, changed=bool(posts))
+                     answer=answer, status=status, changed=bool(posts), find_copy=find_copy)
             assert len(server.posts) == sent + posts
             if status == 0:
                 assert server.loaded == (action == "load")
 
         for wrong in ("", ADDRESS, "UNLOAD " + ADDRESS, "LOAD " + ADDRESS + " "):
             session("load", answer=wrong, status=130)
+        session("load", answer=ADDRESS, status=130, find_copy=True)
         assert not server.calls
-        session("load", posts=1)
+        session("load", posts=1, find_copy=True)
         session("load")
         session("unload", answer="LOAD " + ADDRESS, status=130)
         for server.mode in ("context", "changed-tag", "remote"):
             session("unload", status=None)
             assert server.loaded
         server.mode = "delayed-unload"
-        session("unload", posts=1)
+        session("unload", posts=1, find_copy=True)
         assert server.lingering == 0
         server.mode = "valid"
         session("unload")

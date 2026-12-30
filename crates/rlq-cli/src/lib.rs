@@ -267,8 +267,14 @@ enum Cmd {
         model: String,
         #[arg(long)]
         provider_folder: PathBuf,
+        #[arg(
+            long,
+            required_unless_present = "find_copy",
+            conflicts_with = "find_copy"
+        )]
+        provider_item: Option<String>,
         #[arg(long)]
-        provider_item: String,
+        find_copy: bool,
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         context: u64,
     },
@@ -290,6 +296,9 @@ enum Cmd {
         provider_folder: Option<PathBuf>,
         #[arg(long, requires = "provider_folder", group = "browser_source")]
         provider_item: Option<String>,
+        #[arg(long, group = "browser_source", requires = "provider_folder",
+            conflicts_with_all = ["connected_drive", "check_loaded", "verify_key"])]
+        find_copy: bool,
         #[arg(long, requires = "provider_folder", conflicts_with_all = ["provider_item", "connected_drive", "browser", "verify_key"])]
         check_loaded: bool,
         #[arg(long, requires = "engine")]
@@ -3633,6 +3642,44 @@ fn with_cli_stack(run: fn() -> ExitCode) -> ExitCode {
         Ok(worker) => worker.join().unwrap_or(ExitCode::FAILURE),
         Err(_) => ExitCode::FAILURE,
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn ollama_copy_choice_is_exclusive() {
+    let run = [
+        "rlq",
+        "run",
+        "id",
+        "--engine",
+        "ollama",
+        "--provider-folder",
+        "/models",
+    ];
+    let memory = [
+        "rlq",
+        "ollama-memory",
+        "load",
+        "id",
+        "--context",
+        "512",
+        "--provider-folder",
+        "/models",
+    ];
+    for command in [&run[..], &memory[..]] {
+        let parse = |args: &[&str]| Options::try_parse_from(command.iter().chain(args).copied());
+        assert!(parse(&["--find-copy"]).is_ok());
+        assert!(parse(&["--provider-item", "exact"]).is_ok());
+        assert!(parse(&["--find-copy", "--provider-item", "exact"]).is_err());
+    }
+    assert!(Options::try_parse_from(memory).is_err());
+    assert!(Options::try_parse_from(run.into_iter().chain(["--find-copy", "--browser"])).is_ok());
+    for flag in ["--connected-drive", "--check-loaded"] {
+        assert!(Options::try_parse_from(run.into_iter().chain(["--find-copy", flag])).is_err());
+    }
+    assert!(
+        Options::try_parse_from(["rlq", "run", "id", "--engine", "ollama", "--find-copy"]).is_err()
+    );
 }
 
 #[test]

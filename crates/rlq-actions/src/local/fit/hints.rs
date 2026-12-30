@@ -42,6 +42,32 @@ impl Context {
         }))
     }
 
+    /// Resolve exactly one receipt for the CLI. This is advisory, equivalent
+    /// to typing its relative path. Every consumer still compares the bytes
+    /// and must obtain fresh consent before contacting the service.
+    pub fn unique_ollama_receipt(&self, model: &str, folder: &Path) -> Result<Option<String>> {
+        if self.caller != "cli" || self.kit.is_some() {
+            return Err(Fault::Restricted);
+        }
+        records::id(model).map_err(|_| Fault::Invalid)?;
+        let found = discover_providers(
+            &self.home,
+            Some(&self.vault),
+            Some("ollama"),
+            Some(folder.to_str().ok_or(Fault::Invalid)?),
+        )?;
+        let (indices, partial) = self.ollama_hints(model, &found.candidates)?;
+        let [index] = indices.as_slice() else {
+            return Ok(None);
+        };
+        if partial || !found.unavailable.is_empty() {
+            return Ok(None);
+        }
+        let choice = found.candidates.get(*index).ok_or(Fault::Changed)?;
+        choice.checked_folder()?;
+        Ok(Some(choice.item.clone().ok_or(Fault::Changed)?))
+    }
+
     fn ollama_hints(
         &self,
         model: &str,

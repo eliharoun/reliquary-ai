@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Find an existing Ollama import for terminal chat and memory management · 30 December 2026
+
+D785 Parser regression failed before implementation. Offline parity, damaged blob, partial and duplicate search, conflict, no-write, synthetic memory and cancellation checks passed. First live trial stopped before launch on a busy port. After it cleared, signed isolated Ollama with the deterministic GGUF passed shortcut load and unload, runner exit, explicit and shortcut terminal replies, private Chrome chat and native gallery shutdown. Workspace 739 passed and 73 ignored. Both Linux and Intel Mac offline cross-Clippy, native Clippy, formatting, language, policy, schema, dependency and diff passed. Run 52770169614 separately confirmed signed generation handoff on Ubuntu x64 and arm64. Bundled engine execution, hardware and gates remain pending.
+
 ## 2.7 • Find and verify a single existing Ollama copy from the Mac gallery · 30 December 2026
 
 D784 Initial gallery regression failed before implementation. All 111 gallery tests and native single, ambiguous and partial searches passed offline. A fresh disposable Qwen3.5 2B gallery download matched the independent weight hash. Signed isolated Ollama import, shortcut verification with fresh consent, native and CLI answers, private browser reset, scoped Ask, two fresh chats, unload and unchanged snapshots passed. No history and temporary files removed. Workspace 738 passed, 73 ignored. Format, Clippy, policy, language, schema, dependency and diff passed. Separately run 52771586828 confirmed matching UID mapping refusals on both Ubuntu 26.04 architectures. Namespace qualification remains blocked. The Mac strict Security framework probe returned -67061 under confinement with no nested error. Production runtime approval and gates remain pending.

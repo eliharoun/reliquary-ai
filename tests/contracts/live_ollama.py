@@ -190,10 +190,10 @@ def cli_memory(root, vault, models, model, item, server, *, context=512):
         assert current["digest"] == row["digest"] and current["context_length"] == context
 
     idle()
-    terminal(root, vault, models, model, item, row, "load", idle, timeout=180)
+    terminal(root, vault, models, model, item, row, "load", idle, timeout=180, find_copy=True)
     loaded()
     pid = runner(server)
-    terminal(root, vault, models, model, item, row, "unload", loaded, timeout=180)
+    terminal(root, vault, models, model, item, row, "unload", loaded, timeout=180, find_copy=True)
     exited(server, pid)
     idle()
     assert snapshot(roots) == before

@@ -59,14 +59,16 @@ def session(root, cmd, server, history, *, qwen=False):
         os.close(slave)
 
 
-def exercise(root, vault, models, item, server, own, snapshot):
+def exercise(root, vault, models, item, server, own, snapshot, model):
     state = root / "state"
     history = state / "chat-history"
     cmd = ["target/debug/rlq", "--vault", vault, "run", "sample", "--engine", "ollama",
            "--provider-folder", models, "--provider-item", item, "--context", "512", "--browser"]
     before = snapshot()
     own(server)
-    session(root, cmd + ["--no-history"], server, False)
+    quick = ["target/debug/rlq", "--vault", vault, "run", model, "--engine", "ollama",
+             "--provider-folder", models, "--find-copy", "--context", "512", "--browser", "--no-history"]
+    session(root, quick, server, False)
     assert snapshot() == before and not history.exists()
     own(server)
     writer = session(root, cmd, server, True)

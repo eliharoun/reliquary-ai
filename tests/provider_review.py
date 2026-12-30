@@ -262,10 +262,15 @@ def trial(root, *, generation=False, pair=False):
     (ollama/imported).parent.mkdir(parents=True)
     (ollama/imported).write_bytes(manifest.read_bytes())
     before=snapshot()
+    find=["--provider-folder",ollama,"--find-copy","--dry-run"]
+    quick=run("run",report["model_id"],"--engine","ollama",*find,binary="target/debug/rlq")
+    assert quick["provider"]["weight_match"] and not quick["execution"]
+    run("run","sample","--engine","ollama",*find,code=2,binary="target/debug/rlq")
     for action in ("load","unload"):
         args=["ollama-memory",action,report["model_id"],"--provider-folder",ollama,
               "--provider-item",imported,"--context","512"]
         preview=run(*args,"--dry-run")
+        assert preview==run(*args[:3],*find,"--context","512",binary="target/debug/rlq")
         assert preview["provider"]["weight_match"] and preview["inputs"]["context"]==512
         assert not preview["execution"] and not preview["history"]
         assert str(root) not in json.dumps(preview)

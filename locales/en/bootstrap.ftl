@@ -123,7 +123,7 @@ help = Reliquary AI · Local model archives
     import-ollama MODEL --provider-folder PATH --dry-run
                                Review an import to local Ollama.
     ollama-memory load|unload MODEL_ID --provider-folder DIR
-        --provider-item ITEM --context N
+        (--provider-item ITEM | --find-copy) --context N
                                Manage a local Ollama copy on Apple silicon.
                                Use --dry-run for a local comparison only.
                                Live requests need typed terminal approval.
@@ -137,6 +137,9 @@ help = Reliquary AI · Local model archives
         --verify-key KEY --engine-version TAG [--dry-run]
                                Review a fixed test on a registered vault.
                                No bundled runtime is qualified to run it yet.
+    run MODEL_ID --engine ollama --provider-folder DIR --find-copy
+                               Find one import and verify its weights.
+                               Add --dry-run to check files without chat.
     run MODEL --engine lmstudio --dry-run [--provider-folder PATH]
         Add --connected-drive to preview a link instead of a copy.
     run MODEL --engine lmstudio --provider-folder PATH --check-loaded
@@ -328,6 +331,7 @@ health-unconfirmed = Identity or check time is unconfirmed. Verify your evidence
 health-never_checked = No full check is on record. Run a full check.
 health-stale = Last full check was over 180 days ago. Check again.
 health-recent = File details match a recent full check. Keep a separate backup.
+ollama-copy-unresolved = Couldn’t identify a single Ollama import. Check the models folder and use --provider-item with the exact manifest from discovery.
 possible-ollama-copies = Only manifest sizes and fingerprints were compared. The files remain unverified.
 no-possible-copies = No likely copies found in the Reliquary AI imports checked.
 check-possible-copies = Check a possible copy with rlq run MODEL --engine ollama --provider-folder FOLDER --provider-item ITEM --dry-run.

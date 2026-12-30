@@ -107,6 +107,7 @@ pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
         engine,
         provider_folder: None,
         provider_item: None,
+        find_copy: false,
         connected_drive: false,
         check_loaded: false,
         no_history,
