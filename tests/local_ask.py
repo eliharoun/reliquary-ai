@@ -18,6 +18,8 @@ def trial(root,provider,port,inventory,chat):
     model="demo:latest" if provider=="ollama" else "owner/demo"
     requests=[]
     mode="answer"
+    wrong_id = "01930fff-aaa0-7000-8000-000000000001"
+    by_id = {"plan_check", "check_fit", "plan_remove", "plan_copy", "plan_shrink"}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
@@ -97,7 +99,11 @@ def trial(root,provider,port,inventory,chat):
                     example = '{"action":"list_models","input":{}}'
                     assert (example in instruction) == ("list_models" in actions and not observed)
                 assert all(option.get("additionalProperties") is False for option in choices)
-            assert ctx["request"]=="sentinel" and str(root) not in str(doc)
+            expected = "sentinel " + saved["model_id"] if mode == "check" else "sentinel"
+            assert ctx["request"] == expected and str(root) not in str(doc)
+            offers = {tool["action"] for tool in ctx["permitted"]}
+            if mode != "check" and not any(row.get("action") == "list_models" for row in ctx["observations"]):
+                assert not offers & by_id
             requests.append((self.path,ctx))
             if mode=="redirect":
                 self.send_response(307)
@@ -116,7 +122,7 @@ def trial(root,provider,port,inventory,chat):
                     assert sorted(c["required"] for c in grammar["anyOf"]) == [["answer"], ["question"]]
                     reply = {"question": "How much space is available?"}
                 else:
-                    assert "plan_set" in [tool["action"] for tool in ctx["permitted"]]
+                    assert "plan_set" not in offers
                     reply = {"action": "plan_set", "input": {"size": "64GB", "uses": "coding"}}
             if mode == "rejected-target":
                 assert "private-rejected-target" not in json.dumps(doc)
@@ -127,7 +133,7 @@ def trial(root,provider,port,inventory,chat):
                     assert sorted(c["required"] for c in grammar["anyOf"]) == [["answer"], ["question"]]
                     reply = {"question": "Which model?"}
                 else:
-                    assert action in [tool["action"] for tool in ctx["permitted"]]
+                    assert action not in offers
                     args = {"model_id": "private-rejected-target"}
                     if action == "check_fit":
                         args["on"] = "16GB Mac"
@@ -143,7 +149,26 @@ def trial(root,provider,port,inventory,chat):
                 reply={"action":"list_"+mode.removeprefix("deny-"),"input":{}}
             if mode in ("job","foreign") and not any("result" in item for item in ctx["observations"]):
                 reply={"action":"get_job","input":{"job":"current" if mode=="job" else "all"}}
+            if mode in ("listed-check", "wrong-id"):
+                assert wrong_id not in str(doc)
+                seen = ctx["observations"]
+                if not seen:
+                    assert "list_models" in offers and saved["model_id"] not in str(doc)
+                    reply = {"action":"list_models","input":{}}
+                elif len(seen) == 1:
+                    assert seen[0]["action"] == "list_models"
+                    selected, = json.loads(seen[0]["result"])["models"]
+                    assert selected["model_id"] == saved["model_id"] != wrong_id
+                    assert offers & by_id == by_id - {"plan_copy"}
+                    target = wrong_id if mode == "wrong-id" else selected["model_id"]
+                    reply = {"action":"plan_check","input":{"model_id":target}}
+                elif mode == "wrong-id":
+                    assert seen[1:] == [{"error":"INVALID_RESPONSE"}] and not offers
+                    grammar = doc["format"] if provider == "ollama" else doc["response_format"]["json_schema"]["schema"]
+                    assert sorted(c["required"] for c in grammar["anyOf"]) == [["answer"], ["question"]]
+                    reply = {"question":"Which model?"}
             if mode=="check" and not ctx["observations"]:
+                assert offers & by_id == by_id - {"plan_copy"}
                 reply={"action":"plan_check","input":{"model_id":saved["model_id"]}}
             if mode=="mixed-limit":
                 reply={"action":"plan_add" if ctx["observations"] else "apply_plan","input":{}}
@@ -195,7 +220,10 @@ def trial(root,provider,port,inventory,chat):
         env=dict(RELIQUARY_HOME=str(root/"home"),HTTP_PROXY="http://127.0.0.1:1",HF_TOKEN="fake")
         def run(*args,code=0):
             requests.clear()
-            p=subprocess.run([*cmd,*args],env=env,capture_output=True,timeout=15)
+            invocation = cmd.copy()
+            if mode == "check":
+                invocation[invocation.index("ask") + 1] = "sentinel " + saved["model_id"]
+            p=subprocess.run([*invocation,*args],env=env,capture_output=True,timeout=15)
             assert p.returncode==code,(p.returncode,p.stdout[:400],p.stderr[:180])
             assert b"sentinel" not in p.stdout+p.stderr
             if mode=="check" and code==6:
@@ -390,6 +418,17 @@ def trial(root,provider,port,inventory,chat):
         assert ticket not in str(requests) and job["job_id"] not in str(requests)
         mode="foreign"
         run(*flags,code=2)
+        mode = "listed-check"
+        audit = run("--allow-inventory")["inspections"]
+        assert [entry["action"] for entry in audit] == ["list_models", "plan_check"]
+        assert audit[-1]["result"] == dict(action="check", model_id=saved["model_id"],
+                                           effect="look", intact=True, repair=False)
+        mode = "wrong-id"
+        denied = run("--allow-inventory")
+        assert denied["reply"] == {"question":"Which model?"}
+        assert [entry["action"] for entry in denied["inspections"]] == ["list_models"]
+        assert wrong_id not in str(denied)
+        assert [r[0] for r in requests] == [inventory,chat,inventory]*3
         mode="check"
         checked=run("--allow-inventory")["inspections"][0]["result"]
         assert checked["intact"] and not checked["repair"] and "plan_id" not in checked

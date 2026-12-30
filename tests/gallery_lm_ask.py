@@ -2,7 +2,7 @@
 import json
 import shutil
 
-from gallery_ask import NARROW, SCOPES, check_narrow
+from gallery_ask import NARROW, check_narrow, offered
 
 ADDRESS = "127.0.0.1:1234"
 
@@ -82,7 +82,7 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
             assert turn["request"] == fields["prompt"]
             tools = [item["action"] for item in turn["permitted"]]
             assert len(tools) == len(set(tools))
-            assert set(tools) == SCOPES[scope]
+            assert set(tools) == offered(scope, turn, model)
             if scope == "question":
                 assert drive not in str(body) and model not in str(body)
                 assert not any("result" in item for item in turn["observations"])

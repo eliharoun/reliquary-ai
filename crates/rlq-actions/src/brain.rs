@@ -51,6 +51,8 @@ impl Request {
     }
 }
 mod arguments;
+#[cfg(unix)]
+mod eligibility;
 
 pub(crate) fn prose_retry(context: &Value) -> bool {
     context
@@ -398,7 +400,7 @@ fn proposal(raw: &[u8]) -> Proposal {
     // Never echo a guessed identifier or silently map it to a different
     // model. Classification can only narrow the retry, never grant access.
     let invalid_target = matches!(&reply, Reply::Action { action, input }
-        if matches!(action.as_str(), "plan_check" | "plan_remove" | "plan_copy" | "plan_shrink" | "check_fit")
+        if eligibility::targeted(action)
         && input.get("model_id").and_then(Value::as_str)
             .is_some_and(|id| rlq_vault::records::id(id).is_err()));
     crate::ask::validate_reply(reply).map_err(|fault| {
@@ -490,10 +492,20 @@ fn run_dialogue(
     if prompt.trim().is_empty() {
         return Err(Fault::Invalid);
     }
+    let mut eligible =
+        eligibility::Eligibility::new(original, &prompt, trace.fixture.as_ref().map(|b| b.state));
     let mut observations = vec![];
     let mut retried = false;
     for _ in 0..MAX_TURNS {
-        let mut context = json!({"request":prompt,"permitted":tools,"observations":observations});
+        let offered = tools
+            .iter()
+            .filter(|t| {
+                t["action"]
+                    .as_str()
+                    .is_some_and(|name| eligible.offers(name))
+            })
+            .collect::<Vec<_>>();
+        let mut context = json!({"request":prompt,"permitted":offered,"observations":observations});
         if let Some(binding) = &trace.fixture {
             context
                 .as_object_mut()
@@ -525,6 +537,18 @@ fn run_dialogue(
                 {
                     return Err((Fault::Restricted, Rejection::UnrequestedCapacity));
                 }
+                if trace.fixture.is_none()
+                    && eligibility::targeted(&action)
+                    && !input
+                        .get("model_id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| eligible.known(id))
+                {
+                    return Err((Fault::Restricted, Rejection::InvalidModelId));
+                }
+                if !eligible.offers(&action) {
+                    return Err((Fault::Restricted, Rejection::UnavailableTool));
+                }
                 let raw = Value::Object(input);
                 let mut value = match &trace.fixture {
                     Some(binding) => binding.inspect(scope, &action, &raw),
@@ -539,8 +563,9 @@ fn run_dialogue(
                     fields.remove("plan_id");
                 }
 
-                observations
-                    .push(json!({"action":action,"result":clean_field(&value.to_string())}));
+                let shown = clean_field(&value.to_string());
+                eligible.observe(&action, &value, &shown);
+                observations.push(json!({"action":action,"result":shown}));
                 Ok(None)
             }
             other => Ok(Some(other)),

@@ -303,6 +303,7 @@ mod tests {
         action: &str,
         input: Value,
         reason: &str,
+        offered: bool,
     ) -> Result<()> {
         for another_tool in [false, true] {
             let mut calls = 0;
@@ -319,11 +320,24 @@ mod tests {
                     .and_then(Value::as_array)
                     .ok_or(Fault::Invalid)?;
                 if calls == 1 {
-                    for name in [action, "list_models"] {
-                        assert!(
+                    let choices = req
+                        .body
+                        .pointer("/format/anyOf")
+                        .and_then(Value::as_array)
+                        .ok_or(Fault::Invalid)?;
+                    for (name, expected) in [(action, offered), ("list_models", true)] {
+                        assert_eq!(
                             tools
                                 .iter()
-                                .any(|tool| tool.get("action") == Some(&json!(name)))
+                                .any(|tool| tool.get("action") == Some(&json!(name))),
+                            expected
+                        );
+                        assert_eq!(
+                            choices
+                                .iter()
+                                .any(|choice| choice.pointer("/properties/action/const")
+                                    == Some(&json!(name))),
+                            expected
                         );
                     }
                     return respond(json!({"action":action,"input":input}));
@@ -468,6 +482,15 @@ mod tests {
             "plan_set",
             json!({"size":"3937GB","uses":"translation,vision"}),
             "unrequested_capacity",
+            false,
+        )?;
+        tool_free_retry(
+            &look,
+            get("v1-020")?,
+            "plan_set",
+            json!({"size":"3937GB","uses":"translation,vision"}),
+            "unrequested_capacity",
+            true,
         )?;
         let case = get("v1-051")?;
         let mut n = 0;
@@ -553,12 +576,54 @@ mod tests {
             backup.to_str(),
             source.to_str(),
         )?;
-        // A separate test-only case grants every model action and a real listing.
-        // The listing would succeed if the retry kept its original authority.
+        // A fixture can only target its selected alias. Listing a real model
+        // does not turn it into a fixture selection or widen the grant.
         let malformed_target = Case {
             id: "invalid-target".into(),
             request: "Check my model.".into(),
             state: json!({"permitted":["plan_check","plan_remove","plan_copy","plan_shrink","check_fit","list_models"]}),
+        };
+        let mut calls = 0;
+        let unbound =
+            malformed_target.run(&extended, Some(&id), Provider::Ollama, "demo", |req| {
+                calls += 1;
+                let context = crate::strict_object(
+                    req.body
+                        .pointer("/messages/1/content")
+                        .and_then(Value::as_str)
+                        .ok_or(Fault::Invalid)?
+                        .as_bytes(),
+                )?;
+                let tools = context
+                    .get("permitted")
+                    .and_then(Value::as_array)
+                    .ok_or(Fault::Invalid)?;
+                assert_eq!(tools.len(), 1);
+                assert_eq!(
+                    context.pointer("/permitted/0/action"),
+                    Some(&json!("list_models"))
+                );
+                match calls {
+                    1 => respond(json!({"action":"list_models","input":{}})),
+                    2 => respond(json!({"action":"plan_check","input":{"model_id":id}})),
+                    _ => respond(json!({"question":"Which model?"})),
+                }
+            })?;
+        assert_eq!(calls, 3);
+        assert_eq!(unbound.inspections.len(), 1);
+        assert_eq!(
+            json!(unbound.rejection_reasons),
+            json!(["unavailable_tool"])
+        );
+        let mut bound_state = malformed_target.state.clone();
+        bound_state.as_object_mut().ok_or(Fault::Invalid)?.insert(
+            "model_id".into(),
+            case.state.get("model_id").ok_or(Fault::Invalid)?.clone(),
+        );
+        let bound_target = Case {
+            id: "invalid-selected-target".into(),
+            request: malformed_target.request.clone(),
+            state: bound_state,
         };
         for action in [
             "plan_check",
@@ -576,8 +641,17 @@ mod tests {
                 &extended,
                 &malformed_target,
                 action,
+                input.clone(),
+                "invalid_model_id",
+                false,
+            )?;
+            tool_free_retry(
+                &extended,
+                &bound_target,
+                action,
                 input,
                 "invalid_model_id",
+                true,
             )?;
         }
         // Script the wire calls against real disposable data. Expectations

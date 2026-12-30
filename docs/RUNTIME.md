@@ -552,7 +552,12 @@ Counts measure rejected turns. A single case may contribute two. The
 provider receives only the existing generic retry marker. The labels stay
 out of signed evaluation reports and carry no rejected arguments.
 
-If the helper invents a storage budget or supplies a malformed model ID,
+The host withholds collection estimates until the request states a supported
+budget. For model checks, supply the exact ID or allow a listing first.
+Only IDs fully shown in that listing count. Frozen trials use their selected
+alias independently of the physical sample.
+
+If the helper invents a storage budget or supplies a malformed or unseen live model ID,
 the host withdraws all inspection permissions for the retry. It never
 substitutes another model. A well-formed ID still requires the original
 grant and a successful lookup. The helper can ask a question or answer without

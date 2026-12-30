@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Limit helper inspections to visible model IDs and explicit budgets · 30 December 2026
+
+D812 After fixing a test unwrap and Windows-only unused function, native and Windows cross Clippy, policy, format, language, schema, deny and diff passed. Workspace 769 passed and 74 ignored. CLI and gallery Ollama and LM Studio fixtures, 29 replay tests, 100 synthetic retries and six synthetic CPU runs passed. Real Qwen download and independent hash passed. Trial results and qualification pending.
+
 ## 3.4 • Restore interrupted Hub download settings for a fresh review · 30 December 2026
 
 D811 The first native test used an exclusion with no matching file. Added a real excluded fixture file. Focused and full native Mac runs against disposable HTTPS passed with restored settings, no automatic contact, distinct review IDs and hashes and one payload. Worker replay, stale drive, staging and cancellation checks passed. Workspace 766 passed and 74 ignored. All 121 Node tests, locked gallery builds, format, Clippy, language, policy, schema, deny and diff passed. Physical interruptions and gates pending.

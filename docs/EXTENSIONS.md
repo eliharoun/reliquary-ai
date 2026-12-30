@@ -570,7 +570,15 @@ catalogue terms in order. The host constructs this constraint from fixed
 catalogue names. It never inserts arbitrary request text into the grammar.
 Unknown, repeated or conflicting terms leave the general grammar in place.
 The model may still ask a question or decline. No permissions are added.
-An invented budget or malformed model ID withdraws all inspections for the
+
+Treat consent as the maximum set of inspections. Offer plan_set only for
+an explicit supported capacity in an unchanged request. Offer model-specific
+actions only for a canonical ID in the unchanged request or a confirmed ID
+fully visible in a prior list_models observation. Check the exact target
+again before dispatch. Listing requires its own grant. Never infer a target
+from a provider binding. Evaluation cases use only the selected state alias.
+
+An invented budget, malformed ID or unseen live target withdraws all inspections for the
 one permitted retry. The host checks this restriction even if the provider
 ignores the response schema.
 

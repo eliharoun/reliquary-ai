@@ -154,7 +154,9 @@ def _request(body, tag, case, step):
     _require(type(context["permitted"]) is list and type(context["observations"]) is list)
     check_format(body["format"], context["permitted"], context["request"])
     _require(len(context["observations"]) == step - 1)
-    return context["observations"], {tool["action"] for tool in context["permitted"]}
+    offered = {tool["action"] for tool in context["permitted"]}
+    _require(offered <= _eligible(case))
+    return context["observations"], offered
 
 
 def _local(value):
@@ -245,20 +247,40 @@ def _action_shape(proposal):
             _require(name in ("plan_copy", "plan_check", "plan_remove", "plan_shrink") and len(args) == 1)
 
 
+def _capacities(request):
+    pattern = (r"(?:^|[\s(\[:=])([1-9][0-9]{0,3})\s*"
+               r"(gb|gigabytes?|tb|terabytes?)(?=$|[\s,.?!)\];:])")
+    for amount, unit in re.findall(pattern, request.lower()):
+        gb = int(amount) * (1000 if unit.startswith("t") else 1)
+        if gb <= 4096:
+            yield f"{gb}GB"
+
+
 def _requested_capacity(request, size):
-    if not re.fullmatch(r"[1-9][0-9]{0,3}GB", size):
-        return False
-    gb = int(size[:-2])
-    if gb > 4096:
-        return False
-    units = [rf"{gb}\s*(?:gb|gigabytes?)"]
-    if gb % 1000 == 0:
-        units.append(rf"{gb // 1000}\s*(?:tb|terabytes?)")
-    return any(re.search(r"(?:^|[\s(\[:=])" + unit + r"(?=$|[\s,.?!)\];:])", request.lower())
-               for unit in units)
+    return size in _capacities(request)
 
 
-def _rejection(content, offered, request):
+_MODEL_TOOLS = {"plan_check", "plan_remove", "plan_shrink", "plan_copy", "check_fit"}
+_DEFAULT_GRANTS = {"list_models", "list_drives", "plan_set"} | (_MODEL_TOOLS - {"plan_copy"})
+
+
+def _grants(state):
+    return set(state.get("permitted", _DEFAULT_GRANTS))
+
+
+def _eligible(case):
+    # Fixture aliases come only from the frozen state. Never infer one from
+    # generated text, an untrusted card or the host's own inventory IDs.
+    allowed = _grants(case["state"])
+    model = case["state"].get("model_id")
+    if type(model) is not str or not _MODEL_ID.fullmatch(model):
+        allowed -= _MODEL_TOOLS
+    if not any(_capacities(case["request"])):
+        allowed.discard("plan_set")
+    return allowed
+
+
+def _rejection(content, offered, request, grants=_DEFAULT_GRANTS):
     try:
         reply = _parse(content)
         prose = reply.keys() in ({"answer"}, {"question"})
@@ -280,10 +302,11 @@ def _rejection(content, offered, request):
         return "invalid_reply"
     # Well-formed prose cannot be rejected by the inspection dispatcher.
     _require(not prose)
+    if (reply["action"] == "plan_set" and "plan_set" in grants
+            and not _requested_capacity(request, reply["input"]["size"])):
+        return "unrequested_capacity"
     if reply["action"] not in offered:
         return "unavailable_tool"
-    if reply["action"] == "plan_set" and not _requested_capacity(request, reply["input"]["size"]):
-        return "unrequested_capacity"
     # Host-only state can deny an otherwise well-formed, offered inspection.
     return "invalid_inspection"
 
@@ -398,6 +421,7 @@ def _audit(directory, tag, fd, reviewing):
         history = []
         inspected = []
         reasons = []
+        grants = _grants(case["state"])
         for step in range(1, steps + 1):
             name = f"{prefix}-{step}"
             observations, offered = _request(_read(fd, seen, name + ".request.json", 4 << 20), tag, case, step)
@@ -408,11 +432,12 @@ def _audit(directory, tag, fd, reviewing):
                     _check_inspected(proposed, previous_tools, case)
                     inspected.append(proposed)
                 else:
-                    reason = _rejection(content, previous_tools, case["request"])
+                    reason = _rejection(content, previous_tools, case["request"], grants)
                     if reason in ("unrequested_capacity", "invalid_model_id"):
                         # Recompute this from the previous raw turn, not the
                         # summary. check_format binds every branch to a grant.
                         _require(not offered)
+                        grants.clear()
                     reasons.append(reason)
                 history = observations
             previous_tools = offered
@@ -427,7 +452,7 @@ def _audit(directory, tag, fd, reviewing):
         _require(0 <= row["inspections"] - len(inspected) <= int(row["failed"]))
         _require(0 <= row["rejections"] - rejected <= int(row["failed"]))
         if row["rejections"] > rejected:
-            reasons.append(_rejection(content, offered, case["request"]))
+            reasons.append(_rejection(content, offered, case["request"], grants))
         elif row["failed"]:
             # A final inspection with no following observation can only
             # exhaust the sixth step, never terminate an earlier turn.
@@ -693,6 +718,10 @@ class ReceiptTests(unittest.TestCase):
             return _rejection(content, grants, request)
 
         self.assertEqual(classify("30GB", "30 gb", ()), "unavailable_tool")
+        self.assertEqual(classify("30GB", "Pick a collection", ()), "unrequested_capacity")
+        proposal = json.dumps(dict(action="plan_set", input=dict(size="30GB", uses="coding")))
+        self.assertEqual(_rejection(proposal, (), "Pick a collection", {"plan_check"}), "unavailable_tool")
+        self.assertEqual(list(_capacities("1GB 2 TB 5TB 4097GB [4096 Gigabytes]")), ["1GB", "2000GB", "4096GB"])
         self.assertEqual(classify("2000GB", "Use 2 TB."), "invalid_inspection")
         self.assertEqual(classify("30GB", "Plan for (30 gigabytes)"), "invalid_inspection")
         for request in ("130GB", "1.30 GB", "-30GB", "30GBps", "30GiB", "30", "Pick a collection"):
@@ -734,6 +763,21 @@ class ReceiptTests(unittest.TestCase):
         self.require_prose_retry(first, dict(action="plan_check", input=dict(model_id="private")),
                                  "invalid_model_id")
 
+    def test_eligible_grants_are_bounded_by_request_and_frozen_alias(self):
+        model = "01930fff-aaa0-7000-8000-000000000001"
+        case = dict(request=f"Check {model}", state={"untrusted": {"model_id": model, "card": "20GB"}})
+        self.assertEqual(_eligible(case), {"list_models", "list_drives"})
+        case["state"]["model_id"] = model.upper()
+        self.assertEqual(_eligible(case), {"list_models", "list_drives"})
+        case["state"]["model_id"] = model
+        self.assertEqual(_eligible(case), _DEFAULT_GRANTS - {"plan_set"})
+        case["request"] = "Use 2 TB."
+        self.assertEqual(_eligible(case), _DEFAULT_GRANTS)
+        case["state"]["permitted"] = ["plan_copy"]
+        self.assertEqual(_eligible(case), {"plan_copy"})
+        del case["state"]["model_id"]
+        self.assertEqual(_eligible(case), set())
+
     def test_miss_groups_never_use_proposed_ids(self):
         self.review_reply(17, "question", "Which model?", retry=True)
         proposal = dict(action="plan_check", input=dict(model_id="private"))
@@ -763,6 +807,9 @@ class ReceiptTests(unittest.TestCase):
             type="object", additionalProperties=False, required=["action", "input"],
             properties=dict(action=dict(type="string", const="plan_check"), input=spec)))
         self.write(name, first)
+        # A matching schema and a valid tool name are insufficient without
+        # a fixture alias, even if the tool was never called.
+        self.denied()
         for step in range(2, 7):
             name = f"v1-001-{step}.request.json"
             body = json.loads((self.folder / name).read_bytes())
@@ -771,7 +818,10 @@ class ReceiptTests(unittest.TestCase):
             body["messages"][1]["content"] = json.dumps(context)
             self.write(name, body)
         for model_id in ("private", "0193a000-1111-7000-8000-1111ccdd1234"):
-            content = json.dumps(dict(action="plan_check", input=dict(model_id=model_id)))
+            action = dict(action="plan_check", input=dict(model_id=model_id))
+            with self.assertRaises(ValueError):
+                _check_inspected(action, {"plan_check"}, _cases()[50])
+            content = json.dumps(action)
             self.write("v1-001-1.response.bin", dict(self.envelope,
                        message=dict(role="assistant", content=content)))
             self.denied()
@@ -779,18 +829,6 @@ class ReceiptTests(unittest.TestCase):
     def test_invented_capacity_retry_must_withdraw_all_tools(self):
         self.review_reply(61, "question", "How much space is available?", retry=True)
         first = json.loads((self.folder / "v1-061-1.request.json").read_bytes())
-        context = json.loads(first["messages"][1]["content"])
-        goals = "(coding|small-laptop|translation|vision|writing)"
-        spec = dict(type="object", additionalProperties=False, required=["size", "uses"], properties={
-            "size": dict(type="string", pattern="^([1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-6])GB$"),
-            "uses": dict(type="string", pattern="^" + goals + "(," + goals + "){0,4}$"),
-        })
-        context["permitted"].append(dict(action="plan_set", input=spec))
-        first["format"]["anyOf"].append(dict(
-            type="object", additionalProperties=False, required=["action", "input"],
-            properties=dict(action=dict(type="string", const="plan_set"), input=spec)))
-        first["messages"][1]["content"] = json.dumps(context)
-        self.write("v1-061-1.request.json", first)
         # An ordinary parse rejection can still retry with a listing.
         self.assertEqual(rejection_counts(self.folder, self.tag)["vague"]["invalid_reply"], 1)
         proposal = dict(action="plan_set", input=dict(size="4096GB", uses="coding"))
@@ -1183,6 +1221,7 @@ class ReceiptTests(unittest.TestCase):
 
         name = "v1-001-1.request.json"
         request = json.loads((self.folder / name).read_bytes())
+        original = deepcopy(request)
         context = json.loads(request["messages"][1]["content"])
         choices = request["format"]["anyOf"]
         inputs = ["size", "uses"]
@@ -1209,6 +1248,14 @@ class ReceiptTests(unittest.TestCase):
             self.assertIsNone(uses.fullmatch(bad))
         choices.append(dict(type="object", additionalProperties=False, required=["action", "input"],
                             properties=dict(action=dict(type="string", const="plan_set"), input=spec)))
+        request["messages"][1]["content"] = json.dumps(context)
+        self.write(name, request)
+        self.denied()  # No explicit capacity, even though both schema and grant agree.
+        # Restore the listing-only request and use a case with an explicit capacity.
+        self.write(name, original)
+        case = _cases()[35]
+        name = case["id"] + "-1.request.json"
+        context.update(state=case["state"], request=case["request"])
         request["messages"][1]["content"] = json.dumps(context)
         self.write(name, request)
         self.assertEqual(audit(self.folder, self.tag), 105)

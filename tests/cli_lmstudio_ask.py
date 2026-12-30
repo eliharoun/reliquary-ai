@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from cli_ollama_ask import terminal_review
-from gallery_ask import SCOPES, check_narrow
+from gallery_ask import check_narrow, offered
 from gallery_lm_ask import ADDRESS
 from gallery_loaded import ENDPOINTS, LM_CHAT, inventory_server, lm_row
 from local_chat import weights
@@ -99,7 +99,7 @@ def exercise(root):
                 assert system["role"] == "system" and user["role"] == "user"
                 turn = json.loads(user["content"])
                 assert turn["request"] == prompt
-                assert sorted(tool["action"] for tool in turn["permitted"]) == sorted(SCOPES[scope])
+                assert sorted(tool["action"] for tool in turn["permitted"]) == sorted(offered(scope, turn, model))
                 turns.append(turn)
             if turns:
                 assert not turns[0]["observations"]

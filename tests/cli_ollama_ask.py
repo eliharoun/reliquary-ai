@@ -9,7 +9,7 @@ import tempfile
 import termios
 import time
 
-from gallery_ask import PERMITTED, SCOPES, check_narrow
+from gallery_ask import PERMITTED, SCOPES, check_narrow, offered
 from gallery_loaded import write_loaded_ollama
 from gallery_memory import ADDRESS, INVENTORY, memory_server
 from local_chat import weights
@@ -202,7 +202,7 @@ def exercise(root):
                 turn = json.loads(user["content"])
                 assert turn["request"] == prompt
                 tools = [item["action"] for item in turn["permitted"]]
-                assert sorted(tools) == sorted(SCOPES[scope])
+                assert sorted(tools) == sorted(offered(scope, turn, model))
                 turns.append(turn)
             if turns:
                 assert not turns[0]["observations"]

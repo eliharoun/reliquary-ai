@@ -12,6 +12,23 @@ SCOPES = {"question": set(), "inventory": PERMITTED, "models": {"list_models"}, 
 NARROW = (("models", "drives"), ("drives", "models"))
 
 
+def offered(scope, turn, model):
+    # Consent is an upper bound. The helper's tag and provider binding are
+    # not evidence that the user has selected a model for inspection.
+    grants = SCOPES[scope]
+    if turn["request"] != "Plan for 20 GB.":
+        grants = grants - {"plan_set"}
+    if scope == "inventory" and model not in turn["request"]:
+        for row in turn["observations"]:
+            if row.get("action") == "list_models":
+                selected, = json.loads(row["result"])["models"]
+                assert selected["model_id"] == model
+                break
+        else:
+            return grants - {"check_fit", "plan_check", "plan_remove", "plan_shrink"}
+    return grants
+
+
 def check_narrow(scope, turns, model):
     assert turns[1]["observations"] == [dict(error="INVALID_RESPONSE")]
     rejected, allowed = turns[2]["observations"]
@@ -93,10 +110,11 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
             if prose_retry and contexts:
                 assert len(contexts) == 1 and turn["permitted"] == []
                 assert turn["observations"] == [dict(error="INVALID_RESPONSE")]
-                assert all(value not in str(body) for value in replies[0]["input"].values())
+                assert all(value not in str(body) for value in replies[0]["input"].values() if value != model)
+                assert model not in str({key: value for key, value in body.items() if key != "model"})
                 check_format(body["format"], [])
             else:
-                assert set(tools) == SCOPES[scope]
+                assert set(tools) == offered(scope, turn, model)
             if scope == "question":
                 assert not any("result" in item for item in turn["observations"])
             contexts.append(turn)
@@ -136,11 +154,20 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     assert inspection["action"] == "list_models"
     selected, = json.loads(inspection["result"])["models"]
     assert selected["model_id"] == model
+    # The tag contains the actual model ID. Guessing it before a listing
+    # must not let the helper inspect the model or pivot to a new tool.
+    check = dict(action="plan_check", input=dict(model_id=model))
+    ask(offer, "inventory", [check, models], None, "", [], prose_retry=True)
+    offer, turns = ask(inquiry(), "inventory", [models, check, answer],
+                       "answer", "AB", ["list_models", "plan_check"])
+    inspected = json.loads(turns[-1]["observations"][1]["result"])
+    assert inspected == dict(action="check", model_id=model, repair=False, effect="look", intact=True)
     for scope, other in NARROW:
         denied = dict(action="list_" + other, input={})
         allowed = dict(action="list_" + scope, input={})
         offer, turns = ask(offer, scope, [denied, allowed, answer], "answer", "AB", [allowed["action"]])
         check_narrow(scope, turns, model)
+    offer, _ = ask(offer, "inventory", [answer], "answer", "AB", [], "Plan for 20 GB.")
     # An invented budget removes all tools on retry, even a previously
     # permitted list operation. The second reply can still ask for a size.
     budget = dict(action="plan_set", input=dict(size="3967GB", uses="translation,coding,vision"))

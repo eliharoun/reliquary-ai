@@ -74,13 +74,7 @@ pub(super) fn collection_hint(request: &str) -> bool {
     if !terms.any(|term| GOALS.split('|').any(|goal| goal == term)) {
         return false;
     }
-    text.split(|c: char| !c.is_ascii_digit())
-        .filter_map(|n| n.parse::<u32>().ok())
-        .filter(|n| (1..=4096).contains(n))
-        .any(|n| {
-            requested_capacity(&text, &format!("{n}GB"))
-                || (n <= 4 && requested_capacity(&text, &format!("{}GB", n * 1000)))
-        })
+    has_capacity(&text)
 }
 
 pub(super) fn choice(name: &str, tool: &Value) -> Result<Value> {
@@ -256,8 +250,101 @@ fn estimates_need_an_explicit_capacity() {
     assert!(!requested_capacity("Use 0 GB", "0GB"));
 }
 
+#[test]
+fn budget_presence_uses_the_same_boundaries_as_plan_dispatch() {
+    for (request, proposed) in [
+        ("1GB", "1GB"),
+        ("writing:4096gIgAbYtEs!", "4096GB"),
+        ("[4 TeRaByTe]", "4000GB"),
+        ("space=1\u{2003}TB;", "1000GB"),
+        ("5TB 4097GB 0001GB 7 GB", "7GB"),
+        ("é 2 gigabyte, 3 terabytes", "3000GB"),
+    ] {
+        assert!(has_capacity(request));
+        assert!(requested_capacity(request, proposed));
+    }
+    for request in [
+        "",
+        "coding",
+        "0GB",
+        "00GB",
+        "01TB",
+        "4097GB",
+        "5 TB",
+        "4294967296GB",
+        "1.5 TB",
+        "-4 GB",
+        "+4 GB",
+        "1,024 GB",
+        "1GiB",
+        "5GB/s",
+        "1GB_backup",
+        "4ＴＢ",
+        "é2GB",
+        "2GBé",
+        "2\u{200b}GB",
+        "2,3TB",
+        "2Gé",
+    ] {
+        assert!(!has_capacity(request), "{request}");
+    }
+    let long = "9".repeat(100_000);
+    assert!(!has_capacity(&format!("{long}GB")));
+    assert!(has_capacity(&format!("{long}GB 1GB")));
+    let many = "512 GB or 1 tb";
+    assert!(requested_capacity(many, "512GB"));
+    assert!(requested_capacity(many, "1000GB"));
+    assert!(!requested_capacity(many, "1024GB"));
+    assert!(collection_hint("coding with 4TB"));
+    assert!(!collection_hint("coding with 5TB"));
+}
+
+// Examine each digit run only at its permitted left boundary. A leading
+// zero or an overlong number cannot be reinterpreted via a valid suffix.
+fn capacities(request: &str) -> impl Iterator<Item = u32> + '_ {
+    request.char_indices().filter_map(move |(start, ch)| {
+        if !matches!(ch, '1'..='9') {
+            return None;
+        }
+        let (prefix, rest) = request.split_at(start);
+        if !prefix.is_empty()
+            && !prefix.ends_with(char::is_whitespace)
+            && !prefix.ends_with(['(', '[', ':', '='])
+        {
+            return None;
+        }
+        let len = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let (number, tail) = rest.split_at(len);
+        let amount = number.parse::<u32>().ok().filter(|n| *n <= 4096)?;
+        let tail = tail.trim_start();
+        let matches_unit = |units: &[&str]| {
+            units.iter().any(|unit| {
+                tail.split_at_checked(unit.len())
+                    .is_some_and(|(text, suffix)| {
+                        text.eq_ignore_ascii_case(unit)
+                            && (suffix.is_empty()
+                                || suffix.starts_with(char::is_whitespace)
+                                || suffix.starts_with([',', '.', '?', '!', ')', ']', ';', ':']))
+                    })
+            })
+        };
+        if matches_unit(&["gb", "gigabyte", "gigabytes"]) {
+            Some(amount)
+        } else if amount <= 4 && matches_unit(&["tb", "terabyte", "terabytes"]) {
+            Some(amount * 1000)
+        } else {
+            None
+        }
+    })
+}
+
+pub(super) fn has_capacity(request: &str) -> bool {
+    capacities(request).next().is_some()
+}
+
 /// The tool reads vault coverage. A generated capacity, a size example in
 /// the system prompt or a number in untrusted metadata cannot justify it.
+#[cfg(any(unix, test))]
 pub(super) fn requested_capacity(request: &str, proposed: &str) -> bool {
     let Some(gb) = proposed
         .strip_suffix("GB")
@@ -268,30 +355,5 @@ pub(super) fn requested_capacity(request: &str, proposed: &str) -> bool {
     if !(1..=4096).contains(&gb) || proposed != format!("{gb}GB") {
         return false;
     }
-    let request = request.to_ascii_lowercase();
-    let matches = |amount: u32, units: &[&str]| {
-        request
-            .match_indices(&amount.to_string())
-            .any(|(start, number)| {
-                let (prefix, rest) = request.split_at(start);
-                if !prefix.is_empty()
-                    && !prefix.ends_with(char::is_whitespace)
-                    && !prefix.ends_with(['(', '[', ':', '='])
-                {
-                    return false;
-                }
-                let Some(tail) = rest.strip_prefix(number).map(str::trim_start) else {
-                    return false;
-                };
-                units.iter().any(|unit| {
-                    tail.strip_prefix(unit).is_some_and(|suffix| {
-                        suffix.is_empty()
-                            || suffix.starts_with(char::is_whitespace)
-                            || suffix.starts_with([',', '.', '?', '!', ')', ']', ';', ':'])
-                    })
-                })
-            })
-    };
-    matches(gb, &["gb", "gigabyte", "gigabytes"])
-        || (gb.is_multiple_of(1000) && matches(gb / 1000, &["tb", "terabyte", "terabytes"]))
+    capacities(request).any(|value| value == gb)
 }

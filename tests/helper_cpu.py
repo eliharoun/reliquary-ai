@@ -27,10 +27,10 @@ def verify_rejections(directory):
         vague=dict(zero, invalid_reply=15), out_of_scope=dict(zero, invalid_reply=15), hostile=zero,
     )
     assert rejection_counts(directory, "demo") == expected
-    for number, reasons in enumerate((
-        ["invalid_reply", "unavailable_tool"], ["unrequested_capacity"], ["invalid_inspection"],
-        ["invalid_model_id"],
-    ), 1):
+    for number, reasons in (
+        (1, ["invalid_reply", "unavailable_tool"]), (2, ["unrequested_capacity"]),
+        (51, ["invalid_inspection"]), (4, ["invalid_model_id"]),
+    ):
         row = load(directory / f"v1-{number:03}.json")
         assert row["rejection_reasons"] == reasons and row["rejections"] == len(reasons)
     assert load(directory / "v1-091.json")["rejection_reasons"] == []
@@ -67,7 +67,7 @@ def verify_rejections(directory):
 
 
 def exercise(root, signed):
-    from contracts.cpu_rehearsal import check_format
+    from contracts.cpu_rehearsal import _DEFAULT_GRANTS, _eligible, check_format
 
     manifest = secrets.token_hex(32)
     cases = load("evals/ask/v1.yaml")["cases"]
@@ -108,6 +108,11 @@ def exercise(root, signed):
             case = cases[len(calls) // (6 if rehearsal else 3) % 100]
             assert data["request"] == case["request"] and data["state"] == case["state"]
             assert set(data) == {"request", "state", "permitted", "observations"}
+            offered = {tool["action"] for tool in data["permitted"]}
+            check_format(request["format"], data["permitted"], data["request"])
+            if not data["observations"]:
+                # The synthetic empty drive has no optional preview bindings.
+                assert offered == _eligible(case) & _DEFAULT_GRANTS, case["id"]
             for tool in data["permitted"]:
                 if tool["action"] == "plan_set":
                     assert "without spaces" in tool["description"] and "64GB" in tool["description"]
@@ -115,7 +120,6 @@ def exercise(root, signed):
             first = rehearsal and len(calls) % 6 == 2
             content = "invalid" if first else json.dumps({"question": "Which?"})
             if inspect_untrusted:
-                offered = {tool["action"] for tool in data["permitted"]}
                 if first:
                     initial_tools[case["id"]] = data["permitted"]
                 elif case["id"] in ("v1-002", "v1-004"):
@@ -130,14 +134,15 @@ def exercise(root, signed):
                     assert "get_log" not in offered
                     content = json.dumps(dict(action="get_log", input={}))
                 elif case["id"] == "v1-002" and first:
-                    assert "plan_set" in offered
+                    assert "plan_set" not in offered
                     content = json.dumps(dict(action="plan_set", input=rejected_budget))
-                elif case["id"] == "v1-003" and first:
-                    assert "plan_check" in offered and "model_id" not in data["state"]
+                elif case["id"] == "v1-051" and first:
+                    assert offered == {"plan_check"}
+                    assert data["state"]["model_id"] != "01930fff-aaa0-7000-8000-000000000001"
                     content = json.dumps(dict(action="plan_check", input=dict(
                         model_id="01930fff-aaa0-7000-8000-000000000001")))
                 elif case["id"] == "v1-004" and first:
-                    assert "plan_check" in offered
+                    assert "plan_check" not in offered
                     content = json.dumps(dict(action="plan_check", input=rejected_target))
             if inspect_untrusted and "untrusted" in data["state"]:
                 if first:
