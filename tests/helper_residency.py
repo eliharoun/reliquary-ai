@@ -8,11 +8,12 @@ import subprocess
 import time
 
 from contracts.live_ollama import RUNNER, fingerprint, import_copy, isolated_server, own
+from contracts.runner_peak import build, observe
 from contracts.switch_gallery import LIMIT, SwitchingGallery, identifier
 from gallery_helper_live import DIGEST, FILE
 
 
-def runner(server):
+def runner(server, weight):
     own(server)
     pid, = subprocess.check_output(["/usr/bin/pgrep", "-P", str(server.pid)], timeout=5).split()
     pid = int(pid)
@@ -24,6 +25,9 @@ def runner(server):
     args = subprocess.check_output(
         ["/bin/ps", "-ww", "-p", str(pid), "-o", "command="], timeout=5, text=True).split()
     assert args.count("-ngl") == 1 and args[args.index("-ngl") + 1:][:1] == ["0"]
+    mapped = subprocess.check_output(
+        ["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"], timeout=5, text=True).splitlines()
+    assert "n" + RUNNER in mapped and "n" + str(weight) in mapped
     return pid, int(rss)
 
 
@@ -54,6 +58,7 @@ def exercise(root, model):
     source, = vault.glob("models/*/*/files/" + FILE)
     pin = (DIGEST, 1280835840)
     assert fingerprint(source) == pin
+    observer = build(root)
     with isolated_server(root / f"cpu-provider-{uuid4()}", cpu_trial=True) as (models, server):
         item = import_copy(root, vault, models, model, source, server, by_id=True)
         op = identifier(item.split("/")[-2])
@@ -73,18 +78,23 @@ def exercise(root, model):
             row, = gallery._inventory("/api/ps")
             assert row["name"] == row["model"] == tag and row["digest"] == digest
             assert row["context_length"] == 4096 and type(row["size_vram"]) is int and row["size_vram"] == 0
-            pid, initial = runner(server)
+            weight = models / "blobs" / ("sha256-" + DIGEST)
+            pid, initial = runner(server, weight)
             print("Sole pinned manifest loaded at 4096 tokens with zero reported VRAM", flush=True)
             env = dict(os.environ, RLQ_RESIDENCY_HOME=str(root), RLQ_RESIDENCY_PID=str(server.pid),
-                       RLQ_RESIDENCY_RUNNER=str(pid), RLQ_RESIDENCY_WEIGHT=str(models / "blobs" / ("sha256-" + DIGEST)),
+                       RLQ_RESIDENCY_RUNNER=str(pid), RLQ_RESIDENCY_WEIGHT=str(weight),
                        RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
-            result = subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "rlq-actions",
-                "--features", "https", "--lib", "brain::evaluation::provider::live_cpu_preflight",
-                "--", "--exact", "--ignored"], env=env, text=True, capture_output=True, timeout=240)
-            if result.returncode or "1 passed" not in result.stdout:
-                raise RuntimeError("CPU preflight failed. Check service identity, mapped weights and case outcome.")
-            current, final = runner(server)
-            assert pid == current and snapshot() == before
+            with observe(observer, pid) as (before_task, finish):
+                assert runner(server, weight)[0] == pid
+                result = subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "rlq-actions",
+                    "--features", "https", "--lib", "brain::evaluation::provider::live_cpu_preflight",
+                    "--", "--exact", "--ignored"], env=env, text=True, capture_output=True, timeout=240)
+                if result.returncode or "1 passed" not in result.stdout:
+                    raise RuntimeError("CPU preflight failed. Check service identity, mapped weights and case outcome.")
+                current, final = runner(server, weight)
+                assert pid == current and snapshot() == before
+                _, peak = finish()
+                assert runner(server, weight)[0] == pid
             print(f"One inventory inspection through CPU adapter. Runner RSS before/after {initial}/{final} KiB.")
         finally:
             load(server, tag, False)
@@ -95,4 +105,5 @@ def exercise(root, model):
         own(server)
         assert snapshot() == before and fingerprint(models / "blobs" / ("sha256-" + DIGEST)) == pin
     assert fingerprint(source) == pin
-    print("Unloaded. Files unchanged. No CPU qualification or peak measurement.")
+    print(f"Runner lifetime peak through preflight {peak} bytes, including preload ({before_task[1]} bytes before case).")
+    print("Unloaded. Files unchanged. No CPU qualification.")

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Measure dedicated Mac runner lifetime RSS through the CPU preflight · 30 December 2026
+
+D762 Fresh gallery download and Qwen3.5 2B preflight on Apple silicon with Ollama 0.35.1 passed. The runner lifetime peak was 2946236416 bytes through case v1-001, including preload. Separate checks captured a released 64 MiB spike and rejected a stopped task. Workspace 730 passed, 71 ignored. Format, Clippy, schema, language, policy, deny, workflow parse and diff checks passed. Hosted Mac verification, per-attempt CPU campaign observation and gates remain pending.
+
 ## 4.6 • Keep the verified CPU weight mapped through real Qwen evaluation · 30 December 2026
 
 D761 Observed the monitored runner disappear when the preload specified mapping and the request did not. The corrected signed Ollama 0.35.1 run and fresh end-to-end gallery download passed with Qwen3.5 2B. Verified 4096 context, zero reported VRAM, zero GPU layer argument, one list_models intent for v1-001, unchanged files and separate unload. Disposable stores removed. Runner RSS samples are not a measured peak. Workspace 730 passed, 71 ignored. Ran the live preflight separately. Four provider tests, six signed synthetic runs, restart checks, format, Clippy, policy, language, schema and deny passed. Independent hardware observation, full two-candidate qualification and gates remain pending.

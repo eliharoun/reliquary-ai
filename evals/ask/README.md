@@ -82,7 +82,10 @@ directory described below.
 4. Inspect the final request in `Observer::request`, including temperature
    zero, zero GPU layers and the selected context. Observe effects and
    classify replies independently. Preserve each trace row before the next
-   case. Measure peak resident bytes across the attempt. The collector
+   case. Measure peak resident bytes across the attempt. When using a
+   process lifetime peak, start a fresh verified runner per attempt.
+   Successive readings from one reused runner cannot establish a separate
+   peak for each attempt. Never subtract lifetime peaks. The collector
    measures elapsed milliseconds including monitoring.
 5. In `commit`, retain the entire run even if its score failed. On an
    interrupted attempt, `interrupt` must mark the reservation incomplete.

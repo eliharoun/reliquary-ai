@@ -389,8 +389,16 @@ It checks the listener, runner executable and mapped weight around each
 exchange. The runner must answer after a single model listing. The test
 unloads the model and checks the original files and private store.
 
-The reported resident memory samples cover the runner before and after the
-case. They cannot establish a peak across a run. This test produces no
+The observer holds one Mach task name for the verified runner and reads
+`MACH_TASK_BASIC_INFO.resident_size_max` in bytes. This is the runner's
+lifetime peak through the final read, including model loading. It excludes
+the parent service and other processes. The two `ps` samples are in KiB.
+If the task exits or the observer loses access, the trial fails. It cannot
+substitute a different process or fall back to sampled memory.
+
+Run `python3 -B tests/contracts/runner_peak.py` on Apple silicon to check
+that the observer detects a released 64 MiB allocation and rejects a dead
+task. This needs no model or service. The live preflight produces no
 scores, signature or approval. Follow the [CPU campaign instructions](../evals/ask/README.md#automate-a-cpu-trial-on-a-trusted-unix-host)
 for independent monitoring and the full two-candidate evaluation.
 
