@@ -1207,6 +1207,17 @@ These observations cover the two named paths. They do not identify the running s
 
 ### Linux Landlock network fallback
 
+On ordinary non-root Ubuntu x64 and arm64 runners, Verify runs
+`python3 -B tests/linux_landlock.py`. The read-only ABI query selects
+the filesystem replacement test from ABI 3 and the supervised launch
+test from ABI 4. Each eligible test must pass by exact name with a
+single recorded result. A missing test or ambiguous probe fails the job.
+A confirmed unsupported kernel produces a warning for each skipped test.
+Check those warnings before using a run as evidence. Passing these two
+fixtures cannot establish strict namespace isolation or qualify a release.
+Run `python3 -B tests/linux_landlock_test.py` on any development host
+to check the selection and result parsing separately.
+
 The private watcher accepts a separate limited-isolation selection. Never retry a failed namespace launch automatically. Never choose this path for a strict request. The public launcher and owner approval flow remain pending. The method names in the action schema distinguish `landlock_tcp` from `landlock_tcp_udp`. Both are at most partial. These network rules do not confine files, all network protocols or local service access.
 
 Use [Landlock network rights](https://docs.kernel.org/userspace-api/landlock.html) through the Linux-only [landlock 0.4.8 crate](https://docs.rs/landlock/0.4.8/landlock/enum.AccessNet.html). Apply restrictions on a fresh spawning thread for each process. Keep the watcher available for unrestricted controls. Require all TCP bind and connect rights with an empty allow list. Require a second complete UDP bind and send layer where supported. Accept its absence only on effective ABIs 4 through 9. Reject partial rule application, inconsistent kernel reports, errors and any difference between the worker and server method. Check no-new-privileges on the spawning thread and during supervision. This property cannot establish network isolation by itself.

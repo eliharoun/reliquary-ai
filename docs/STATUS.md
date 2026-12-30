@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Exercise native Linux Landlock fixtures on both Ubuntu architectures · 30 December 2026
+
+D748 Three portable ABI selection and result parsing tests, workflow parsing, policy and diff checks passed on macOS. Shared Rust checks recorded in D747. Native Ubuntu x64 and arm64 execution requires hosted CI. Namespace, DNS and real release qualification remain separate and pending.
+
 ## 2.7 • Hold provisional vault replies and reject tagged reasoning across chat, Ask and comparisons · 30 December 2026
 
 D747 Reproduced provisional delivery and split comparison markers before correction. Workspace 722 passed and 70 ignored. After the additional periodic trust check, all seven focused vault-chat tests including stalled revocation passed along with helper, Ollama, comparison and supervised socket tests. Corrected test indexing and a String pattern caught by Clippy. Mac build, 108 JS tests, gallery Ask retry, memory, chat, diagnostic, clients, portable checks, fmt, Clippy, policy, schema, language, dependency and diff checks passed. Synthetic watcher only. No production release, chat approval or gate granted.
