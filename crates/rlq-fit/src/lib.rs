@@ -33,6 +33,17 @@ pub struct Hardware {
     pub table_version: u32,
 }
 impl Hardware {
+    fn system_ceiling(&self) -> u64 {
+        self.total_bytes
+            .saturating_sub((2 * GIB).max(self.total_bytes.div_ceil(10)))
+    }
+
+    /// Runtime admission requires an observation, even when an offline
+    /// estimate could fall back to the machine's total memory.
+    pub fn live_system_budget(&self) -> Option<u64> {
+        self.available_bytes.map(|n| n.min(self.system_ceiling()))
+    }
+
     pub fn detect() -> Result<Self, Error> {
         let mut system = sysinfo::System::new().map_err(|_| Error::Unknown)?;
         system.refresh_memory();
@@ -226,10 +237,9 @@ fn estimate_with_profile(
         Some(k) => floor.max(base.checked_add(k).ok_or(Error::Overflow)?),
         None => floor,
     };
-    let usable = host
-        .total_bytes
-        .saturating_sub((2 * GIB).max(host.total_bytes.div_ceil(10)));
-    let system = host.available_bytes.unwrap_or(usable).min(usable);
+    let system = host
+        .live_system_budget()
+        .unwrap_or_else(|| host.system_ceiling());
     let graphics = if host.unified {
         (host.total_bytes - host.total_bytes.div_ceil(4))
             .min(system)

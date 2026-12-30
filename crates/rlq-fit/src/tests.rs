@@ -1,4 +1,21 @@
 use super::*;
+#[test]
+fn live_system_budget_matches_fit_without_graphics_or_unknown_headroom() -> Result<(), Error> {
+    let mut host = Hardware::parse("32GB Mac")?;
+    host.total_bytes = 16 * GIB;
+    host.available_bytes = None;
+    assert_eq!(host.live_system_budget(), None);
+    for available in [0, GIB, 14 * GIB, 16 * GIB] {
+        host.available_bytes = Some(available);
+        let fit = estimate(GIB, 0, Some(&example()), None, &host)?;
+        assert_eq!(host.live_system_budget(), Some(available.min(14 * GIB)));
+        assert_eq!(host.live_system_budget(), Some(fit.usable_system_bytes));
+    }
+    host.total_bytes = 40 * GIB;
+    host.available_bytes = Some(40 * GIB);
+    assert_eq!(host.live_system_budget(), Some(36 * GIB));
+    Ok(())
+}
 fn example() -> Facts {
     let mut f = Facts {
         architecture: Some("llama".into()),

@@ -16,6 +16,39 @@ struct ModelSource {
     bytes: u64,
 }
 
+fn reservation(
+    fit: &crate::FitReport,
+    model: &str,
+    entry: &str,
+    inputs: &rlq_engine::inputs::InputSummary,
+) -> Result<(u64, u64)> {
+    let mut matching = fit
+        .estimates
+        .iter()
+        .filter(|row| row.model_id == model && row.variant.as_deref() == Some(entry));
+    let row = matching.next().ok_or(Fault::Unsupported)?;
+    let estimate = row.estimate.as_ref().ok_or(Fault::Unsupported)?;
+    let capacity = fit.hardware.live_system_budget().ok_or(Fault::Restricted)?;
+    if matching.next().is_some()
+        || fit.hypothetical
+        || fit.supplied_device.is_some()
+        || !matches!(row.chat_input, crate::ChatInput::Declared)
+        || row.context_exceeded.is_some()
+        || row.weight_files == 0
+        || row.weight_files != inputs.weight_files
+        || estimate.weights_bytes != inputs.weight_bytes
+        || estimate.context != u64::from(inputs.context)
+        || estimate.qualified
+        || estimate.kv_bytes.is_none_or(|bytes| bytes == 0)
+        || estimate.usable_system_bytes != capacity
+        || estimate.minimum_bytes == 0
+        || estimate.minimum_bytes > capacity
+    {
+        return Err(Fault::Restricted);
+    }
+    Ok((estimate.minimum_bytes, capacity))
+}
+
 impl ModelSource {
     fn prepare(selected: ServingReview) -> Result<(Arc<Self>, u64)> {
         let cx = &selected.cx;
@@ -36,23 +69,7 @@ impl ModelSource {
             .and_then(|p| p.strip_prefix("files/"))
             .ok_or(Fault::Changed)?;
         let fit = cx.fit(Some(&model.id), None, Some(selected.request.context.into()))?;
-        let estimate = fit
-            .estimates
-            .iter()
-            .find(|f| f.variant.as_deref() == Some(entry))
-            .and_then(|f| f.estimate.as_ref())
-            .ok_or(Fault::Unsupported)?;
-        let capacity = estimate
-            .usable_system_bytes
-            .max(estimate.usable_graphics_bytes);
-        let bytes = estimate.minimum_bytes;
-        if bytes == 0
-            || estimate.qualified
-            || bytes > capacity
-            || estimate.context != u64::from(selected.request.context)
-        {
-            return Err(Fault::Restricted);
-        }
+        let (bytes, capacity) = reservation(&fit, &model.id, entry, &selected.inputs)?;
         dir.verify()?;
         selected.scope.verify(cx)?;
         Ok((Arc::new(Self { selected, bytes }), capacity))
@@ -91,6 +108,17 @@ impl Source for ModelSource {
         let s = &self.selected;
         let mut request = s.request.clone();
         request.parent = std::process::id();
+        // A queued or evicted target can start long after router creation.
+        // No child exists here. Dropping ready without calling it refuses
+        // launch, and a clean join lets the coordinator confirm the stop.
+        if !live()
+            || crate::fit::host(None)
+                .ok()
+                .and_then(|host| host.live_system_budget())
+                .is_none_or(|available| available < self.bytes)
+        {
+            return Ok(());
+        }
         let (socket, mut worker) =
             handoff::relay::open(&s.cx, &s.signer, self.binding(), &request, live, || {
                 self.verify()
@@ -232,4 +260,93 @@ async fn while_owned(owner: &Watcher, future: impl Future<Output = Result<()>>) 
             return result;
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn live_reservation_matches_approved_shards_context_and_current_host() -> Result<()> {
+    let mut hardware = rlq_fit::Hardware::parse("16GB Mac").map_err(|_| Fault::Invalid)?;
+    let required = (2 << 30) + 512;
+    hardware.available_bytes = Some(required);
+    let inputs = rlq_engine::inputs::InputSummary {
+        context: 512,
+        weight_files: 2,
+        weight_bytes: 1 << 30,
+        inputs_sha256: "11".repeat(32),
+        template_sha256: "22".repeat(32),
+    };
+    let row = crate::FitRow {
+        model_id: "selected".into(),
+        name: "sample".into(),
+        variant: Some("entry".into()),
+        smaller_model: None,
+        context_exceeded: None,
+        weight_files: 2,
+        auxiliary_files: 0,
+        chat_input: crate::ChatInput::Declared,
+        estimate: Some(rlq_fit::Estimate {
+            context: 512,
+            weights_bytes: 1 << 30,
+            auxiliary_bytes: 0,
+            kv_bytes: Some(512),
+            minimum_bytes: required,
+            usable_system_bytes: required,
+            usable_graphics_bytes: required,
+            qualified: false,
+            rating: rlq_fit::Rating::Graphics,
+            shortfall_bytes: 0,
+            shorter_context: None,
+        }),
+    };
+    let mut fit = crate::FitReport {
+        supplied_device: None,
+        hardware,
+        estimates: vec![row.clone()],
+        hypothetical: false,
+        measured: false,
+    };
+    let check = |fit: &crate::FitReport| reservation(fit, "selected", "entry", &inputs);
+    assert_eq!(check(&fit)?, (required, required));
+    assert!(reservation(&fit, "wrong", "entry", &inputs).is_err());
+    assert!(reservation(&fit, "selected", "wrong", &inputs).is_err());
+    fit.hypothetical = true;
+    assert!(check(&fit).is_err());
+    fit.hypothetical = false;
+    fit.estimates.push(row.clone());
+    assert!(check(&fit).is_err());
+    fit.estimates = vec![row.clone()];
+    for edit in [
+        (|r: &mut crate::FitRow| r.weight_files = 1) as fn(&mut crate::FitRow),
+        |r| r.chat_input = crate::ChatInput::ArchiveOnly,
+        |r| r.estimate = None,
+    ] {
+        let mut changed = row.clone();
+        edit(&mut changed);
+        fit.estimates = vec![changed];
+        assert!(check(&fit).is_err());
+    }
+    for edit in [
+        (|e: &mut rlq_fit::Estimate| e.kv_bytes = None) as fn(&mut rlq_fit::Estimate),
+        |e| e.kv_bytes = Some(0),
+        |e| e.qualified = true,
+        |e| e.weights_bytes -= 1,
+        |e| e.context *= 2,
+    ] {
+        let mut changed = row.clone();
+        edit(changed.estimate.as_mut().ok_or(Fault::Invalid)?);
+        fit.estimates = vec![changed];
+        assert!(check(&fit).is_err());
+    }
+    let mut short = row;
+    short
+        .estimate
+        .as_mut()
+        .ok_or(Fault::Invalid)?
+        .usable_system_bytes = required - 1;
+    fit.estimates = vec![short];
+    fit.hardware.available_bytes = Some(required - 1);
+    assert!(check(&fit).is_err());
+    fit.hardware.available_bytes = None;
+    assert!(check(&fit).is_err());
+    Ok(())
 }

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.5 • Recheck live system memory before every scheduled client launch · 30 December 2026
+
+D793 Fixed a test closure borrow error. Exact fit, one byte short, unknown memory, changed inputs, no readiness, confirmed retry and uncertain stop checks passed. Native validation passed 566 serving and 136 comparison cases. Both CLI aliases passed fit and diagnostic checks. Generated two-model isolated Ollama trial passed with unchanged files. Workspace 751 passed and 74 ignored. Clippy including cross engine tests, format, policy, language, schema, deny and diff passed. The isolated provider uses a test adapter. Trusted bundled client execution, hardware and gates pending.
+
 ## 3.5 • Return authenticated retry responses when the scheduled gateway is saturated · 30 December 2026
 
 D792 The real accept loop held sixteen queued requests with spare queue capacity. Bad credentials and unknown targets returned 403 and valid overflow returned 503 with Retry-After without dispatch. Disconnects restored all permits and a fresh request succeeded. All 31 socket policy tests and five extra saturation repetitions passed. Workspace 748 passed and 74 ignored. Native and cross Clippy, format, schema, language, policy, deny and diff checks passed. Hardware and gates pending.

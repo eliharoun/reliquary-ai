@@ -1063,6 +1063,19 @@ The [coordinator](#coordinating-runtime-watchers) can keep the first watcher
 loaded while starting the next if capacity permits. The owner waits for
 both replies and confirmed cleanup before displaying either one.
 
+For single and paired client sessions, match the reviewed model and entry
+to exactly one declared fit row. Require the approved weight file count,
+weight bytes and context, known cache size and a live system memory reading.
+The initial pool uses the smallest observed system budget across the targets.
+Before each launch, including a restart after eviction, check current memory
+again with the same system reserve. Free graphics memory cannot fill a gap
+in system memory. A higher reading cannot enlarge the pool.
+
+If memory is unavailable or insufficient, the coordinator receives no ready
+socket and starts no runtime. It must confirm the worker has exited before
+releasing that reservation. An uncertain exit stays charged. This admission
+check cannot prevent other processes from allocating memory during startup.
+
 ### Watcher readiness on Unix
 
 The dedicated Unix watcher reviews an offline chat diagnostic with

@@ -156,6 +156,99 @@ impl Source for Inert {
     }
 }
 
+#[test]
+fn cold_start_refusal_releases_only_after_confirmed_stop() -> io::Result<()> {
+    struct Admission {
+        hash: String,
+        available: AtomicBool,
+        uncertain: bool,
+    }
+    impl Source for Admission {
+        fn target(&self) -> Target {
+            Target {
+                content: "sample".into(),
+                runtime: "fixture".into(),
+                context: 512,
+                parallelism: 1,
+                bytes: 1,
+                routes: vec![CLIENT.route().into()],
+            }
+        }
+        fn binding(&self) -> &str {
+            &self.hash
+        }
+        fn run(
+            &self,
+            live: &dyn Fn() -> bool,
+            ready: impl FnOnce(UnixStream) -> io::Result<()>,
+        ) -> io::Result<()> {
+            if !self.available.load(Ordering::Acquire) {
+                // No child, no relay and no readiness on a clean preflight refusal.
+                if self.uncertain {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                return Ok(());
+            }
+            let (socket, peer) = UnixStream::pair()?;
+            ready(socket)?;
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(async {
+                    let relay = relay::serve_fixture(peer, &self.hash, CLIENT, async |_| {
+                        Err(Denied::Unavailable)
+                    });
+                    let mut relay = std::pin::pin!(relay);
+                    while live() {
+                        if let Ok(exit) = timeout(Duration::from_millis(5), &mut relay).await {
+                            return exit;
+                        }
+                    }
+                    Ok(())
+                })
+        }
+    }
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            for uncertain in [false, true] {
+                let source = Arc::new(Admission {
+                    hash: binding("sample"),
+                    available: AtomicBool::new(false),
+                    uncertain,
+                });
+                let target = source.target();
+                let name = &target.content;
+                let coordinator = Coordinator {
+                    client: CLIENT,
+                    sources: BTreeMap::from([(name.clone(), source.clone())]),
+                    running: RefCell::default(),
+                };
+                let key = binding("turn");
+                let unavailable = Err(Denied::Unavailable);
+                assert_eq!(coordinator.start(&target, &key).await, unavailable);
+                source.available.store(true, Ordering::Release);
+                // Restored capacity cannot override a pending or uncertain stop.
+                assert_eq!(coordinator.start(&target, &key).await, unavailable);
+                if uncertain {
+                    for _ in 0..2 {
+                        assert_eq!(coordinator.stop(name).await, unavailable);
+                        assert_eq!(coordinator.start(&target, &key).await, unavailable);
+                    }
+                    continue;
+                }
+                assert_eq!(coordinator.stop(name).await, Ok(()));
+                assert!(coordinator.running.borrow().is_empty());
+                assert_eq!(coordinator.start(&target, &key).await, Ok(()));
+                assert_eq!(coordinator.stop(name).await, Ok(()));
+                assert!(coordinator.running.borrow().is_empty());
+            }
+        });
+    Ok(())
+}
+
 async fn turn(router: &Router<Coordinator<Inert>>, name: &str) -> io::Result<()> {
     let address = router.address();
     let key = router

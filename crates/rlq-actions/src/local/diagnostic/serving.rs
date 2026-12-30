@@ -177,6 +177,7 @@ impl Approval {
 
 pub struct ServingReview {
     cx: Context,
+    inputs: rlq_engine::inputs::InputSummary,
     review: ReviewedClient,
     scope: Scope,
     approval: Approval,
@@ -292,6 +293,7 @@ impl Context {
         generation.verify().map_err(|_| Fault::Changed)?;
         Ok(ServingReview {
             cx: self,
+            inputs,
             review,
             scope,
             approval,
