@@ -101,9 +101,9 @@ class SwitchingGallery:
             answer = reply["delta"]["text"]
             assert answer in ("A", "B") and reply == {"delta": dict(id=fields["id"], text=answer)}
 
-    def _inventory(self, endpoint):
+    def _inventory(self, endpoint, *, timeout=5):
         self.own(self.server)
-        conn = http.client.HTTPConnection("127.0.0.1", 11434, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", 11434, timeout=timeout)
         try:
             conn.request("GET", endpoint)
             response = conn.getresponse()

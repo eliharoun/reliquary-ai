@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Exercise real Qwen import and chat in the native Mac window · 30 December 2026
+
+D731 Apple silicon and signed Ollama 0.35.1. First attempts stopped on service startup timeout and Foundation path alias. After test corrections the same verified CLI download passed native import, chat, unload, independent digest and inventory checks, CLI and gallery chat, scoped Ask, native reopen, no history, original integrity and private service shutdown. Removed the disposable vault. Gallery 103 passed, policy, language, schema, format and diff checks exited 0. Rust unchanged since D729 workspace, Clippy and dependency checks. No new gate or production runtime approval.
+
 ## 4.4 • Review cancellable gallery jobs before testing rejected stop requests · 30 December 2026
 
 D730 GitHub Apple silicon job 163030830207 saw PLAN_CHANGED at the valid stop after several intervening reviews. Five consecutive local runs passed with the revised order. Gallery and transfer usage passed. Shared D729 workspace, lint, dependency, policy, schema, language and diff checks exited 0. A worker could still seal before the first review. Hosted rerun pending.

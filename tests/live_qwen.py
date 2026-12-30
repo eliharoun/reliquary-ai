@@ -4,9 +4,11 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from uuid import UUID
 
 from contracts.live_ollama import fingerprint, import_copy, isolated_server, own, verify
 from contracts.qwen_gallery import exercise as chat
+from contracts.switch_gallery import SwitchingGallery
 from gallery_host import compile_host
 
 REPO = "Qwen/Qwen2.5-0.5B-Instruct-GGUF"
@@ -38,7 +40,34 @@ def download(root):
     return cli("--apply-plan", review, "--yes", *save)["model_id"]
 
 
-def exercise(root, model):
+def import_in_window(root, vault, models, model, source, server):
+    gallery = SwitchingGallery(root, vault, models, server, own)
+    # Ollama binds the port before its startup checks finish.
+    assert gallery._inventory("/api/tags", timeout=30) == []
+    assert gallery._inventory("/api/ps") == []
+    assert not list(models.glob("manifests/**/latest"))
+    own(server)
+    subprocess.run([root / "preview", root, "--ollama-qwen-import", models, model],
+                   env=dict(HOME=str(root), RELIQUARY_HOME=str(root / "state")),
+                   stdin=subprocess.DEVNULL, check=True, timeout=420)
+    assert gallery._inventory("/api/ps") == []
+    row, = gallery._inventory("/api/tags")
+    manifest, = models.glob("manifests/registry.ollama.ai/reliquary/*/latest")
+    key = manifest.parent.name
+    assert UUID(key).version == 7 and str(UUID(key)) == key
+    assert row["name"] == row["model"] == f"reliquary/{key}:latest"
+    assert row["digest"] == fingerprint(manifest)[0]
+    layer, = [entry for entry in json.loads(manifest.read_bytes())["layers"]
+              if entry["mediaType"] == "application/vnd.ollama.image.model"]
+    assert layer["digest"] == "sha256:" + PIN[0] and layer["size"] == PIN[1]
+    blob = models / "blobs" / ("sha256-" + PIN[0])
+    assert not blob.samefile(source) and fingerprint(blob) == PIN
+    assert not (root / "state/chat-history").exists()
+    print("Verified separate Qwen copy, native answer, empty memory and no history")
+    return manifest.relative_to(models).as_posix()
+
+
+def exercise(root, model, *, native_import=False):
     if not __debug__:
         raise RuntimeError("Run without Python optimization")
     vault = root / "vault"
@@ -48,7 +77,10 @@ def exercise(root, model):
     print("Verified the archived Qwen GGUF against its independent pin", flush=True)
     compile_host(root, {})
     with tempfile.TemporaryDirectory(dir=root) as tmp, isolated_server(Path(tmp) / "ollama") as (models, server):
-        item = import_copy(root, vault, models, model, source, server, by_id=True)
+        if native_import:
+            item = import_in_window(root, vault, models, model, source, server)
+        else:
+            item = import_copy(root, vault, models, model, source, server, by_id=True)
         chat(root, vault, models, model, item, server, own)
     assert source.stat() == before and fingerprint(source) == PIN
     assert not list((root / "state").glob("session-*"))
@@ -56,9 +88,9 @@ def exercise(root, model):
 
 
 if __name__ == "__main__":
-    if not __debug__ or sys.argv[1:] != ["--download-and-run"]:
-        raise SystemExit("Requires --download-and-run and enabled assertions")
+    if not __debug__ or sys.argv[1:] not in (["--download-and-run"], ["--download-and-run-in-app"]):
+        raise SystemExit("Requires --download-and-run or --download-and-run-in-app and enabled assertions")
     verify()
     with tempfile.TemporaryDirectory(dir="/private/tmp") as folder:
         root = Path(folder)
-        exercise(root, download(root))
+        exercise(root, download(root), native_import=sys.argv[1] == "--download-and-run-in-app")

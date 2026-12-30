@@ -312,6 +312,16 @@ cargo build --offline --locked -p rlq-actions --features https --example gallery
 python3 -B tests/live_qwen.py --download-and-run
 ```
 
+To test importing through the Mac window, replace `--download-and-run`
+with `--download-and-run-in-app`. Both modes download with the CLI.
+The window starts from **Check offline chat readiness** and carries a
+512-token context into **Check Ollama or LM Studio**. The test selects
+the disposable models folder, checks the proposed weight digest and
+destination, rejects a mistyped address and approves the import. It
+checks that loading requires fresh consent, chats and unloads, then
+independently verifies the copied bytes and the empty loaded-model list.
+The regular CLI and gallery checks reuse that copy.
+
 The CLI fetches Qwen2.5 0.5B Instruct Q4_K_M from the pinned upstream
 revision with its licence and model card (491,416,231 bytes total).
 The trial checks the archived GGUF against its independent SHA-256,

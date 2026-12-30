@@ -81,7 +81,7 @@ func smoke(_ host: Host) {
       switch result {
       case .success: next()
       case .failure(let error):
-        if CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--ollama-qwen" {
+        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
           // WebKit exceptions can include the entire visible transcript.
           print("Qwen window check failed", observedOperations)
         } else {
@@ -1074,8 +1074,23 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen"].contains(CommandLine.arguments[2]) {
-    let qwen = CommandLine.arguments[2] == "--ollama-qwen"
+  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
+    let importQwen = CommandLine.arguments[2] == "--ollama-qwen-import"
+    let qwen = importQwen || CommandLine.arguments[2] == "--ollama-qwen"
+    if importQwen {
+      // Foundation can shorten /private/tmp to /tmp on macOS.
+      func canonical(_ path: String) -> Bool {
+        guard let resolved = realpath(path, nil) else { return false }
+        defer { free(resolved) }
+        return String(validatingCString: resolved) == path
+      }
+      let store = URL(fileURLWithPath: CommandLine.arguments[3])
+      guard ProcessInfo.processInfo.environment["HOME"] == dir.path,
+        canonical(dir.path), canonical(store.path),
+        store.path == CommandLine.arguments[3], store.lastPathComponent == "models",
+        store.path.hasPrefix(dir.path + "/")
+      else { exit(10) }
+    }
     let history = dir.appendingPathComponent("state/chat-history").path
     if qwen {
       guard ProcessInfo.processInfo.environment["RELIQUARY_HOME"] == dir.appendingPathComponent("state").path,
@@ -1147,11 +1162,52 @@ func smoke(_ host: Host) {
         if(!one('.ollamaChanged')||!one(loaded?'.ollamaLoaded':'.ollamaUnloaded')||
           !one('.ollamaMemoryManage')||!!one('.ollamaChat')!==loaded)throw Error('incorrect memory result')
       }
-      await review()
-      confirm('LOAD')
-      confirm('UNLOAD')
-      click('.ollamaMemoryCancel')
-      await review()
+      if(importQwen){
+        if(one('.providerEngine').value!=='ollama'||one('.providerMode').value!=='copy')
+          throw Error('expected an Ollama copy estimate')
+        click('.providerSubmit')
+        await wait(()=>one('.providerResults'),deadline)
+        if(!one('.providerResults').textContent.includes(modelID)||!one('.ollamaImport'))
+          throw Error('unexpected estimate')
+        click('.ollamaImport')
+        await wait(()=>one('.ollamaReview'),deadline)
+        const addressField=one('.ollamaConfirmation')
+        const approve=one('.ollamaApprove')
+        if(document.activeElement!==one('.ollamaCancel')||addressField.value||!approve.disabled)
+          throw Error('import review did not start unconfirmed')
+        click('dialog details summary')
+        await wait(()=>one('dialog details pre'))
+        const plan=JSON.parse(one('dialog details pre').textContent)
+        const digest='74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+        const tag='reliquary/'+plan.plan_id
+        if(plan.input.action!=='import_ollama'||plan.input.model!==modelID||plan.input.port!==11434||
+          plan.destination!==address+'/'+tag||plan.files.length!==1||plan.files[0].path!=='weights.gguf'||
+          plan.files[0].sha256!==digest||plan.files[0].size!==491400032||plan.copy_bytes!==491400032)
+          throw Error('unexpected Qwen copy plan')
+        for(const value of [storePath,modelID,address,digest,tag]){
+          if(!one('.ollamaReview').textContent.includes(value))throw Error('incomplete import review')
+        }
+        enter('.ollamaConfirmation',address+'0')
+        if(!approve.disabled)throw Error('wrong import address accepted')
+        enter('.ollamaConfirmation',address)
+        if(approve.disabled)throw Error('import consent rejected')
+        click('.ollamaApprove')
+        await wait(()=>one('.ollamaImported'),deadline)
+        if(!one('.ollamaImported').textContent.includes(tag)||!one('dialog').textContent.includes(modelID)||
+          !one('.ollamaContinue')||one('.ollamaChat')||one('.ollamaMemoryReview'))
+          throw Error('expected a separate memory review after import')
+        click('.ollamaContinue')
+        await checkMemory()
+        if(one('.ollamaMemoryConfirmation').value||
+          !one('.ollamaMemoryReview').textContent.includes('manifests/registry.ollama.ai/'+tag+'/latest'))
+          throw Error('expected the imported tag with fresh consent')
+      }else{
+        await review()
+        confirm('LOAD')
+        confirm('UNLOAD')
+        click('.ollamaMemoryCancel')
+        await review()
+      }
       confirm('LOAD')
       await expectResult(true)
       if(!qwen){
@@ -1229,16 +1285,18 @@ func smoke(_ host: Host) {
       await wait(()=>!one('dialog[open]'))
       if(!answered)throw Error('unexpected model reply')
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
-        "qwen": qwen,
+        "qwen": qwen, "importQwen": importQwen,
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
+        let selection = importQwen
+          ? ["providercheck", "ollamafolder", "ollamaimport", "approve", "providercheck"]
+          : ["discoverfolder", "providercheck", "cancel", "discoverfolder", "providercheck"]
         let expected = (qwen ? ["list", "runcheck"] : ["list"]) +
-          ["discoverfolder", "providercheck", "cancel",
-          "discoverfolder", "providercheck", "ollamamemory"] +
+          selection + ["ollamamemory"] +
           (qwen ? [] : ["ollamaask", "ollamaask"]) +
           ["ollamachat", "ollamaturn", "ollamaend", "ollamamemory", "cancel"]
-        guard host.process.terminationStatus == 0, picks == 2,
+        guard host.process.terminationStatus == 0, picks == (importQwen ? 1 : 2),
           observedOperations == expected,
           !qwen || !FileManager.default.fileExists(atPath: history)
         else { print(observedOperations); exit(10) }
@@ -4128,6 +4186,10 @@ host.pick = {
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--conversion",
     let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
     return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path
+  }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-qwen-import" {
+    guard picks == 1 else { return nil }
+    return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen"].contains(CommandLine.arguments[2]) {
     guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 4 : 2) else { return nil }
