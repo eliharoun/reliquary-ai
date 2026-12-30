@@ -3,6 +3,7 @@ import argparse
 from base64 import b64decode
 import json
 from pathlib import Path
+import platform
 import shutil
 import socket
 from contextlib import ExitStack
@@ -89,6 +90,10 @@ def exercise(root, runtime=False):
     # A re-exec for the watcher probe must never enter the gallery protocol.
     # Empty, non-pipe stdin fails before any control ports can be supplied.
     before = snapshot()
+    chat_supported = sys.platform == "darwin" and platform.machine() == "arm64"
+    if chat_supported:
+        private_worker(root, env, "--runtime-chat-worker")
+        assert snapshot() == before
     if sys.platform in ("darwin", "linux"):
         for switch in ("--runtime-serving-worker", "--runtime-relay-worker"):
             private_worker(root, env, switch)
@@ -135,7 +140,7 @@ def exercise(root, runtime=False):
             print(json.dumps(dict(op=op, **kwargs)), file=worker.stdin, flush=True)
             line = worker.stdout.readline()
             assert key not in line and OTHER not in line and "private fixture content" not in line
-            if op == "servetext":
+            if op in ("servetext", "vaultturn", "vaultchat"):
                 assert "fixture-private-prompt" not in line
             if op == "runcheck" or error:
                 assert str(root) not in line and "weights.bin" not in line and ".gguf" not in line
@@ -210,6 +215,14 @@ def exercise(root, runtime=False):
                       dict(context="512"), dict(context=2**32), dict(challenge="a"*64)):
             send("diagnostic", error="INVALID_INPUT", **dict(diagnostic, **extra))
         send("approvediagnostic", error="INVALID_INPUT", **fields)
+        for extra in (dict(history=True), dict(confirmation="yes"), dict(plan_hash="a"*64),
+                      dict(context="512"), dict(prompt="fixture-private-prompt"), dict(approval=True)):
+            send("vaultchat", error="INVALID_INPUT", **dict(diagnostic, **extra))
+        for op, extra in [("vaultturn", {"prompt": "fixture-private-prompt"}), ("vaultend", {})]:
+            send(op, error="INVALID_INPUT", **fields, **extra, id=other, approval=True)
+            send(op, error="PLAN_USED" if chat_supported else "INVALID_INPUT", **fields, **extra, id=other)
+        if chat_supported:
+            send("vaultchat", error="PLAN_CHANGED", **dict(diagnostic, drive=other))
         serving = dict(diagnostic, client="codex", prompt="fixture-private-prompt")
         for extra in (dict(serve=True), dict(plan_hash="a"*64), dict(port=8642),
                       dict(client="/bin/sh"), dict(challenge="a"*64), dict(prompt=" "),
@@ -235,6 +248,11 @@ def exercise(root, runtime=False):
             assert not current["launch_authorized"] and not current["loader_verified"]
             diagnostic.update(inputs=short["inputs"]["inputs_sha256"], manifest=current["manifest_sha256"])
             prior = send("rememberfit")
+            if chat_supported:
+                send("vaultchat", error="SOURCE_RESTRICTED", **diagnostic)
+                send("approve", hash=prior["plan_hash"], error="PLAN_USED")
+                send("vaultturn", id=other, **fields, prompt="fixture-private-prompt", error="PLAN_USED")
+                prior = send("rememberfit")
             send("diagnostic", error="SOURCE_RESTRICTED", **diagnostic)
             send("approve", hash=prior["plan_hash"], error="PLAN_USED")
             send("diagnostic", error="PLAN_CHANGED", **dict(diagnostic,drive=other))

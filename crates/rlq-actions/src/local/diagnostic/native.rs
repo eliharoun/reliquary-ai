@@ -82,6 +82,53 @@ pub(in crate::local) fn ask_conversion(
     })
 }
 
+fn chat_decision(bytes: &[u8], challenge: &str, hash: &str) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ChatDecision {
+        challenge: String,
+        plan_hash: String,
+        chat: bool,
+    }
+    let line = bytes
+        .strip_suffix(b"\n")
+        .filter(|s| s.len() < 512 && !s.iter().any(u8::is_ascii_control))
+        .ok_or(Fault::Invalid)?;
+    let reply: ChatDecision = serde_json::from_slice(line).map_err(|_| Fault::Invalid)?;
+    if !reply.chat || reply.challenge != challenge || reply.plan_hash != hash {
+        return Err(Fault::Changed);
+    }
+    Ok(())
+}
+
+pub(in crate::local) fn ask_vault_chat(
+    plan: &serde_json::Value,
+    live: &dyn Fn() -> bool,
+    expired: impl Fn() -> bool,
+) -> Result<bool> {
+    if plan.get("browser").and_then(serde_json::Value::as_bool) != Some(false)
+        || plan.get("history").and_then(serde_json::Value::as_bool) != Some(false)
+        || plan.get("target").and_then(serde_json::Value::as_str) != Some("macos-arm64-metal")
+    {
+        return Err(Fault::Restricted);
+    }
+    let hash = plan
+        .get("approval")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(Fault::Invalid)?;
+    let challenge = DiagnosticKey::generate()
+        .map_err(|_| Fault::Restricted)?
+        .fingerprint();
+    let labels = records::digest(include_bytes!("../../../../../locales/en/vault-chat.json"));
+    let line = serde_json::to_vec(
+        &serde_json::json!({"challenge":challenge,"plan":plan,"labels_sha256":labels}),
+    )
+    .map_err(|_| Fault::Invalid)?;
+    sheet("--vault-chat-consent", line, live, expired, |bytes| {
+        chat_decision(bytes, &challenge, hash)
+    })
+}
+
 fn ask(review: &DiagnosticReview, live: &dyn Fn() -> bool) -> Result<bool> {
     let challenge = DiagnosticKey::generate()
         .map_err(|_| Fault::Restricted)?
@@ -230,6 +277,33 @@ impl DiagnosticReview {
         let hash = self.plan().plan_hash.clone();
         self.approve_while(&hash, true, &live).map(Some)
     }
+}
+
+#[test]
+fn chat_native_response_requires_an_exact_chat_only_grant() -> Result<()> {
+    let hash = "a".repeat(64);
+    let nonce = "b".repeat(64);
+    let line = format!(r#"{{"challenge":"{nonce}","plan_hash":"{hash}","chat":true}}"#) + "\n";
+    chat_decision(line.as_bytes(), &nonce, &hash)?;
+    assert!(decision(line.as_bytes(), &nonce, &hash).is_err());
+    assert!(conversion_decision(line.as_bytes(), &nonce, &hash).is_err());
+    for invalid in [
+        line.replace(&nonce, &hash),
+        line.replace(&hash, &nonce),
+        line.replace("chat", "record"),
+        line.replace("chat", "serve"),
+        line.replace("true", "1"),
+        line.replace("true", "false"),
+        line.replace("true", r#"true,"chat":true"#),
+        line.replace("true", r#"true,"history":false"#),
+        line.replace('\n', "\r\n"),
+        line.repeat(2),
+        line.trim_end().to_string(),
+        format!("{}{line}", " ".repeat(512)),
+    ] {
+        assert!(chat_decision(invalid.as_bytes(), &nonce, &hash).is_err());
+    }
+    Ok(())
 }
 
 #[test]

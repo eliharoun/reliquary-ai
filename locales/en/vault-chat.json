@@ -1,0 +1,22 @@
+{
+  "title": "Start an offline chat?",
+  "summary": "Reliquary AI will run this model in a private macOS sandbox for one conversation. Your messages stay on this Mac. Chat history is off.",
+  "details": "Model, runtime and temporary storage for this conversation",
+  "cancel": "Cancel",
+  "approve": "Start chat",
+  "hash": "Chat approval SHA-256",
+  "type": "Enter the full hash above to approve this conversation",
+  "effects": "The runtime receives each message and the preceding turns in this chat. It uses memory and temporary storage. No browser or network connection opens. Reliquary AI saves no transcript or performance record. An interruption may leave temporary files.",
+  "name": "Model",
+  "context": "Context in tokens",
+  "version": "Runtime version",
+  "target": "Runtime target",
+  "workspace_bytes": "Temporary space in bytes",
+  "vault_id": "Vault ID",
+  "model_id": "Model ID",
+  "content": "Model content SHA-256",
+  "manifest": "Runtime manifest SHA-256",
+  "signer": "Runtime signing key SHA-256",
+  "created_at": "Review created (Unix seconds)",
+  "expires_at": "Approval expires (Unix seconds)"
+}

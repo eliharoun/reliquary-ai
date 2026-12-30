@@ -8,7 +8,7 @@ cp desktop/Info.plist "$contents/"
 cp desktop/*.mjs desktop/gallery.css desktop/Reliquary.png "$resources/desktop/"
 cp docs/ui/tokens.json "$resources/docs/ui/"
 cp -R docs/ui/icons docs/ui/covers "$resources/docs/ui/"
-cp locales/en/gallery.json locales/en/diagnostic.json locales/en/serving.json locales/en/comparison.json locales/en/sizing.json locales/en/quantize.json "$resources/locales/en/"
+cp locales/en/gallery.json locales/en/diagnostic.json locales/en/vault-chat.json locales/en/serving.json locales/en/comparison.json locales/en/sizing.json locales/en/quantize.json "$resources/locales/en/"
 # Replace executable files by rename. Overwriting a previously launched
 # executable in place can leave macOS using its old code signature.
 stage=$(mktemp -d target/debug/gallery-build.XXXXXXXX)

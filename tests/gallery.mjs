@@ -1725,7 +1725,48 @@ test('private cache review binds the original, target, signer, action and destin
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
-  ollamaSessionMatches, ollamaStream} from '../desktop/ollama-chat.mjs'
+  ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat} from '../desktop/ollama-chat.mjs'
+
+test('private vault chat accepts only fresh offline runtime tickets and bounded prompts', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234', model = drive.replace('1234','aaaa')
+  const id = drive.replace('1234','cccc'), next = drive.replace('1234','dddd')
+  const fields = {drive,model,context:512,turn:0}
+  const reply = {id,engine:'llama.cpp',vault_id:drive,model_id:model,turn:0,context:512,history:false}
+  const seen = new Set()
+  assert.ok(vaultSessionMatches(reply,fields,seen))
+  assert.ok(!ollamaSessionMatches(reply,fields,seen))
+  for (const patch of [{engine:'ollama'},{engine:undefined},{id:model},{id:drive},{id:'bad'},
+    {history:true},{turn:1},{model_id:drive},{vault_id:model},{context:768},{key:'private'}])
+    assert.ok(!vaultSessionMatches({...reply,...patch},fields,seen))
+  seen.add(id)
+  assert.ok(!vaultSessionMatches({...reply,turn:1},{...fields,turn:1},seen))
+  assert.ok(vaultSessionMatches({...reply,id:next,turn:1},{...fields,turn:1},seen))
+  assert.ok(!vaultSessionMatches({...reply,id:next,turn:17},{...fields,turn:17},seen))
+  for (const text of ['a\nb\tc','🧪'.repeat(2048),'こんにちは']) assert.ok(vaultPromptValid(text))
+  for (const text of ['','\t','x\u061c','x\u200f','x\u2028','x\u2029','x\u202e','x\u2066','x\u2069','a\r',
+    'a\0','a\u0085','a\ud800','🧪'.repeat(2048)+'!']) assert.ok(!vaultPromptValid(text))
+})
+
+test('vault shutdown requires a positive receipt and interrupt never reuses a spent turn', async () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234', model = drive.replace('1234','aaaa')
+  const id = drive.replace('1234','cccc')
+  const fields = {drive,model,key:'private',prompt:'private',confirmation:'private'}
+  const end = {op:'vaultend',drive,model,id}, cancel = {op:'cancel'}
+  const sent = []
+  assert.ok(await retireVaultChat(async m => { sent.push(m); return {result:true} },fields,id))
+  assert.deepEqual(sent,[end])
+  for (const bad of [null,{result:false},{result:1},{result:true,error:'bad'},{}]) {
+    sent.length = 0
+    assert.ok(!await retireVaultChat(async m => { sent.push(m); return bad },fields,id))
+    assert.deepEqual(sent,[end,cancel])
+  }
+  sent.length = 0
+  assert.ok(!await retireVaultChat(async m => { sent.push(m); throw Error() },fields,id))
+  assert.deepEqual(sent,[end,cancel])
+  sent.length = 0
+  assert.ok(!await retireVaultChat(async m => { sent.push(m); return {result:true} },fields,null))
+  assert.deepEqual(sent,[cancel])
+})
 
 test('Ask requires scope-specific approval and a bounded single-line question', () => {
   assert.equal(ollamaAskPhrase('question'), 'ASK 127.0.0.1:11434')
@@ -2128,7 +2169,7 @@ test('offline readiness only displays results for the selected model, context an
 })
 
 import { qualificationNotes, drillRuntimeMatches } from '../desktop/run-check.mjs'
-import { diagnosticFields, diagnosticReceiptMatches, servingFields, servingReceiptMatches, servingAlternatives } from '../desktop/run-check.mjs'
+import { diagnosticFields, diagnosticReceiptMatches, servingFields, servingReceiptMatches, servingAlternatives, vaultChatFields } from '../desktop/run-check.mjs'
 
 function clientPreview({model_id, inputs}, port = 8642) {
   const origin = 'http://127.0.0.1:' + port
@@ -2184,6 +2225,11 @@ test('native diagnostic review forwards only the exact matched offline selection
   assert.deepEqual(diagnosticFields({vault_id:drive,report,client_preview}, fields), check({}))
   assert.equal(diagnosticFields({vault_id:drive,report,client_preview:{...client_preview,execution:true}}, fields),null)
   const result = {vault_id:drive,report,client_preview}
+  assert.deepEqual(vaultChatFields(result,{...fields,prompt:'private',history:true,approval:true},true),check({}))
+  for (const offline of [false,'true',null,undefined]) assert.equal(vaultChatFields(result,fields,offline),null)
+  for (const change of [{pinned:false},{qualification:'unqualified'},{local_space_sufficient:false},
+    {cache_verified:false,cache_copy_bytes:100,cache_peak_bytes:150}])
+    assert.equal(vaultChatFields({...result,report:{...report,runtime:{...runtime,...change}}},fields,true),null)
   const launch = (client,prompt,review=result,selection=fields) =>
     servingFields(review,selection,client,prompt)
   for (const client of ['codex','claude-code']) {

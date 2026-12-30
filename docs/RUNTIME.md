@@ -705,7 +705,13 @@ browser choice, selection, caller and private profile to a fresh approval
 that expires after 30 minutes. Only a foreground terminal can confirm it.
 The worker independently verifies the same selection and the signed
 challenge before launch. CLI and desktop signatures have separate purposes.
-The Mac gallery still needs its native consent and chat controls.
+The offline Mac gallery checks the reviewed input and manifest hashes again
+before requesting native consent. Each turn consumes a single-use ticket
+bound to the connected vault and model. Only a complete reply earns a new
+ticket. The gallery keeps up to 16 exchanges in memory for at most one hour,
+with an 8,192-byte UTF-8 limit per prompt. Ending chat clears the window
+and requests a verified stop. If shutdown is uncertain, keep the drive
+connected and quit the app. The production chat approval list remains empty.
 
 Use the anonymous socket for one turn at a time. Match the worker proof
 before sending a prompt. Each frame carries an eight-byte turn index and

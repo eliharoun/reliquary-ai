@@ -1,5 +1,5 @@
-// Only a fresh provider comparison may open a chat. The worker owns the
-// conversation and rotates its one-use ID after every completed turn.
+// The worker owns the conversation and rotates its one-use ID after every
+// completed turn. Native vault approval and Ollama consent stay separate.
 const chatTicket = id => typeof id === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
 const chatEncoder = new TextEncoder()
@@ -47,10 +47,34 @@ export function ollamaSessionMatches(data, {drive, model, context, turn}, seen) 
     data.turn === turn && Number.isInteger(turn) && turn >= 0 && turn <= 16
 }
 
+export function vaultSessionMatches(data, fields, seen) {
+  if (data?.engine !== 'llama.cpp' || !chatTicket(fields.drive) || !chatTicket(fields.model) ||
+      new Set([data.id, fields.drive, fields.model]).size !== 3) return false
+  const {engine, ...session} = data
+  return ollamaSessionMatches(session, fields, seen)
+}
+
+// An interrupted turn can race a ticket rotation. Retire the session without
+// replaying that ticket, and only claim success on a positive vaultend receipt.
+export async function retireVaultChat(post, {drive, model}, id) {
+  if (chatTicket(id) && chatTicket(drive) && chatTicket(model) && new Set([id, drive, model]).size === 3) {
+    try {
+      const reply = await post({op:'vaultend', drive, model, id})
+      if (reply?.result === true && Object.keys(reply).length === 1) return true
+    } catch {}
+  }
+  try { await post({op:'cancel'}) } catch {}
+  return false
+}
+
 export function ollamaPromptValid(text) {
   return typeof text === 'string' && text.length <= 8192 && !!text.trim() &&
     !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cs}]/u.test(text) &&
     chatEncoder.encode(text).length <= 8192
+}
+
+export function vaultPromptValid(text) {
+  return ollamaPromptValid(text) && !/[\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(text)
 }
 
 export function ollamaStream(id, append) {
@@ -347,7 +371,7 @@ function ollamaChatReview(model, candidate, context, inquiry, cancel) {
     if (offline || active !== drive) return cancel()
     reviewing = false
     start.disabled = true
-    openOllamaChat(drive, model, context, inquiry, candidate)
+    openChat(drive, model, context, {vault:false, inquiry, candidate})
   })
   start.classList.add('ollamaChatStart')
   start.disabled = true
@@ -360,21 +384,28 @@ function ollamaChatReview(model, candidate, context, inquiry, cancel) {
   back.focus({preventScroll:true})
 }
 
-let currentOllamaChat
+let currentChat
 
-function openOllamaChat(drive, model, context, inquiry, candidate) {
+function openChat(drive, model, context, {vault, launch, back, inquiry, candidate}) {
   const bridge = window.webkit.messageHandlers.library
   const fields = {drive:drive.id, model:model.id}
-  const seen = new Set([inquiry.id])
+  const seen = new Set(vault ? [] : [inquiry.id])
+  const title = vault ? w.vaultChatTitle : w.ollamaChatTitle
+  const failed = vault ? w.vaultChatUncertain : w.ollamaChatFailed
+  const expired = vault ? w.vaultChatExpired : w.ollamaExpired
+  const valid = vault ? vaultPromptValid : ollamaPromptValid
+  const matches = vault ? vaultSessionMatches : ollamaSessionMatches
+  const stale = () => offline !== vault || active !== drive || drive.id !== fields.drive ||
+    model.id !== fields.model || Date.now() >= deadline
   const deadline = Date.now() + 3600000
-  const timer = setTimeout(() => end(w.ollamaExpired), 3600000)
-  let id = inquiry.id, turn = 0, stream, pending = false, ending, closing = false, interrupt
-  const status = el('span', 'ollamaProgress', w.ollamaConnecting)
+  const timer = setTimeout(() => end(expired), 3600000)
+  let id = inquiry?.id, turn = 0, stream, pending = false, ending, closing = false, interrupt, idleTicket
+  const status = el('span', 'ollamaProgress', vault ? w.vaultChatStarting : w.ollamaConnecting)
   status.role = 'status'
   const log = el('div', 'ollamaTranscript')
   log.role = 'log'
   log.tabIndex = 0
-  log.setAttribute('aria-label', w.ollamaTranscript)
+  log.setAttribute('aria-label', vault ? w.vaultChatTranscript : w.ollamaTranscript)
   log.dataset.empty = w.ollamaEmpty
   const prompt = el('textarea', 'ollamaPrompt')
   prompt.rows = 3
@@ -389,16 +420,17 @@ function openOllamaChat(drive, model, context, inquiry, candidate) {
   error.id = 'ollamaPromptError'
   error.role = 'alert'
   const stop = button(w.ollamaStop, () => end(w.ollamaStopped), 'danger ollamaStop')
-  const forget = button(w.ollamaClose, () => end(w.ollamaStopped, true), 'ollamaClose')
+  const forget = button(vault ? w.vaultChatEnd : w.ollamaClose, () => end(w.ollamaStopped, true),
+    vault ? 'vaultChatEnd' : 'ollamaClose')
   const manage = button(w.ollamaEndMemory, endForMemory, 'ollamaEndMemory')
   const send = primary(w.ollamaSend, () => {
-    if (pending || ending || turn >= 16 || !send.isConnected || !ollamaPromptValid(prompt.value)) return
-    if (offline || active !== drive || Date.now() >= deadline) return end(w.ollamaExpired)
+    if (pending || ending || turn >= 16 || !send.isConnected || !valid(prompt.value)) return
+    if (stale()) return end(expired)
     const text = prompt.value
     prompt.value = ''
     log.setAttribute('aria-busy', 'true')
     bubble('ollamaUser', w.ollamaYou).textContent = text
-    const response = bubble('ollamaAssistant', w.ollama)
+    const response = bubble('ollamaAssistant', vault ? safe(model.name) : w.ollama)
     const content = document.createTextNode('')
     response.append(content)
     log.scrollTop = log.scrollHeight
@@ -407,12 +439,12 @@ function openOllamaChat(drive, model, context, inquiry, candidate) {
       content.appendData(delta)
       if (follow) log.scrollTop = log.scrollHeight
     })
-    exchange({op:'ollamaturn', id, ...fields, prompt:text}, turn + 1)
+    exchange({op:vault ? 'vaultturn' : 'ollamaturn', id, ...fields, prompt:text}, turn + 1)
   })
   send.classList.add('ollamaSend')
   prompt.oninput = () => {
-    const invalid = !!prompt.value && !ollamaPromptValid(prompt.value)
-    error.textContent = invalid ? w.ollamaInvalidPrompt : ''
+    const invalid = !!prompt.value && !valid(prompt.value)
+    error.textContent = invalid ? (vault ? w.vaultChatInvalid : w.ollamaInvalidPrompt) : ''
     prompt.setAttribute('aria-invalid', String(invalid))
     send.disabled = pending || !!ending || invalid || !prompt.value
   }
@@ -424,18 +456,19 @@ function openOllamaChat(drive, model, context, inquiry, candidate) {
   }
   const panel = el('div', 'ollamaOpening',
     el('div', 'ollamaMeta', el('strong', '', safe(model.name)), status),
-    el('div', 'muted', w.ollamaMemory), log, prompt, error, actions(forget, manage, stop, send))
-  sheet(w.ollamaChatTitle, panel)
-  currentOllamaChat = {
+    el('div', 'muted', vault ? w.vaultChatMemory : w.ollamaMemory), log, prompt, error,
+    actions(forget, vault ? null : manage, stop, send))
+  sheet(title, panel)
+  currentChat = {
     close: () => end(w.ollamaStopped, true),
     delta(event) {
       if (ending) return true
-      if (pending && stream?.accept(event)) return true
-      end(w.ollamaChatFailed)
+      if (!stale() && pending && stream?.accept(event)) return true
+      end(failed)
       return false
     },
   }
-  exchange({op:'ollamachat', id, ...fields, confirmation:inquiry.address}, 0)
+  exchange(vault ? {op:'vaultchat', ...launch} : {op:'ollamachat', id, ...fields, confirmation:inquiry.address}, 0)
 
   function bubble(cls, label) {
     const body = el('div', cls)
@@ -446,10 +479,12 @@ function openOllamaChat(drive, model, context, inquiry, candidate) {
 
   async function exchange(message, next) {
     pending = busy = true
+    idleTicket = null
     prompt.disabled = send.disabled = true
     stop.hidden = false
     manage.hidden = send.hidden = true
-    if (next) status.textContent = w.ollamaResponding
+    if (vault) forget.hidden = true
+    if (next) status.textContent = vault ? w.vaultChatResponding : w.ollamaResponding
     let reply
     try {
       reply = await bridge.postMessage(message)
@@ -458,18 +493,26 @@ function openOllamaChat(drive, model, context, inquiry, candidate) {
     }
     pending = false
     if (ending) return finish()
-    if (offline || active !== drive || Date.now() >= deadline || reply?.error ||
-      !ollamaSessionMatches(reply?.result, {...fields, context, turn:next}, seen) ||
-      (next && !stream.complete())) return end(w.ollamaChatFailed)
+    if (vault && !next && !stale() && reply?.result === false && Object.keys(reply).length === 1) {
+      clearChat(w.cancel)
+      currentChat = null
+      busy = false
+      return back()
+    }
+    if (stale() || !reply || Object.keys(reply).length !== 1 ||
+      !matches(reply.result, {...fields, context, turn:next}, seen) ||
+      (next && !stream.complete())) return end(failed)
     stream = null
     log.setAttribute('aria-busy', 'false')
     id = reply.result.id
+    idleTicket = id
     seen.add(id)
     turn = next
     busy = false
-    panel.className = 'ollamaConversation'
+    panel.className = vault ? 'vaultChat ollamaConversation' : 'ollamaConversation'
     stop.hidden = true
-    manage.hidden = false
+    forget.hidden = false
+    manage.hidden = vault
     status.textContent = turn === 16 ? w.ollamaLimit : format('ollamaTurns', {turn})
     prompt.hidden = send.hidden = turn === 16
     if (turn < 16) {
@@ -490,7 +533,7 @@ function openOllamaChat(drive, model, context, inquiry, candidate) {
   }
 
   async function endForMemory() {
-    if (busy || pending || ending || manage.hidden || !manage.isConnected) return
+    if (vault || busy || pending || ending || manage.hidden || !manage.isConnected) return
     if (offline || active !== drive || Date.now() >= deadline) return end(w.ollamaExpired)
     clearChat(w.ollamaEndFailed)
     busy = true
@@ -504,7 +547,7 @@ function openOllamaChat(drive, model, context, inquiry, candidate) {
     if (closing || offline || active !== drive || Date.now() >= deadline ||
       !ollamaEndMatches(reply?.result, {id, ...fields, context}, seen) || Object.keys(reply).length !== 1)
       return finish()
-    currentOllamaChat = null
+    currentChat = null
     busy = false
     reviewing = true
     ollamaMemoryReview(model, candidate, context, reply.result.inquiry, dismiss)
@@ -522,12 +565,23 @@ function openOllamaChat(drive, model, context, inquiry, candidate) {
   async function finish() {
     busy = true
     await interrupt
+    if (vault) {
+      const stopped = await retireVaultChat(message => bridge.postMessage(message), fields, idleTicket)
+      if (!stopped) ending = failed
+      currentChat = null
+      busy = false
+      if (closing && stopped) {
+        dialog.replaceChildren()
+        return dismiss()
+      }
+      return sheet(title, el('p', stopped ? 'vaultChatEnded' : 'error vaultChatUncertain', ending), actions(close()))
+    }
     try {
       await bridge.postMessage({op:'cancel'})
     } catch {
       ending = w.ollamaChatFailed
     }
-    currentOllamaChat = null
+    currentChat = null
     busy = false
     if (closing) {
       dialog.replaceChildren()

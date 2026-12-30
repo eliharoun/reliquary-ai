@@ -437,7 +437,8 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
     if !valid() { NSApp.abortModal() }
   }
 
-  static func run(conversion: Bool = false, serving: Bool = false, pair: Bool = false) -> Int32 {
+  static func run(conversion: Bool = false, serving: Bool = false, pair: Bool = false,
+                  chat: Bool = false) -> Int32 {
     let parent = getppid()
     var info = stat()
     guard bundled, parent > 1, fstat(STDIN_FILENO, &info) == 0,
@@ -467,11 +468,12 @@ private final class DiagnosticDialog: NSObject, NSTextFieldDelegate {
     }
     guard pollInput(0) == 0, getppid() == parent else { return 130 }
     let consent: (any NativeConsent)?
-    if pair { consent = ServingPairConsent.validate(line, now: now) }
+    if chat { consent = VaultChatConsent.validate(line, now: now) }
+    else if pair { consent = ServingPairConsent.validate(line, now: now) }
     else if serving { consent = ServingConsent.validate(line, now: now) }
     else if conversion { consent = QuantizeConsent.validate(line, now: now) }
     else { consent = DiagnosticConsent.validate(line, now: now) }
-    let labels = serving || pair ? "locales/en/serving.json" :
+    let labels = chat ? "locales/en/vault-chat.json" : serving || pair ? "locales/en/serving.json" :
       (conversion ? "locales/en/quantize.json" : "locales/en/diagnostic.json")
     guard let consent, let bytes = try? Data(contentsOf: asset(labels)),
       let words = consent.labels(bytes) else { return 2 }
@@ -1097,6 +1099,77 @@ struct ServingPairConsent {
 extension ServingConsent: NativeConsent {}
 extension ServingPairConsent: NativeConsent {}
 
+struct VaultChatConsent {
+  private let challenge: String
+  private let labelsDigest: String
+  private let plan: [String: Any]
+  private let issued: Int64
+  private let expires: Int64
+  let hash: String
+
+  static func validate(_ line: Data, now: Int64) -> VaultChatConsent? {
+    let matches = DiagnosticConsent.matches, number = DiagnosticConsent.number
+    let digest = "[a-f0-9]{64}"
+    let uuid = "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
+    guard ServingConsent.wireKeys(line) == 18,
+      let envelope = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+      envelope.count == 3, let challenge = envelope["challenge"] as? String, matches(challenge, digest),
+      let labels = envelope["labels_sha256"] as? String, matches(labels, digest),
+      let p = envelope["plan"] as? [String: Any], p.count == 15,
+      let hash = p["approval"] as? String, matches(hash, digest),
+      let model = p["model_id"] as? String, matches(model, uuid),
+      let vault = p["vault_id"] as? String, matches(vault, uuid), model != vault,
+      let name = p["name"] as? String, (1...256).contains(name.utf8.count),
+      name.utf8.first != 32, name.utf8.last != 32,
+      name.unicodeScalars.allSatisfy({
+        $0.value == 32 || (!$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint &&
+          !CharacterSet.controlCharacters.contains($0))
+      }),
+      ["signer", "manifest", "content"].allSatisfy({ matches(p[$0], digest) }),
+      p["target"] as? String == "macos-arm64-metal",
+      let version = p["version"] as? String, ServingConsent.validVersion(version),
+      let context = number(p["context"]), (1...UInt64(UInt32.max)).contains(context),
+      let workspace = number(p["workspace_bytes"]), workspace > 0,
+      DiagnosticConsent.flag(p["history"]) == false, DiagnosticConsent.flag(p["browser"]) == false,
+      let start = number(p["created_at"]), start > 0, let issued = Int64(exactly: start),
+      let end = number(p["expires_at"]), let expires = Int64(exactly: end),
+      expires - issued == 1800, issued <= now, now < expires
+    else { return nil }
+    return VaultChatConsent(challenge: challenge, labelsDigest: labels, plan: p, issued: issued,
+                            expires: expires, hash: hash)
+  }
+
+  func fresh(_ now: Int64) -> Bool { issued <= now && now < expires }
+
+  func approval(typed: String, record: Bool, now: Int64) -> Data? {
+    guard !record, fresh(now), typed.utf8.elementsEqual(hash.utf8) else { return nil }
+    return Data("{\"challenge\":\"\(challenge)\",\"plan_hash\":\"\(hash)\",\"chat\":true}\n".utf8)
+  }
+
+  func labels(_ bytes: Data) -> [String: String]? {
+    guard bytes.count <= 65_535,
+      SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == labelsDigest,
+      let words = try? JSONDecoder().decode([String: String].self, from: bytes),
+      details(words) != nil else { return nil }
+    return words
+  }
+
+  func details(_ words: [String: String]) -> String? {
+    let required = ["title", "summary", "details", "cancel", "approve", "hash", "type", "effects"]
+    guard required.allSatisfy({ words[$0]?.isEmpty == false }), let effects = words["effects"]
+    else { return nil }
+    var lines = [effects, ""]
+    for key in ["name", "context", "version", "target", "workspace_bytes", "vault_id", "model_id",
+                "content", "manifest", "signer", "created_at", "expires_at"] {
+      guard let value = plan[key], let label = words[key], !label.isEmpty else { return nil }
+      lines.append("\(label)   \(value)")
+    }
+    return lines.joined(separator: "\n")
+  }
+}
+
+extension VaultChatConsent: NativeConsent {}
+
 // Only the native process reads this short-lived pipe. Its output is never
 // part of the library worker's web reply, even on a failed lookup.
 struct ReportLocation {
@@ -1435,7 +1508,15 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
     }
-    if op == "diagnostic" || op == "servetext" {
+    if op == "diagnostic" || op == "servetext" || op == "vaultchat" {
+      if op == "vaultchat" {
+        guard valid("drive", id), valid("model", id), request["drive"] != request["model"],
+          let version = request["version"], ServingConsent.validVersion(version)
+        else {
+          replyHandler(["error": "INVALID_INPUT"], nil)
+          return
+        }
+      }
       // A renderer may only identify a selection for a fresh native review.
       var fields: Set<String> = ["op", "drive", "model", "version", "key", "context", "inputs", "manifest"]
       if op == "servetext" {
@@ -1842,9 +1923,33 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
     }
-    let turnID = op == "ollamaturn" ? request["id"] : nil
+    if op == "vaultturn" || op == "vaultend" {
+      var fields: Set<String> = ["op", "id", "drive", "model"]
+      if op == "vaultturn" {
+        fields.insert("prompt")
+        guard let prompt = request["prompt"], prompt.utf8.count <= 8192,
+          !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          !prompt.unicodeScalars.contains(where: { scalar in
+            switch scalar.value {
+            case 9, 10: return false
+            case 0...31, 127...159, 0x061C, 0x200E, 0x200F, 0x2028...0x202E, 0x2066...0x2069: return true
+            default: return false
+            }
+          })
+        else {
+          replyHandler(["error": "INVALID_INPUT"], nil)
+          return
+        }
+      }
+      guard Set(request.keys) == fields, valid("drive", id), valid("model", id), valid("id", id),
+        Set([request["drive"], request["model"], request["id"]]).count == 3 else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
+    let turnID = ["ollamaturn", "vaultturn"].contains(op) ? request["id"] : nil
     var payload: [String: Any] = request
-    if shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic", "servetext"].contains(op), let text = request["context"] {
+    if shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic", "servetext", "vaultchat"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
@@ -1874,7 +1979,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     data.append(10)
     busy = true
-    diagnosticActive = ["diagnostic", "convertapprove", "servetext", "comparerun"].contains(op)
+    diagnosticActive = ["vaultchat", "vaultturn", "vaultend", "diagnostic", "convertapprove", "servetext", "comparerun"].contains(op)
     // The local page can lack WebCrypto. Bind the exact submitted URL without
     // persisting it or accepting a digest supplied by the renderer or worker.
     let sourceDigest: String? = (op == "direct" || op == "alternative")
@@ -1889,7 +1994,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         var deltaBytes = 0
         var deltaCount = 0
         // Allow escaped UTF-8 plus framing, but never queue a whole stream.
-        let frameLimit = (op == "ollamaturn" ? 8 : 64) * 1024 * 1024
+        let frameLimit = (turnID != nil ? 8 : 64) * 1024 * 1024
         while buffer.count < frameLimit {
           let chunk = output.fileHandleForReading.availableData
           if chunk.isEmpty { break }
@@ -1958,7 +2063,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
                 accepted.wait(timeout: .now()) == .success
               else { throw CocoaError(.fileReadCorruptFile) }
             } else if let event = response["event"] {
-              guard op != "ollamaturn" else { throw CocoaError(.fileReadCorruptFile) }
+              guard turnID == nil else { throw CocoaError(.fileReadCorruptFile) }
               DispatchQueue.main.async {
                 self.web.callAsyncJavaScript(
                   "window.progress(event,message)",
@@ -2026,7 +2131,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
           }
         }
       } catch {}
-      if op == "ollamaturn", process.isRunning {
+      if turnID != nil, process.isRunning {
         kill(process.processIdentifier, SIGUSR1)
         try? output.fileHandleForReading.close()
       }
@@ -2059,6 +2164,9 @@ if CommandLine.arguments.count == 2, let argument = CommandLine.arguments.last,
 #endif
 if CommandLine.arguments.dropFirst() == ["--diagnostic-consent"] {
   exit(MainActor.assumeIsolated { DiagnosticDialog.run() })
+}
+if CommandLine.arguments.dropFirst() == ["--vault-chat-consent"] {
+  exit(MainActor.assumeIsolated { DiagnosticDialog.run(chat: true) })
 }
 if CommandLine.arguments.dropFirst() == ["--quantize-consent"] {
   exit(MainActor.assumeIsolated { DiagnosticDialog.run(conversion: true) })

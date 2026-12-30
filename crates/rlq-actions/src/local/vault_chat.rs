@@ -14,6 +14,10 @@ use std::{
     os::{fd::AsFd, unix::net::UnixStream},
     time::{Duration, Instant},
 };
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod desktop;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use desktop::DesktopVaultChat;
 mod wire;
 use wire::Wire;
 mod stream;
@@ -29,6 +33,7 @@ struct Selection {
     vault_id: String,
     model_id: String,
     content: String,
+    inputs_sha256: String,
     context: u32,
     version: String,
     manifest: String,
@@ -48,7 +53,7 @@ impl Selection {
         context: u32,
         version: &str,
         key: &str,
-    ) -> Result<(Self, ReviewedChat)> {
+    ) -> Result<(Self, ReviewedChat, String)> {
         if !cx.offline || cx.kit.is_some() || !matches!(cx.caller.as_str(), "cli" | "desktop") {
             return Err(Fault::Restricted);
         }
@@ -102,7 +107,7 @@ impl Selection {
             "vault-chat-selection-v1",
             &model,
             observation,
-            inputs,
+            &inputs,
             runtime,
             generation.handoff_digest()?,
             profile,
@@ -113,6 +118,7 @@ impl Selection {
             vault_id: vault.id.to_string(),
             model_id: model.id,
             content: model.content_id,
+            inputs_sha256: inputs.inputs_sha256,
             context,
             version: version.into(),
             manifest: runtime.manifest_sha256.clone(),
@@ -128,7 +134,7 @@ impl Selection {
         generation.verify().map_err(|_| Fault::Changed)?;
         pin.verify(cx)?;
         review.verify().map_err(|_| Fault::Changed)?;
-        Ok((pin, review))
+        Ok((pin, review, model.name))
     }
 
     fn verify(&self, cx: &Context) -> Result<()> {
@@ -202,6 +208,8 @@ impl Request {
 struct Review {
     request: Request,
     review: ReviewedChat,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    name: String,
     start: Instant,
 }
 impl Review {
@@ -214,7 +222,7 @@ impl Review {
         history: bool,
         browser: bool,
     ) -> Result<Self> {
-        let (pin, review) = Selection::capture(cx, model, context, version, key)?;
+        let (pin, review, _name) = Selection::capture(cx, model, context, version, key)?;
         let request = Request {
             parent: std::process::id(),
             home: cx.home.clone(),
@@ -231,15 +239,23 @@ impl Review {
         Ok(Self {
             request,
             review,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            name: _name,
             start: Instant::now(),
         })
     }
-    fn launch<'a>(self, cx: &'a Context, live: impl Fn() -> bool + 'a) -> Result<Conversation<'a>> {
+    fn launch<'a>(
+        self,
+        context: impl std::borrow::Borrow<Context> + 'a,
+        live: impl Fn() -> bool + 'a,
+    ) -> Result<Conversation<'a>> {
         let Self {
             request,
             review,
             start,
+            ..
         } = self;
+        let cx = context.borrow();
         let proof = request.proof()?;
         let confirm = || {
             request.verify(cx)?;
@@ -260,7 +276,7 @@ impl Review {
         request.verify(cx)?;
         let model = request.pin.model_id.clone();
         Ok(Conversation::new(model, wire, worker, move || {
-            live() && request.verify(cx).is_ok()
+            live() && request.verify(context.borrow()).is_ok()
         }))
     }
 }
@@ -366,7 +382,8 @@ fn worker(desktop: bool) -> Result<()> {
     fresh()?;
     r.verify(&cx)?;
     let p = &r.pin;
-    let (observed, review) = Selection::capture(&cx, &p.model_id, p.context, &p.version, &r.key)?;
+    let (observed, review, _) =
+        Selection::capture(&cx, &p.model_id, p.context, &p.version, &r.key)?;
     if observed != *p {
         return Err(Fault::Changed);
     }

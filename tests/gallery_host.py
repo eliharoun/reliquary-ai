@@ -43,6 +43,20 @@ def compile_host(root, env):
     start_worker = "    process.standardInput = input"
     assert host.count(start_worker) == 1
     host = host.replace(start_worker, '''
+    if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--vault-chat-ui" {
+      process.executableURL = URL(fileURLWithPath: CommandLine.arguments[5])
+      process.arguments = ["-I", "-S", "-c", """
+        import json, sys
+        with open(sys.argv[1]) as transcript:
+            for request, responses in json.load(transcript):
+                if json.loads(input()) != request:
+                    sys.exit(11)
+                for response in responses:
+                    print(json.dumps(response), flush=True)
+        if sys.stdin.read():
+            sys.exit(12)
+        """, CommandLine.arguments[6]]
+    }
     if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--ollama-receipt" {
       process.executableURL = URL(fileURLWithPath: CommandLine.arguments[5])
       process.arguments = ["-I", "-S", "-c", """

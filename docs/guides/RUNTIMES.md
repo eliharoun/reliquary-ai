@@ -120,7 +120,9 @@ An eligible model can return `runtime_checks_pending` with the selected version,
 
 **This preview has no approved chat runtime.** The following command shows how to request a session on a build with an approved release. Today it stops before opening a chat. You can still check readiness with the commands above.
 
-Choose a registered vault, a confirmed chat model and an exact runtime version. The runtime needs a verified private cache. Replace the example path, model, version and public key with your own.
+On a Mac with an approved build, start the gallery offline with `RELIQUARY_OFFLINE=1 sh desktop/run` from the repository. Choose **Check offline chat readiness** for the stored model. If the checks pass, choose **Review private chat** and verify the model, drive and runtime in the separate approval window. Cancel if any details differ. Choose **End chat and clear** before disconnecting the drive. This chat keeps no saved history and lasts up to one hour with a limit of 16 exchanges.
+
+For the CLI, choose a registered vault, a confirmed chat model and an exact runtime version. The runtime needs a verified private cache. Replace the example path, model, version and public key with your own.
 
 ```sh
 rlq --offline --vault "/Volumes/Travel/Library" run MODEL --chat \

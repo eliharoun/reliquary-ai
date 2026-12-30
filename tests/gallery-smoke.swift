@@ -1553,6 +1553,69 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--vault-chat-ui" {
+    guard host.process.executableURL?.path == CommandLine.arguments[5] else { exit(10) }
+    check("""
+      await wait(()=>one('.tile'))
+      const bridge=window.webkit.messageHandlers.library
+      const ref='0193a000-1111-7000-8000-1111ccdd1234'
+      const binding={id:ref,drive:'0193a000-1111-7000-8000-1111ccdd1235',model:modelID}
+      for(const invalid of [
+        {op:'vaultend', ...binding, approval:'true'},
+        {op:'vaultturn', ...binding, prompt:' '},
+        {op:'vaultturn', ...binding, prompt:'é'.repeat(4097)},
+        {op:'vaultturn', ...binding, prompt:'secret', history:'true'},
+        {op:'vaultchat', drive:binding.drive, model:modelID,key:publicKey,context:'512',
+          version:'v1.10.0',inputs:'a'.repeat(64),manifest:'b'.repeat(64),approval:'yes'}
+      ]){
+        const reply=await bridge.postMessage(invalid)
+        if(reply.error!=='INVALID_INPUT')throw Error('invalid fields forwarded')
+      }
+      await window.smokeServing(modelID,publicKey)
+      await wait(()=>one('.reviewVaultChat'))
+      click('.reviewVaultChat')
+      await wait(()=>one('.runResults')&&one('.reviewVaultChat'))
+      if(one('.ollamaPrompt'))throw Error('cancel exposed prompt')
+      click('.reviewVaultChat')
+      await wait(()=>one('.vaultChat .ollamaPrompt:enabled'))
+      if(one('.ollamaEndMemory')||one('dialog').textContent.includes(publicKey))throw Error('wrong chat controls')
+      const prompt=one('.ollamaPrompt')
+      const enter=text=>{prompt.value=text;prompt.dispatchEvent(new Event('input'))}
+      for(const text of [' ', 'é'.repeat(4097), 'x'+String.fromCharCode(0x202e)]){
+        enter(text)
+        if(!one('.ollamaSend').disabled)throw Error('unsafe prompt')
+      }
+      for(const text of ['First question','Second question']){
+        enter(text)
+        click('.ollamaSend')
+        await wait(()=>one('.vaultChat .ollamaPrompt:enabled'))
+        if(prompt.value||one('.ollamaTranscript img')||
+          !one('.ollamaTranscript').textContent.includes('<img src=x>'+text))throw Error('incorrect chat reply')
+      }
+      click('.vaultChatEnd')
+      await wait(()=>!one('dialog[open]'))
+      if(one('.ollamaTranscript')||one('dialog').textContent.includes('question'))throw Error('retained chat')
+      await window.smokeServing(modelID,publicKey)
+      click('.reviewVaultChat')
+      await wait(()=>one('.vaultChat .ollamaPrompt:enabled'))
+      const last=one('.ollamaPrompt')
+      last.value='Rejected replay'
+      last.dispatchEvent(new Event('input'))
+      click('.ollamaSend')
+      await wait(()=>one('.vaultChatUncertain'))
+      if(one('.ollamaTranscript')||one('dialog').textContent.includes('Rejected replay'))throw Error('replay leaked')
+      """, arguments: ["modelID": CommandLine.arguments[3], "publicKey": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0, observedOperations ==
+          ["list","runcheck","vaultchat","vaultchat","vaultturn","vaultturn","vaultend",
+           "runcheck","vaultchat","vaultturn","cancel"]
+        else { print(observedOperations); exit(10) }
+        print("Native vault chat cancellation, inert streaming, shutdown and replay checks passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--signed-run" {
     check("""
       await wait(()=>document.querySelectorAll('.tile').length===2)
@@ -1588,7 +1651,7 @@ func smoke(_ host: Host) {
         if(!routes?.includes('http://127.0.0.1:8642/v1/') || !routes.includes('Claude Code') ||
            !routes.includes('Codex') || one('.clientPreview a'))
           throw Error('missing or actionable client preview')
-        if(one('.reviewDiagnostic')||one('.reviewServing')||!report.includes(modelID)||one('dialog').textContent.includes(publicKey))
+        if(one('.reviewVaultChat')||one('.reviewDiagnostic')||one('.reviewServing')||!report.includes(modelID)||one('dialog').textContent.includes(publicKey))
           throw Error('incorrect signed report identity')
         if(expected){
           if(!report.includes(expected+' · macos-arm64-metal')||!report.includes('512')||
@@ -1601,6 +1664,11 @@ func smoke(_ host: Host) {
         }else if(one('.runtimeQualification')||!report.includes('No eligible runtime matched v0.0.1')||report.includes('macos-arm64-metal'))
           throw Error('missing pin substituted')
       }
+      await window.smokeServing(modelID, publicKey)
+      await wait(()=>one('.reviewVaultChat'))
+      click('.reviewVaultChat')
+      await wait(()=>one('.vaultChatUncertain'))
+      if(one('.ollamaPrompt')||one('dialog').textContent.includes(publicKey))throw Error('unqualified chat')
       for(const [client,pair] of [['codex',false],['claude-code',false],['codex',true],['claude-code',true]]){
         await window.smokeServing(modelID, publicKey)
         await wait(()=>one('.reviewServing'))
@@ -1633,7 +1701,7 @@ func smoke(_ host: Host) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 0,
-          observedOperations == ["list", "runcheck", "runcheck", "runcheck",
+          observedOperations == ["list", "runcheck", "runcheck", "runcheck", "runcheck", "vaultchat", "cancel",
                                  "runcheck", "servetext", "runcheck", "servetext",
                                  "runcheck", "servetext", "runcheck", "servetext"]
         else { print(observedOperations); exit(10) }

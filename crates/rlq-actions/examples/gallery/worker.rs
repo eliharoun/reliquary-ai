@@ -47,6 +47,29 @@ enum Request {
         drive: Option<String>,
     },
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Vaultchat {
+        drive: String,
+        model: String,
+        context: u32,
+        version: String,
+        key: String,
+        inputs: String,
+        manifest: String,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Vaultturn {
+        id: String,
+        drive: String,
+        model: String,
+        prompt: String,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Vaultend {
+        id: String,
+        drive: String,
+        model: String,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     Diagnostic {
         drive: String,
         model: String,
@@ -689,6 +712,8 @@ struct Session {
     #[cfg(feature = "https")]
     imported: Option<(String, String, LocalCandidate)>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    vault_chat: Option<DesktopVaultChat>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     conversation: Option<DesktopConversation>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     comparison: Option<DesktopComparison>,
@@ -902,11 +927,73 @@ impl Session {
         #[cfg(feature = "https")]
         let imported = self.imported.take();
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        let vault_chat = match &req {
+            Request::Vaultturn { .. } | Request::Vaultend { .. } => self.vault_chat.take(),
+            _ => {
+                // Abandon the worker before dispatching any unrelated operation.
+                self.vault_chat = None;
+                None
+            }
+        };
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
         let conversation = self.conversation.take();
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
         let comparison = self.comparison.take();
         let (cx, input) = match req {
             Request::List { drive } => return self.list(drive),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Vaultchat {
+                drive,
+                model,
+                context,
+                version,
+                key,
+                inputs,
+                manifest,
+            } => {
+                if env::var_os("RELIQUARY_OFFLINE").is_none_or(|v| v != "1") {
+                    return Err(Fault::Restricted);
+                }
+                let cx = self.active_model_context(&drive, &model)?;
+                let Some(session) = DesktopVaultChat::start(
+                    cx, &drive, &model, context, &version, &key, &inputs, &manifest,
+                )?
+                else {
+                    return Ok(Value::Bool(false));
+                };
+                self.active_model_context(&drive, &model)?;
+                let status = session.status();
+                self.vault_chat = Some(session);
+                return Ok(status);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Vaultturn {
+                id,
+                drive,
+                model,
+                prompt,
+            } => {
+                self.active_model_context(&drive, &model)?;
+                let session = vault_chat.ok_or(Fault::Replay)?.send(
+                    &id,
+                    &drive,
+                    &model,
+                    &prompt,
+                    |text| {
+                        emit(&json!({"delta":{"id":id,"text":text}})).map_err(|_| Fault::Cancelled)
+                    },
+                )?;
+                self.active_model_context(&drive, &model)?;
+                let status = session.status();
+                self.vault_chat = Some(session);
+                return Ok(status);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Vaultend { id, drive, model } => {
+                self.active_model_context(&drive, &model)?;
+                vault_chat.ok_or(Fault::Replay)?.end(&id, &drive, &model)?;
+                return Ok(Value::Bool(true));
+            }
             #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
             Request::Diagnostic {
                 drive,
@@ -2688,6 +2775,8 @@ pub fn run() -> io::Result<()> {
         #[cfg(feature = "https")]
         imported: None,
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        vault_chat: None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
         conversation: None,
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
         comparison: None,
@@ -2728,6 +2817,7 @@ pub fn run() -> io::Result<()> {
                 }
                 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
                 {
+                    session.vault_chat = None;
                     session.conversation = None;
                     session.comparison = None;
                 }

@@ -13,6 +13,7 @@ import time
 from diagnostic_native import fixture, encode
 from quantize_native import fixture as conversion_fixture
 from serving_native import fixture as serving_fixture, pair_fixture
+from vault_chat_native import fixture as chat_fixture
 
 # Drive the real AppKit controls in the temporary host only. The parent is
 # this test, and discards the synthetic reply. Never pair with an app worker.
@@ -56,11 +57,16 @@ def trial(app, case, digest, kind):
         envelope = serving_fixture()
     if kind == "serving-pair":
         envelope = pair_fixture()
+    if kind == "vault-chat":
+        envelope = chat_fixture()
     envelope["labels_sha256"] = digest
     now = int(time.time())
     if conversion:
         envelope["created_at"] = now
         expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["hash"], convert=True)
+    elif kind == "vault-chat":
+        envelope["plan"].update(created_at=now, expires_at=now + 1800)
+        expected = dict(challenge=envelope["challenge"], plan_hash=envelope["plan"]["approval"], chat=True)
     elif kind == "serving-pair":
         for target in envelope["plan"]["targets"]:
             target.update(created_at=now, expires_at=now + 1800)
@@ -103,8 +109,15 @@ def trial(app, case, digest, kind):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--serving-pair", action="store_true", help="Only test the two-model approval dialog")
-    kinds = ("serving-pair",) if parser.parse_args().serving_pair else ("diagnostic", "quantize", "serving", "serving-pair")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--serving-pair", action="store_true", help="Only test the two-model approval dialog")
+    group.add_argument("--vault-chat", action="store_true", help="Only test offline chat approval")
+    args = parser.parse_args()
+    kinds = ("diagnostic", "quantize", "serving", "serving-pair", "vault-chat")
+    if args.serving_pair:
+        kinds = ("serving-pair",)
+    elif args.vault_chat:
+        kinds = ("vault-chat",)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         app = root / "Diagnostic Trial.app/Contents"

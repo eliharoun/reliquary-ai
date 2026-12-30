@@ -111,6 +111,11 @@ export function diagnosticFields(result, selection) {
     inputs:inputs.inputs_sha256, manifest:r.manifest_sha256}
 }
 
+export function vaultChatFields(result, selection, offline) {
+  if (offline !== true || !selection || selection.drive === selection.model) return null
+  return diagnosticFields(result, selection)
+}
+
 export function diagnosticReceiptMatches(result, {drive, model}) {
   return isInquiryId(drive) && isInquiryId(model) && isInquiryId(result?.plan_id) &&
     Object.keys(result).length === 7 && result.vault_id === drive && result.model_id === model &&
@@ -334,6 +339,17 @@ function showRunCheck(drive, model, data, fields, edit) {
     preview.context_warning ? warning(w.clientShortContext) : null))
   const diagnostic = model.confirmed === true && diagnosticFields(data, fields)
   if (diagnostic) {
+    const start = button(w.reviewVaultChat, () => {
+      if (busy || !dialog.open || !start.isConnected || currentChat) return
+      const launch = vaultChatFields(data, fields, offline)
+      if (!launch || active !== drive || launch.drive !== drive.id ||
+          launch.model !== model.id || model.confirmed !== true) return problem('PLAN_CHANGED')
+      openChat(drive, model, inputs.context, {vault:true, launch,
+        back:() => showRunCheck(drive, model, data, fields, edit)})
+    }, 'reviewVaultChat', 'arrow')
+    section.append(el('section', 'workItem', el('h3', '', w.vaultChatTitle),
+      el('p', '', offline ? w.vaultChatExplain : w.vaultChatOffline),
+      offline ? actions(start) : null))
     const review = button(w.reviewDiagnostic, async () => {
       if (busy || !dialog.open || !review.isConnected) return
       if (active !== drive || drive.id !== diagnostic.drive || model.id !== diagnostic.model)

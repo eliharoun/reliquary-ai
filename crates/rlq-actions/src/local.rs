@@ -5169,7 +5169,7 @@ fn plan_space_keeps_reserve_and_does_not_disclose_capacity_in_generic_faults() {
 
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod vault_chat;
-#[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
-pub use vault_chat::desktop_vault_chat_worker;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 pub use vault_chat::vault_chat_worker;
+#[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+pub use vault_chat::{DesktopVaultChat, desktop_vault_chat_worker};
