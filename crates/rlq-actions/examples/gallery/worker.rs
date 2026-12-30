@@ -630,6 +630,12 @@ enum Request {
         level: String,
     },
     Clearchats,
+    Savedchats,
+    Removechat {
+        chat: String,
+        kind: String,
+        digest: String,
+    },
     Cancel,
     Approve {
         hash: String,
@@ -2516,6 +2522,13 @@ impl Session {
                 )?);
             }
             Request::Forget { drive } => (self.registered(&drive)?, Input::Forget { vault: drive }),
+            Request::Savedchats => return saved_chats(&self.home),
+            Request::Removechat { chat, kind, digest } => {
+                let plan = desktop_remove_chat_plan(&self.home, &chat, &kind, &digest)?;
+                let review = json!(plan);
+                self.chat_clear = Some(plan);
+                return Ok(review);
+            }
             Request::Clearchats => {
                 let plan = desktop_clear_plan(&self.home)?;
                 let review = json!(plan);

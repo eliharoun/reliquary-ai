@@ -12,6 +12,7 @@ Use the same vaults and private profile as the macOS gallery. For a short first 
 - [Paths, permissions and filesystems](#paths-permissions-and-filesystems)
 - [Use the terminal menu](#use-the-terminal-menu)
 - [Gateway and chat settings](#gateway-and-chat-settings)
+- [Delete saved chats](#delete-saved-chats)
 - [Troubleshooting](#troubleshooting)
 
 ## Run the examples
@@ -149,9 +150,22 @@ Use `rlq settings set idle-minutes default --yes` to restore the ten-minute defa
 
 Chat history defaults to off. Preview a change with `rlq settings set history on --dry-run`. Use `off` to disable it or `default` to remove the override. `rlq run MODEL --no-history --dry-run` shows the one-session override without changing settings. This preference covers Reliquary AI on this computer. Other providers may keep their own records. Changing this preference does not erase saved chats or start a model.
 
-The terminal chat adapter only saves when history was enabled at session start and you explicitly approve `/save`. Each save includes completed prompts and visible answers in a private plain-text JSON file under `RELIQUARY_HOME/chat-history`. The adapter has been tested with synthetic replies. Live chat still needs a verified runtime.
+Terminal chat saves only when history was enabled at session start and you explicitly approve `/save`. Each save includes completed prompts and visible answers in a private plain-text JSON file under `RELIQUARY_HOME/chat-history`. On Apple silicon, you can [chat with a matching model already loaded in Ollama](INTEGRATIONS.md#chat-with-an-already-loaded-ollama-import). Running directly from the vault requires a verified runtime.
 
-Use `rlq clear-history --dry-run` to review **all local chat files for all vaults**, including interrupted saves, even with no drive connected. Run `rlq clear-history` and type the displayed confirmation ID to delete them. Scripts require both `--yes` and `--permanently`. No transcript contents are printed. After an interruption, review the remaining files with a new preview. The command leaves history preferences, signing keys, caches, comparison reports and the operations log in place. Deletion cannot guarantee secure erasure.
+## Delete saved chats
+
+Run `rlq clear-history --dry-run` to list chats across all vaults in this local profile, even with no drive connected. The preview shows each ID, file size and whether the save completed or was interrupted. It never prints the conversation.
+
+To delete **one chat**, replace `CHAT_ID` with its exact ID from the preview. Check the selected file, then type the displayed ID when prompted. Press Enter to cancel.
+
+```sh
+rlq clear-history --chat CHAT_ID --dry-run
+rlq clear-history --chat CHAT_ID
+```
+
+**Omitting `--chat` selects every saved chat and interrupted save.** To clear them all, review `rlq clear-history --dry-run` and then run `rlq clear-history`. Type the confirmation ID shown for the whole selection. Scripts require both `--yes` and `--permanently`. Keep `--chat CHAT_ID` in the script when deleting just one file.
+
+Deletion is permanent and cannot guarantee secure erasure. If interrupted, preview again before retrying. History preferences, signing keys, caches, comparison reports and the operations log stay in place. Copies held by other providers are unaffected.
 
 ## Troubleshooting
 

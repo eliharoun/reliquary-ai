@@ -204,7 +204,7 @@ help = Reliquary AI · Local model archives
     settings set idle-minutes NUMBER|default
         Scheduled gateway idle timeout in minutes (1 to 1440, default 10).
     settings set history on|off|default
-    clear-history --dry-run
+    clear-history [--chat ID] --dry-run
     remove MODEL [--now] | trash list | trash empty [--model ID]
     trash finish --model ID | trash restore --model ID
     Permanent scripts require --yes and --permanently.
@@ -1062,11 +1062,18 @@ chat-history-on = Local chat history is enabled. Saved chats can contain private
 chat-history-off = Local chat history is off. Existing saved chats are unchanged.
 chat-history-default = Reset local chat history to off. Existing saved chats are unchanged.
 settings-history-on = Enable local chat history (settings set history on)
-    clear-history --dry-run
+    clear-history [--chat ID] --dry-run
 settings-history-off = Disable local chat history (settings set history off)
 plan-chat-save = Save the current conversation on this computer.
 chat-save-risk = The file includes your questions and the visible answers as plain text.
 plan-clear-history = Permanently clear saved chats for all vaults on this computer.
+plan-remove-chat = Permanently delete one local chat file.
+chat-select-hint = To review just one chat, use rlq clear-history --chat ID --dry-run.
+chat-complete-id = Completed chat ID
+chat-partial-id = Interrupted save ID
+chat-total-size = Selected chat data
+remove-chat-risk = Only this chat file will be deleted. Other chats and settings stay in place.
+    This cannot be undone. Secure erasure is not assured.
 clear-chats-risk = This removes local chats and interrupted saves. It cannot be undone.
     Signing keys, settings and caches are unchanged. Secure erasure is not assured.
 cleared-chats = Local chat files removed

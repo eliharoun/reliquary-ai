@@ -317,14 +317,29 @@ fn summary(p: &Plan) -> String {
             }
         }
         Input::SaveChat => rows.push(t("chat-save-risk")),
-        Input::ClearHistory => {
-            rows.push(t("clear-chats-risk"));
+        Input::ClearHistory | Input::RemoveChat { .. } => {
+            if p.input == Input::ClearHistory {
+                rows.push(t("clear-chats-risk"));
+                rows.push(t("chat-select-hint"));
+            } else {
+                rows.push(t("remove-chat-risk"));
+            }
             field(&mut rows, "selected-files", &p.files.len().to_string());
-            field(
-                &mut rows,
-                "delete-size",
-                &size(p.files.iter().fold(0u64, |n, f| n.saturating_add(f.size))),
-            );
+            for file in &p.files {
+                let Some(name) = file.path.strip_prefix("chat-") else {
+                    continue;
+                };
+                let (id, label) = if let Some(id) = name.strip_suffix(".json") {
+                    (id, "chat-complete-id")
+                } else if let Some(id) = name.strip_suffix(".partial") {
+                    (id, "chat-partial-id")
+                } else {
+                    continue;
+                };
+                field(&mut rows, label, &format!("{id}  {} B", file.size));
+            }
+            let total = p.files.iter().fold(0u64, |n, f| n.saturating_add(f.size));
+            field(&mut rows, "chat-total-size", &size(total));
             if let Ok(id) = p.confirmation() {
                 field(&mut rows, "confirmation-id", id)
             }

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Review and delete individual saved chats from the Mac app and CLI · 30 December 2026
+
+D806 Native Mac cancellation and deletion passed after fixing temporary path normalization in the test. Sibling preservation, links, permissions, replacement, CLI approvals, gallery worker, 119 Node tests, locked builds, schema, policy, language, format, native and Windows cross Clippy, deny and diff passed. Workspace 761 passed and 74 ignored. Hardware and gates pending.
+
 ## 2.6 • Show an unconfirmed shutdown when Ollama chat cancellation loses its receipt · 30 December 2026
 
 D805 The native test substituted an error after the real worker acknowledged one idle cancellation. The warning remained visible with no transcript or draft. A stalled turn then stopped normally. Worker cancellation, replay refusal, native comparison and import, 117 Node tests, locked HTTPS build, workspace 760 passed and 74 ignored, format, Clippy, schema, language, policy, deny and diff passed. Synthetic service only. Hardware and gates pending.

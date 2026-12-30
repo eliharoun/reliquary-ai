@@ -197,6 +197,10 @@ pub enum Input {
     },
     SaveChat,
     ClearHistory,
+    RemoveChat {
+        chat: String,
+        partial: bool,
+    },
     ChatHistory {
         enabled: Option<bool>,
     },
@@ -434,6 +438,7 @@ impl Input {
             Self::RestoreTrash { .. } => "trash.restore",
             Self::Forget { .. } => "vault.forget",
             Self::ClearHistory => "clear-history",
+            Self::RemoveChat { .. } => "remove-chat",
             Self::SaveChat => "chat.save",
             Self::ChatHistory { .. } => "settings.history",
             Self::GatewayIdle { .. } => "settings.idle",
@@ -1041,6 +1046,29 @@ impl Plan {
     }
 
     pub fn confirmation(&self) -> Result<&str> {
+        if let Input::RemoveChat { chat, partial } = &self.input {
+            records::id(chat).map_err(|_| Fault::Invalid)?;
+            let [file] = self.files.as_slice() else {
+                return Err(Fault::Invalid);
+            };
+            let suffix = if *partial { "partial" } else { "json" };
+            if file.path != format!("chat-{chat}.{suffix}")
+                || !matches!(self.caller.as_str(), "cli" | "desktop")
+                || self.destination != "RELIQUARY_HOME/chat-history"
+                || self.vault_id.is_some()
+                || !self.deletions.is_empty()
+                || !self.offline
+                || self.network
+                || self.execution
+                || self.disclosure
+                || self.trust_change
+                || !self.permanent
+                || self.effect != Effect::Permanent
+            {
+                return Err(Fault::Invalid);
+            }
+            return Ok(chat);
+        }
         if let Input::PurgeVault { vault } = &self.input {
             if !matches!(self.caller.as_str(), "cli" | "desktop")
                 || self.vault_id.as_ref() != Some(vault)
@@ -1275,6 +1303,7 @@ impl Approval {
                 && !matches!(
                     plan.input,
                     Input::ClearHistory
+                        | Input::RemoveChat { .. }
                         | Input::PurgeVault { .. }
                         | Input::DiscardRepair { .. }
                         | Input::DiscardTails { .. }

@@ -681,10 +681,42 @@ tasks:
         send("approve", hash=p["plan_hash"], confirmation=model)
         assert not send("list", drive=drive)["collection"]["trash"]
         chats = root / "home" / "chat-history"
+        assert send("savedchats") == {"chats": []}
         chats.mkdir(mode=0o700)
         entry = chats / f"chat-{model}.json"
         entry.write_bytes(b"{}")
         entry.chmod(0o600)
+        interrupted = chats / f"chat-{drive}.partial"
+        private = b'{"turns":[["private-sentinel"'
+        interrupted.write_bytes(private)
+        interrupted.chmod(0o600)
+        expected = dict(id=drive, size=len(private), partial=True, sha256=hashlib.sha256(private).hexdigest())
+        rows = send("savedchats")["chats"]
+        assert rows == sorted([expected, dict(id=model, size=2, partial=False,
+                                               sha256=hashlib.sha256(b"{}").hexdigest())],
+                              key=lambda row: row["id"], reverse=True)
+        choice = dict(chat=drive, kind="partial", digest=expected["sha256"])
+        for change in (dict(kind="saved"), dict(digest="a"*64)):
+            send("removechat", **(choice | change), error="PLAN_CHANGED")
+        send("removechat", **(choice | dict(chat="../identity.key")), error="INVALID_INPUT")
+        plan = send("removechat", **choice)
+        assert plan["input"] == dict(action="remove_chat", chat=drive, partial=True)
+        assert plan["permanent"] and plan["caller"] == "desktop" and plan["offline"]
+        assert plan["files"] == [dict(path=interrupted.name, size=len(private), sha256=choice["digest"])]
+        assert "private-sentinel" not in json.dumps(plan)
+        send("cancel")
+        send("approve", hash=plan["plan_hash"], confirmation=drive, error="PLAN_USED")
+        plan = send("removechat", **choice)
+        send("approve", hash=plan["plan_hash"], confirmation=plan["plan_id"], error="INVALID_INPUT")
+        assert interrupted.read_bytes() == private
+        plan = send("removechat", **choice)
+        interrupted.write_bytes(private)
+        send("approve", hash=plan["plan_hash"], confirmation=drive, error="PLAN_CHANGED")
+        plan = send("removechat", **choice)
+        assert send("approve", hash=plan["plan_hash"], confirmation=drive) == dict(
+            removed=1, operation_id=plan["plan_id"])
+        send("approve", hash=plan["plan_hash"], confirmation=drive, error="PLAN_USED")
+        assert not interrupted.exists() and entry.read_bytes() == b"{}"
         # Settings are a one-use snapshot of profile preferences. The gallery
         # cannot supply the previous settings or a different profile path.
         config = root / "home" / "config.toml"
@@ -786,5 +818,6 @@ tasks:
         p = send("clearchats")
         send("approve", hash=p["plan_hash"], confirmation=p["plan_id"])
         assert not entry.exists()
+        assert send("savedchats") == {"chats": []}
         process.stdin.close()
         assert process.wait(timeout=5) == 0

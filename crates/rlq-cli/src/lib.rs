@@ -88,7 +88,10 @@ struct ProviderQuestion {
 
 #[derive(Subcommand)]
 enum Cmd {
-    ClearHistory,
+    ClearHistory {
+        #[arg(long)]
+        chat: Option<String>,
+    },
     #[cfg(unix)]
     Reports {
         #[arg(long)]

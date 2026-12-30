@@ -47,26 +47,35 @@ def exercise(root, alias):
     assert run(clear, "--yes", code=4)["code"] == "NEEDS_APPROVAL"
     assert run(clear, "--permanently", code=4)["code"] == "NEEDS_APPROVAL"
     assert snapshot() == before
-    master, slave = pty.openpty()
-    try:
-        with subprocess.Popen([alias,"--plain",clear,"--yes","--permanently"],env=env,
-                              stdin=slave,stdout=slave,stderr=slave) as child:
-            try:
-                data = bytearray()
-                until = time.monotonic()+10
-                while b"Type the displayed confirmation ID" not in data:
-                    assert time.monotonic()<until and child.poll() is None, data
-                    if select.select([master],[],[],.2)[0]:
-                        data.extend(os.read(master,8192))
-                assert b"all vaults" in data and b"private sentinel" not in data
-                os.write(master,b"yes\n")
-                assert child.wait(timeout=10)==130
-            finally:
-                if child.poll() is None:
-                    child.kill()
-    finally:
-        os.close(master)
-        os.close(slave)
+    complete, partial = (p.stem.removeprefix("chat-") for p in (a,b))
+    def terminal(selection, answer, code):
+        master, slave = pty.openpty()
+        try:
+            with subprocess.Popen([alias,"--plain",clear,*selection,"--yes","--permanently"],env=env,
+                                  stdin=slave,stdout=slave,stderr=slave) as child:
+                try:
+                    data = bytearray()
+                    until = time.monotonic()+10
+                    while b"Type the displayed confirmation ID" not in data:
+                        assert time.monotonic()<until and child.poll() is None, data
+                        if select.select([master],[],[],.2)[0]:
+                            data.extend(os.read(master,8192))
+                    assert b"private sentinel" not in data
+                    if selection:
+                        assert b"all vaults" not in data and selection[1].encode() in data
+                        assert b"Interrupted save ID" in data and complete.encode() not in data
+                    else:
+                        assert b"all vaults" in data
+                    os.write(master,answer.encode()+b"\n")
+                    assert child.wait(timeout=10)==code
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+        finally:
+            os.close(master)
+            os.close(slave)
+    terminal([], "yes", 130)
+    terminal(["--chat",partial], partial+" ", 130)
     assert before == snapshot()
     file = root / "plan"
     file.write_text(json.dumps(plan))
@@ -86,6 +95,64 @@ def exercise(root, alias):
     run(*dry, code=6)
     extra.unlink()
     assert a.read_bytes()==raw
+    # Show exact selectors and sizes, without displaying a transcript.
+    def plain(*args):
+        p = subprocess.run([alias, "--plain", *dry, *args], env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, check=True, timeout=20)
+        assert b"private sentinel" not in p.stdout+p.stderr and b"question" not in p.stdout+p.stderr
+        return p.stdout.decode()
+    listing = plain()
+    assert f"Completed chat ID  {complete}  {len(raw)} B" in listing
+    assert f"Interrupted save ID  {partial}  32 B" in listing
+    assert "clear-history --chat ID --dry-run" in listing
+    selected = [clear, "--chat", complete]
+    interrupted = [clear, "--chat", partial]
+    for bad in (complete.upper(), a.name, str(a), "../"+complete):
+        assert run(*dry,"--chat",bad,code=2)["code"]=="INVALID_INPUT"
+    assert run(*dry,"--chat",complete[:-1]+"2",code=3)["code"]=="NOT_FOUND"
+    duplicate = a.with_suffix(".partial")
+    create(duplicate, raw[:14])
+    assert run(*selected,"--dry-run",code=6)["code"]=="DAMAGED"
+    duplicate.unlink()
+    before = snapshot()
+    for args, chat, path, partial_save in ((selected,complete,a,False),(interrupted,partial,b,True)):
+        preview = run(*args,"--dry-run")
+        assert preview["input"] == dict(action="remove_chat",chat=chat,partial=partial_save)
+        assert preview["permanent"] and not preview["network"] and not preview["execution"]
+        entry, = preview["files"]
+        assert entry["path"] == path.name and entry["size"] == path.stat().st_size
+        for flag in ("--yes","--permanently"):
+            blocked = run(*args,flag,code=4)
+            assert blocked["code"]=="NEEDS_APPROVAL"
+            assert blocked["next"] == [f"rlq clear-history --chat {chat} --dry-run"]
+    assert partial not in plain("--chat",complete)
+    assert complete not in plain("--chat",partial)
+    assert snapshot() == before
+    file.write_text(json.dumps(run(*dry)))
+    assert run(*apply,*selected,code=4)["code"]=="PLAN_CHANGED"
+    file.write_text(json.dumps(run(*selected,"--dry-run")))
+    for command in ([clear],interrupted):
+        assert run(*apply,*command,code=4)["code"]=="PLAN_CHANGED"
+    assert run(*apply,"--confirm-id",partial,code=2)["code"]=="INVALID_INPUT"
+    held = root/"held"
+    a.rename(held)
+    create(a,raw)
+    assert run(*apply,code=4)["code"]=="PLAN_CHANGED"
+    assert a.read_bytes()==held.read_bytes()==raw and b.read_bytes()==raw[:32]
+    file.write_text(json.dumps(run(*selected,"--dry-run")))
+    # Without a command, apply only the exact scope of the reviewed operation.
+    assert run(*apply)["removed"]==1
+    assert not a.exists() and b.read_bytes()==raw[:32]
+    assert run(*apply,code=4)["code"]=="PLAN_USED"
+    create(a,raw)
+    terminal(["--chat",partial], partial, 0)
+    assert not b.exists() and a.read_bytes()==raw
+    create(b,raw[:32])
+    file.write_text(json.dumps(run(*interrupted,"--dry-run")))
+    assert run(*apply,*interrupted)["removed"]==1
+    assert run(*apply,*interrupted,code=4)["code"]=="PLAN_USED"
+    assert not b.exists() and a.read_bytes()==raw
+    create(b,raw[:32])
     file.write_text(json.dumps(run(*dry)))
     result=run(*apply)
     assert result["removed"] == 2 and not history.exists()

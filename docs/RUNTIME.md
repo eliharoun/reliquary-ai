@@ -893,6 +893,13 @@ body of a save must match that digest. A new prompt without prior turns
 starts over. Clearing the page removes the page copy. Existing local files
 are unchanged. Use clear-history separately for deletion.
 
+Single-chat deletion binds approval to one canonical chat ID, completed
+or interrupted file type, size and digest. The desktop list omits message
+text. The worker checks the selection against a new snapshot and rechecks
+the sealed plan under the local write lock before removing the file.
+A single-chat approval cannot clear the folder. Deletion is permanent and
+does not guarantee secure erasure.
+
 The save request uses the same cookie and origin checks and accepts only
 a turns array under a 2 MiB body limit. One request per completed transcript
 may reach the host. The host reviews the private save plan separately and

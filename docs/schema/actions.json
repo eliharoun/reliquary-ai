@@ -3310,6 +3310,27 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "remove_chat",
+            "type": "string"
+          },
+          "chat": {
+            "type": "string"
+          },
+          "partial": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "chat",
+          "partial"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "chat_history",
             "type": "string"
           },
@@ -5981,6 +6002,27 @@
             },
             "required": [
               "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "remove_chat",
+                "type": "string"
+              },
+              "chat": {
+                "type": "string"
+              },
+              "partial": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "action",
+              "chat",
+              "partial"
             ],
             "type": "object"
           },

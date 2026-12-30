@@ -1073,7 +1073,51 @@ test('saved activity labels cover the action contract without rendering arbitrar
     assert.equal(savedAction(id, words), words.unknown)
 })
 
-import { deletionReviewKind } from '../desktop/manage.mjs'
+import { deletionReviewKind, savedChatRows, chatRemovalMatches, chatRemovalReceipt } from '../desktop/manage.mjs'
+test('saved chats are bounded, newest first and contain only unique file summaries', () => {
+  const first = {id:evidenceVault, partial:false, size:199, sha256:evidenceDigest}
+  const last = {...first, id:evidenceVault.replace('0193','0194'), partial:true, size:0}
+  assert.deepEqual(savedChatRows({chats:[]}), [])
+  const chats = [first,last]
+  assert.deepEqual(savedChatRows({chats}), [last,first])
+  assert.deepEqual(chats, [first,last])
+  for (const extra of [{id:'private'}, {id:first.id.toUpperCase()}, {id:first.id.replace('-7','-4')},
+    {size:-1}, {size:1.1}, {size:2097153}, {sha256:'a'.repeat(63)}, {partial:0}, {prompt:'secret'}])
+    assert.equal(savedChatRows({chats:[{...first,...extra}]}), null)
+  for (const data of [null, {}, {chats,home:'/private'}, {chats:[last,last]},
+    {chats:[first,{...first,partial:true}]}, {chats:[null]}, {chats:Array(4097)}])
+    assert.equal(savedChatRows(data), null)
+})
+test('chat removal binds exactly one file, reviewed ID and operation receipt', () => {
+  const now = 1700000000
+  const row = {id:evidenceVault, partial:false, size:332, sha256:evidenceDigest}
+  const plan = {
+    version:1, plan_id:evidencePin.model, plan_hash:'d'.repeat(64), created_at:now, expires_at:now+1800,
+    caller:'desktop', private_context:evidenceDigest, input:{action:'remove_chat',chat:row.id,partial:false},
+    destination:'RELIQUARY_HOME/chat-history', vault_id:null, device:1, directory:2, baseline:evidenceDigest,
+    effect:'permanent', offline:true, network:false, execution:false, disclosure:false, trust_change:false,
+    permanent:true, download_bytes:0, copy_bytes:0, peak_bytes:0, free_bytes:100,
+    files:[{path:'chat-'+row.id+'.json',size:row.size,sha256:row.sha256}],
+  }
+  const matches = (extra, at = now) => chatRemovalMatches({...plan,...extra}, row, at)
+  assert.ok(matches({}))
+  assert.ok(!matches({},now-1) && !matches({},now+1800))
+  const file = plan.files[0]
+  const partial = {...plan,input:{...plan.input,partial:true},files:[{...file,path:'chat-'+row.id+'.partial'}]}
+  assert.ok(chatRemovalMatches(partial,{...row,partial:true},now))
+  assert.ok(!matches(partial))
+  for (const extra of [{files:[]}, {files:[file,file]}, {vault_id:row.id}, {caller:'cli'}, {deletions:[]},
+    {input:{action:'clear_history'}}, {input:{...plan.input,chat:plan.plan_id}}, {input:{...plan.input,partial:true}},
+    {plan_id:row.id}, {plan_hash:'abc'}, {destination:'/private'}, {effect:'change'}, {permanent:false},
+    {network:true}, {execution:true}, {disclosure:true}, {offline:false}, {trust_change:true}, {copy_bytes:1},
+    {download_bytes:1}, {peak_bytes:1}, {expires_at:now+1801}]) assert.equal(matches(extra),false)
+  for (const extra of [{path:'../'+file.path}, {path:partial.files[0].path}, {size:333}, {sha256:'b'.repeat(64)},
+    {content:'text'}]) assert.equal(matches({files:[{...file,...extra}]}),false)
+  const receipt = {operation_id:plan.plan_id,removed:1}
+  assert.ok(chatRemovalReceipt(receipt,plan))
+  for (const bad of [null, {...receipt,removed:2}, {...receipt,operation_id:row.id}, {...receipt,body:'text'}])
+    assert.equal(chatRemovalReceipt(bad,plan),false)
+})
 test('interrupted deletion distinguishes staged files, empty folders and local records', () => {
   const model = '01900000-0000-7000-8000-000000000001'
   const vault = '01900000-0000-7000-8000-000000000002'

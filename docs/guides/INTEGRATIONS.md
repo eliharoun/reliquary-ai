@@ -317,6 +317,12 @@ conversation, enable local history before starting, omit `--no-history`
 and approve the requested save in the terminal. Clearing the page only
 clears the displayed conversation.
 
+To delete a local copy in the Mac app, open **Drives → Saved chats → Review saved chats**.
+Choose **Review deletion** beside the saved or interrupted chat. Check its ID
+and size, type the exact chat ID and choose **Delete this chat permanently**.
+You can also [delete a single chat from the terminal](CLI.md#delete-saved-chats).
+This leaves other chats and any provider copies alone.
+
 ## Ask a local provider
 
 If a model includes recognized reasoning tags in its answer, Reliquary AI

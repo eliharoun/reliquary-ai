@@ -219,12 +219,131 @@ async function finishDeletion(drive, model) {
   show(0)
 }
 
+const chatID = id => typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)
+const chatDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+const chatSummary = row => chatID(row?.id) && typeof row.partial === 'boolean' &&
+  Number.isSafeInteger(row.size) && row.size >= 0 && row.size <= 2097152 &&
+  chatDigest(row.sha256) && Object.keys(row).length === 4
+
+export function savedChatRows(data) {
+  if (!Array.isArray(data?.chats) || Object.keys(data).length !== 1 || data.chats.length > 4096) return null
+  const ids = new Set()
+  for (const row of data.chats) {
+    if (!chatSummary(row) || ids.has(row.id)) return null
+    ids.add(row.id)
+  }
+  return data.chats.slice().sort((a,b) => a.id > b.id ? -1 : a.id < b.id ? 1 : 0)
+}
+
+export function chatRemovalMatches(plan, row, now = Math.floor(Date.now()/1000)) {
+  if (!chatSummary(row) || plan?.version !== 1 || plan.caller !== 'desktop' ||
+      plan.vault_id !== null || plan.destination !== 'RELIQUARY_HOME/chat-history' ||
+      plan.input?.action !== 'remove_chat' || plan.input.chat !== row.id || plan.input.partial !== row.partial ||
+      Object.keys(plan.input).length !== 3 || plan.effect !== 'permanent' || plan.permanent !== true ||
+      plan.offline !== true || plan.network !== false || plan.execution !== false ||
+      plan.disclosure !== false || plan.trust_change !== false || plan.download_bytes !== 0 ||
+      plan.copy_bytes !== 0 || plan.peak_bytes !== 0 || !chatID(plan.plan_id) || plan.plan_id === row.id ||
+      ![plan.private_context,plan.baseline,plan.plan_hash].every(chatDigest) ||
+      ![plan.created_at,plan.expires_at,now].every(Number.isSafeInteger) ||
+      plan.expires_at - plan.created_at !== 1800 || now < plan.created_at || now >= plan.expires_at ||
+      !Array.isArray(plan.files) || plan.files.length !== 1) return false
+  // Reject other effects, including batch operations, without showing raw plans.
+  const keys = ['version','plan_id','created_at','expires_at','caller','private_context','input','destination',
+    'vault_id','device','directory','baseline','effect','offline','network','execution','disclosure','trust_change',
+    'permanent','download_bytes','copy_bytes','peak_bytes','free_bytes','files','plan_hash']
+  const [file] = plan.files
+  return Object.keys(plan).length === keys.length && keys.every(key => Object.hasOwn(plan,key)) &&
+    [plan.device,plan.directory,plan.free_bytes].every(n => Number.isInteger(n) && n >= 0) &&
+    file?.path === 'chat-' + row.id + (row.partial ? '.partial' : '.json') &&
+    Object.keys(file).length === 3 && file.size === row.size && file.sha256 === row.sha256
+}
+
+export function chatRemovalReceipt(out, plan) {
+  return out?.removed === 1 && chatID(out.operation_id) && out.operation_id === plan?.plan_id &&
+    Object.keys(out).length === 2
+}
+
+function chatDetails(row) {
+  const time = parseInt(row.id.slice(0,13).replace('-',''),16)
+  return el('div','',el('strong','',row.partial ? w.savedChatPartial : w.savedChatComplete),
+    fact(w.savedChatTime,new Date(time).toLocaleString('en-GB')),
+    fact(w.savedChatID,row.id),fact(w.size,bytes(row.size)))
+}
+
+function savedChatsButton() {
+  return button(w.reviewSavedChats, reviewSavedChats, 'reviewSavedChats', 'layers')
+}
+
+async function reviewSavedChats() {
+  if (busy || reviewing) return
+  const result = await request('savedchats',{},w.pending)
+  if (result === undefined) return
+  const rows = savedChatRows(result)
+  if (!rows) return problem('CHECK_INCOMPLETE')
+  const limit = 10
+  function show(start) {
+    const visible = rows.slice(start,start+limit)
+    const end = start + visible.length
+    const entries = visible.map(row => {
+      const review = button(w.reviewRemoveChat, () => {
+        if (!busy && !reviewing && review.isConnected) return reviewRemoveChat(row)
+      },'reviewRemoveChat','trash')
+      review.setAttribute('aria-label',w.reviewRemoveChat + ' · ' + row.id)
+      return el('section','workItem savedChat',chatDetails(row),actions(review))
+    })
+    sheet(w.reviewSavedChats, rows.length ? el('p','muted',w.savedChatsScope) :
+      el('p','savedChatsEmpty',w.savedChatsEmpty),
+      rows.length ? el('p','',format('savedRange',{start:start+1,end,total:rows.length})) : null,
+      ...entries, actions(button(w.back,localData),
+        start ? button(w.savedPrevious,()=>show(start-limit),'savedChatsPrevious') : null,
+        end < rows.length ? button(w.savedNext,()=>show(end),'savedChatsNext') : null, close()))
+  }
+  show(0)
+}
+
+async function reviewRemoveChat(row) {
+  const p = await request('removechat',{chat:row.id,digest:row.sha256,kind:row.partial?'partial':'saved'},w.pending)
+  if (p === undefined) return
+  async function reject() {
+    reviewing = false
+    await request('cancel',{},null)
+    problem('PLAN_CHANGED')
+  }
+  if (!chatRemovalMatches(p,row)) return reject()
+  reviewing = true
+  const typed = el('input','rename confirmation removeChatID')
+  typed.autocomplete = 'off'
+  typed.spellcheck = false
+  const cancel = button(w.cancel,dismiss,'cancelRemoveChat')
+  const apply = button(w.removeChat,async () => {
+    if (busy || !reviewing || !apply.isConnected || apply.disabled || typed.value !== row.id) return
+    if (!chatRemovalMatches(p,row)) return reject()
+    reviewing = false
+    apply.disabled = true
+    const out = await request('approve',{hash:p.plan_hash,confirmation:typed.value})
+    if (out === undefined) return
+    if (!chatRemovalReceipt(out,p))
+      return sheet(w.localData,warning(w.removeChatUncertain),actions(close(),savedChatsButton()))
+    const done = success(w.removedChat)
+    done.classList.add('removedChat')
+    sheet(w.localData,done,fact(w.savedChatID,row.id),fact(w.receipt,out.operation_id),
+      actions(button(w.done,dismiss),savedChatsButton()))
+  },'danger confirmAction confirmRemoveChat')
+  apply.disabled = true
+  typed.oninput = () => { apply.disabled = typed.value !== row.id || !chatRemovalMatches(p,row) }
+  sheet(w.removeChat,el('section','removeChatReview',chatDetails(row),fact(w.checksum,row.sha256),
+    warning(w.removeChatDanger),el('label','',w.typeSingleChat,typed)),actions(cancel,apply))
+  cancel.focus({preventScroll:true})
+  expireReview(apply,p.expires_at)
+}
+
 function localData() {
   sheet(
     w.localData,
     el('p', 'muted', w.chatScope),
     actions(
       close(),
+      savedChatsButton(),
       button(w.clearChats, () => managementReview('clearchats'), 'danger'),
     ),
   )

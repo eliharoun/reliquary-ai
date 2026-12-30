@@ -47,7 +47,10 @@ mod reuse;
 mod storage;
 pub use storage::{StorageHint, storage_hints};
 mod transcripts;
-pub use transcripts::{clear_history, clear_history_plan, desktop_clear_plan};
+pub use transcripts::{
+    clear_history, clear_history_plan, desktop_clear_plan, desktop_remove_chat_plan,
+    remove_chat_plan, saved_chats,
+};
 mod catalogue_writer;
 use catalogue_writer::CatalogueWriter;
 mod profile;
@@ -1508,7 +1511,10 @@ impl Context {
                 client_destination = Some(review.destination);
                 (review.dir, Some(review.vault), review.baseline, review.peak)
             }
-            Input::Restore { .. } | Input::SaveChat | Input::ClearHistory => {
+            Input::Restore { .. }
+            | Input::SaveChat
+            | Input::ClearHistory
+            | Input::RemoveChat { .. } => {
                 return Err(Fault::Invalid);
             }
             Input::Adopt { .. } => {
@@ -3298,7 +3304,10 @@ impl Context {
                 }
                 (v.id, Some(m.id))
             }
-            Input::Restore { .. } | Input::SaveChat | Input::ClearHistory => {
+            Input::Restore { .. }
+            | Input::SaveChat
+            | Input::ClearHistory
+            | Input::RemoveChat { .. } => {
                 return Err(Fault::Invalid);
             }
             Input::Adopt { model, .. } => {

@@ -2495,6 +2495,38 @@ impl Writer<'_> {
         self.verify()
     }
 
+    /// Delete one reviewed transcript or interrupted save. Keep the history
+    /// directory and all other entries, including the other suffix for this ID.
+    pub fn remove_chat(
+        &self,
+        expected: Object,
+        id: uuid::Uuid,
+        partial: bool,
+        stamp: Stamp,
+    ) -> Result<()> {
+        crate::records::id(&id.to_string()).map_err(|_| INVALID)?;
+        let suffix = if partial { "partial" } else { "json" };
+        let name = format!("chat-{id}.{suffix}");
+        self.verify()?;
+        self.dir.require_local_write()?;
+        let folder = self.dir.child("chat-history")?;
+        ensure(folder.identity() == expected)?;
+        folder.require_local_write()?;
+        let file = folder.read(&name)?;
+        folder.check_private_file(&name, &file)?;
+        ensure(Stamp::read(&file)? == stamp)?;
+        self.verify()?;
+        folder.require_local_write()?;
+        folder.check_alias(&name)?;
+        ensure(Stamp::read(&file)? == stamp)?;
+        folder.check_private_file(&name, &file)?;
+        fs::unlinkat(&folder.file, &name, AtFlags::empty())?;
+        folder.file.sync_all()?;
+        ensure(file.metadata()?.nlink() == 0)?;
+        folder.require_local_write()?;
+        self.verify()
+    }
+
     /// Restrict permanent cleanup to the dedicated flat transcript directory.
     pub fn clear_chats(
         &self,
@@ -2517,6 +2549,72 @@ impl Writer<'_> {
         }
         folder.unlink_checked(files, || self.verify())
     }
+}
+
+#[test]
+fn remove_chat_preserves_siblings_and_refuses_substitutions() -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let temp = std::env::temp_dir().canonicalize()?;
+    let name = super::temporary()?;
+    let home = Directory::absolute(&temp)?.mkdir(&name)?;
+    let root = temp.join(name);
+    let writer = home.lock(uuid::Uuid::now_v7())?;
+    let id = uuid::Uuid::now_v7();
+    writer.save_chat(id, b"first", None)?;
+    let folder = home.child("chat-history")?;
+    let expected = folder.identity();
+    let saved = format!("chat-{id}.json");
+    let partial = format!("chat-{id}.partial");
+    folder.put_new(&partial, b"partial")?;
+    let stamp = Stamp::read(&folder.read(&saved)?)?;
+    let interrupted = Stamp::read(&folder.read(&partial)?)?;
+    assert!(
+        writer
+            .remove_chat(home.identity(), id, false, stamp)
+            .is_err()
+    );
+    assert!(writer.remove_chat(expected, id, true, stamp).is_err());
+    writer.remove_chat(expected, id, true, interrupted)?;
+    assert_eq!(Stamp::read(&folder.read(&saved)?)?, stamp);
+    let path = root.join("chat-history").join(&saved);
+    let backup = root.join("original");
+    std::fs::rename(&path, &backup)?;
+    symlink(&backup, &path)?;
+    let remove = |stamp| writer.remove_chat(expected, id, false, stamp);
+    assert!(remove(stamp).is_err());
+    std::fs::remove_file(&path)?;
+    std::fs::hard_link(&backup, &path)?;
+    assert!(remove(stamp).is_err());
+    std::fs::remove_file(&path)?;
+    folder.put_new(&saved, b"first")?;
+    assert!(remove(stamp).is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+    assert!(remove(Stamp::read(&folder.read(&saved)?)?).is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    let current = Stamp::read(&folder.read(&saved)?)?;
+    remove(current)?;
+    assert!(remove(current).is_err());
+    assert_eq!(home.child("chat-history")?.identity(), expected);
+    assert!(folder.entries()?.is_empty());
+    assert_eq!(std::fs::read(backup)?, b"first");
+    let bad = uuid::Uuid::from_u128(7 << 76);
+    let invalid = format!("chat-{bad}.json");
+    folder.put_new(&invalid, b"unrelated")?;
+    let other = Stamp::read(&folder.read(&invalid)?)?;
+    assert!(writer.remove_chat(expected, bad, false, other).is_err());
+    assert_eq!(Stamp::read(&folder.read(&invalid)?)?, other);
+    folder.put_new(&saved, b"untouched")?;
+    let last = Stamp::read(&folder.read(&saved)?)?;
+    let history = root.join("chat-history");
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o755))?;
+    assert!(remove(last).is_err());
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o700))?;
+    std::fs::rename(root.join("lock"), root.join("old-lock"))?;
+    assert!(remove(last).is_err());
+    assert_eq!(Stamp::read(&folder.read(&saved)?)?, last);
+    drop(writer);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

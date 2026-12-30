@@ -14,7 +14,19 @@ struct Review {
     stamps: BTreeMap<String, Stamp>,
 }
 
-fn snapshot(home: &Directory, data: Option<&[u8]>, id: Uuid, time: i64) -> Result<Review> {
+fn snapshot(
+    home: &Directory,
+    data: Option<&[u8]>,
+    selected: Option<&str>,
+    id: Uuid,
+    time: i64,
+) -> Result<Review> {
+    if let Some(chat) = selected {
+        records::id(chat).map_err(|_| Fault::Invalid)?;
+        if data.is_some() {
+            return Err(Fault::Invalid);
+        }
+    }
     home.require_local_write()?;
     let host = home.local_id(false)?;
     let dir = optional(home.child(FOLDER))?;
@@ -77,6 +89,14 @@ fn snapshot(home: &Directory, data: Option<&[u8]>, id: Uuid, time: i64) -> Resul
             if is_dir {
                 return Err(Fault::Damage);
             }
+            if let Some(chat) = selected {
+                if chat != uid {
+                    continue;
+                }
+                if !files.is_empty() {
+                    return Err(Fault::Damage);
+                }
+            }
             d.require_private_data(&path).map_err(|_| Fault::Damage)?;
             let mut file = d.read(&path)?;
             let stamp = Stamp::read(&file)?;
@@ -99,7 +119,16 @@ fn snapshot(home: &Directory, data: Option<&[u8]>, id: Uuid, time: i64) -> Resul
             });
         }
         d.verify()?;
-        (Input::ClearHistory, 0, 0, Effect::Permanent)
+        let input = if let Some(chat) = selected {
+            let file = files.first().ok_or(Fault::Missing)?;
+            Input::RemoveChat {
+                chat: chat.to_owned(),
+                partial: file.path.ends_with(".partial"),
+            }
+        } else {
+            Input::ClearHistory
+        };
+        (input, 0, 0, Effect::Permanent)
     };
     let mut plan = Plan {
         kit: None,
@@ -151,7 +180,7 @@ fn snapshot(home: &Directory, data: Option<&[u8]>, id: Uuid, time: i64) -> Resul
     })
 }
 fn desktop_plan(plan: &mut Plan) -> Result<()> {
-    if plan.input != Input::ClearHistory {
+    if !matches!(plan.input, Input::ClearHistory | Input::RemoveChat { .. }) {
         return Err(Fault::Invalid);
     }
     plan.caller = "desktop".into();
@@ -177,7 +206,11 @@ fn apply(home: &Directory, data: Option<&[u8]>, plan: &Plan, approval: Approval)
         if optional(home.read(&receipt))?.is_some() {
             return Err(Fault::Replay);
         }
-        let mut review = snapshot(home, data, id, plan.created_at)?;
+        let selected = match &plan.input {
+            Input::RemoveChat { chat, .. } => Some(chat.as_str()),
+            _ => None,
+        };
+        let mut review = snapshot(home, data, selected, id, plan.created_at)?;
         if plan.caller == "desktop" {
             desktop_plan(&mut review.plan)?;
         }
@@ -196,15 +229,79 @@ fn apply(home: &Directory, data: Option<&[u8]>, plan: &Plan, approval: Approval)
     home.put_new(&receipt, plan.plan_hash.as_bytes())?;
     match data {
         Some(bytes) => writer.save_chat(id, bytes, review.folder)?,
-        None => writer.clear_chats(review.folder.ok_or(Fault::Changed)?, &review.stamps)?,
+        None => {
+            let folder = review.folder.ok_or(Fault::Changed)?;
+            if let Input::RemoveChat { chat, partial } = &review.plan.input {
+                let [file] = review.plan.files.as_slice() else {
+                    return Err(Fault::Invalid);
+                };
+                let stamp = review.stamps.get(&file.path).ok_or(Fault::Changed)?;
+                writer.remove_chat(
+                    folder,
+                    records::id(chat).map_err(|_| Fault::Invalid)?,
+                    *partial,
+                    *stamp,
+                )?;
+            } else {
+                writer.clear_chats(folder, &review.stamps)?;
+            }
+        }
     }
     Ok(())
 }
 pub fn clear_history_plan(home: &Path, stored: Option<&Plan>) -> Result<Plan> {
+    deletion_plan(home, None, stored)
+}
+
+pub fn remove_chat_plan(home: &Path, chat: &str, stored: Option<&Plan>) -> Result<Plan> {
+    records::id(chat).map_err(|_| Fault::Invalid)?;
+    deletion_plan(home, Some(chat), stored)
+}
+
+pub fn desktop_remove_chat_plan(home: &Path, chat: &str, kind: &str, digest: &str) -> Result<Plan> {
+    let mut plan = remove_chat_plan(home, chat, None)?;
+    let partial = match kind {
+        "partial" => true,
+        "saved" => false,
+        _ => return Err(Fault::Invalid),
+    };
+    if !matches!(plan.input, Input::RemoveChat {partial:p,..} if p == partial)
+        || !matches!(plan.files.as_slice(), [file] if file.sha256 == digest)
+    {
+        return Err(Fault::Changed);
+    }
+    desktop_plan(&mut plan)?;
+    Ok(plan)
+}
+
+pub fn saved_chats(home: &Path) -> Result<Value> {
+    let plan = match clear_history_plan(home, None) {
+        Err(Fault::Missing) => return Ok(json!({"chats":[]})),
+        result => result?,
+    };
+    let mut rows = BTreeMap::new();
+    for file in plan.files {
+        let (name, suffix) = file.path.split_once('.').ok_or(Fault::Damage)?;
+        let id = name.strip_prefix("chat-").ok_or(Fault::Damage)?;
+        let row =
+            json!({"id":id,"partial":suffix=="partial","size":file.size,"sha256":file.sha256});
+        if rows.insert(id.to_owned(), row).is_some() {
+            return Err(Fault::Damage);
+        }
+    }
+    Ok(json!({"chats":rows.into_values().rev().collect::<Vec<_>>()}))
+}
+
+fn deletion_plan(home: &Path, selected: Option<&str>, stored: Option<&Plan>) -> Result<Plan> {
     let dir = Directory::absolute(&host_path(home.to_owned())?)?;
     if let Some(p) = stored {
         let id = records::id(&p.plan_id).map_err(|_| Fault::Invalid)?;
-        if p.input != Input::ClearHistory || p.digest()? != p.plan_hash {
+        let scope = match &p.input {
+            Input::ClearHistory => None,
+            Input::RemoveChat { chat, .. } => Some(chat.as_str()),
+            _ => return Err(Fault::Changed),
+        };
+        if scope != selected || p.digest()? != p.plan_hash {
             return Err(Fault::Changed);
         }
         if optional(dir.read(&format!("{id}.receipt")))?.is_some() {
@@ -214,16 +311,23 @@ pub fn clear_history_plan(home: &Path, stored: Option<&Plan>) -> Result<Plan> {
         if now < p.created_at || now >= p.expires_at {
             return Err(Fault::Expired);
         }
-        let fresh = snapshot(&dir, None, id, p.created_at)?;
+        let fresh = snapshot(&dir, None, selected, id, p.created_at)?;
         if p.plan_hash != fresh.plan.plan_hash {
             return Err(Fault::Changed);
         }
         return Ok(fresh.plan);
     }
-    Ok(snapshot(&dir, None, Uuid::now_v7(), Timestamp::now().as_second())?.plan)
+    Ok(snapshot(
+        &dir,
+        None,
+        selected,
+        Uuid::now_v7(),
+        Timestamp::now().as_second(),
+    )?
+    .plan)
 }
 pub fn clear_history(home: &Path, plan: &Plan, approval: Approval) -> Result<Value> {
-    if plan.input != Input::ClearHistory {
+    if !matches!(plan.input, Input::ClearHistory | Input::RemoveChat { .. }) {
         return Err(Fault::Invalid);
     }
     let dir = Directory::absolute(&host_path(home.to_owned())?)?;
@@ -296,6 +400,7 @@ impl Context {
             let review = snapshot(
                 &local,
                 Some(&raw),
+                None,
                 Uuid::now_v7(),
                 Timestamp::now().as_second(),
             )?;

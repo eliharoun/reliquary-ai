@@ -1170,31 +1170,55 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Ok((0, success("approve", json!(t("agent-approved")), &[])));
     }
     let stored = o.apply_plan.as_deref().map(load).transpose()?;
-    if matches!(o.command, Some(Cmd::ClearHistory))
-        || (o.command.is_none()
-            && stored
-                .as_ref()
-                .is_some_and(|p| p.input == Input::ClearHistory))
-    {
+    let stored_input = stored.as_ref().map(|p| &p.input);
+    // Only an omitted command may infer scope from a plan. Both actions
+    // compare the requested scope with the original before any approval.
+    let history_scope = match (&o.command, stored_input) {
+        (Some(Cmd::ClearHistory { chat }), _) => Some(chat.as_deref()),
+        (None, Some(Input::ClearHistory)) => Some(None),
+        (None, Some(Input::RemoveChat { chat, .. })) => Some(Some(chat.as_str())),
+        (_, Some(Input::ClearHistory | Input::RemoveChat { .. })) => return Err(Fault::Changed),
+        _ => None,
+    };
+    if let Some(chat) = history_scope {
         *action = "clear-history";
         if o.vault.is_some() || o.kit.is_some() {
             return Err(Fault::Invalid);
         }
         let home = home_path()?;
-        let p = clear_history_plan(&home, stored.as_ref())?;
-        let warnings = vec![t("clear-chats-risk")];
+        let (p, risk, next) = if let Some(id) = chat {
+            if !canonical_id(id) {
+                return Err(Fault::Invalid);
+            }
+            (
+                remove_chat_plan(&home, id, stored.as_ref())?,
+                t("remove-chat-risk"),
+                format!("rlq clear-history --chat {id} --dry-run"),
+            )
+        } else {
+            (
+                clear_history_plan(&home, stored.as_ref())?,
+                t("clear-chats-risk"),
+                "rlq clear-history --dry-run".to_owned(),
+            )
+        };
+        if let Some(id) = o.confirm_id.as_deref()
+            && id != p.confirmation()?
+        {
+            return Err(Fault::Invalid);
+        }
         if o.dry_run {
-            return Ok((0, success(action, json!(p), &warnings)));
+            return Ok((0, success(action, json!(p), &[risk])));
         }
         let typed = if interactive {
             emit(true, &presentation::render(&json!(p), o.details))?;
-            line("type-target")?
+            exact_line("type-target")?
         } else if o.yes && o.permanently {
             p.confirmation()?.to_owned()
         } else {
             return Ok((
                 4,
-                json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t("permanent-approval"),"safe":t("clear-chats-risk"),"plan":p,"next":["rlq clear-history --dry-run"]},"warnings":[]}),
+                json!({"schema":1,"action":action,"ok":false,"error":{"code":"NEEDS_APPROVAL","message":t("permanent-approval"),"safe":risk,"plan":p,"next":[next]},"warnings":[]}),
             ));
         };
         if typed != p.confirmation()? {
@@ -1403,7 +1427,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     let annotations = || Context::new(home_path()?, vault.clone(), true);
     let mut resume_check = None;
     let input = match o.command {
-        Some(Cmd::ClearHistory | Cmd::VerifyPrograms { .. } | Cmd::Reports { .. }) => {
+        Some(Cmd::ClearHistory { .. } | Cmd::VerifyPrograms { .. } | Cmd::Reports { .. }) => {
             return Err(Fault::Invalid);
         }
         Some(Cmd::Library {

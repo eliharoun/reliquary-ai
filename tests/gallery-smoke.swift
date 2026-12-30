@@ -237,6 +237,77 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--saved-chats" {
+    let env = ProcessInfo.processInfo.environment
+    let profile = dir.appendingPathComponent("local")
+    let history = profile.appendingPathComponent("chat-history")
+    let target = "019246fc-8dd0-7a40-8c0e-b878580cd080"
+    let sibling = "019246fc-8dd0-7a40-8c0e-b878580cd081"
+    let digest = CommandLine.arguments[3]
+    guard dir.lastPathComponent.hasPrefix("saved-chats-test-"), env["HOME"] == dir.path else { exit(21) }
+    guard env["RELIQUARY_OFFLINE"] == "1", env["RELIQUARY_HOME"] == profile.path else { exit(22) }
+    // Foundation can normalize /private/var to /var. Resolve the root too,
+    // then require both directories beneath it to be the actual named ones.
+    let expected = dir.resolvingSymlinksInPath().appendingPathComponent("local/chat-history")
+    guard history.resolvingSymlinksInPath().path == expected.path else { exit(23) }
+    guard let bytes = try? Data(contentsOf: history.appendingPathComponent("chat-\(target).json")),
+      bytes == Data(#"{"version":1,"turns":[["private-question-0","private-answer"]]}"#.utf8),
+      SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == digest
+    else { exit(24) }
+    check("""
+      const privateCheck=()=>{
+        if(['private-question','private-answer','saved-chats-test-'].some(v=>one('dialog').textContent.includes(v)))
+          throw Error('private chat content exposed')
+      }
+      const rows=()=>Array.from(document.querySelectorAll('.savedChat'))
+      await wait(()=>one('[data-page=drives]'))
+      click('[data-page=drives]')
+      await wait(()=>one('.localData'))
+      for(const cancel of [true,false]){
+        click('.localData')
+        click('.reviewSavedChats')
+        await wait(()=>rows().length===2)
+        privateCheck()
+        if(!rows()[0].textContent.includes(sibling)||!rows()[1].textContent.includes(target))
+          throw Error('wrong chat list')
+        rows()[1].querySelector('.reviewRemoveChat').click()
+        await wait(()=>one('.removeChatReview'))
+        privateCheck()
+        const review=one('.removeChatReview').textContent
+        const apply=one('.confirmRemoveChat'), input=one('.removeChatID')
+        if(!review.includes(target)||!review.includes(digest)||review.includes(sibling)||
+          input.value||!apply.disabled||document.activeElement!==one('.cancelRemoveChat'))
+          throw Error('incorrect deletion review')
+        for(const value of [sibling,target+' ',target]){
+          input.value=value
+          input.dispatchEvent(new Event('input'))
+          if(apply.disabled!==(value!==target))throw Error('chat confirmation mismatch')
+        }
+        if(cancel){
+          click('.cancelRemoveChat')
+          await wait(()=>!one('dialog[open]'))
+        }else apply.click()
+      }
+      await wait(()=>one('.removedChat'))
+      privateCheck()
+      if(!one('dialog').textContent.includes(target))throw Error('wrong receipt')
+      click('.reviewSavedChats')
+      await wait(()=>rows().length===1)
+      privateCheck()
+      if(!rows()[0].textContent.includes(sibling)||one('dialog').textContent.includes(target))
+        throw Error('wrong remaining chat')
+      """, arguments: ["target": target, "sibling": sibling, "digest": digest]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0,
+          observedOperations == ["list", "savedchats", "removechat", "cancel",
+            "savedchats", "removechat", "approve", "savedchats"]
+        else { print(observedOperations); exit(10) }
+        print("Native saved chat removal passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--reports" {
     let environment = ProcessInfo.processInfo.environment
     let root = dir.resolvingSymlinksInPath().path
