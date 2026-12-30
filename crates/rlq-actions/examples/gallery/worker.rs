@@ -617,6 +617,12 @@ enum Request {
         evidence: String,
         expected: String,
     },
+    Inspectdonors {
+        model: String,
+        evidence: String,
+        expected: String,
+        donors: String,
+    },
     Emergency {
         model: String,
         evidence: String,
@@ -2441,6 +2447,16 @@ impl Session {
                 expected,
             } => {
                 return independent_check(&model, &evidence, Some(&expected));
+            }
+            Request::Inspectdonors {
+                model,
+                evidence,
+                expected,
+                donors,
+            } => {
+                let from: Vec<String> =
+                    serde_json::from_str(&donors).map_err(|_| Fault::Invalid)?;
+                return independent_check_with_donors(&model, &evidence, &expected, &from);
             }
             Request::Emergency {
                 model,

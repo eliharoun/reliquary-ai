@@ -61,6 +61,7 @@ fn ensure(ok: bool) -> Result<()> {
 pub use crate::proof::Proof;
 use crate::proof::{EvidenceFiles, check_acceptance, limited, maybe};
 pub use crate::reader::Check;
+use crate::reader::donors::{coverage, separate_evidence};
 use crate::reader::{COPY, INDEX, Pages, Tree, observations, page, standalone_observation, walk};
 /// Digest exactly the observed bytes through the handle used for parsing.
 pub fn checked_digest(file: File, stamp: Stamp) -> Result<String> {
@@ -1710,29 +1711,6 @@ fn replica_inputs<'a>(
     })
 }
 
-fn coverage(
-    reference: &Reference,
-    dir: &Directory,
-    check: &Check,
-    sources: &[Tree<'_>],
-    reader: Option<Pages>,
-) -> Result<Vec<scan::WindowDeficit>> {
-    if check.report.index_valid.contains(&true) && (check.report.deficit == 0 || sources.is_empty())
-    {
-        return Ok(check.report.deficit_windows.clone());
-    }
-    let Some(reader) = reader else {
-        return Ok(Vec::new());
-    };
-    let tree = Tree::open(dir)?;
-    let deficit = reference.deficit(&tree, &sources.iter().collect::<Vec<_>>(), reader)?;
-    tree.stable()?;
-    for source in sources {
-        source.stable()?;
-    }
-    Ok(deficit)
-}
-
 pub fn preflight_replica(
     (src, dir): Origin<'_>,
     local: &Directory,
@@ -2209,18 +2187,6 @@ pub struct RestorePaths<'a> {
 }
 // An exported reference cannot also be a subtree of a supplying copy,
 // or contain one. Check open ancestors even when path spellings differ.
-fn separate_evidence(
-    evidence: &Directory,
-    source: &Directory,
-    donors: &[(Directory, Check)],
-) -> Result<()> {
-    evidence.separate(source)?;
-    for (dir, _) in donors {
-        evidence.separate(dir)?;
-    }
-    Ok(())
-}
-
 impl RestorePaths<'_> {
     fn destination(&self, parent: &Directory) -> Result<()> {
         parent.controlled()?;
@@ -2329,37 +2295,6 @@ impl Proof {
             authorize()
         })
     }
-    fn restore_reader(
-        &self,
-        evidence: &Directory,
-        dir: &Directory,
-        check: &Check,
-        donors: &[(Directory, Check)],
-    ) -> Result<Option<Pages>> {
-        separate_evidence(evidence, dir, donors)?;
-        ensure(
-            check.pin == *self.reference.pin()
-                && !check.replicas.contains(&Replica::Altered)
-                && donors
-                    .iter()
-                    .all(|(_, c)| c.pin == check.pin && c.replicas == [Replica::Valid; 4]),
-        )?;
-        if let Some(file) = maybe(evidence.read("index.bin"))? {
-            return Pages::new(file).map(Some);
-        }
-        for (folder, found) in
-            std::iter::once((dir, check)).chain(donors.iter().map(|(d, c)| (d, c)))
-        {
-            for (valid, path) in found.report.index_valid.iter().zip([INDEX, COPY]) {
-                if *valid {
-                    return page(folder, path)?.ok_or(BAD).map(Some);
-                }
-            }
-        }
-        ensure(check.report.differing_files == 0 && check.report.lengths_changed == 0)?;
-        Ok(None)
-    }
-
     /// A source scan without an index only checked whole files. Prove that
     /// external hashes or donors actually suffice before requesting approval.
     pub fn preflight_restore(
@@ -2369,12 +2304,7 @@ impl Proof {
         check: &Check,
         donors: &[(Directory, Check)],
     ) -> Result<Vec<scan::WindowDeficit>> {
-        let reader = self.restore_reader(evidence, dir, check, donors)?;
-        let sources = donors
-            .iter()
-            .map(|(d, _)| Tree::open(d))
-            .collect::<Result<Vec<_>>>()?;
-        let deficits = coverage(&self.reference, dir, check, &sources, reader)?;
+        let deficits = self.measure_restore(evidence, dir, check, donors, false)?;
         check_standalone(dir, check)?;
         for (other, approved) in donors {
             check_standalone(other, approved)?;

@@ -3638,12 +3638,19 @@ struct Kit {
 #[cfg(any(unix, windows))]
 fn recovery(k: Kit) -> Result<(u8, Value)> {
     if k.verb == "verify" {
-        if k.to.is_some() || !k.from.is_empty() || k.yes || k.dry_run || k.apply_plan.is_some() {
+        if k.to.is_some() || k.yes || k.dry_run || k.apply_plan.is_some() {
             return Err(Fault::Invalid);
         }
-        let report = match k.evidence.as_deref() {
-            Some(path) => independent_check(&k.model, path, k.identity_sha256.as_deref())?,
-            None => match inspect_unconfirmed_model(&k.model) {
+        let report = match (k.evidence.as_deref(), k.from.is_empty()) {
+            (None, false) => return Err(Fault::Invalid),
+            (Some(path), false) => independent_check_with_donors(
+                &k.model,
+                path,
+                k.identity_sha256.as_deref().ok_or(Fault::Invalid)?,
+                &k.from,
+            )?,
+            (Some(path), true) => independent_check(&k.model, path, k.identity_sha256.as_deref())?,
+            (None, true) => match inspect_unconfirmed_model(&k.model) {
                 Ok(report) => report,
                 Err(fault) => return Ok(error("recovery.verify", fault)),
             },
@@ -3672,6 +3679,31 @@ fn recovery(k: Kit) -> Result<(u8, Value)> {
     {
         restore(k)
     }
+}
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn donor_checks_require_independent_evidence_before_filesystem_access() -> Result<()> {
+    let args = [
+        "rlq-recover",
+        "verify",
+        "model",
+        "--from",
+        "first",
+        "--from",
+        "second",
+    ];
+    let verify = |extra: &[&str]| -> Result<Kit> {
+        Kit::try_parse_from(args.iter().chain(extra).copied()).map_err(|_| Fault::Invalid)
+    };
+    assert_eq!(recovery(verify(&[])?), Err(Fault::Invalid));
+    assert_eq!(
+        recovery(verify(&["--evidence", "proof"])?),
+        Err(Fault::Invalid)
+    );
+    assert!(verify(&["--identity-sha256", &"0".repeat(64)]).is_err());
+    let kit = verify(&["--evidence", "proof", "--identity-sha256", &"0".repeat(64)])?;
+    assert_eq!(kit.from, ["first", "second"]);
+    Ok(())
 }
 #[cfg(unix)]
 fn restore(k: Kit) -> Result<(u8, Value)> {

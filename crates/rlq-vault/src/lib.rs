@@ -24,12 +24,12 @@ pub use proof::verify_model;
 #[cfg(any(unix, windows))]
 pub use reader::Check;
 #[cfg(any(unix, windows))]
-pub use reader::inspect_model;
-#[cfg(any(unix, windows))]
 pub use reader::inventory::{
     Connected, HeaderView, KitContents, ListedRecord, RecoveryInventory, StagingReport,
     inventory_unconfirmed,
 };
+#[cfg(any(unix, windows))]
+pub use reader::{donors::verify_with_donors, inspect_model};
 
 pub fn protection(lengths: &[u64]) -> Result<(u64, u64), fsx::Failure> {
     let layout = rlq_repair::Layout::new(lengths)

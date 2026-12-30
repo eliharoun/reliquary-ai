@@ -4,6 +4,54 @@ export function emergencyDigest(text) {
   return /^[0-9a-f]{64}$/.test(value) ? value : null
 }
 
+function coverageWindows(rows, missing) {
+  if (!Number.isSafeInteger(missing) || missing < 0 || !Array.isArray(rows)) return null
+  const counts = new Map()
+  let previous = -1, total = 0
+  for (const row of rows) {
+    if (!row || Object.keys(row).length !== 2 || !Number.isSafeInteger(row.window) ||
+      row.window <= previous || !Number.isSafeInteger(row.blocks) || row.blocks < 1 ||
+      row.blocks > 4096) return null
+    previous = row.window
+    counts.set(row.window,row.blocks)
+    total += row.blocks
+  }
+  return total === missing ? counts : null
+}
+
+export function donorCoverageMatches(reply,s) {
+  const r = s.report, c = reply?.donor_coverage
+  const id = value => typeof value === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
+  const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+  if (!c || Object.keys(c).length !== 3 || !Array.isArray(s.donors) ||
+    c.donors !== s.donors.length || c.donors < 1 || c.donors > 32 ||
+    !digest(s.expected) || r?.identity_sha256 !== s.expected || r.altered !== false ||
+    !id(r.pin?.model) || !id(r.pin.vault) || !['fingerprint','content','record'].every(k => digest(r.pin[k])) ||
+    !['vault','model','fingerprint','content','record'].every(k => reply.pin?.[k] === r.pin[k]) ||
+    !['identity_sha256','altered','intact','damaged_blocks','repair_blocks_damaged','deficit',
+      'external_index'].every(k => r[k] === reply[k])) return false
+  const combined = coverageWindows(c.deficit_windows,c.missing_blocks)
+  if (!combined || (r.intact && c.missing_blocks)) return false
+  // A donor can supply the only authenticated index. In that case the
+  // original inspection still has no per-window figures to compare.
+  if (r.deficit === null) return r.deficit_windows === null && reply.deficit_windows === null
+  const before = coverageWindows(r.deficit_windows,r.deficit)
+  const after = coverageWindows(reply.deficit_windows,reply.deficit)
+  return !!before && !!after && [...before].every(([k,n]) => after.get(k) === n) &&
+    [...combined].every(([k,n]) => n <= (before.get(k) ?? 0))
+}
+
+function donorCoverageView(c) {
+  return el('section','workItem donorCoverage',
+    fact(w.coverageCount,c.donors),fact(w.coverageMissing,c.missing_blocks),
+    c.missing_blocks ? warning(w.deficitHelp) : success(w.coverageEnough),
+    ...c.deficit_windows.slice(0,32).map(row => el('div','donorCoverageWindow',
+      fact(format('repairWindow',{number:row.window}),row.blocks))),
+    c.deficit_windows.length > 32 ? raw(w.allDeficits,c.deficit_windows) : null,
+    el('p','muted',w.coverageNote))
+}
+
 export function emergencyMatches(p, s) {
   const i = p.input
   const r = s.report
@@ -36,6 +84,7 @@ async function emergencyRestore() {
     return button(title, async () => {
       const path = await request('emergencyPick', { role }, null)
       if (!path) return
+      s.coverage = null
       if (role === 'donor') s.donors.push(path)
       else s[role] = path
       if (role === 'evidence') s.model = null
@@ -69,11 +118,11 @@ async function emergencyRestore() {
       s.model ? fact(w.source, s.model) : null,
       actions(close(), inspect))
   }
-  function startFailure(reply, retry) {
+  function startFailure(reply, retry, hint = w.emergencyRetry) {
     const short = reply.deficit > 0 && Array.isArray(reply.deficit_windows)
     sheet(w.recoveryBlocked,
       warning(short ? format('deficitTotal', { count: reply.deficit }) : w[reply.error] || w.wrong),
-      el('p', '', short ? w.deficitHelp : reply.error === 'NOT_ENOUGH_SPACE' ? w.spaceHint : w.emergencyRetry),
+      el('p', '', short ? w.deficitHelp : reply.error === 'NOT_ENOUGH_SPACE' ? w.spaceHint : hint),
       ...(short ? reply.deficit_windows.slice(0, 32).map((row) =>
         fact(format('repairWindow', { number: row.window }), row.blocks)) : []),
       short && reply.deficit_windows.length > 32 ? raw(w.allDeficits, reply.deficit_windows) : null,
@@ -86,7 +135,21 @@ async function emergencyRestore() {
   }
   function options() {
     const r = s.report
+    const inspect = button(w.inspectDonors, async () => {
+      if (busy || !inspect.isConnected || !s.donors.length) return
+      s.coverage = null
+      const reply = await request('inspectdonors', { expected: s.expected }, w.ready, (error) =>
+        startFailure(error, options, w.coverageRetry))
+      if (!reply) return
+      if (!donorCoverageMatches(reply,s)) return problem('PLAN_CHANGED')
+      s.coverage = reply.donor_coverage
+      options()
+      const result = dialog.querySelector('.donorCoverage')
+      result.tabIndex = -1
+      result.focus()
+    }, 'inspectDonors')
     const preview = primary(w.previewEmergency, async () => {
+      s.coverage = null
       const p = await request('emergency', { expected: s.expected }, w.pending, (reply) =>
         startFailure(reply, options))
       if (!p) return
@@ -108,6 +171,7 @@ async function emergencyRestore() {
       r.omitted_files ? el('p', '', format('omittedFiles', { count: r.omitted_files })) : null,
       r.unexpected_files ? warning(w.unexpectedFiles) : null,
       r.damaged_blocks == null ? el('p', '', w.unknownBlocks) : fact(w.emergencyBlocks, r.damaged_blocks),
+      r.deficit == null ? null : fact(w.coveragePrimary, r.deficit),
       r.external_index ? el('p', '', w.externalIndex) : null,
       raw(w.technical, r),
       ...(!r.altered ? [
@@ -116,6 +180,7 @@ async function emergencyRestore() {
           const label = format('donorNumber', { number: index + 1 })
           const remove = button(w.remove, async () => {
             if (await request('emergencyRemove', { index: String(index) }, null)) {
+              s.coverage = null
               s.donors.splice(index, 1)
               options()
             }
@@ -123,7 +188,9 @@ async function emergencyRestore() {
           remove.setAttribute('aria-label', w.remove + ' ' + label)
           return el('div', '', fact(label, path), remove)
         }),
-        s.donors.length < 32 ? actions(pick('donor', w.addSealed, 'addSealed')) : null,
+        actions(s.donors.length < 32 ? pick('donor', w.addSealed, 'addSealed') : null,
+          s.donors.length ? inspect : null),
+        s.coverage ? donorCoverageView(s.coverage) : s.donors.length ? el('p','muted',w.coverageCheck) : null,
         el('p', '', w.emergencyOutput), actions(pick('folder', w.pickOutput, 'pickOutput')),
         s.folder ? fact(w.destination, s.folder + '/Recovered model') : null,
       ] : []),

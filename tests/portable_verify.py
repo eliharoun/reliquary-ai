@@ -144,6 +144,97 @@ def windows_full_checks(root, build, env, snapshot, status, fault):
             assert row["damaged_blocks"] == 1 and row["repair_blocks_damaged"] == 2
 
 
+def donor_checks(root, run):
+    model, proof = sample(root)
+    left = shutil.copytree(model, root / "private_left")
+    right = shutil.copytree(model, root / "private_right")
+    args = [model, "--evidence", proof, "--identity-sha256", IDENTITY]
+
+    def coverage(primary, *donors, missing=0, plain=False):
+        flags = [flag for donor in donors for flag in ("--from", donor)]
+        status = 0 if primary["intact"] else 6
+        result = run("verify", *args, *flags, code=status)
+        if status:
+            assert result["code"] == "DAMAGED"
+            result = result["inspection"]
+        windows = [dict(window=0, blocks=missing)] if missing else []
+        assert result == dict(primary, donor_coverage=dict(
+            donors=len(donors), missing_blocks=missing, deficit_windows=windows))
+        if plain:
+            text = run("verify", *args, *flags, code=status, plain=True)
+            assert f"Donor copies checked  {len(donors)}".encode() in text
+            assert f"Missing blocks after combining copies  {missing}".encode() in text
+            assert b"Coverage is an estimate. No files were repaired." in text
+            assert b"private_" not in text
+            if status:
+                assert b"Additional distinct blocks needed  2" in text
+                assert b"Window 0  Missing blocks 2" in text
+                assert (b"Window 0  Missing blocks 1" in text) == (missing == 1)
+
+    def refused(*selection, code=2):
+        error = run("verify", *selection, code=code)
+        assert "inspection" not in error and "private_" not in json.dumps(error)
+
+    clean = run("verify", *args)
+    assert clean["intact"] and "donor_coverage" not in clean
+    coverage(clean, left, plain=True)
+    # Even when the primary has no shortage, do not accept a donor with
+    # conflicting or missing signed metadata.
+    signature = left / "repair/model.json.sig.copy"
+    saved = signature.read_bytes()
+    signature.write_bytes(b"other")
+    refused(*args, "--from", left, code=6)
+    signature.unlink()
+    refused(*args, "--from", left, code=6)
+    signature.write_bytes(saved)
+    refused(model, "--from", left)
+    refused(model, "--evidence", proof, "--from", left)
+    refused(*args[:-1], "invalid", "--from", left)
+    refused(*args[:-1], "0" * 64, "--from", left, code=6)
+    for bad in (model, model.parent, model / "files", proof, left.name, left / ".." / right.name):
+        refused(*args, "--from", bad)
+    for duplicate in (left, left / "repair"):
+        refused(*args, "--from", left, "--from", duplicate)
+    for flags in (["--yes"], ["--dry-run"], ["--to", root / "unwanted"]):
+        refused(*args, "--from", left, *flags)
+    refused(*args, *(flag for n in range(33) for flag in ("--from", root / str(n))))
+
+    # Neither donor alone supplies both missing positions. Duplicate good
+    # positions in different folders must not count as distinct blocks.
+    for folder in (model, left, right):
+        (folder / "repair/recovery.bin").write_bytes(b"x" * 131072)
+    (model / "files/payload").write_bytes(b"x" * 65537)
+    (left / "files/payload").write_bytes(bytes(65536) + b"x")
+    (right / "files/payload").write_bytes(b"x" * 65536 + bytes(1))
+    same = shutil.copytree(left, root / "private_same")
+    damaged = run("verify", *args, code=6)["inspection"]
+    assert damaged["deficit"] == damaged["damaged_blocks"] == 2
+    coverage(damaged, left, missing=1, plain=True)
+    coverage(damaged, right, missing=1)
+    coverage(damaged, left, same, missing=1)
+    coverage(damaged, left, right, plain=True)
+    coverage(damaged, right, left)
+
+    # Simulate a separately pinned index-free export. Only the last donor's
+    # backup index survives. Its presence must not upgrade the primary report.
+    (proof / "index.bin").unlink()
+    identity = proof / "identity.json"
+    record = json.loads(identity.read_bytes())
+    record["export_files"]["with_index"] = False
+    identity.write_bytes(json.dumps(record, sort_keys=True, separators=(",", ":")).encode())
+    args[-1] = sha256(identity.read_bytes()).hexdigest()
+    for folder in (model, left, right):
+        (folder / "repair/index.bin").write_bytes(b"bad")
+        if folder != right:
+            (folder / "repair/index.copy.bin").write_bytes(b"bad")
+    unindexed = run("verify", *args, code=6)["inspection"]
+    assert unindexed["deficit"] is None and not unindexed["external_index"]
+    coverage(unindexed, left, right)
+    refused(*args, "--from", left, code=6)
+    (proof / "model.json.sig").write_bytes(b"broken")
+    refused(*args, "--from", right, code=6)
+
+
 def exercise(root, build):
     model, proof = sample(root)
     binary = "rlq-recover.exe" if os.name == "nt" else "rlq-recover"
@@ -354,7 +445,8 @@ def exercise(root, build):
     assert run("verify", *args)["intact"]
     (proof / "model.json.sig").write_bytes(b"broken")
     assert "inspection" not in run("verify", *args, code=6)
-    print("Standalone v1 identity, link refusal, external index and read-only checks passed")
+    donor_checks(root / "donors", run)
+    print("Standalone v1 identity, link refusal, external index and read-only donor checks passed")
 
 
 if __name__ == "__main__":

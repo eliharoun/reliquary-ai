@@ -255,7 +255,54 @@ pub fn independent_check(
     }
     let (c, external, identity_sha256) =
         rlq_vault::verify_model(model, evidence, expected).map_err(evidence_error)?;
-    let mut report = standalone_report(&c, external);
+    independent_report(&c, external, &identity_sha256)
+}
+
+/// Measure the remaining shortage across copies. Donor coverage cannot
+/// change the integrity or trust result for the primary model.
+#[cfg(any(unix, windows))]
+pub fn independent_check_with_donors(
+    model: &str,
+    evidence: &str,
+    expected: &str,
+    donors: &[String],
+) -> Result<serde_json::Value> {
+    if !(1..=32).contains(&donors.len()) {
+        return Err(Fault::Invalid);
+    }
+    validate_identity_digest(expected)?;
+    let model = export_path(model)?;
+    let evidence = export_path(evidence)?;
+    let mut paths = vec![model];
+    for path in std::iter::once(Ok(evidence)).chain(donors.iter().map(|d| export_path(d))) {
+        let path = path?;
+        if paths
+            .iter()
+            .any(|p| p.starts_with(path) || path.starts_with(p))
+        {
+            return Err(Fault::Invalid);
+        }
+        paths.push(path);
+    }
+    let donors = paths.get(2..).ok_or(Fault::Invalid)?;
+    let (check, external, windows) =
+        rlq_vault::verify_with_donors(model, evidence, expected, donors).map_err(evidence_error)?;
+    let missing = windows.iter().try_fold(0u64, |sum, row| {
+        sum.checked_add(row.blocks).ok_or(Fault::Invalid)
+    })?;
+    let mut report = independent_report(&check, external, expected)?;
+    report.as_object_mut().ok_or(Fault::Invalid)?.insert("donor_coverage".into(),
+        serde_json::json!({"donors":donors.len(),"missing_blocks":missing,"deficit_windows":windows}));
+    Ok(report)
+}
+
+#[cfg(any(unix, windows))]
+fn independent_report(
+    c: &rlq_vault::Check,
+    external: bool,
+    identity_sha256: &str,
+) -> Result<serde_json::Value> {
+    let mut report = standalone_report(c, external);
     let fields = report.as_object_mut().ok_or(Fault::Invalid)?;
     fields.insert("identity_sha256".into(), identity_sha256.into());
     fields.insert("intact".into(), c.intact().into());

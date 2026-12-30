@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Check combined recovery coverage before choosing a destination · 29 December 2026
+
+D682 Added standalone verify --from, Mac Check combined coverage, native picker binding and recovery guidance. Passed 629 workspace tests with 66 ignored, 93 Node tests, focused donor and substitution tests, isolated offline verifier, multi-copy rescue, evidence, interrupted trash restore and desktop worker checks. Initial Mac walkthrough loaded the previous controls during implementation. Final native run passed coverage before destination, removal, cancellation and verified restore. Corrected a test indexing lint. Apple silicon formatting, Clippy, dependency, schema, language, policy and diff checks passed. Windows MSVC cross-Clippy passed for vault and no-default-feature CLI. Windows execution, restoration support and gates pending.
+
 ## 1.7 • Filter pinned Hub downloads and review omitted files in the Mac gallery · 29 December 2026
 
 D681 Passed focused Rust selection, 92 gallery tests, local HTTPS filtering and runtime fetch, two focused native Mac walkthroughs including edit and verified save, and workspace (626 passed, 66 ignored). The second walkthrough also checked invalid input and both pages of omissions. Formatting, Clippy, policy, dependency, schema, language and diff checks passed. Full large previews and the initial native helper preview stopped on NOT_ENOUGH_SPACE with 3.57 GB free against 7.34 GB required. The explicit --source-checks --native mode covers the smaller cases and verifies zero helper and recommendation requests. Default full checks still require sufficient storage. No live account or acceptance gate used.

@@ -222,7 +222,7 @@ You can check and restore a sealed folder even on a Mac with no registered drive
 1. Open **Drives → Restore to a folder**. Paste your saved SHA-256 and click **Choose exported records**. Select the export folder containing `identity.json`.
 2. Click **Choose sealed model**. Select the folder containing `files` and `repair`, usually under `models` in the original vault. Do not select the weights file or the entire vault.
 3. Choose **Check against records**. You can close the report without writing anything. If the records conflict, keep the original files and locate the matching export.
-4. If available, use **Add a backup folder** to supply other sealed copies of the same signed record. Choose up to 32 in the order to read them. If the preview shows a shortage, add a copy with intact blocks in the listed repair window.
+4. Use **Add a backup folder** for each additional sealed copy of the same signed record, up to 32. Choose **Check combined coverage** to see whether the copies cover the damaged blocks before choosing a destination. If the check shows a shortage, add a copy with intact blocks in the listed repair window and check again. A zero shortage means you can try a restore. Your original remains unchanged.
 5. Choose a private destination folder outside any vault on healthy storage. The app will create **Recovered model** inside it. If that name already exists, choose another parent folder.
 6. Choose **Review folder restore**. Check the paths, digest and required space. **Cancel** returns to the selection without writing. **Restore new copy** creates and checks the recovered folder.
 
@@ -245,6 +245,24 @@ Experimental Windows builds support read-only `rlq-recover verify`. Use exact lo
 ```powershell
 rlq-recover verify 'E:\models\example' --evidence 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest
 ```
+
+#### Check whether damaged copies can help each other
+
+Before you restore, you can measure how many blocks are still missing across your copies. Use the SHA-256 of `identity.json` that you saved separately when you exported the evidence. Keep all drives connected and avoid changing any files during the check.
+
+```sh
+rlq-recover verify /drive-a/sealed-model \
+  --evidence /records/model-evidence --identity-sha256 "$RETAINED_DIGEST" \
+  --from /drive-b/sealed-model --from /drive-c/sealed-model
+```
+
+On Windows, add `--from 'F:\models\example'` to the PowerShell command above. Repeat `--from` for up to 32 other sealed folders. Each must have the same signed record and both copies of its signature and manifest. Use separate, non-overlapping folders. At least one authenticated index must survive in the export, the original folder or another copy.
+
+Read **Missing blocks after combining copies** separately from the first folder’s result. Zero means the available blocks cover each recovery window. The utility has not reconstructed or written any files. A positive count means you need more distinct good blocks in the listed windows. A second copy with the same damage may add nothing.
+
+The original folder still returns exit 6 if damaged. With `--json`, look for `donor_coverage` in `error.inspection` when damaged or in `data` when intact. If the combined count is absent, the check did not establish coverage. Keep every copy until you have restored and verified the result on healthy storage.
+
+#### Restore to a new folder
 
 If both local copies of `model.json` are missing, the separate export can
 supply the signed record. The tool compares each surviving record and

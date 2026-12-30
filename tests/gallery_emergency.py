@@ -1,9 +1,11 @@
 """Standalone desktop recovery requires an independent identity and a new destination."""
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -38,6 +40,7 @@ def exercise(root):
     donor = root / "donor"
     shutil.copytree(model, donor)
     inspect = dict(op="inspectsealed", model=str(model), evidence=str(proof), expected=expected)
+    coverage = dict(inspect, op="inspectdonors", donors=json.dumps([str(donor)]))
     restore = dict(inspect, op="emergency", folder=str(folder), donors="[]")
 
     # Simulate a registered mount path now occupied by an unrelated empty folder.
@@ -80,7 +83,7 @@ def exercise(root):
         before = snapshot(root)
         report = send(**inspect)
         assert report["intact"] and report["identity_sha256"] == expected
-        for fields in (inspect, restore):
+        for fields in (inspect, coverage, restore):
             send(**{k: v for k, v in fields.items() if k != "expected"}, error="INVALID_INPUT")
             for value in (None, "", "A" * 64, expected[1:], "g" * 64):
                 send(**dict(fields, expected=value), error="INVALID_INPUT")
@@ -91,6 +94,9 @@ def exercise(root):
         for values in (None, "{}", [], "", "[1]", json.dumps([str(donor)] * 33),
                        json.dumps([str(model)]), json.dumps([str(donor)] * 2), '["relative"]'):
             send(**dict(restore, donors=values), error="INVALID_INPUT")
+            send(**dict(coverage, donors=values), error="INVALID_INPUT")
+        send(**dict(coverage, donors="[]"), error="INVALID_INPUT")
+        send(**dict(coverage, folder=str(folder)), error="INVALID_INPUT")
         for path in (unused, proof, model, donor / "files", vault / "models"):
             send(**dict(restore, folder=str(path)), error="INVALID_INPUT")
         assert before == snapshot(root) and not unused.exists()
@@ -104,9 +110,15 @@ def exercise(root):
         report = send(**inspect)
         assert not report["intact"] and report["damaged_blocks"] == 3
         assert report["external_index"] and report["deficit"] == 1
+        assert send(**coverage) == dict(report, donor_coverage=dict(
+            donors=1, missing_blocks=0, deficit_windows=[]))
+        assert before == snapshot(root) and not unused.exists()
         failure = send(**restore, error="DAMAGED")
         assert failure["deficit_windows"] == [dict(window=0, blocks=1)]
         restore["donors"] = json.dumps([str(donor)])
+        held = send(**restore)
+        assert send(**coverage)["donor_coverage"]["missing_blocks"] == 0
+        approve(held, "PLAN_USED")
         plan = send(**restore)
         assert plan["offline"] and plan["caller"] == "desktop"
         assert not any(plan[k] for k in ("network", "execution", "disclosure", "permanent", "trust_change"))
@@ -167,6 +179,16 @@ def exercise(root):
         assert before == snapshot(vault, donor, proof, home) and not unused.exists()
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0
+    if "--native" in sys.argv:
+        from gallery_host import compile_host
+        output = root / "native"
+        output.mkdir(mode=0o700)
+        compile_host(root, os.environ)
+        before = snapshot(vault, donor, proof, home)
+        subprocess.run([root / "preview", root, "--emergency", expected, proof, model, output, donor],
+                       env={**os.environ, **env(unused)}, timeout=90, check=True)
+        assert not unused.exists() and before == snapshot(vault, donor, proof, home)
+        assert (output / "Recovered model/files/weights").read_bytes() == payload
 
 
 if __name__ == "__main__":

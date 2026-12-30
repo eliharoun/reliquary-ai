@@ -1,4 +1,5 @@
 //! Read-only model tree, index and standalone recovery verification.
+pub(crate) mod donors;
 pub(crate) mod inventory;
 use crate::{
     fsx::{Directory, Failure, Stamp},
@@ -279,7 +280,6 @@ pub(crate) fn standalone_observation(
     ))
 }
 impl Proof {
-    #[cfg(unix)]
     pub fn scan(&self, dir: &Directory) -> Result<Check> {
         self.scan_inner(dir, None).map(|(check, _)| check)
     }

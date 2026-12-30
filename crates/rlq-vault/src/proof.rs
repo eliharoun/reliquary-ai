@@ -169,8 +169,8 @@ impl Proof {
         ))
     }
 
-    #[cfg(unix)]
     pub(crate) fn recheck_files(&self, folder: &Directory) -> Result<()> {
+        #[cfg(unix)]
         folder.verify()?;
         self.held.recheck(folder)
     }

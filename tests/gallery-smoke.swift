@@ -1907,6 +1907,16 @@ func smoke(_ host: Host) {
       await wait(()=>one('.pickOutput') && one('dialog').innerText.includes(digest))
       if(!one('dialog').innerText.includes('files/weights') || !one('.previewEmergency').disabled)
         throw Error('missing damaged file or implicit destination')
+      await rejectPaths('inspectdonors')
+      await press('.addSealed')
+      await press('.inspectDonors')
+      await wait(()=>one('.donorCoverage'))
+      if(!one('.donorCoverage').innerText.includes('Enough distinct blocks')||
+        !one('.previewEmergency').disabled||one('.applyEmergency')||
+        !one('dialog').innerText.includes('files/weights'))throw Error('coverage changed primary status or destination')
+      await press('.removeSealed')
+      await wait(()=>!one('.removeSealed'))
+      if(one('.donorCoverage')||one('.inspectDonors'))throw Error('stale coverage')
       await press('.pickOutput')
       await wait(()=>one('.previewEmergency') && !one('.previewEmergency').disabled)
       await rejectPaths('emergency')
@@ -1915,9 +1925,6 @@ func smoke(_ host: Host) {
       if(!one('dialog').innerText.includes('Repair window 0') || one('dialog bdi')?.textContent!=='1')
         throw Error('wrong detached recovery deficit')
       await press('.adjustEmergency')
-      await press('.addSealed')
-      await press('.removeSealed')
-      await wait(()=>!one('.removeSealed'))
       await press('.addSealed')
       await wait(()=>one('.removeSealed'))
       for(const cancel of [true,false]){
@@ -3905,7 +3912,7 @@ host.pick = {
   }
   if CommandLine.arguments.count == 8, CommandLine.arguments[2] == "--emergency" {
     guard picks <= 5 else { return nil }
-    return CommandLine.arguments[3 + min(4, picks)]
+    return CommandLine.arguments[picks == 4 ? 6 : picks >= 3 ? 7 : 3 + picks]
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--tails" {
     return CommandLine.arguments[4]

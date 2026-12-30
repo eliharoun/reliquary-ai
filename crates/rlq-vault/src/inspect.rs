@@ -755,7 +755,7 @@ impl Reference {
     }
 
     /// Count distinct positions across all windows without staging or decoding.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn deficit<S: Snapshot>(
         &self,
         source: &S,

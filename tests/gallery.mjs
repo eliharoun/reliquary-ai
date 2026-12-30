@@ -956,7 +956,36 @@ test('rescue approval binds the ordered donors to a new copy on the selected spa
     { backup: { ...plan.backup, content_id: 'other' } }]) assert.ok(!matches(change))
 })
 
-import { emergencyMatches, emergencyDigest } from '../desktop/emergency.mjs'
+import { emergencyMatches, emergencyDigest, donorCoverageMatches } from '../desktop/emergency.mjs'
+
+test('read-only donor coverage stays bound to the independent inspection and distinct blocks', () => {
+  const pin = JSON.parse(JSON.parse(readFileSync(new URL('./contracts/recovery-v1.json', import.meta.url)))['identity.json']).pin
+  const expected = 'a'.repeat(64)
+  const report = {pin, identity_sha256:expected, intact:false, altered:false, damaged_blocks:7,
+    repair_blocks_damaged:5, external_index:true, deficit:4,
+    deficit_windows:[{window:0,blocks:1},{window:2,blocks:3}]}
+  const state = {report,expected,donors:['/one','/two']}
+  const row = {window:2,blocks:2}
+  const donor_coverage = {donors:2,missing_blocks:2,deficit_windows:[row]}
+  const reply = {...report,donor_coverage}
+  const valid = (patch, change) => donorCoverageMatches({...reply,...patch},{...state,...change})
+  assert.ok(valid({}))
+  assert.ok(valid({donor_coverage:{donors:2,missing_blocks:0,deficit_windows:[]}}))
+  const unknown = {...report,deficit:null,deficit_windows:null,damaged_blocks:null,repair_blocks_damaged:null,
+    external_index:false}
+  assert.ok(valid(unknown,{report:unknown}))
+  assert.ok(!valid({}, {donors:['/one']}))
+  assert.ok(!valid({}, {expected:'b'.repeat(64)}))
+  for (const field of Object.keys(pin)) assert.ok(!valid({pin:{...pin,[field]:'changed'}}))
+  for (const change of [{identity_sha256:'b'.repeat(64)}, {altered:true}, {intact:true},
+    {deficit:2}, {donor_coverage:null}, {damaged_blocks:6}]) assert.ok(!valid(change))
+  for (const change of [{donors:1},{donors:'2'},{missing_blocks:1},{missing_blocks:-1},{extra:true},
+    ...[[], null, [null], [{window:0,blocks:2}], [{window:3,blocks:2}],
+      [{window:2,blocks:1},{window:2,blocks:1}], [{window:2,blocks:1},{window:0,blocks:1}],
+      [{window:2,blocks:1.5},{window:3,blocks:0.5}], [row,{window:3,blocks:0}]]
+      .map(deficit_windows => ({deficit_windows}))])
+    assert.ok(!valid({donor_coverage:{...donor_coverage,...change}}))
+})
 
 test('independent restore requires a complete separately retained identity digest', () => {
   assert.equal(emergencyDigest('  ' + 'FA'.repeat(32) + '\n'), 'fa'.repeat(32))

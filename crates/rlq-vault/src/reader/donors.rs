@@ -1,0 +1,234 @@
+//! Read-only coverage measurement shared by recovery previews and standalone verification.
+use super::*;
+use std::path::Path;
+
+pub(crate) fn coverage(
+    reference: &Reference,
+    dir: &Directory,
+    check: &Check,
+    sources: &[Tree<'_>],
+    reader: Option<Pages>,
+) -> Result<Vec<scan::WindowDeficit>> {
+    if check.report.index_valid.contains(&true) && (check.report.deficit == 0 || sources.is_empty())
+    {
+        return Ok(check.report.deficit_windows.clone());
+    }
+    let Some(reader) = reader else {
+        return Ok(Vec::new());
+    };
+    let tree = Tree::open(dir)?;
+    let deficit = reference.deficit(&tree, &sources.iter().collect::<Vec<_>>(), reader)?;
+    tree.stable()?;
+    for source in sources {
+        source.stable()?;
+    }
+    Ok(deficit)
+}
+
+pub(crate) fn separate_evidence(
+    evidence: &Directory,
+    source: &Directory,
+    donors: &[(Directory, Check)],
+) -> Result<()> {
+    evidence.separate(source)?;
+    for (dir, _) in donors {
+        evidence.separate(dir)?;
+    }
+    Ok(())
+}
+
+impl Proof {
+    pub(crate) fn restore_reader(
+        &self,
+        evidence: &Directory,
+        dir: &Directory,
+        check: &Check,
+        donors: &[(Directory, Check)],
+    ) -> Result<Option<Pages>> {
+        separate_evidence(evidence, dir, donors)?;
+        ensure(
+            check.pin == *self.reference.pin()
+                && !check.replicas.contains(&Replica::Altered)
+                && donors
+                    .iter()
+                    .all(|(_, c)| c.pin == check.pin && c.replicas == [Replica::Valid; 4]),
+        )?;
+        if let Some(file) = maybe(evidence.read("index.bin"))? {
+            return Pages::new(file).map(Some);
+        }
+        for (folder, found) in
+            std::iter::once((dir, check)).chain(donors.iter().map(|(d, c)| (d, c)))
+        {
+            for (valid, path) in found.report.index_valid.iter().zip([INDEX, COPY]) {
+                if *valid {
+                    return page(folder, path)?.ok_or(BAD).map(Some);
+                }
+            }
+        }
+        ensure(check.report.differing_files == 0 && check.report.lengths_changed == 0)?;
+        Ok(None)
+    }
+
+    pub(crate) fn measure_restore(
+        &self,
+        evidence: &Directory,
+        dir: &Directory,
+        check: &Check,
+        donors: &[(Directory, Check)],
+        require_index: bool,
+    ) -> Result<Vec<scan::WindowDeficit>> {
+        let reader = self.restore_reader(evidence, dir, check, donors)?;
+        // A restore can rebuild a missing index from fully verified files.
+        // An explicit block measurement needs an authenticated index.
+        ensure(!require_index || reader.is_some())?;
+        if check.report.index_valid.contains(&true) && check.report.deficit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut sources = Vec::new();
+        let mut remaining = 64usize << 20;
+        for (folder, _) in donors {
+            let tree = Tree::open(folder)?;
+            if require_index {
+                // Bound retained path and stamp data across all donor trees.
+                for name in tree.files.keys() {
+                    remaining = remaining.checked_sub(name.len() + 256).ok_or(BAD)?;
+                }
+            }
+            sources.push(tree);
+        }
+        coverage(&self.reference, dir, check, &sources, reader)
+    }
+}
+
+fn fingerprint(dir: &Directory) -> Result<blake3::Hash> {
+    let meta = observations(dir)?;
+    let tree = Tree::open(dir)?;
+    let digest = tree.fingerprint(&meta)?;
+    tree.stable()?;
+    ensure(observations(dir)? == meta)?;
+    Ok(digest)
+}
+
+/// Measure remaining per-window shortages using independent evidence. The
+/// primary inspection remains separate, even when the combined deficit is zero.
+pub fn verify_with_donors(
+    model: &Path,
+    evidence: &Path,
+    expected: &str,
+    donors: &[&Path],
+) -> Result<(Check, bool, Vec<scan::WindowDeficit>)> {
+    verify_group(model, evidence, expected, donors, || Ok(()))
+}
+
+fn verify_group(
+    model: &Path,
+    evidence: &Path,
+    expected: &str,
+    donors: &[&Path],
+    before_recheck: impl FnOnce() -> Result<()>,
+) -> Result<(Check, bool, Vec<scan::WindowDeficit>)> {
+    ensure((1..=32).contains(&donors.len()))?;
+    let folder = Directory::absolute(evidence)?;
+    let proof = Proof::read(&folder)?;
+    ensure(expected == proof.identity_sha256)?;
+    let paths = || std::iter::once(model).chain(donors.iter().copied());
+    let mut roots = Vec::new();
+    for path in paths() {
+        let dir = Directory::absolute(path)?;
+        dir.separate(&folder)?;
+        for other in &roots {
+            dir.separate(other)?;
+        }
+        roots.push(dir);
+    }
+    let snapshots = roots.iter().map(fingerprint).collect::<Result<Vec<_>>>()?;
+    let mut roots = roots.into_iter();
+    let source = roots.next().ok_or(BAD)?;
+    let (primary, external) = proof.scan_with_evidence(&source, &folder)?;
+    let copies = roots
+        .map(|dir| {
+            let check = proof.scan(&dir)?;
+            Ok((dir, check))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let shortages = proof.measure_restore(&folder, &source, &primary, &copies, true)?;
+    before_recheck()?;
+    let held = || std::iter::once(&source).chain(copies.iter().map(|(d, _)| d));
+    for (dir, previous) in held().zip(snapshots) {
+        ensure(fingerprint(dir)? == previous)?;
+    }
+    for (path, dir) in paths().zip(held()) {
+        ensure(Directory::absolute(path)?.identity() == dir.identity())?;
+    }
+    proof.recheck_files(&folder)?;
+    ensure(Directory::absolute(evidence)?.identity() == folder.identity())?;
+    Ok((primary, external, shortages))
+}
+
+#[test]
+fn donor_review_rechecks_all_named_inputs() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use std::fs;
+    let base = std::env::temp_dir();
+    #[cfg(unix)]
+    let base = base.canonicalize()?;
+    let root = base.join(uuid::Uuid::now_v7().to_string());
+    let source = root.join("primary");
+    let donor = root.join("donor");
+    let proof = root.join("proof");
+    let raw: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tests/contracts/recovery-v1.json"))?;
+    let field = |name: &str| raw.get(name).and_then(|v| v.as_str()).ok_or("fixture");
+    fs::create_dir_all(&proof)?;
+    for name in [
+        "identity.json",
+        "model.json",
+        "model.json.sig",
+        "SHA256SUMS",
+        "README.txt",
+    ] {
+        fs::write(proof.join(name), field(name)?)?;
+    }
+    let index = field("index")?
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
+        .collect::<std::result::Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+    fs::write(proof.join("index.bin"), index)?;
+    for path in [&source, &donor] {
+        fs::create_dir_all(path.join("repair"))?;
+        fs::create_dir(path.join("files"))?;
+        fs::write(path.join("files/payload"), vec![0; 65537])?;
+        for name in ["model.json", "model.json.sig"] {
+            fs::write(path.join(name), field(name)?)?;
+            fs::write(
+                path.join("repair").join(format!("{name}.copy")),
+                field(name)?,
+            )?;
+        }
+    }
+    let digest = records::digest(field("identity.json")?.as_bytes());
+    for file in [
+        source.join("files/payload"),
+        donor.join("files/payload"),
+        donor.join("repair/model.json.copy"),
+        proof.join("identity.json"),
+    ] {
+        let mut reached = false;
+        let result = verify_group(&source, &proof, &digest, &[&donor], || {
+            reached = true;
+            let old = root.join("previous");
+            fs::rename(&file, &old)?;
+            fs::copy(&old, &file)?;
+            Ok(())
+        });
+        assert!(reached && result.is_err());
+        fs::remove_file(root.join("previous"))?;
+    }
+    assert!(
+        verify_with_donors(&source, &proof, &digest, &[&donor])?
+            .2
+            .is_empty()
+    );
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

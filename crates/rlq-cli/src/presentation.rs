@@ -1135,21 +1135,18 @@ pub(super) fn render(data: &Value, details: bool) -> String {
             .filter(|n| *n > 0)
         {
             field(&mut rows, "repair-deficit", &count.to_string());
-            let label = t("repair-window");
-            let missing = t("repair-window-blocks");
-            for row in data
-                .get("deficit_windows")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                if let (Some(window), Some(blocks)) = (
-                    row.get("window").and_then(Value::as_u64),
-                    row.get("blocks").and_then(Value::as_u64),
-                ) {
-                    rows.push(format!("{label} {window}  {missing} {blocks}"));
-                }
-            }
+            deficit_windows(&mut rows, data);
+        }
+        if let Some(coverage) = data.get("donor_coverage")
+            && let (Some(donors), Some(missing)) = (
+                coverage.get("donors").and_then(Value::as_u64),
+                coverage.get("missing_blocks").and_then(Value::as_u64),
+            )
+        {
+            field(&mut rows, "kit-donors", &donors.to_string());
+            field(&mut rows, "kit-combined-missing", &missing.to_string());
+            deficit_windows(&mut rows, coverage);
+            rows.push(t("kit-coverage-note"));
         }
         rows.join("\n")
     } else if data.get("signature_valid") == Some(&Value::Bool(true))
@@ -1267,4 +1264,49 @@ fn rescue_counts(rows: &mut Vec<String>, data: &Value) {
             field(rows, label, &n.to_string());
         }
     }
+}
+
+fn deficit_windows(rows: &mut Vec<String>, data: &Value) {
+    let label = t("repair-window");
+    let missing = t("repair-window-blocks");
+    for row in data
+        .get("deficit_windows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let (Some(window), Some(blocks)) = (
+            row.get("window").and_then(Value::as_u64),
+            row.get("blocks").and_then(Value::as_u64),
+        ) {
+            rows.push(format!("{label} {window}  {missing} {blocks}"));
+        }
+    }
+}
+
+#[test]
+fn donor_coverage_keeps_primary_damage_separate() -> std::result::Result<(), &'static str> {
+    for missing in [0u64, 1] {
+        let mut data = serde_json::json!({"intact":false,"deficit":3,"deficit_windows":[{"window":1,"blocks":3}]});
+        let primary = render(&data, false);
+        assert!(!primary.contains(&t("kit-donors")));
+        let windows = if missing == 0 {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([{"window":1,"blocks":1}])
+        };
+        data.as_object_mut().ok_or("fixture")?.insert(
+            "donor_coverage".into(),
+            serde_json::json!({"donors":2,"missing_blocks":missing,"deficit_windows":windows}),
+        );
+        let output = render(&data, false);
+        assert!(output.starts_with(&primary));
+        assert!(output.contains(&t("damaged")));
+        assert!(output.contains("Donor copies checked  2"));
+        assert!(output.contains(&format!("Missing blocks after combining copies  {missing}")));
+        assert_eq!(output.contains("Window 1  Missing blocks 1"), missing == 1);
+        assert!(output.contains(&t("kit-coverage-note")));
+        assert!(!output.contains(&t("intact")));
+    }
+    Ok(())
 }

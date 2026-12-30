@@ -247,6 +247,7 @@ help-windows = Reliquary AI · Windows (experimental, read-only)
     rlq recovery verify EVIDENCE [--identity-sha256 HASH]
     rlq --vault DRIVE verify-programs --from FOLDER --verify-key KEY
     rlq-recover verify MODEL_FOLDER --evidence EVIDENCE
+    Add --identity-sha256 HASH and --from DONOR to check combined coverage.
     Listing checks signed records only. Verify files with rlq-recover.
     Saving and restoring on Windows are unavailable.
 metadata-only = Signed records only. File integrity and backups are unchecked.
@@ -256,11 +257,16 @@ kit-windows = Reliquary AI offline recovery (experimental Windows verification)
     A match returns exit 4. Confirm the signer using independent evidence.
     Use absolute local paths and independently protected recovery records.
     Add --identity-sha256 HASH to check the digest you saved separately.
+    With both evidence and the saved hash, add --from DONOR for each of up to
+    32 other copies. The exit code still describes the original model.
     Windows restore is unavailable. Use a supported Unix host for restoration.
 kit = Reliquary AI offline recovery
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]
     Without evidence, check a folder under models/SLUG/ in its original vault.
     A match returns exit 4. Confirm the signer using independent evidence.
+    To check combined coverage without writing files, use verify with
+    --evidence EVIDENCE_FOLDER --identity-sha256 HASH --from DONOR.
+    Repeat --from for up to 32 copies. The exit code still describes the original model.
     rlq-recover restore MODEL_FOLDER --evidence EVIDENCE_FOLDER --to NEW_FOLDER
     Use --from OTHER_MODEL_FOLDER for a second copy of the same seal.
     Review the plan before adding --yes. Choose a private destination parent.
@@ -268,6 +274,9 @@ kit = Reliquary AI offline recovery
     For either command, add --identity-sha256 HASH to check the exact identity.json
     against the SHA-256 you kept separately at export. Repeat it when applying a plan.
 independent = Use only evidence you previously saved and kept separately.
+kit-donors = Donor copies checked
+kit-combined-missing = Missing blocks after combining copies
+kit-coverage-note = Coverage is an estimate. No files were repaired. Keep all copies until restoration is complete.
 programs-checked = The signature and all eight file hashes match. Inventory SHA-256
 programs-boundary = This check covers only the three launchers and five programs at inspection time. It cannot confirm startup safety or later changes. Confirm the key independently.
 programs-refused = Portable files could not be verified. Do not start them. Check the drive, separate release records, matching version and trusted key.

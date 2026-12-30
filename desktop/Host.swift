@@ -136,8 +136,15 @@ private struct EmergencySelection {
     guard let model, let evidence else { return nil }
     var fields = ["op": op, "expected": expected, "model": model, "evidence": evidence]
     if op == "emergency" {
-      guard let folder, let encoded = try? JSONEncoder().encode(donors) else { return nil }
+      guard let folder else { return nil }
       fields["folder"] = folder
+    } else if op == "inspectdonors" {
+      guard !donors.isEmpty else { return nil }
+    } else if op != "inspectsealed" {
+      return nil
+    }
+    if op != "inspectsealed" {
+      guard let encoded = try? JSONEncoder().encode(donors) else { return nil }
       fields["donors"] = String(decoding: encoded, as: UTF8.self)
     }
     return fields
@@ -1688,8 +1695,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
       emergency = EmergencySelection()
-    case "inspectsealed", "emergency":
+    case "inspectsealed", "inspectdonors", "emergency":
       guard request.count == 2, let expected = request["expected"],
+        op != "inspectdonors" || valid("expected", "[a-f0-9]{64}"),
         let prepared = emergency.prepare(op, expected: expected)
       else {
         replyHandler(["error": "INVALID_INPUT"], nil)
