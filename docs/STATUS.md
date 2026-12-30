@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.1 • Allow for a cold release build on Intel Mac CI · 30 December 2026
+
+D758 Intel job 163088291038 timed out on the first clean install at 900 seconds. Its separate native drill failure predates D756. Simulated platform deadline checks passed for both Mac and Linux architectures. Full offline private Cargo packaging, default install, guide, conflicts, selected commands and standalone recovery passed locally on Apple silicon. Policy, locales and diff checks passed. Hosted Intel confirmation remains pending.
+
 ## 4.6 • Constrain Ollama Ask and verify real Qwen inventory answers · 30 December 2026
 
 D757 Signed Ollama 0.35.1 on Apple silicon with the pinned Qwen3.5 2B GGUF initially rejected structured Ask, then repeated inspections. After correction the real native import and question-only review, streamed gallery and terminal chat, private browser clear, CLI preview and Ask, three exact model ID answers each with one permitted listing at 8192 tokens, fresh native chats, unchanged archive and history checks and unload passed. Disposable store removed. Workspace 729 passed, 70 ignored. Gallery 109 passed. Both CLI names, local provider and cached Ask fixtures, Mac bundle, portable checks, synthetic evidence, fmt, Clippy, language, policy, schema and deny passed. Run 52710709662 verified both native Linux Landlock jobs. CPU qualification, hardware and acceptance gates remain pending.

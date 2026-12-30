@@ -77,9 +77,9 @@ def install(work, env):
     command = ["cargo", "--config", work/"sources.toml", "install", "--frozen",
                "reliquary-ai", "--root"]
 
-    def run(root, *flags, refuse=False):
+    def run(root, *flags, refuse=False, timeout=900):
         result = subprocess.run([*command, root, *flags], cwd=work/"source", env=env,
-                                timeout=900, capture_output=True)
+                                timeout=timeout, capture_output=True)
         if refuse:
             assert result.returncode and b"already exists" in result.stderr, result.stderr[-1000:]
         else:
@@ -96,7 +96,10 @@ def install(work, env):
         return hashlib.sha256(content).digest()
 
     prefix = work/"clean"
-    run(prefix)
+    # A cold release build of both commands exceeded 15 minutes on hosted
+    # Intel Macs. Keep the existing deadline for every subsequent install.
+    intel_mac = sys.platform == "darwin" and os.uname().machine == "x86_64"
+    run(prefix, timeout=1800 if intel_mac else 900)
     names = {"rlq", "reliquary"}
     assert {f.name for f in (prefix/"bin").iterdir()} == names
     hashes = {name:check(prefix/"bin"/name) for name in names}
