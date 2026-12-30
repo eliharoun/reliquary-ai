@@ -53,6 +53,13 @@ class WindowsEvidence(unittest.TestCase):
         output = self.failed([failed, JOURNAL, f"Error: Failure(WouldBlock, {owner}, Some(32))"])
         self.assertEqual(output, f"FAILED, skipped or missing {JOURNAL_PROBE} Error: Failure(WouldBlock)\n")
 
+    def test_private_access_phases_are_exact_and_do_not_include_descriptors(self):
+        failed = f"test {JOURNAL_PROBE} ... FAILED"
+        for step in ("parent_acl", "file_acl"):
+            label = f"RLQ_STEP={step}"
+            self.assertEqual(self.failed([failed, JOURNAL, label + "/private", label, "RLQ_STEP=exercise"]),
+                             f"FAILED, skipped or missing {JOURNAL_PROBE} {label}\n")
+
     def test_no_diagnostics_for_ambiguous_skipped_or_unrecognized_output(self):
         failed = f"test {JOURNAL_PROBE} ... FAILED"
         details = [JOURNAL, "RLQ_STEP=acl", "Error: Failure(Other)"]

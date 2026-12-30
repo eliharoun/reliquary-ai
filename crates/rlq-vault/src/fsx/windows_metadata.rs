@@ -33,7 +33,7 @@ fn owned_trial(label: &str, run: impl FnOnce(&Path, Trial) -> Result) -> Result 
         |root| {
             let parent = windows_acl::create_profile(root, "models", CREATE)
                 .inspect_err(|_| report::Step::Profile.note())?;
-            private_parent(root, &parent).inspect_err(|_| report::Step::Acl.note())?;
+            private_parent(root, &parent).inspect_err(|_| report::Step::ParentAcl.note())?;
             exact_members(&parent, &[])?;
             Ok(parent)
         },

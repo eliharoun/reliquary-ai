@@ -36,7 +36,8 @@ pub fn metadata_observation(unsupported: bool) {
 }
 
 pub enum Step {
-    Acl,
+    FileAcl,
+    ParentAcl,
     Cleanup,
     Destination,
     Exercise,
@@ -55,7 +56,8 @@ pub enum Step {
 impl Step {
     pub fn note(self) {
         let phase = match self {
-            Self::Acl => "acl",
+            Self::FileAcl => "file_acl",
+            Self::ParentAcl => "parent_acl",
             Self::Cleanup => "cleanup",
             Self::Destination => "destination",
             Self::Exercise => "exercise",

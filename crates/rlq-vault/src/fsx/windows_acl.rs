@@ -22,8 +22,20 @@ fn account(sid: &str) -> bool {
             .all(|n| n.parse::<u32>().is_ok_and(|v| v.to_string() == n))
 }
 
-pub(super) fn profile_policy(sid: &str) -> Option<String> {
-    account(sid).then(|| format!("O:{sid}D:P(A;OICI;FA;;;{sid})"))
+fn profile_policy(sid: &str) -> Option<(String, u16)> {
+    // Only the ACE list is copied from the parsed SDDL. Request automatic
+    // inheritance on the absolute descriptor while keeping the profile
+    // protected from its own ancestors. Still require ID on every child.
+    const DACL_PRESENT: u16 = 0x0004;
+    const DACL_AUTO_INHERIT_REQ: u16 = 0x0100;
+    const DACL_AUTO_INHERITED: u16 = 0x0400;
+    const DACL_PROTECTED: u16 = 0x1000;
+    account(sid).then(|| {
+        (
+            format!("O:{sid}D:P(A;OICI;FA;;;{sid})"),
+            DACL_PRESENT | DACL_PROTECTED | DACL_AUTO_INHERIT_REQ | DACL_AUTO_INHERITED,
+        )
+    })
 }
 
 fn owner_policies(sid: &str, scope: Scope) -> Option<[String; 2]> {
@@ -116,22 +128,20 @@ pub(super) fn create_profile(
     let sid = ConvertSidToStringSid(&user)?
         .into_string()
         .map_err(|_| ErrorKind::InvalidData)?;
-    let policy = profile_policy(&sid).ok_or(ErrorKind::InvalidData)?;
+    let (policy, control) = profile_policy(&sid).ok_or(ErrorKind::InvalidData)?;
     let backing: LocalBox<SecurityDescriptor> = policy.parse()?;
     // Only parse the locally constructed non-null single-entry ACL.
     let acl = GetSecurityDescriptorDacl(&backing)?.ok_or(ErrorKind::InvalidData)?;
     // fs_at copies an absolute descriptor, not the self-relative buffer.
     // Keep both allocations alive for the entire synchronous call and
     // never return or store the pointer-bearing options.
-    const DACL_PRESENT: u16 = 0x0004;
-    const DACL_PROTECTED: u16 = 0x1000;
     let file = fs_at::OpenOptions::default()
         .desired_access(access | READ_CONTROL)
         .create_options(DIRECTORY_NO_FOLLOW)
         .security_descriptor(SECURITY_DESCRIPTOR {
             Revision: 1,
             Sbz1: 0,
-            Control: DACL_PRESENT | DACL_PROTECTED,
+            Control: control,
             Owner: user.as_ptr().cast(),
             Group: ptr::null_mut(),
             Sacl: ptr::null_mut(),
@@ -197,7 +207,7 @@ fn exact_private_descriptors_only() -> std::io::Result<()> {
     for id in ["S-1-5-21-1-2-3-1001", "S-1-12-1-4294967295-0-123-456"] {
         let parent = format!("O:{id}D:P(A;OICI;FA;;;{id})");
         let file = format!("O:{id}D:AI(A;ID;FA;;;{id})");
-        assert_eq!(profile_policy(id).as_ref(), Some(&parent));
+        assert_eq!(profile_policy(id), Some((parent.clone(), 0x1504)));
         assert!(matches_owner(id, &parent, Parent));
         assert!(matches_owner(id, &parent.replace("D:P", "D:PAI"), Parent));
         assert!(matches_owner(id, &file, File));

@@ -19,7 +19,7 @@ struct Snapshot {
 }
 
 fn snapshot(file: &File) -> Result<Snapshot> {
-    private_access(file, Scope::File).inspect_err(|_| report::Step::Acl.note())?;
+    private_access(file, Scope::File).inspect_err(|_| report::Step::FileAcl.note())?;
     let meta = winapi_util::file::information(file)?;
     let key = (meta.volume_serial_number(), meta.file_index());
     let attributes = meta.file_attributes();

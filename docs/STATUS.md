@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Request automatic inheritance in private Windows test profiles · 30 December 2026
+
+D737 Hosted Windows job 163079431268 failed eight metadata cases with PermissionDenied at a shared ACL checkpoint. Cause unconfirmed. Portable promotion 7, evidence parser 14, focused vault ACL, Windows MSVC cross-Clippy for both targets, workspace Clippy, format, policy, schema and diff checks passed. Dependency check passed on unchanged graph. Full workspace tests not repeated due to disk reserve. Native Windows and acceptance pending.
+
 ## 2.7 • Find local model imports by receipt tag or folder · 30 December 2026
 
 D736 Gallery 106 passed. Native Mac search selected the second of two manifests in comparison and import review, then cancelled without fixture changes. Provider, fit notice, build, resources, schema, diagnostics, clients, recovery, policy, language, format, dependency and diff checks passed. Rust unchanged since D734 workspace and Clippy runs. No new real model trial or gate claimed.
