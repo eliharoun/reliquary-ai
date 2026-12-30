@@ -104,6 +104,10 @@ fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static st
             .is_some_and(|rows| rows.iter().any(|row| row.get("result").is_some()))
         {
             "ask-instruction-observed"
+        } else if names == ["list_models"] {
+            "ask-instruction-models"
+        } else if names == ["list_drives"] {
+            "ask-instruction-drives"
         } else if names.contains(&"list_models") {
             "ask-instruction-inspect"
         } else {
@@ -520,6 +524,7 @@ fn ollama_action_choices_match_this_question_only() -> Result<()> {
     for names in [
         vec![],
         vec!["list_models"],
+        vec!["list_drives"],
         vec!["plan_check", "list_drives"],
     ] {
         let tools = names
@@ -537,6 +542,14 @@ fn ollama_action_choices_match_this_question_only() -> Result<()> {
             instruction.contains(r#"{"action":"list_models","input":{}}"#),
             names.contains(&"list_models")
         );
+        if let [name] = names.as_slice() {
+            assert!(instruction.contains(&format!(r#""action":"{name}""#)));
+            for other in ["list_models", "list_drives", "check_fit"] {
+                if other != *name {
+                    assert!(!instruction.contains(other));
+                }
+            }
+        }
         let choices = req
             .body
             .pointer("/format/anyOf")

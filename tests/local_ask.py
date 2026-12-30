@@ -126,6 +126,11 @@ def trial(root,provider,port,inventory,chat):
                 reply={"action":"apply_plan","input":{}}
             if mode in ("inventory","changed") and not ctx["observations"]:
                 reply={"action":"list_models","input":{}}
+            if mode in ("list_models","list_drives") and not ctx["observations"]:
+                reply={"action":mode,"input":{}}
+            if mode in ("deny-models","deny-drives"):
+                assert all(row == {"error":"INVALID_RESPONSE"} for row in ctx["observations"])
+                reply={"action":"list_"+mode.removeprefix("deny-"),"input":{}}
             if mode in ("job","foreign") and not any("result" in item for item in ctx["observations"]):
                 reply={"action":"get_job","input":{"job":"current" if mode=="job" else "all"}}
             if mode=="check" and not ctx["observations"]:
@@ -206,7 +211,8 @@ def trial(root,provider,port,inventory,chat):
                         os.write(master,f"11\n{choice}\n{model}\n{scope}\nsentinel\n".encode())
                         wait_for(b"Type the displayed address")
                         assert b"keep or forward" in output and endpoint.encode() in output
-                        assert (b"list_models" in output)==(scope=="2")
+                        assert (b"list_models" in output)==(scope in ("2","3"))
+                        assert (b"list_drives" in output)==(scope in ("2","4"))
                         assert not requests
                         if swap:
                             (root/"vault").rename(root/"away")
@@ -253,6 +259,37 @@ def trial(root,provider,port,inventory,chat):
         mode="inventory"
         menu(endpoint,0,"2")
         assert requests[-2][1]["observations"][0]["action"]=="list_models"
+        for scope, name, other in (("3","models","drives"),("4","drives","models")):
+            mode="list_"+name
+            flag="--allow-"+name
+            preview=run(flag,"--dry-run","--offline")
+            assert not requests and not preview["disclosed"] and not preview["execution"]
+            assert preview["inventory"] and preview["permitted"]==[mode]
+            assert saved["model_id"] not in str(preview)
+            menu("",130,scope)
+            assert not requests
+            menu(endpoint,0,scope)
+            assert requests[-2][1]["observations"][0]["action"]==mode
+            result=run(flag)
+            assert result["permitted"]==[mode] and result["disclosed"]
+            assert [path for path,_ in requests]==[inventory,chat,inventory]*2
+            step,=result["inspections"]
+            assert step["action"]==mode and set(step["result"])=={name}
+            assert [tool["action"] for tool in requests[1][1]["permitted"]]==[mode]
+            assert requests[1][1]["permitted"]==requests[4][1]["permitted"]
+            assert json.loads(requests[4][1]["observations"][0]["result"])==step["result"]
+            if name=="models":
+                assert step["result"][name][0]["model_id"]==saved["model_id"]
+                assert "free_bytes" not in str(requests)
+            else:
+                assert step["result"][name][0]["scope"]=="selected"
+                assert saved["model_id"] not in str(requests)
+            mode="deny-"+other
+            run(flag,code=10)
+            assert [path for path,_ in requests]==[inventory,chat,inventory]*2
+            assert requests[4][1]["observations"]==[{"error":"INVALID_RESPONSE"}]
+            assert requests[1][1]["permitted"]==requests[4][1]["permitted"]
+            assert saved["model_id"] not in str(requests)
         mode="answer"
         assert not run("--dry-run")["disclosed"] and not requests
         run("--offline",code=5)

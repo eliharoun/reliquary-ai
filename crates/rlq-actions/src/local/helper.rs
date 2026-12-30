@@ -271,6 +271,36 @@ impl Context {
         prompt: &str,
         consent: AskConsent<'_>,
     ) -> Result<Value> {
+        self.ask_with_scope(
+            (provider, model, recipient),
+            || self.helper_scope(permissions),
+            prompt,
+            consent,
+        )
+    }
+    pub fn local_ask_listing(
+        &self,
+        provider: &str,
+        model: &str,
+        recipient: &str,
+        listing: &str,
+        prompt: &str,
+        consent: AskConsent<'_>,
+    ) -> Result<Value> {
+        self.ask_with_scope(
+            (provider, model, recipient),
+            || Look::listing(self.home.clone(), self.vault.clone(), listing),
+            prompt,
+            consent,
+        )
+    }
+    fn ask_with_scope(
+        &self,
+        (provider, model, recipient): (&str, &str, &str),
+        bind: impl FnOnce() -> Result<Look>,
+        prompt: &str,
+        consent: AskConsent<'_>,
+    ) -> Result<Value> {
         use crate::brain::{Provider, dialogue};
         use rlq_source::local_chat::exchange;
         let (brain, endpoint) = match (provider, recipient) {
@@ -284,13 +314,13 @@ impl Context {
             return Err(Fault::Restricted);
         }
         brain.request(model, &Value::Null)?;
-        let inventory = permissions.inventory;
-        let scope = self.helper_scope(permissions)?;
+        let scope = bind()?;
         let permitted = scope
             .helper_specs()
             .into_iter()
             .map(|spec| spec.name)
             .collect::<Vec<_>>();
+        let inventory = !permitted.is_empty();
         let mut out = json!({"permitted":permitted,"provider":provider,"model":model,"recipient":recipient,"inventory":inventory,"disclosed":false,"execution":false,"qualified":false,"untrusted":true});
         if matches!(consent, AskConsent::Preview) {
             return Ok(out);

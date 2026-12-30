@@ -1472,13 +1472,24 @@ func smoke(_ host: Host) {
         await wait(()=>one('.ollamaAskReview'),deadline)
         const field=one('.ollamaAskPrompt'), typed=one('.ollamaAskConfirmation')
         const scope=one('.ollamaAskInventory'), send=one('.ollamaAskSend')
-        if(field.value||typed.value||scope.checked||!send.disabled||document.activeElement!==one('.ollamaAskCancel'))
+        if(field.value||typed.value||scope.checked||!one('.ollamaAskQuestionScope')?.checked||
+           !send.disabled||document.activeElement!==one('.ollamaAskCancel'))
           throw Error('expected fresh consent')
         enter('.ollamaAskPrompt','What is the exact model ID of my only saved model? Give only the ID.')
         enter('.ollamaAskConfirmation','ASK '+address)
         if(send.disabled)throw Error('missing question option')
+        for(const [selector,phrase,stale] of [['.ollamaAskModels','MODELS','ASK'],['.ollamaAskDrives','DRIVES','MODELS']]){
+          click(selector)
+          if(!one(selector).checked||scope.checked||typed.value||!send.disabled)throw Error('scope retained consent')
+          enter('.ollamaAskConfirmation',stale+' '+address)
+          if(!send.disabled)throw Error('stale scope accepted')
+          enter('.ollamaAskConfirmation',phrase+' '+address)
+          if(send.disabled)throw Error('narrow scope refused')
+        }
         scope.click()
-        if(typed.value||!send.disabled)throw Error('inventory inherited question consent')
+        if(typed.value||!send.disabled)throw Error('inventory inherited drive consent')
+        enter('.ollamaAskConfirmation','DRIVES '+address)
+        if(!send.disabled)throw Error('inventory accepted drive consent')
         enter('.ollamaAskConfirmation','INVENTORY '+address)
         if(send.disabled)throw Error('inventory scope refused')
         click('.ollamaAskSend')
@@ -1491,7 +1502,7 @@ func smoke(_ host: Host) {
         if(!panel||field.value||typed.value||scope.checked)throw Error('uncleared inventory question')
         click('.ollamaAskAgain')
         await wait(()=>one('.ollamaAskReview'),deadline)
-        if(panel.textContent||one('.ollamaAskInventory').checked||one('.ollamaAskConfirmation').value||
+        if(panel.textContent||!one('.ollamaAskQuestionScope').checked||one('.ollamaAskConfirmation').value||
            one('.ollamaAskPrompt').value||!one('.ollamaAskSend').disabled)throw Error('retained inventory grant')
         enter('.ollamaAskPrompt','What is the capital of France? Reply with just the city name.')
         enter('.ollamaAskConfirmation','ASK '+address)
@@ -1549,7 +1560,7 @@ func smoke(_ host: Host) {
         enter('.ollamaAskConfirmation','INVENTORY '+address)
         if(send.disabled)throw Error('inventory confirmation refused')
         if(!inspect){
-          inventory.click()
+          click('.ollamaAskQuestionScope')
           if(!send.disabled)throw Error('question inherited inventory consent')
           enter('.ollamaAskConfirmation','ASK '+address)
         }
@@ -1567,8 +1578,17 @@ func smoke(_ host: Host) {
           one('.ollamaAskPrompt').value||!one('.ollamaAskSend').disabled)
           throw Error('new question retained the earlier exchange or consent')
         enter('.ollamaAskPrompt','another question')
-        if(inspect)click('.ollamaAskInventory')
-        enter('.ollamaAskConfirmation',(inspect?'INVENTORY ':'ASK ')+address)
+        if(inspect){
+          click('.ollamaAskDrives')
+          enter('.ollamaAskConfirmation','DRIVES '+address)
+          if(one('.ollamaAskSend').disabled)throw Error('drive access refused')
+          click('.ollamaAskModels')
+          if(one('.ollamaAskConfirmation').value||!one('.ollamaAskSend').disabled)
+            throw Error('drive consent reused for models')
+          enter('.ollamaAskConfirmation','INVENTORY '+address)
+          if(!one('.ollamaAskSend').disabled)throw Error('broad phrase accepted for models')
+        }
+        enter('.ollamaAskConfirmation',(inspect?'MODELS ':'ASK ')+address)
         click('.ollamaAskSend')
         await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'))
         if(one('.ollamaAskSummary')||one('.ollamaAskText')?.textContent!==(inspect?'<b>only text</b>':'A')||one('.ollamaAskText b')||

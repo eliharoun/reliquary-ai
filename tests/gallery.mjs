@@ -1888,6 +1888,10 @@ test('Ask requires scope-specific approval and a bounded single-line question', 
   assert.equal(ollamaAskPhrase('inventory'), 'INVENTORY 127.0.0.1:11434')
   assert.equal(ollamaAskPhrase('question','lmstudio'), 'ASK 127.0.0.1:1234')
   assert.equal(ollamaAskPhrase('inventory','lmstudio'), 'INVENTORY 127.0.0.1:1234')
+  for (const scope of ['models','drives']) {
+    assert.equal(ollamaAskPhrase(scope), scope.toUpperCase()+' 127.0.0.1:11434')
+    assert.equal(ollamaAskPhrase(scope,'lmstudio'), scope.toUpperCase()+' 127.0.0.1:1234')
+  }
   assert.equal(ollamaAskPhrase('chat','lmstudio'), null)
   assert.equal(ollamaAskPhrase('question','127.0.0.1:1234'), null)
   for (const invalid of ['chat', 'all', '', null, '__proto__']) assert.equal(ollamaAskPhrase(invalid), null)
@@ -1947,6 +1951,34 @@ test('Ask binds a fresh review to one scope and rejects added capabilities or hi
     assert.equal(valid({scope,inspections},request),false)
   assert.equal(valid({scope:'all'},{...fields,scope:'all'}),false)
   assert.equal(ollamaAskMatches(null,fields),false)
+})
+
+test('Narrow Ask permissions bind each local service to one list and exclude all previews', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const inquiry = {id:id.replace('1234','abcd'),address:'127.0.0.1:11434'}
+  for (const matches of [ollamaAskMatches,lmstudioAskMatches]) {
+    for (const scope of ['models','drives']) {
+      const fields = {drive:'vault',model:'model',id,context:512,scope}
+      const reply = {id,vault_id:'vault',model_id:'model',context:512,history:false,
+        scope,kind:'answer',text:'ok',...(matches === ollamaAskMatches ? {inquiry} : {})}
+      const allowed = 'list_'+scope
+      const valid = (inspections,extra={}) => matches({...reply,inspections,...extra},fields)
+      assert.ok(valid([]))
+      assert.ok(valid([allowed]))
+      assert.ok(valid([allowed],{kind:'question'}))
+      assert.ok(!valid([allowed],{scope:'inventory'}))
+      assert.ok(!valid(Array(7).fill(allowed)))
+      for (const action of ['list_models','list_drives','check_fit','plan_check','plan_remove','plan_set','plan_shrink','approve',null])
+        if (action !== allowed) assert.ok(!valid([allowed,action]))
+      const summary = {completed_inspections:6,rejected_replies:0,approval_previews:0,blocked_previews:0,
+        unresolved:['no_final_reply']}
+      const limit = {kind:'limit',text:'',summary}
+      const checks = Array(6).fill(allowed)
+      assert.ok(valid(checks,limit))
+      for (const [count,reason] of [['approval_previews','approval_required'],['blocked_previews','blocked_previews']])
+        assert.ok(!valid(checks,{...limit,summary:{...summary,[count]:1,unresolved:['no_final_reply',reason]}}))
+    }
+  }
 })
 
 test('Ask limits account for every step and only display consistent host summaries', () => {

@@ -106,6 +106,8 @@ export function ollamaAskPhrase(scope, engine = 'ollama') {
   if (engine !== 'ollama' && engine !== 'lmstudio') return null
   const address = engine === 'lmstudio' ? lmAskAddress : '127.0.0.1:11434'
   if (scope === 'question') return 'ASK ' + address
+  if (scope === 'models') return 'MODELS ' + address
+  if (scope === 'drives') return 'DRIVES ' + address
   if (scope === 'inventory') return 'INVENTORY ' + address
   return null
 }
@@ -139,10 +141,14 @@ export function lmstudioAskMatches(data, fields) {
 }
 
 function askReplyMatches(data, fields, count) {
-  if (data.scope !== fields.scope || !ollamaAskPhrase(fields.scope) ||
-    !Array.isArray(data.inspections) || data.inspections.length > (fields.scope === 'inventory' ? 6 : 0) ||
-    !data.inspections.every(a => typeof a === 'string' && Object.hasOwn(askLabels,a))) return false
+  const {scope} = fields
+  if (data.scope !== scope || !ollamaAskPhrase(scope) ||
+    !Array.isArray(data.inspections) || data.inspections.length > 6 ||
+    !data.inspections.every(a => typeof a === 'string' && Object.hasOwn(askLabels,a) &&
+      (scope === 'inventory' || (scope === 'models' && a === 'list_models') ||
+        (scope === 'drives' && a === 'list_drives')))) return false
   if (data.kind === 'limit') return Object.keys(data).length === count + 1 && data.text === '' &&
+    (scope === 'inventory' || (data.summary?.approval_previews === 0 && data.summary.blocked_previews === 0)) &&
     askSummaryMatches(data.summary, data.inspections.length)
   return Object.keys(data).length === count && ['answer','question'].includes(data.kind) && ollamaAskValid(data.text)
 }
@@ -265,10 +271,27 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
   const error = el('p', 'error ollamaAskInvalid')
   error.id = 'askInvalid'
   error.role = 'alert'
-  const inventory = el('input', 'ollamaAskInventory')
-  inventory.type = 'checkbox'
-  inventory.autocomplete = 'off'
-  const scope = () => inventory.checked ? 'inventory' : 'question'
+  const permissions = el('fieldset', 'spaceUses ollamaAskScopes', el('legend', '', w.ollamaAskAccess))
+  const hint = el('p', 'muted ollamaAskHint')
+  hint.id = 'askScopeHint'
+  hint.setAttribute('aria-live', 'polite')
+  permissions.setAttribute('aria-describedby', hint.id)
+  const choices = [
+    ['question','ollamaAskQuestionScope',w.ollamaAskQuestionHint],
+    ['models','ollamaAskModels',w.ollamaAskModelsHint],
+    ['drives','ollamaAskDrives',w.ollamaAskDrivesHint],
+    ['inventory','ollamaAskInventory',w.ollamaAskPermissions],
+  ].map(([value,label,description]) => {
+    const radio = el('input', label)
+    radio.type = 'radio'
+    radio.name = 'askScope'
+    radio.value = value
+    radio.autocomplete = 'off'
+    radio.checked = value === 'question'
+    permissions.append(el('label', 'option', radio, el('strong', '', w[label])))
+    return {radio,value,description}
+  })
+  const selected = () => choices.find(choice => choice.radio.checked)
   const instruction = el('span', '')
   const typed = el('input', 'rename ollamaAskConfirmation')
   for (const field of [prompt,typed]) {
@@ -279,19 +302,19 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
   }
   const clear = () => {
     prompt.value = typed.value = ''
-    inventory.checked = false
+    for (const {radio,value} of choices) radio.checked = value === 'question'
     instruction.textContent = ''
     dialog.removeEventListener('close', clear)
   }
   const back = button(w.cancel, () => { clear(); return cancel() }, 'ollamaAskCancel')
-  const valid = () => ollamaAskValid(prompt.value) && typed.value === ollamaAskPhrase(scope(), engine)
+  const valid = () => ollamaAskValid(prompt.value) && typed.value === ollamaAskPhrase(selected()?.value, engine)
   const send = primary(w.ollamaAskSend, async () => {
     if (busy || !reviewing || !send.isConnected || send.disabled || !valid()) return
     if (offline || active !== drive) return back.click()
     reviewing = false
     send.disabled = true
     const fields = {id:inquiry.id, drive:drive.id, model:model.id, prompt:prompt.value,
-      scope:scope(), confirmation:typed.value}
+      scope:selected().value, confirmation:typed.value}
     clear()
     const result = await providerActionRequest(lm ? 'lmstudioask' : 'ollamaask', fields, context, drive)
     if (result) providerAskResult(model, candidate, context, result, cancel, lm)
@@ -304,19 +327,21 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     send.disabled = !valid()
   }
   prompt.oninput = typed.oninput = validate
-  inventory.onchange = () => {
+  function changeScope() {
     typed.value = ''
-    instruction.textContent = format('ollamaMemoryType', {phrase:ollamaAskPhrase(scope(), engine)})
+    const choice = selected()
+    hint.textContent = choice?.description ?? ''
+    instruction.textContent = choice ? format('ollamaMemoryType', {phrase:ollamaAskPhrase(choice.value, engine)}) : ''
     validate()
   }
-  inventory.onchange()
+  for (const {radio} of choices) radio.onchange = changeScope
+  changeScope()
   dialog.addEventListener('close', clear, {once:true})
   sheet(lm ? w.lmstudioAsk : w.ollamaAsk, el('div', lm ? 'ollamaAskReview lmstudioAskReview' : 'ollamaAskReview', modelInfo(model),
     fact(lm ? w.source : w.ollamaFolder, candidate.folder), lm ? null : fact(w.item, candidate.item),
     fact(w.providerAddress, inquiry.address), fact(w.fitContext, context),
     el('p', '', lm ? w.lmstudioAskScope : w.ollamaAskScope), el('label', '', w.ollamaAskPrompt, prompt), error,
-    el('label', 'option', inventory, el('div', '', el('strong', '', w.ollamaAskInventory),
-      el('div', 'muted', w.ollamaAskPermissions))),
+    permissions, hint,
     warning(lm ? w.lmstudioAskPrivacy : w.ollamaAskPrivacy), el('label', '', instruction, typed)), actions(back, send))
   back.focus({preventScroll:true})
 }

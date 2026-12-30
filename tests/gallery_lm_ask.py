@@ -2,7 +2,7 @@
 import json
 import shutil
 
-from gallery_ask import PERMITTED
+from gallery_ask import NARROW, SCOPES, check_narrow
 
 ADDRESS = "127.0.0.1:1234"
 
@@ -10,7 +10,7 @@ ADDRESS = "127.0.0.1:1234"
 def exercise(root, studio, send, preview, drive, model, context, pin, weight):
     def fresh(scope="question"):
         offer = preview("lmstudio")
-        prefix = "ASK " if scope == "question" else "INVENTORY "
+        prefix = "ASK " if scope == "question" else scope.upper() + " "
         return dict(id=offer["id"], drive=drive, model=model, scope=scope,
                     confirmation=prefix + ADDRESS, prompt="private-prompt")
 
@@ -25,6 +25,11 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
         fields = fresh()
         spent(dict(fields, **bad))
         spent(fields)
+    for scope, other in NARROW:
+        for wrong in (other.upper(), "INVENTORY", "ASK"):
+            fields = fresh(scope)
+            spent(dict(fields, confirmation=wrong + " " + ADDRESS))
+            spent(fields)
     fields = fresh()
     send("cancel")
     spent(fields)
@@ -77,7 +82,7 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
             assert turn["request"] == fields["prompt"]
             tools = [item["action"] for item in turn["permitted"]]
             assert len(tools) == len(set(tools))
-            assert set(tools) == (PERMITTED if scope == "inventory" else set())
+            assert set(tools) == SCOPES[scope]
             if scope == "question":
                 assert drive not in str(body) and model not in str(body)
                 assert not any("result" in item for item in turn["observations"])
@@ -96,6 +101,11 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
     assert observation["action"] == "list_models"
     selected, = json.loads(observation["result"])["models"]
     assert selected["model_id"] == model
+    for scope, other in NARROW:
+        denied = dict(action="list_" + other, input={})
+        allowed = dict(action="list_" + scope, input={})
+        turns = ask(scope, [denied, allowed, answer], inspections=[allowed["action"]])
+        check_narrow(scope, turns, model)
     forbidden = dict(action="apply_plan", input={})
     ask("inventory", [forbidden, forbidden], kind=None)
 

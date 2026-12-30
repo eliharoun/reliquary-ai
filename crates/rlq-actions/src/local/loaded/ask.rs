@@ -10,6 +10,8 @@ fn validate(prompt: &str, scope: &str, confirmation: &str, address: &str) -> Res
     }
     match scope {
         "question" if confirmation == format!("ASK {address}") => Ok(false),
+        "models" if confirmation == format!("MODELS {address}") => Ok(true),
+        "drives" if confirmation == format!("DRIVES {address}") => Ok(true),
         "inventory" if confirmation == format!("INVENTORY {address}") => Ok(true),
         _ => Err(Fault::Restricted),
     }
@@ -86,12 +88,17 @@ impl DesktopLoaded {
         }
         let inventory = validate(prompt, scope, confirmation, self.address())?;
         self.verify(cx)?;
-        let look = Look::new(cx.home.clone(), cx.vault.clone(), inventory)?.bind_helper()?;
-        if look
-            .helper_specs()
-            .iter()
-            .any(|spec| !inventory || !allowed(spec.name))
-        {
+        let look = match scope {
+            "models" | "drives" => Look::listing(cx.home.clone(), cx.vault.clone(), scope)?,
+            _ => Look::new(cx.home.clone(), cx.vault.clone(), inventory)?.bind_helper()?,
+        };
+        let permits = |name: &str| match scope {
+            "models" => name == "list_models",
+            "drives" => name == "list_drives",
+            "inventory" => allowed(name),
+            _ => false,
+        };
+        if look.helper_specs().iter().any(|spec| !permits(spec.name)) {
             return Err(Fault::Restricted);
         }
         let local = || -> Result<()> {
@@ -180,7 +187,7 @@ impl DesktopLoaded {
                 entry
                     .get("action")
                     .and_then(Value::as_str)
-                    .filter(|name| inventory && allowed(name))
+                    .filter(|name| permits(name))
                     .ok_or(Fault::Restricted)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -291,5 +298,22 @@ fn question_and_inventory_are_separate_decisions() {
         "apply_plan",
     ] {
         assert!(!allowed(name));
+    }
+}
+
+#[test]
+fn listing_confirmation_cannot_cross_scopes_or_providers() {
+    for address in ["127.0.0.1:11434", "127.0.0.1:1234"] {
+        for scope in ["models", "drives"] {
+            let phrase = format!("{} {address}", scope.to_ascii_uppercase());
+            for candidate in ["models", "drives", "question", "inventory"] {
+                assert_eq!(
+                    validate("hello", candidate, &phrase, address).is_ok(),
+                    candidate == scope
+                );
+            }
+            assert!(validate("hello", scope, &format!("INVENTORY {address}"), address).is_err());
+            assert!(validate("hello", scope, &phrase, "other").is_err());
+        }
     }
 }

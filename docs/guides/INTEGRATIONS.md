@@ -308,13 +308,24 @@ and goals in the result before relying on it.
 
 ### Ask one question in the Mac gallery
 
+Choose the least access that answers your question. These options work with both local providers. Each applies to one question, including any follow-up checks within that exchange. Changing the option clears the confirmation.
+
+| Mac app | Terminal flag | What the service can request | Type before the address in the app |
+| --- | --- | --- | --- |
+| **Question only** (default) | None | No vault checks | `ASK` |
+| **Saved models only** | `--allow-models` | Confirmed model IDs and sizes on this drive | `MODELS` |
+| **Drive space only** | `--allow-drives` | Free bytes on the selected drive | `DRIVES` |
+| **Full read-only inventory** | `--allow-inventory` | Both listings, fit estimates, integrity checks and change previews | `INVENTORY` |
+
+For example, to ask Ollama how much space remains, choose **Drive space only** and type `DRIVES 127.0.0.1:11434`. The model cannot request the list of saved models with this permission. The question itself is always shared, so leave out private details.
+
 #### Ask LM Studio on Apple silicon
 
 Start LM Studio yourself and load the local model. **Check the service before sharing anything.** LM Link can forward requests to another computer and the service can log them. A loopback address alone cannot prove where the model runs.
 
 1. In **My models**, open the saved GGUF. Choose **Check Ollama or LM Studio**, select **LM Studio**, enter the loaded context length and [compare the library folder](#compare-a-provider-weight-without-importing-it).
 2. From the matching result, choose **Ask LM Studio**. This requires a private model folder owned by you, with no group or other access, and a single matching GGUF. Offline mode disables Ask.
-3. Enter one question. Leave inventory access off for a general question and type `ASK 127.0.0.1:1234`. To let the model request read-only inspections of your vault, select the inventory option and type `INVENTORY 127.0.0.1:1234`. This can share drive and model IDs, sizes, estimates and previews with the service.
+3. Enter one question. Choose **Question only** for a general question and type `ASK 127.0.0.1:1234`. To let the model request read-only inspections of your vault, select **Full read-only inventory** and type `INVENTORY 127.0.0.1:1234`. This can share drive and model IDs, sizes, estimates and previews with the service.
 4. Choose **Send question**. Reliquary AI checks the loaded instance before and after each exchange, including retries. If the instance changes, the reply is discarded. Stopping cannot recall data already sent.
 
 Each question uses a fresh comparison. The app keeps no chat history, grants no permission to apply changes and offers no LM Studio memory controls.
@@ -322,8 +333,8 @@ Each question uses a fresh comparison. The app keeps no chat history, grants no 
 #### Ask Ollama
 
 1. [Load your verified Ollama import](#load-or-unload-an-ollama-import) and choose **Ask Ollama**. If the model is already loaded, you can also start from a matching **Check Ollama or LM Studio** result.
-2. Enter a single line of up to 2,000 characters. For a general question such as “What is GGUF?”, leave **Allow read-only inventory checks for this question** off. Type `ASK 127.0.0.1:11434`.
-3. For a question such as “Which saved models fit in 8 GB?”, enable the inventory option and type `INVENTORY 127.0.0.1:11434`. Changing the option clears your previous confirmation. The model can request up to six checks, including a full read of a saved file. The service can receive model and drive identifiers, sizes, fit estimates and change previews.
+2. Enter a single line of up to 2,000 characters. For a general question such as “What is GGUF?”, keep **Question only**. Type `ASK 127.0.0.1:11434`.
+3. For a question such as “Which saved models fit in 8 GB?”, choose **Full read-only inventory** and type `INVENTORY 127.0.0.1:11434`. Changing the option clears your previous confirmation. The model can request up to six checks, including a full read of a saved file. The service can receive model and drive identifiers, sizes, fit estimates and change previews.
 4. Choose **Send question**. Check the list of inspections below the reply. Treat the answer as advice. The model cannot approve or apply any changes.
 
 If the model uses all six steps without answering, **How the six steps were used** shows how many checks finished and how many replies Reliquary rejected. A preview can count as a completed check even if the proposed change is blocked or needs approval. No change has been applied.
@@ -337,6 +348,8 @@ Reliquary AI keeps the exchange out of chat history. Ollama may retain or forwar
 Use an already loaded model and a service you trust. Check the exact model identifier and port in your local service. Run a preview first.
 
 ```sh
+rlq ask "How many models are saved?" --with ollama --local-model demo:latest --disclose-to 127.0.0.1:11434 --allow-models --dry-run
+rlq ask "How many bytes are free?" --with lmstudio --local-model owner/demo --disclose-to 127.0.0.1:1234 --allow-drives --dry-run
 rlq ask "Which saved models fit?" --with ollama --local-model demo:latest --disclose-to 127.0.0.1:11434 --allow-inventory --dry-run
 rlq ask "What is a GGUF file?" --with lmstudio --local-model owner/demo --disclose-to 127.0.0.1:1234 --dry-run
 ```
@@ -345,7 +358,7 @@ Replace the example identifiers. Removing `--dry-run` sends the request to the s
 
 If Ollama reports the loaded model’s context length, `ask` keeps that setting. For example, a model loaded with a 512-token context keeps 512 tokens even if Ollama normally starts models with 4,096. If the reported context changes during a request, Reliquary stops. Check the loaded model and context before retrying.
 
-Only add `--allow-inventory` to share read-only details of the selected vault, including identifiers, sizes, fit estimates and change previews. Previews can read an entire model. Replies are untrusted text. No model reply can approve a change. Installed provider qualification remains pending.
+Choose at most one of the three permission flags. The two listing options cannot be combined with additional grants. Only add `--allow-inventory` to share read-only details of the selected vault, including identifiers, sizes, fit estimates and change previews. Previews can read an entire model. Replies are untrusted text. No model reply can approve a change. Installed provider qualification remains pending.
 
 With inventory access, add `--allow-log` for recent action names, `--add-from /absolute/folder` for a folder preview, or `--copy-to /absolute/backup` for a registered backup vault. Review the permitted inspections with `--dry-run`. Folder and backup paths stay in the host. Counts, sizes, warnings and identifiers can reach the provider. The host lists completed inspections separately from generated text and stops after six steps. If no final reply arrives, the summary counts inspections, rejected replies, previews requiring approval and blocked previews. Counts include repeated inspections. The suggested commands come from a fixed list of read-only CLI operations. Review any proposed changes separately.
 

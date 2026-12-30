@@ -310,7 +310,7 @@ fn ask_menu(o: &mut Options) -> Result<Cmd> {
         2 => Some(("lmstudio", "127.0.0.1:1234")),
         _ => return Err(Fault::Cancelled),
     };
-    let (local_model, allow_inventory) = if provider.is_some() {
+    let (local_model, permission) = if provider.is_some() {
         if !cfg!(feature = "https") {
             return Err(Fault::Unsupported);
         }
@@ -322,16 +322,22 @@ fn ask_menu(o: &mut Options) -> Result<Cmd> {
         if model.is_empty() {
             return Err(Fault::Cancelled);
         }
-        let permissions = ["ask-question-only", "ask-allow", "cancel"].map(t);
-        let inventory = match choice_named(o, &permissions, "ask-choose-scope")? {
-            0 => false,
-            1 => true,
-            _ => return Err(Fault::Cancelled),
-        };
-        (Some(model), inventory)
+        let permissions = [
+            "ask-question-only",
+            "ask-allow",
+            "ask-models-only",
+            "ask-drives-only",
+            "cancel",
+        ]
+        .map(t);
+        let permission = choice_named(o, &permissions, "ask-choose-scope")?;
+        if permission >= 4 {
+            return Err(Fault::Cancelled);
+        }
+        (Some(model), permission)
     } else {
         o.dry_run = true;
-        (None, false)
+        (None, 0)
     };
     let prompt = line("ask-prompt")?;
     if prompt.is_empty() {
@@ -347,7 +353,9 @@ fn ask_menu(o: &mut Options) -> Result<Cmd> {
         provider: provider.map(|(name, _)| name.into()),
         local_model,
         disclose_to: provider.map(|(_, target)| target.into()),
-        allow_inventory,
+        allow_inventory: permission == 1,
+        allow_models: permission == 2,
+        allow_drives: permission == 3,
         allow_log: false,
         add_from: None,
         copy_to: None,
@@ -1308,6 +1316,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             local_model,
             disclose_to,
             allow_inventory,
+            allow_models,
+            allow_drives,
             allow_log,
             add_from,
             copy_to,
@@ -1318,6 +1328,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if stored.is_some() || o.yes {
                 return Err(Fault::Invalid);
             }
+            if (allow_models || allow_drives)
+                && !matches!(provider.as_deref(), Some("ollama" | "lmstudio"))
+            {
+                return Err(Fault::Invalid);
+            }
             let mut view = ask_status(&prompt, provider.as_deref())?;
             if evaluation_from.is_some()
                 && (!o.dry_run || provider.as_deref().unwrap_or("vault") != "vault")
@@ -1326,12 +1341,27 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             }
             if let (Some(model), Some(target)) = (local_model, disclose_to) {
                 #[cfg(feature = "https")]
-                return Ok((
-                    0,
-                    success(
-                        "ask",
+                {
+                    let provider = provider.as_deref().ok_or(Fault::Invalid)?;
+                    let consent = if o.dry_run {
+                        AskConsent::Preview
+                    } else if from_menu {
+                        AskConsent::Review(&review_ask)
+                    } else {
+                        AskConsent::ExplicitTarget
+                    };
+                    let result = if allow_models || allow_drives {
+                        cx.local_ask_listing(
+                            provider,
+                            &model,
+                            &target,
+                            if allow_models { "models" } else { "drives" },
+                            &prompt,
+                            consent,
+                        )?
+                    } else {
                         cx.local_ask(
-                            provider.as_deref().ok_or(Fault::Invalid)?,
+                            provider,
                             &model,
                             &target,
                             AskScope {
@@ -1343,17 +1373,11 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                                 destination: copy_to.as_deref(),
                             },
                             &prompt,
-                            if o.dry_run {
-                                AskConsent::Preview
-                            } else if from_menu {
-                                AskConsent::Review(&review_ask)
-                            } else {
-                                AskConsent::ExplicitTarget
-                            },
-                        )?,
-                        &[],
-                    ),
-                ));
+                            consent,
+                        )?
+                    };
+                    return Ok((0, success("ask", result, &[])));
+                }
                 #[cfg(not(feature = "https"))]
                 {
                     let _ = (

@@ -120,6 +120,7 @@ pub struct Look {
     // recycled for a replacement during this session.
     profile: Option<Directory>,
     inventory: bool,
+    listing_only: Option<&'static str>,
     log: bool,
     source: Option<(String, Directory, String)>,
     destination: Option<(String, String)>,
@@ -146,6 +147,7 @@ impl Look {
             selected_job: None,
             cached_save: None,
             inventory,
+            listing_only: None,
             log: false,
             source: None,
             destination: None,
@@ -312,8 +314,22 @@ impl Look {
             .label
             .ok_or(Fault::Restricted)
     }
+    // A listing grant starts from a fresh scope. It cannot inherit any
+    // other preview, search or job authority from an existing session.
+    #[cfg(feature = "https")]
+    pub(super) fn listing(home: PathBuf, vault: PathBuf, scope: &str) -> Result<Self> {
+        let name = match scope {
+            "models" => "list_models",
+            "drives" => "list_drives",
+            _ => return Err(Fault::Restricted),
+        };
+        let mut look = Self::new(home, vault, true)?;
+        look.listing_only = Some(name);
+        look.bind_helper()
+    }
+
     pub(crate) fn helper_call(&self, name: &str, args: Value) -> Result<Value> {
-        if name != "plan_check" {
+        if self.listing_only.is_some() || name != "plan_check" {
             return self.call(name, args);
         }
         // A plain request to check a model must not propose a repair.
@@ -481,6 +497,10 @@ impl Look {
                 schema: json!(schemars::schema_for!(ShrinkSelection)),
             },
         ]);
+        if let Some(allowed) = self.listing_only {
+            tools.retain(|spec| spec.name == allowed);
+            return tools;
+        }
         if let Some((_, preview)) = &self.cached_save {
             tools.push(ToolSpec {
                 name: "plan_save",
@@ -707,7 +727,8 @@ impl Look {
         if let Some(profile) = &self.profile {
             profile.verify().map_err(|_| Fault::Changed)?;
         }
-        if (!self.inventory && name != "search_models")
+        if self.listing_only.is_some_and(|allowed| name != allowed)
+            || (!self.inventory && name != "search_models")
             || args.to_string().len() > 4096
             || !args.is_object()
             || self.context.scope()? != self.identity
@@ -1118,5 +1139,47 @@ fn exact_overage_invalidated_by_rollover_and_other_claims() -> Result<()> {
     ledger.reserve("b", 4, Some(&fresh))?;
     assert!(ledger.reserve("c", 4, Some(&fresh)).is_err());
     assert!(ledger.excess(u64::MAX).is_err());
+    Ok(())
+}
+
+#[cfg(all(test, feature = "https"))]
+#[test]
+fn listing_grant_limits_schema_and_dispatch() -> Result<()> {
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = format!("rlq-listing-{}", Uuid::now_v7());
+    Directory::absolute(&tmp)?.mkdir(&name)?;
+    let path = tmp.join(name);
+    let home = path.join("home");
+    let vault = path.join("vault");
+    let cx = Context::new(home.clone(), vault.clone(), true)?;
+    let create = cx.plan(Input::Create {
+        name: "demo".into(),
+    })?;
+    cx.apply(&create.input, &create, Approval::script(&create), |_| {})?;
+    let all = Look::new(home.clone(), vault.clone(), true)?.helper_specs();
+    for (scope, allowed) in [("models", "list_models"), ("drives", "list_drives")] {
+        let look = Look::listing(home.clone(), vault.clone(), scope)?;
+        assert_eq!(
+            look.helper_specs()
+                .iter()
+                .map(|s| s.name)
+                .collect::<Vec<_>>(),
+            [allowed]
+        );
+        assert!(look.helper_call(allowed, json!({}))?.get(scope).is_some());
+        assert!(look.helper_call(allowed, json!({"other":true})).is_err());
+        for spec in &all {
+            if spec.name != allowed {
+                assert_eq!(
+                    look.helper_call(spec.name, json!({})),
+                    Err(Fault::Restricted)
+                );
+                assert_eq!(look.call(spec.name, json!({})), Err(Fault::Restricted));
+            }
+        }
+    }
+    assert!(Look::listing(home, vault, "inventory").is_err());
     Ok(())
 }

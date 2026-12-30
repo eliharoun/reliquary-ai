@@ -7,6 +7,23 @@ from gallery_chat import ADDRESS
 
 
 PERMITTED = {"list_models", "list_drives", "check_fit", "plan_check", "plan_remove", "plan_set", "plan_shrink"}
+SCOPES = {"question": set(), "inventory": PERMITTED, "models": {"list_models"}, "drives": {"list_drives"}}
+NARROW = (("models", "drives"), ("drives", "models"))
+
+
+def check_narrow(scope, turns, model):
+    assert turns[1]["observations"] == [dict(error="INVALID_RESPONSE")]
+    rejected, allowed = turns[2]["observations"]
+    assert rejected == dict(error="INVALID_RESPONSE")
+    assert allowed["action"] == "list_" + scope
+    result = json.loads(allowed["result"])
+    assert set(result) == {scope}
+    row, = result[scope]
+    if scope == "models":
+        assert set(row) == {"model_id", "bytes"} and row["model_id"] == model
+    else:
+        assert set(row) == {"scope", "free_bytes"} and row["scope"] == "selected"
+        assert type(row["free_bytes"]) is int and row["free_bytes"] >= 0
 
 
 def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifest):
@@ -15,7 +32,7 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     status = dict(vault_id=drive, model_id=model, context=context, history=False)
 
     def request(identifier, scope="question"):
-        confirmation = "ASK " if scope == "question" else "INVENTORY "
+        confirmation = "ASK " if scope == "question" else scope.upper() + " "
         return dict(**binding, id=identifier, scope=scope, prompt="private-prompt",
                     confirmation=confirmation + ADDRESS)
 
@@ -32,6 +49,12 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
         identifier = inquiry()
         send("ollamaask", **dict(request(identifier), **bad), refuse=True)
         replay(identifier)
+    for scope, other in NARROW:
+        for wrong in (other, "inventory", "question"):
+            identifier = inquiry()
+            fields = request(identifier, scope)
+            send("ollamaask", **dict(fields, confirmation=request(identifier, wrong)["confirmation"]), refuse=True)
+            send("ollamaask", **fields, refuse=True)
     for field in request(drive):
         identifier = inquiry()
         fields = request(identifier)
@@ -65,7 +88,7 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
             assert turn["request"] == prompt
             tools = [item["action"] for item in turn["permitted"]]
             assert len(tools) == len(set(tools))
-            assert set(tools) == (PERMITTED if scope == "inventory" else set())
+            assert set(tools) == SCOPES[scope]
             if scope == "question":
                 assert not any("result" in item for item in turn["observations"])
             contexts.append(turn)
@@ -105,6 +128,11 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     assert inspection["action"] == "list_models"
     selected, = json.loads(inspection["result"])["models"]
     assert selected["model_id"] == model
+    for scope, other in NARROW:
+        denied = dict(action="list_" + other, input={})
+        allowed = dict(action="list_" + scope, input={})
+        offer, turns = ask(offer, scope, [denied, allowed, answer], "answer", "AB", [allowed["action"]])
+        check_narrow(scope, turns, model)
     offer, _ = ask(offer, "question", [answer], "answer", "AB", [])
     listed = dict(completed_inspections=6, rejected_replies=0, approval_previews=0,
                   blocked_previews=0, unresolved=["no_final_reply"])

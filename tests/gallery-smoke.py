@@ -308,6 +308,7 @@ tasks:
             assert [len(step["observations"]) for step in limited] == list(range(6))
             assert all(step["request"] == "sample" for step in limited)
             assert not first["observations"] and first["request"] == "another question"
+            assert all([tool["action"] for tool in turn["permitted"]] == ["list_models"] for turn in (first, second))
             check, = second["observations"]
             assert check["action"] == "list_models" and manifest["id"] in check["result"]
             assert server.chats == [

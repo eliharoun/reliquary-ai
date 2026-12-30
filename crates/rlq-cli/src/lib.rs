@@ -178,6 +178,12 @@ enum Cmd {
         disclose_to: Option<String>,
         #[arg(long, requires = "provider")]
         allow_inventory: bool,
+        #[arg(long, group = "ask_listing", requires_all = ["local_model", "disclose_to"],
+            conflicts_with_all = ["allow_inventory", "allow_log", "add_from", "copy_to", "allow_job", "cached_save"])]
+        allow_models: bool,
+        #[arg(long, group = "ask_listing", requires_all = ["local_model", "disclose_to"],
+            conflicts_with_all = ["allow_inventory", "allow_log", "add_from", "copy_to", "allow_job", "cached_save"])]
+        allow_drives: bool,
         #[arg(long, requires = "allow_inventory")]
         allow_log: bool,
         #[arg(long, requires = "allow_inventory")]
@@ -2122,7 +2128,12 @@ fn text(data: &Value) -> String {
             t("ask-trust"),
         ];
         if data.get("inventory").and_then(Value::as_bool) == Some(true) {
-            lines.push(t("ask-inventory"))
+            let permitted = data.get("permitted").and_then(Value::as_array);
+            lines.push(t(match permitted.map(Vec::as_slice) {
+                Some([action]) if action == "list_models" => "ask-models-only",
+                Some([action]) if action == "list_drives" => "ask-drives-only",
+                _ => "ask-inventory",
+            }))
         }
         if let Some(actions) = data.get("inspections").and_then(Value::as_array) {
             for inspection in actions {
@@ -3273,6 +3284,29 @@ fn sizing_needs_all_inputs_and_is_separate_from_static_checks() {
         Options::try_parse_from(check.into_iter().chain(["--manifest-sha256", "hash"])).is_err()
     );
     assert!(Options::try_parse_from(["rlq", "shrink", "model", "--model-sha256", "hash"]).is_err());
+}
+
+#[test]
+fn ask_listing_requires_one_local_grant() {
+    let ask = ["rlq", "ask", "test", "--with", "ollama"];
+    let target = ["--local-model", "demo", "--disclose-to", "127.0.0.1:11434"];
+    for flag in ["--allow-models", "--allow-drives"] {
+        assert!(Options::try_parse_from(ask.into_iter().chain([flag])).is_err());
+        let command = ask.into_iter().chain(target).chain([flag]);
+        assert!(Options::try_parse_from(command.clone()).is_ok());
+        for extra in [
+            &["--allow-inventory"][..],
+            &["--allow-models"],
+            &["--allow-drives"],
+            &["--allow-log"],
+            &["--add-from", "folder"],
+            &["--copy-to", "drive"],
+            &["--allow-job", "job"],
+            &["--cached-save", "plan"],
+        ] {
+            assert!(Options::try_parse_from(command.clone().chain(extra.iter().copied())).is_err());
+        }
+    }
 }
 
 #[test]
