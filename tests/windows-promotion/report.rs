@@ -34,3 +34,42 @@ pub fn metadata_observation(unsupported: bool) {
     };
     println!("RLQ_METADATA_FLUSH={status}");
 }
+
+pub enum Step {
+    Acl,
+    Cleanup,
+    Destination,
+    Exercise,
+    Metadata,
+    Payload,
+    Profile,
+    Ready,
+    Reconcile,
+    Rename,
+    Reopen,
+    Root,
+    Stage,
+    Writer,
+}
+
+impl Step {
+    pub fn note(self) {
+        let phase = match self {
+            Self::Acl => "acl",
+            Self::Cleanup => "cleanup",
+            Self::Destination => "destination",
+            Self::Exercise => "exercise",
+            Self::Metadata => "metadata",
+            Self::Payload => "payload",
+            Self::Profile => "profile",
+            Self::Ready => "ready",
+            Self::Reconcile => "reconcile",
+            Self::Rename => "rename",
+            Self::Reopen => "reopen",
+            Self::Root => "root",
+            Self::Stage => "stage",
+            Self::Writer => "writer",
+        };
+        println!("RLQ_STEP={phase}");
+    }
+}

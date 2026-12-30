@@ -31,8 +31,9 @@ fn owned_trial(label: &str, run: impl FnOnce(&Path, Trial) -> Result) -> Result 
     fixture_with_destination(
         label,
         |root| {
-            let parent = windows_acl::create_profile(root, "models", CREATE | DELETE)?;
-            private_parent(root, &parent)?;
+            let parent = windows_acl::create_profile(root, "models", CREATE)
+                .inspect_err(|_| report::Step::Profile.note())?;
+            private_parent(root, &parent).inspect_err(|_| report::Step::Acl.note())?;
             exact_members(&parent, &[])?;
             Ok(parent)
         },
@@ -63,7 +64,7 @@ fn publish(
 ) -> Result<Outcome> {
     let parent = &t.destination;
     private_parent(&t.root, parent)?;
-    let writer = Guard::acquire(parent)?;
+    let writer = Guard::acquire(parent).inspect_err(|_| report::Step::Writer.note())?;
     let expected = identity(file)?;
     let prior = inspect(parent, FINAL)?;
     if prior.is_some() != replace {

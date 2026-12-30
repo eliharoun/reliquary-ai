@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Reopen Windows promotion handles and report private trial failures safely · 29 December 2026
+
+D719 GitHub job 163030830077 on b33508d lacked passing evidence for 13 native cases. The restart path used narrower reopened handles. This is a candidate correction, not a confirmed diagnosis. Moved fixed markers into the test reporter after policy caught inline printing. Seven portable tests, 13 parser tests, Windows MSVC cross-target Clippy, isolated dependency review, formatting, policy, language, schema and diff checks exited 0. Only the separate trial and evidence harness changed since the 705-test workspace run. Native rerun and durability pending.
+
 ## 4.7 • Report verified Linux server peak memory in identified comparisons · 29 December 2026
 
 D718 Apple silicon passed 705 workspace tests with 68 ignored, 23 focused comparison tests, 30 socket policy tests, 136 native validation trials, AppKit dialogs, CLI previews, refusal of unqualified execution, report management, 102 gallery tests, bundle and standalone verification. Fixed an incorrect expected value between two synthetic fixtures and reran signed handoff successfully. Locked build, Clippy including Linux x64 engine and vault, format, schema, policy, language, dependencies and diff checks passed. Native Linux peak assertion, real inference and acceptance pending. GitHub run 52679788440 on the preceding revision failed the Windows promotion trial.

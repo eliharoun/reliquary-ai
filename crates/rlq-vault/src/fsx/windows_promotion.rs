@@ -201,9 +201,9 @@ mod windows {
             lose_reply: bool,
         ) -> Result<Outcome> {
             let expected = id(&self.stage)?;
-            self.ready()?;
+            self.ready().inspect_err(|_| report::Step::Ready.note())?;
             authorize()?;
-            self.ready()?;
+            self.ready().inspect_err(|_| report::Step::Ready.note())?;
             // Simulate a change in the gap after the last check. Only the
             // atomic no-replace call may decide whether the target is free.
             at_commit()?;
@@ -223,7 +223,16 @@ mod windows {
             let source = observed(&self.root, "stage")?;
             let target = observed(&self.destination, "final")?;
             self.verify_parent()?;
-            Ok(reconcile(expected, source, target, result))
+            let failed = result.is_err();
+            let outcome = reconcile(expected, source, target, result);
+            if outcome == Outcome::Uncertain {
+                if failed {
+                    report::Step::Rename.note();
+                } else {
+                    report::Step::Reconcile.note();
+                }
+            }
+            Ok(outcome)
         }
     }
 
@@ -269,6 +278,33 @@ mod windows {
         fixture_with_destination(label, |root| directory(root, "models", true), run)
     }
 
+    fn reopen(root: &File, leaf: &str, access: u32) -> Result<File> {
+        if !paths::component(leaf) {
+            return Err(BAD);
+        }
+        let file = fs_at::OpenOptions::default()
+            .desired_access(access)
+            .create_options(DIRECTORY_NO_FOLLOW)
+            .follow(false)
+            .open_dir_at(root, leaf)?;
+        if id(&file)?.0 != id(root)?.0 {
+            return Err(BAD);
+        }
+        Ok(file)
+    }
+
+    // Match the restart worker. The stage needs rename access, the
+    // destination needs child creation rights but no delete access.
+    fn publication_handles(root: &File, created: File, parent: File) -> Result<(File, File)> {
+        use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
+        let stage = reopen(root, "stage", DIR | DELETE)?;
+        let destination = reopen(root, "models", CREATE | READ_CONTROL)?;
+        if id(&stage)? != id(&created)? || id(&destination)? != id(&parent)? {
+            return Err(BAD);
+        }
+        Ok((stage, destination))
+    }
+
     fn fixture_with_destination(
         label: &str,
         create_destination: impl FnOnce(&File) -> Result<File>,
@@ -277,10 +313,14 @@ mod windows {
         let path = std::env::temp_dir().join(format!("rlq-{}-{label}", uuid::Uuid::now_v7()));
         fs::create_dir(&path)?;
         let exercise = || {
-            let root = open_root(&path)?;
-            let stage = directory(&root, "stage", true)?;
-            let destination = create_destination(&root)?;
-            payload(&stage, PAYLOAD)?;
+            let root = open_root(&path).inspect_err(|_| report::Step::Root.note())?;
+            let stage =
+                directory(&root, "stage", true).inspect_err(|_| report::Step::Stage.note())?;
+            let destination =
+                create_destination(&root).inspect_err(|_| report::Step::Destination.note())?;
+            payload(&stage, PAYLOAD).inspect_err(|_| report::Step::Payload.note())?;
+            let (stage, destination) = publication_handles(&root, stage, destination)
+                .inspect_err(|_| report::Step::Reopen.note())?;
             run(
                 &path,
                 Trial {
@@ -290,8 +330,8 @@ mod windows {
                 },
             )
         };
-        let result = exercise();
-        fs::remove_dir_all(path)?;
+        let result = exercise().inspect_err(|_| report::Step::Exercise.note());
+        fs::remove_dir_all(path).inspect_err(|_| report::Step::Cleanup.note())?;
         result
     }
 
@@ -373,15 +413,8 @@ mod windows {
             return Err(BAD);
         }
         let root = open_root(&std::env::temp_dir().join(name))?;
-        let reopen = |leaf: &str, access: u32| {
-            fs_at::OpenOptions::default()
-                .desired_access(access)
-                .create_options(DIRECTORY_NO_FOLLOW)
-                .follow(false)
-                .open_dir_at(&root, leaf)
-        };
-        let stage = reopen("stage", DIR | DELETE)?;
-        let destination = reopen("models", CREATE)?;
+        let stage = reopen(&root, "stage", DIR | DELETE)?;
+        let destination = reopen(&root, "models", CREATE)?;
         let t = Trial {
             root,
             stage,
@@ -646,6 +679,14 @@ mod windows {
     #[test]
     fn published_identity_and_payload() -> Result {
         trial("success", |_, t| {
+            // Same volume and valid directories are insufficient if either
+            // original identity no longer matches the reopened name.
+            for (stage, parent) in [(&t.destination, &t.destination), (&t.stage, &t.stage)] {
+                assert_eq!(
+                    publication_handles(&t.root, stage.try_clone()?, parent.try_clone()?).err(),
+                    Some(BAD)
+                );
+            }
             assert_eq!(t.publish(|| Ok(()), || Ok(()), false)?, Outcome::Confirmed);
             check(&directory(&t.destination, "final", false)?, PAYLOAD)
         })

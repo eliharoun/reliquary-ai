@@ -31,6 +31,44 @@ class WindowsEvidence(unittest.TestCase):
             check("\r\n".join(lines).encode(), status, cases, require_flush=require_flush)
         return log.getvalue()
 
+    def failed(self, lines):
+        log = StringIO()
+        with redirect_stdout(log), self.assertRaisesRegex(SystemExit, "evidence incomplete"):
+            check("\r\n".join(lines).encode(), 101, (JOURNAL_PROBE,))
+        return log.getvalue()
+
+    def test_only_first_known_phase_and_fixed_error_kind_from_failed_case(self):
+        failed = f"test {JOURNAL_PROBE} ... FAILED"
+        output = self.failed([
+            failed, HEADER, "RLQ_STEP=root", JOURNAL, "RLQ_STEP=private-host",
+            "RLQ_STEP=writer", "RLQ_STEP=exercise", "private path and ACL",
+            "Error: Failure(PermissionDenied, None, Some(987654))",
+            RESTART, "RLQ_STEP=cleanup", "Error: Failure(Other)",
+        ])
+        self.assertEqual(output, f"FAILED, skipped or missing {JOURNAL_PROBE} "
+                         "RLQ_STEP=writer Error: Failure(PermissionDenied)\n")
+        for error in ("Error: Failure(InvalidData)", "Error: Failure(InvalidData, None, None)"):
+            self.assertIn("Error: Failure(InvalidData)", self.failed([failed, JOURNAL, error]))
+        owner = "Some(WriterInfo(..))"
+        output = self.failed([failed, JOURNAL, f"Error: Failure(WouldBlock, {owner}, Some(32))"])
+        self.assertEqual(output, f"FAILED, skipped or missing {JOURNAL_PROBE} Error: Failure(WouldBlock)\n")
+
+    def test_no_diagnostics_for_ambiguous_skipped_or_unrecognized_output(self):
+        failed = f"test {JOURNAL_PROBE} ... FAILED"
+        details = [JOURNAL, "RLQ_STEP=acl", "Error: Failure(Other)"]
+        for lines in [
+            details, [failed, failed, *details], [failed.replace("FAILED", "ignored"), *details],
+            [failed, *details, JOURNAL], [failed, JOURNAL, HEADER, *details[1:]],
+            [failed, JOURNAL + " ", *details[1:]],
+            [failed, JOURNAL, "RLQ_STEP=root ", "RLQ_STEP=acl/secret", "RLQ_STEP=private",
+             "Error: Failure(Secret)", "Error: Failure(Other) private", "Error: Failure(Other, secret)"],
+        ]:
+            with self.subTest(lines=lines):
+                self.assertEqual(self.failed(lines), f"FAILED, skipped or missing {JOURNAL_PROBE}\n")
+        log = self.parse(results(CASES) + [JOURNAL, APPENDED, *details[1:]], cases=CASES)
+        self.assertNotIn("RLQ_STEP=", log)
+        self.assertNotIn("Error:", log)
+
     def test_qualification_requires_every_flush_in_the_selected_suite(self):
         for cases, evidence, failures in (
             (CASES, [JOURNAL, APPENDED], [UNSUPPORTED]),

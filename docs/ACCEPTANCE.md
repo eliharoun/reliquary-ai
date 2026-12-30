@@ -76,6 +76,13 @@ These cases measure rename behavior and process interruption on disposable data.
 
 For directory promotion, require the following outcomes.
 
+Reopen the stage with rename rights and the destination with child creation
+rights. Compare both identities against the still-open creation handles before
+releasing those handles. Reject substitution of either directory. If a test
+fails, the evidence checker may show a fixed `RLQ_STEP` and error category.
+These are diagnostic hints only. Never paste the raw test output, which can
+include private account and path data.
+
 - A successful move preserves the original directory identity and bytes and removes the original name.
 - A directory inserted at the destination after review retains its identity and contents. The source stays in place.
 - Replacing the staging name at the last instant cannot substitute another payload. Only the original open directory may move. Treat the unexpected second entry as an uncertain outcome.

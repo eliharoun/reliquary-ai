@@ -1,5 +1,6 @@
 """Require each native Windows writer test to pass, even if a filter stops matching."""
 import argparse
+import re
 import subprocess
 import sys
 
@@ -60,6 +61,38 @@ PROBES = {
     METADATA_PROBE: b"RLQ_METADATA_FLUSH",
 }
 
+STEPS = {f"RLQ_STEP={step}".encode("ascii"): f"RLQ_STEP={step}" for step in (
+    "root", "stage", "destination", "payload", "reopen", "exercise", "ready",
+    "rename", "reconcile", "profile", "acl", "metadata", "writer", "cleanup",
+)}
+ERRORS = {kind.encode("ascii"): f"Error: Failure({kind})" for kind in (
+    "NotFound", "PermissionDenied", "AlreadyExists", "WouldBlock", "NotADirectory",
+    "IsADirectory", "DirectoryNotEmpty", "ReadOnlyFilesystem", "FilesystemLoop",
+    "InvalidInput", "InvalidData", "TimedOut", "WriteZero", "StorageFull", "NotSeekable",
+    "QuotaExceeded", "FileTooLarge", "ResourceBusy", "ExecutableFileBusy", "Deadlock",
+    "CrossesDevices", "TooManyLinks", "InvalidFilename", "Interrupted", "Unsupported",
+    "UnexpectedEof", "OutOfMemory", "BrokenPipe", "Other", "Uncategorized",
+)}
+
+
+def failure_details(lines, case):
+    header = f"---- {case} stdout ----".encode("ascii")
+    if lines.count(header) != 1:
+        return ()
+    step = error = None
+    for line in lines[lines.index(header) + 1:]:
+        if line.startswith((b"----", b"test ", b"failures:", b"successes:")):
+            break
+        # The innermost inspect_err fires before the enclosing operation.
+        step = step or STEPS.get(line)
+        if not error:
+            match = re.fullmatch(
+                rb"Error: Failure\(([A-Za-z]+)(?:, (?:None|Some\(WriterInfo\(\.\.\)\)), "
+                rb"(?:None|Some\(-?[0-9]+\)))?\)", line)
+            if match:
+                error = ERRORS.get(match[1])
+    return tuple(value for value in (step, error) if value)
+
 
 def flush_outcome(lines, case):
     # The isolated test uses println! and libtest --show-output. A marker
@@ -95,7 +128,8 @@ def check(output, status, cases=CASES, *, require_flush=False):
         prefix = b"test " + case.encode("ascii") + b" ... "
         results = [line for line in lines if line.startswith(prefix)]
         if results != [prefix + b"ok"]:
-            print("FAILED, skipped or missing", case)
+            details = failure_details(lines, case) if results == [prefix + b"FAILED"] else ()
+            print("FAILED, skipped or missing", case, *details)
             passed = False
         elif case not in PROBES:
             print("PASS", case)

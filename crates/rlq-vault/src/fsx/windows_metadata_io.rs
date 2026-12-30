@@ -19,7 +19,7 @@ struct Snapshot {
 }
 
 fn snapshot(file: &File) -> Result<Snapshot> {
-    private_access(file, Scope::File)?;
+    private_access(file, Scope::File).inspect_err(|_| report::Step::Acl.note())?;
     let meta = winapi_util::file::information(file)?;
     let key = (meta.volume_serial_number(), meta.file_index());
     let attributes = meta.file_attributes();
@@ -125,7 +125,7 @@ pub(super) fn stage(parent: &File, name: &str, bytes: &[u8]) -> Result<File> {
         .follow(false)
         .create_new(true)
         .open_at(parent, name)?;
-    let empty = snapshot(&file)?;
+    let empty = snapshot(&file).inspect_err(|_| report::Step::Metadata.note())?;
     if empty.key.0 != id(parent)?.0
         || empty.len != 0
         || !exact(parent, name)?
