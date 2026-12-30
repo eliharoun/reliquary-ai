@@ -13,6 +13,22 @@ struct SizingChild {
     reaped: bool,
 }
 
+// Darwin can deny the group signal as the leader exits, before its exit
+// status is waitable. Retry only the non-reaping observation. A denial
+// without a witnessed exit must remain a cleanup error.
+fn exited_after_denial(
+    mut observe: impl FnMut() -> Result<bool, Errno>,
+    mut retry: impl FnMut() -> bool,
+) -> bool {
+    loop {
+        match observe() {
+            Ok(true) => return true,
+            Ok(false) | Err(Errno::INTR) if retry() => (),
+            _ => return false,
+        }
+    }
+}
+
 impl SizingChild {
     fn stop(&mut self) -> io::Result<()> {
         // The leader is still ours (including after a successful waitid).
@@ -20,16 +36,22 @@ impl SizingChild {
         let start = Instant::now();
         let signal = match process::kill_process_group(self.group, Signal::KILL) {
             Ok(()) | Err(Errno::SRCH) => Ok(()),
-            // Darwin may reject a signal to an already exited leader.
-            // Only defer that result after observing exit without reaping.
-            // The entire process group must still disappear below.
             Err(Errno::PERM)
-                if matches!(
-                    process::waitid(
-                        WaitId::Pid(self.group),
-                        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT
-                    ),
-                    Ok(Some(_))
+                if exited_after_denial(
+                    || {
+                        process::waitid(
+                            WaitId::Pid(self.group),
+                            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+                        )
+                        .map(|status| status.is_some())
+                    },
+                    || {
+                        if start.elapsed() >= Duration::from_secs(2) {
+                            return false;
+                        }
+                        std::thread::sleep(TICK);
+                        start.elapsed() < Duration::from_secs(2)
+                    },
                 ) =>
             {
                 Ok(())
@@ -153,6 +175,27 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn signal_denial_requires_a_witnessed_exit() {
+        let mut observations = [Ok(false), Err(Errno::INTR), Ok(true)].into_iter();
+        let mut retries = 0;
+        assert!(exited_after_denial(
+            || observations.next().ok_or(Errno::INVAL)?,
+            || {
+                retries += 1;
+                retries <= 2
+            }
+        ));
+        assert_eq!(retries, 2);
+        for pending in [Ok(false), Err(Errno::INTR)] {
+            assert!(!exited_after_denial(|| pending, || false));
+        }
+        assert!(!exited_after_denial(
+            || Err(Errno::CHILD),
+            || panic!("lost ownership of the child")
+        ));
+    }
+
+    #[test]
     #[ignore = "private re-exec for bounded diagnostic capture"]
     fn writer() -> io::Result<()> {
         let Some(mode) = std::env::var_os("RLQ_TEST_SIZE_PIPE") else {
@@ -187,7 +230,10 @@ mod tests {
         assert_eq!(bytes.len(), LIMIT);
         assert!(bytes.iter().all(|b| *b == b'x'));
         drop(bytes);
-        assert!(matches!(fixture("excess"), Err(e) if e.kind() == io::ErrorKind::InvalidData));
+        assert_eq!(
+            fixture("excess").err().map(|e| e.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
         Ok(())
     }
 

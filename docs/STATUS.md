@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Bound Mac quantizer exit observation after a denied group signal · 30 December 2026
+
+D749 Hosted Apple silicon job 163079431659 failed the overflow assertion without reporting the underlying error. A possible delayed wait status was covered by deterministic tests for interruption, delayed exit, persistent denial and lost ownership. Sixty baseline runs did not reproduce the hosted symptom. Three focused tests and 100 concurrent post-change overflow trials passed. Workspace 723 passed and 70 ignored. Formatting, Clippy, policy, language, schema, dependency and diff checks passed. Hosted recurrence and launch qualification remain pending.
+
 ## 2.3 • Exercise native Linux Landlock fixtures on both Ubuntu architectures · 30 December 2026
 
 D748 Three portable ABI selection and result parsing tests, workflow parsing, policy and diff checks passed on macOS. Shared Rust checks recorded in D747. Native Ubuntu x64 and arm64 execution requires hosted CI. Namespace, DNS and real release qualification remain separate and pending.
