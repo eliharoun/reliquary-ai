@@ -15,7 +15,8 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     assert_eq!(args.next(), Some("--vault".into()));
     let root = PathBuf::from(args.next().ok_or("missing drive")?);
     assert!(root.is_absolute());
-    assert_eq!(root.canonicalize()?, PathBuf::from(env::var_os("EXPECTED").ok_or("fixture")?).canonicalize()?);
+    // Compare original spelling, since Path comparison tolerates a trailing dot component.
+    assert_eq!(root.as_os_str(), env::var_os("EXPECTED").ok_or("fixture")?.as_os_str());
     assert_eq!(args.next(), None);
     let system = PathBuf::from(env::var_os("SystemRoot").ok_or("system")?).join("System32");
     assert_eq!(env::current_dir()?.canonicalize()?, system.canonicalize()?);
@@ -45,7 +46,8 @@ def check(root):
         if absolute:
             command = r'cmd.exe /d /v:off /s /c ""%EXPECTED%\Start on Windows.cmd""'
         result = subprocess.run(command, executable=str(cmd),
-                                cwd=root if absolute else drive, env=dict(env, PROCESSOR_ARCHITECTURE=machine, launcher_root="stale"),
+                                cwd=root if absolute else drive,
+                                env=dict(env, PROCESSOR_ARCHITECTURE=machine, launcher_root="stale", vault_arg="stale"),
                                 timeout=15, capture_output=True)
         assert result.returncode == code and result.stdout.strip() == output, result
 
@@ -58,6 +60,19 @@ def check(root):
     invoke("ARM64", 6)
     invoke("AMD64", 23, b"verified")
     invoke("AMD64", 23, b"verified", absolute=True)
+
+    # Simulate a root vault without mounting a drive or searching the real
+    # root for a program. Both program references stay inside the fixture.
+    script = launcher.read_text(encoding="ascii")
+    source_root = 'set "launcher_root=%~dp0"'
+    program = r"%launcher_root%reliquary\x86_64-pc-windows-msvc\reliquary.exe"
+    assert script.count(source_root) == 1 and script.count(program) == 2
+    script = script.replace(program, program.replace("%launcher_root%", "%fixture_root%"))
+    script = script.replace(source_root, 'set "fixture_root=%~dp0"\nset "launcher_root=%~d0\\"')
+    assert all("%fixture_root%" in line for line in script.splitlines() if "reliquary.exe" in line)
+    launcher.write_text(script, encoding="ascii")
+    env["EXPECTED"] = drive.anchor
+    invoke("AMD64", 23, b"verified")
 
 
 if __name__ == "__main__":

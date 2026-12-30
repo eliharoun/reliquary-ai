@@ -1,12 +1,18 @@
 # Implementation status
 
+## 2.8 • Preserve Windows vault paths and open read-only memory previews · 30 December 2026
+
+D810 Fixed the unit test placement of the global apply-plan option after its initial failure. Guard test, native Mac and simulated Linux launcher tests, Windows static checks, portable recovery, program signature and fit checks passed. Workspace 766 passed and 74 ignored. Locked builds, native and Windows cross Clippy, format, policy, language, schema, deny and diff passed. Added checks for both aliases and raw launcher arguments for Windows CI. Native Windows, hardware and gates pending.
+
 ## 2.3 • Check advertised server choices against the actual launch arguments · 30 December 2026
 
-D809 The previous binary accepted an incompatible option listing. The rebuilt reviewer rejected it. Four adapter tests, integration cases, all 31 socket tests, locked builds, format, native and Windows cross Clippy, language, policy, schema, deny and diff passed. Workspace 765 passed and 74 ignored including a passing receiving-side test for split reasoning markers. Actual release captures, publisher verification, hardware and gates remain pending.
+D809 The previous binary accepted an incompatible option listing. The rebuilt reviewer rejected it. Four adapter tests, integration cases, all 31 socket tests, locked builds, format, native and Windows cross Clippy, language, policy, schema, deny and diff passed. Workspace 765 passed and 74 ignored. The receiving-side test passed with no text returned before rejection of split reasoning markers. Actual release captures, publisher verification, hardware and gates remain pending.
 
 ## 2.7 • Check Ollama residency and context from the terminal · 30 December 2026
 
-D808 Isolated signed Ollama with generated weights confirmed absence and 256 requested versus 512 loaded without changing the runner or files. CLI and gallery approval, cancellation, malformed metadata, stale selections, chat, Ask and unload passed. Workspace 764 passed and 74 ignored. Locked builds, native and Windows cross Clippy, format, policy, language, schema, deny and diff passed. Public release probe still missing five standard and seventeen extended assets at v1.2.0. Bundled inference, hardware and gates pending.
+D808 Follow-up on Apple silicon with public Qwen2.5 0.5B and signed Ollama 0.35.1 passed download and pin checks, native import and chat, terminal inventory both absent and loaded at 512 against 256 requested, unchanged runner, separate unload, gallery and CLI answers, scoped Ask, no history, original weight integrity and shutdown. This exercised the installed provider, with no bundled inference qualification.
+
+Isolated signed Ollama with generated weights confirmed absence and 256 requested versus 512 loaded without changing the runner or files. CLI and gallery approval, cancellation, malformed metadata, stale selections, chat, Ask and unload passed. Workspace 764 passed and 74 ignored. Locked builds, native and Windows cross Clippy, format, policy, language, schema, deny and diff passed. Public release probe still missing five standard and seventeen extended assets at v1.2.0. Bundled inference, hardware and gates pending.
 
 ## 2.7 • Offer a fresh comparison when Ollama reports a different context size · 30 December 2026
 

@@ -113,6 +113,52 @@ def windows_fit(root, build, env, snapshot):
         invoke(*args, "--yes", status=2)
         invoke("--remember", "--vault", vault, status=2)
 
+        def open_vault(*flags, status):
+            result = subprocess.run([(build / alias).resolve(), "--json", *flags, "open", "--vault", vault],
+                                    cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            assert result.returncode == status, (alias, status, result.returncode, result.stdout[:300])
+            assert snapshot() == before and not (root / "unused").exists()
+            response = json.loads(result.stdout)
+            assert response["ok"] is (status == 0)
+            if status == 2:
+                assert response["error"]["code"] == "INVALID_INPUT"
+                return
+            assert response["action"] == "open"
+            if not status:
+                return response["data"]
+            assert response["error"]["code"] == "NO_VERIFIED_RUNTIME"
+            return response["error"]["inspection"]
+
+        def checked(report):
+            # Every process samples live RAM. Check that sample and its exact
+            # budget independently, then compare all stable report fields.
+            assert not report["measured"] and not report["hypothetical"]
+            row, = report["estimates"]
+            assert row["chat_input"] == "unconfirmed" and row["weight_files"] == 2
+            hardware = report["hardware"]
+            total = hardware["total_bytes"]
+            available = hardware.pop("available_bytes")
+            assert 0 <= available <= total and total > 0
+            budget = min(available, max(0, total - max(2 << 30, (total + 9) // 10)))
+            estimate = row["estimate"]
+            assert estimate.pop("usable_system_bytes") == budget and estimate["usable_graphics_bytes"] == 0
+            minimum = estimate["minimum_bytes"]
+            assert estimate.pop("shortfall_bytes") == max(0, minimum - budget)
+            assert estimate.pop("rating") == ("too_large" if budget < minimum else "system")
+            # A memory-pressure change can also alter the smaller context suggestion.
+            per_token = 2 * 8 * 128 * 4  # two layers, eight KV heads, F16 key and value
+            assert estimate["kv_bytes"] == estimate["context"] * per_token
+            capacity = (budget - (minimum - estimate["kv_bytes"])) // per_token
+            assert estimate.pop("shorter_context") == (capacity if 0 < capacity < estimate["context"] else None)
+            return report
+
+        expected = checked(invoke("--vault", vault))
+        assert checked(open_vault("--dry-run", status=0)) == expected
+        assert checked(open_vault(status=6)) == expected
+        for flags in [("--yes",), ("--permanently",), ("--yes", "--apply-plan", "missing.json"),
+                      ("--kit", root / "absent", "--kit-key", "invalid")]:
+            open_vault(*flags, status=2)
+
 
 def windows_full_checks(root, build, env, snapshot, status, fault):
     vault = root / "vault"

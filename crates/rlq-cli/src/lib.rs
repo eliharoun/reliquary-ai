@@ -2975,6 +2975,46 @@ fn safe_json(data: &Value) -> String {
 fn success(action: &str, data: Value, warnings: &[String]) -> Value {
     json!({"schema":1,"action":action,"ok":true,"data":data,"warnings":warnings})
 }
+
+// A portable Windows launch can inspect unconfirmed headers only. It must
+// not rely on a profile, a remembered drive or the working directory.
+#[cfg(any(windows, test))]
+fn windows_open(o: &Options) -> Result<(u8, Value)> {
+    if o.yes || o.permanently || o.apply_plan.is_some() || o.kit.is_some() {
+        return Err(Fault::Invalid);
+    }
+    let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
+    let report = portable_fit(root, None, None, None, None)?;
+    let message = t("windows-open-review");
+    if o.dry_run {
+        return Ok((0, success("open", json!(report), &[message])));
+    }
+    Ok((
+        6,
+        json!({
+            "schema":1, "action":"open", "ok":false, "warnings":[],
+            "error":{"code":"NO_VERIFIED_RUNTIME","message":message,
+                "inspection":report,"safe":t("safe"),"next":["rlq --vault DRIVE check --drill"]}
+        }),
+    ))
+}
+
+#[test]
+fn windows_open_needs_an_explicit_vault_and_never_accepts_write_approval() -> Result<()> {
+    for flags in [
+        &[][..],
+        &["--dry-run"],
+        &["--vault", "missing", "--yes"],
+        &["--vault", "missing", "--permanently"],
+        &["--vault", "missing", "--apply-plan", "-", "--yes"],
+        &["--vault", "missing", "--kit", "kit", "--kit-key", "key"],
+    ] {
+        let options = Options::try_parse_from(["rlq"].iter().chain(flags).chain(["open"].iter()))
+            .map_err(|_| Fault::Invalid)?;
+        assert_eq!(windows_open(&options), Err(Fault::Invalid));
+    }
+    Ok(())
+}
 #[cfg(any(unix, windows))]
 fn drill_passed(isolated: bool, passes: u64, rows: &[RunCheck]) -> bool {
     isolated
@@ -4081,6 +4121,11 @@ fn run_cli() -> ExitCode {
                     &[],
                 ),
             ));
+        }
+        #[cfg(windows)]
+        if matches!(&o.command, Some(Cmd::Open)) {
+            action = "open";
+            return windows_open(&o);
         }
         #[cfg(windows)]
         if let Some(result) = search_request(&o, o.apply_plan.is_some(), &mut action)? {

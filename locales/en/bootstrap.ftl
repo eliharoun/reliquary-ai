@@ -280,6 +280,8 @@ help-windows = Reliquary AI · Windows (experimental, read-only)
     Use an absolute drive path for each folder.
     rlq save NAME              Search public model metadata only.
     rlq --vault DRIVE list [MODEL]
+    rlq --vault DRIVE open [--dry-run]
+    Preview memory needs offline. Without --dry-run, chat is unavailable and returns exit 6.
     rlq --vault DRIVE fit [MODEL] [--context TOKENS] [--on DESCRIPTION]
     rlq fit --list-devices-stdin
     Fit estimates use unconfirmed headers and never run a model.
@@ -592,6 +594,7 @@ chat-failure = Chat stopped. Open a new private link to try again.
 chat-clear = Clear this page
 chat-limit = This conversation has reached its limit. Clear this page to start again.
 open-unavailable = No verified runtime is available for chat. Review memory requirements below.
+windows-open-review = Windows can estimate memory from unconfirmed model headers. Chat is unavailable. No model was started.
 drill-kit-missing = No recovery kit found. Keep separate offline recovery media.
 drill-kit-unverified = Recovery kit not verified. Run vault kits with an independent public key.
 drill-kit-unreadable = Cannot inspect recovery kits. Check the recovery folder and keep separate media.

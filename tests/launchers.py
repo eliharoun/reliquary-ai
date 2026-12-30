@@ -80,8 +80,11 @@ windows=(launchers/"Start on Windows.cmd").read_text().splitlines()
 start=next(i for i,line in enumerate(windows) if " open --vault " in line)
 push=windows.index(r'pushd "%SystemRoot%\System32" || exit /b 6')
 assert 'set "launcher_root=%~dp0"' in windows[:push]
+folder = windows.index('set "vault_arg=%launcher_root:~0,-1%"')
+root_arg = windows.index(r'if "%launcher_root%"=="%~d0\" set "vault_arg=%launcher_root%\"')
+assert windows.index('set "launcher_root=%~dp0"') < folder < root_arg < push
 assert not any("%~dp0" in line for line in windows[push:])
-assert windows[start] == r'"%launcher_root%reliquary\x86_64-pc-windows-msvc\reliquary.exe" open --vault "%launcher_root%."'
+assert windows[start] == r'"%launcher_root%reliquary\x86_64-pc-windows-msvc\reliquary.exe" open --vault "%vault_arg%"'
 assert 'set "RELIQUARY_OFFLINE=1"' in windows[:start]
 for name in ("HF_TOKEN","HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","ERRORLEVEL"):
     assert f'set "{name}="' in windows[:start]

@@ -5,6 +5,7 @@
 Use the same vaults and private profile as the macOS gallery. For a short first run with no model download, follow the [offline example](../../README.md#try-the-cli-on-macos-or-linux).
 
 - [Run the examples](#run-the-examples)
+- [Preview a vault on Windows](#preview-a-vault-on-windows)
 - [Review and approve changes](#review-and-approve-changes)
 - [Find your profile](#find-your-profile)
 - [Choose a vault](#choose-a-vault)
@@ -35,6 +36,24 @@ rlq list
 ```
 
 For one command, use `rlq --vault "/absolute/path/to/your/vault" list`. Run `unset RELIQUARY_VAULT` to clear your shell selection. The gallery has its own drive picker.
+
+## Preview a vault on Windows
+
+Windows support is experimental and read-only. From PowerShell, use a trusted
+copy of the CLI and replace the example path with your vault folder.
+
+```powershell
+.\rlq.exe open --vault "E:\My Vault" --dry-run
+```
+
+The preview estimates memory from model headers. It does not verify the
+model files or start chat. For a vault at the root of a drive, use
+`--vault E:\`. For a folder, leave off the trailing backslash.
+
+In a bundle you have independently verified, **Start on Windows.cmd**
+runs the same inspection without `--dry-run`. It reports that chat is
+unavailable and exits with code 6. Run the preview in PowerShell to keep
+the report visible.
 
 ## Review and approve changes
 

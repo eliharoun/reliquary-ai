@@ -13,7 +13,7 @@ Reliquary AI stores your files in a **vault**, a folder with a signed record of 
 
 ## Get started
 
-Choose the **[macOS gallery](#open-the-macos-gallery)** for a visual library or the **[CLI](#try-the-cli-on-macos-or-linux)** on macOS or Linux. Both share your vaults when you use the same [local profile](docs/guides/CLI.md#find-your-profile). Windows has experimental [read-only verification](docs/guides/RECOVERY.md#recover-to-a-separate-folder) only.
+Choose the **[macOS gallery](#open-the-macos-gallery)** for a visual library or the **[CLI](#try-the-cli-on-macos-or-linux)** on macOS or Linux. Both share your vaults when you use the same [local profile](docs/guides/CLI.md#find-your-profile). Windows offers experimental read-only [memory estimates](docs/guides/CLI.md#preview-a-vault-on-windows) and [verification](docs/guides/RECOVERY.md#recover-to-a-separate-folder).
 
 Install Git and [Rust via rustup](https://rustup.rs/). You’ll also need native build tools.
 
