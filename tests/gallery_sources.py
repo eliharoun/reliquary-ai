@@ -579,6 +579,11 @@ def trial(root, server):
             assert worker.wait(timeout=10) == 0
         assert grants() == ([active] if enabled == "on" else [])
         assert len(requests) == count
+    pack = root / "shared" / "two.toml"
+    expected_pack = tomllib.loads(pack.read_text())
+    for entry in expected_pack["models"]:
+        entry.setdefault("notes", None)
+    offline_payloads = list(payloads)
     sequence = [
         dict(op="list", drive=active),
         dict(op="browse", order="recent"),
@@ -591,6 +596,14 @@ def trial(root, server):
         dict(op="checksources"),
         dict(op="hub", drive=active, repo=filtered_repo, revision=REV,
              variant="archive", include="**.txt"),
+        dict(op="direct", url=link, sha256=hashlib.sha256(body).hexdigest()),
+        # Offline inspection stays local. Neither one entry nor the full
+        # pack may resolve metadata, and a refused selection is consumed.
+        dict(op="openpack", file=str(pack)),
+        dict(op="reviewpack", index="2"),
+        dict(op="reviewpack"),
+        dict(op="openpack", file=str(pack)),
+        dict(op="reviewpack"),
         dict(op="sourcehistory"),
     ]
     offline = subprocess.run(
@@ -602,9 +615,15 @@ def trial(root, server):
         check=True,
         timeout=15,
     )
-    first, *rest, history = map(json.loads, offline.stdout.splitlines())
+    first, *rest, direct, opened, single, replay, reopened, batch, history = map(
+        json.loads, offline.stdout.splitlines()
+    )
     assert len(history["result"]) == 2
     assert first["result"]["offline"] and len(requests) == count
+    assert payloads == offline_payloads
+    assert opened["result"] == reopened["result"] == expected_pack
+    assert direct["error"] == single["error"] == batch["error"] == "SOURCE_RESTRICTED"
+    assert replay["error"] == "PLAN_CHANGED"
     assert len(rest) == 8 and all("error" in row for row in rest)
     assert rest[4]["error"] == rest[5]["error"] == "SOURCE_RESTRICTED"
     if "--native" in sys.argv:

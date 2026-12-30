@@ -1257,10 +1257,67 @@ struct ReportLocation {
 }
 
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
-  NSApplicationDelegate
+  NSApplicationDelegate, NSMenuItemValidation
 {
   let process = Process(), input = Pipe(), output = Pipe()
   var busy = false
+  private var retiring = false
+  var confirmOffline: () -> Bool = { false }
+  private var offlineFailure = ""
+
+  @MainActor private var canSwitchOffline: Bool {
+    !busy && !retiring && window?.attachedSheet == nil && process.isRunning
+      && process.environment?["RELIQUARY_OFFLINE"] != "1"
+  }
+
+  @MainActor func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if item.action == #selector(workOffline(_:)) { return canSwitchOffline }
+    return !retiring && item.action != nil
+  }
+
+  // Never change a running worker's policy or reuse its renderer, selections,
+  // approvals or streams. The application menu is the only entry point.
+  @MainActor @objc private func workOffline(_ sender: NSMenuItem) {
+    guard canSwitchOffline, confirmOffline(), canSwitchOffline else { return }
+    retiring = true
+    sender.action = nil
+    web.configuration.userContentController.removeScriptMessageHandler(
+      forName: "library", contentWorld: .page)
+    web.stopLoading()
+    web.isHidden = true
+    let spinner = NSProgressIndicator()
+    spinner.style = .spinning
+    spinner.sizeToFit()
+    spinner.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+    spinner.setFrameOrigin(NSPoint(x: web.bounds.midX - spinner.frame.width / 2,
+                                   y: web.bounds.midY - spinner.frame.height / 2))
+    let placeholder = NSView(frame: web.bounds)
+    placeholder.addSubview(spinner)
+    window.contentView = placeholder
+    spinner.startAnimation(nil)
+    try? input.fileHandleForWriting.close()
+    Task { @MainActor in
+      for _ in 0..<200 where process.isRunning {
+        try? await Task.sleep(nanoseconds: 50_000_000)
+      }
+      do {
+        guard !process.isRunning, process.terminationReason == .exit,
+          process.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
+        let next = Host()
+        try next.start(forceOffline: true)
+        host = next
+        NSApp.delegate = next
+        window.delegate = nil
+        window.isReleasedWhenClosed = false
+        window.close()
+      } catch {
+        let alert = NSAlert()
+        alert.messageText = offlineFailure
+        alert.runModal()
+        NSApp.terminate(nil)
+      }
+    }
+  }
   private var diagnosticActive = false
   private var sizingReview: SizingConsent?
   private var conversionReview: [String: String]?
@@ -1345,9 +1402,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     recoveryCopy.verifySelection(labels, window: window)
   }
   #endif
-  func start() throws {
+  func start(forceOffline: Bool = false) throws {
     struct MenuLabels: Decodable {
       let brand, aboutApp, hideApp, quitApp: String
+      let workOffline, offline, offlineRestart, offlineRestartNote, offlineRestartFailed: String
       let reportRevealTitle, reportRevealNotice, reportReveal, reportID, cancel: String
       let reportStates: [String: String]
       let fetchRecordsPrompt, fetchOutputPrompt: String
@@ -1364,6 +1422,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       return alert.runModal() == .alertSecondButtonReturn
     }
     let brand = labels.brand
+    let offline = forceOffline || ProcessInfo.processInfo.environment["RELIQUARY_OFFLINE"] == "1"
+    offlineFailure = labels.offlineRestartFailed
+    confirmOffline = {
+      let alert = NSAlert()
+      alert.messageText = labels.offlineRestart
+      alert.informativeText = labels.offlineRestartNote
+      alert.addButton(withTitle: labels.cancel)
+      alert.addButton(withTitle: labels.offline)
+      return alert.runModal() == .alertSecondButtonReturn
+    }
     fetchPrompts = (labels.fetchRecordsPrompt, labels.fetchOutputPrompt)
     let menuBar = NSMenu()
     let appMenu = NSMenu(title: brand)
@@ -1385,6 +1453,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     #endif
     appMenu.addItem(.separator())
+    let mode = appMenu.addItem(
+      withTitle: offline ? labels.offline : labels.workOffline,
+      action: offline ? nil : #selector(workOffline(_:)), keyEquivalent: "")
+    mode.target = self
+    mode.state = offline ? .on : .off
+    appMenu.addItem(.separator())
     appMenu.addItem(
       withTitle: labels.hideApp, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(
@@ -1398,6 +1472,11 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       bundled
       ? Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/gallery")
       : URL(fileURLWithPath: "target/debug/examples/gallery")
+    if offline {
+      var environment = ProcessInfo.processInfo.environment
+      environment["RELIQUARY_OFFLINE"] = "1"
+      process.environment = environment
+    }
     process.standardInput = input
     process.standardOutput = output
     try process.run()
@@ -1415,6 +1494,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     window.delegate = self
     window.contentMinSize = NSSize(width: 340, height: 400)
     window.title = brand
+    if offline { window.subtitle = labels.offline }
     window.contentView = web
     window.center()
     web.loadHTMLString(try document(), baseURL: nil)
@@ -1444,6 +1524,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     replyHandler: @escaping (Any?, String?) -> Void
   ) {
     // These selections are single-use, even across malformed requests.
+    guard !retiring else {
+      replyHandler(nil, "CHECK_INCOMPLETE")
+      return
+    }
     let sizing = sizingReview
     sizingReview = nil
     let conversion = conversionReview
@@ -2223,7 +2307,7 @@ if let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as
   ProcessInfo.processInfo.processName = name
 }
 let app = NSApplication.shared
-let host = Host()
+var host = Host()
 app.delegate = host
 app.setActivationPolicy(.regular)
 try host.start()

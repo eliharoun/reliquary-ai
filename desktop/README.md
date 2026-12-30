@@ -29,6 +29,14 @@ Choose **Reliquary AI → Copy Recovery Files…** and record the utility’s fu
 
 Once both files finish copying, choose **Reliquary AI → Verify Recovery Files…** and select that folder. The app checks both files against this build without launching either one. Use the same trusted build that supplied the files. Older copies and drives that lack Unix permissions may fail verification. [Check the permissions and independently verify the utility’s SHA-256](../docs/guides/RECOVERY.md#keep-a-copy-from-the-mac-app) before use. These files carry no recovery kit signature.
 
+## Work offline
+
+Wait for current work to finish and keep a copy of any text you need. Choose **Reliquary AI → Work Offline…** and confirm. The gallery starts a fresh session with online actions disabled. Open reviews, drafts and chats close.
+
+To use online actions again, quit the app and reopen it normally. If the app inherits `RELIQUARY_OFFLINE=1`, it stays offline on launch. To start offline from the repository, run `RELIQUARY_OFFLINE=1 ./desktop/run`. The build may still download missing dependencies.
+
+This choice applies only to the gallery. CLI commands and other apps keep their own network settings. Running a local model still requires an approved runtime and separate consent.
+
 ## Use the gallery
 
 **The preview can change real files after approval.** It reads registrations in the CLI's default home or the absolute physical path in `RELIQUARY_HOME`. Select drives in the window. The preview does not use the CLI's `--vault` flag or `RELIQUARY_VAULT` environment variable.

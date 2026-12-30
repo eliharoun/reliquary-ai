@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.8 • Start a fresh offline gallery session from the Mac app menu · 29 December 2026
+
+D710 Apple silicon passed the native WebKit menu trial with injected confirmation choices, busy refusal, cancellation, worker replacement, stale approval refusal and inherited offline mode. Local TLS source checks passed including direct and pack requests with no added traffic offline. Large previews excluded. Mac installation, independent restore, bundled client and diagnostic checks, 97 gallery tests, 692 workspace tests with 68 ignored, locked build, formatting, Clippy including Linux vault, dependencies, policy, schema, language and diff checks passed. Production runtime approvals, real offline inference, clean-host trials, Intel CI and acceptance gates remain pending.
+
 ## 1.12 • Verify saved recovery files from the Mac app menu · 29 December 2026
 
 D709 Apple silicon passed verification of both retained files against pre-relocation hashes, cancellation, unchanged clipboard and fixture snapshots, refusal of modified, missing, linked, named pipe and unsafe permission cases, plus isolated restore after uninstall. Passed 692 workspace tests with 68 ignored, 97 gallery tests, portable verification, client and diagnostic checks, locked build, formatting, Clippy including Linux vault, dependencies, schema, language, policy and diff checks. Interactive picker and Finder paste, physical media, Intel, signed distribution and gates remain pending.

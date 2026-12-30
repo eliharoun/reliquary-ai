@@ -118,6 +118,7 @@ jobs:
           cargo test --offline --locked -p rlq-actions --features https --example gallery location_requires
           cargo test --offline --locked -p rlq-actions --features https --lib reports_interfaces -- --ignored
           python3 -B tests/mac_app.py
+          python3 -B tests/gallery_offline.py
           python3 -B tests/gallery_undo.py
           python3 -B tests/gallery_history.py
           python3 -B tests/gallery_finish.py

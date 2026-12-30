@@ -122,7 +122,9 @@ Choose a smaller set with `--variant gguf` for one preferred GGUF family, an exa
 
 The preview groups omitted files by reason and shows their combined size. Use `--details` or `--json` for each path and exact byte count. The public reference points to the pinned repository. For Apache 2.0, MIT and CC BY 4.0 labels, the preview includes a local reminder and a link to the licence. No licence site is contacted. For other labels, review the terms in the repository. Make a new preview if an older plan lacks these fields.
 
-Licence labels never filter local saves. Check the terms yourself before use or sharing. Private and gated repositories, unsupported origins and files without usable publisher evidence are unavailable in this build. A selected archive may lack required companions. It carries no execution or compatibility guarantee. Set `RELIQUARY_OFFLINE=1` to disable remote requests or build with `cargo build -p rlq-cli --no-default-features --locked --release` for local use.
+Licence labels never filter local saves. Check the terms yourself before use or sharing. Private and gated repositories, unsupported origins and files without usable publisher evidence are unavailable in this build. A selected archive may lack required companions. It carries no execution or compatibility guarantee.
+
+On Mac, choose [**Reliquary AI → Work Offline…**](../../desktop/README.md#work-offline) after current work finishes. Reviews, drafts and chats close. Quit and reopen the app normally to use online actions again. The CLI keeps its own settings. Set `RELIQUARY_OFFLINE=1` to disable remote requests at launch or build with `cargo build -p rlq-cli --no-default-features --locked --release` for local use.
 
 ## Retry a download
 

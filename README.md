@@ -42,7 +42,9 @@ For your first vault, choose a new folder on APFS (macOS) or a local filesystem 
 3. Choose a file set, such as **Original Safetensors** for SmolLM2, and select **Review download**. Check the uploader, license, revision, size, and destination. Select **Download to** followed by your vault’s name to approve.
 4. On the receipt, choose **Open saved model** and select **Check files**. Look for **Files matched**.
 
-Already have the files? In **Browse**, choose **Import folder** to preserve them or [**Import chat GGUF**](docs/guides/SOURCES.md#import-a-local-gguf-for-chat-checks) to check a local model for offline chat. To keep the app offline, launch it with `RELIQUARY_OFFLINE=1 ./desktop/run`. Building still needs any uncached dependencies.
+Already have the files? In **Browse**, choose **Import folder** to preserve them or [**Import chat GGUF**](docs/guides/SOURCES.md#import-a-local-gguf-for-chat-checks) to check a local model for offline chat.
+
+To [work offline on Mac](desktop/README.md#work-offline), wait for current work to finish and choose **Reliquary AI → Work Offline…**. This closes reviews, drafts and chats. To start offline from the repository, use `RELIQUARY_OFFLINE=1 ./desktop/run`. Building still needs any uncached dependencies.
 
 #### Optional installation for Finder
 
