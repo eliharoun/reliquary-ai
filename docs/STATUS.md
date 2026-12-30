@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Record the offline Cargo installation rehearsal · 29 December 2026
+
+D714 Apple silicon passed tests/cargo_package.py for all eight archives, internal pins, dependency checksums, both default commands, vault creation and checksum guide, conflict refusal, single-command installs and standalone rlq-recover installation, version and help. Reclaimed temporary debug output after archive verification to preserve free space. No registry upload, clean-host test or gate result.
+
 ## 1.4 • Require acknowledged Windows flushes for write qualification · 29 December 2026
 
 D713 All 11 synthetic evidence tests passed including rejection of all seven unsupported observations in qualification mode. Locked offline workspace build, policy, language after rebuilding the CLI, and diff checks passed. Native Windows trials, conditional replacement and durability remain pending.
