@@ -32,13 +32,20 @@ struct Guard {
 
 impl Guard {
     fn open(parent: &File, create: bool) -> Result<File> {
+        if create {
+            use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
+            return Ok(windows_acl::create_private_file(
+                parent,
+                LOCK,
+                FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            )?);
+        }
         // FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT
         Ok(fs_at::OpenOptions::default()
             .read(true)
             .write(fs_at::OpenOptionsWriteMode::Write)
             .create_options(0x40 | 0x0020_0000)
             .follow(false)
-            .create_new(create)
             .open_at(parent, LOCK)?)
     }
 

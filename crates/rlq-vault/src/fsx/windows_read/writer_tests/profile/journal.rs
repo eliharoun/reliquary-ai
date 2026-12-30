@@ -78,13 +78,22 @@ impl Locked {
     }
 
     fn month(&self, create_new: bool) -> Result<File> {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_WRITE_DATA};
         self.verify_lock()?;
-        let file = fs_at::OpenOptions::default()
-            .read(true)
-            .write(fs_at::OpenOptionsWriteMode::Append)
-            .follow(false)
-            .create_new(create_new)
-            .open_at(&self.journal.file, MONTH)?;
+        let file = if create_new {
+            // Preserve fs_at's append-only write mask on the creation handle.
+            crate::fsx::windows_acl::create_private_file(
+                &self.journal.file,
+                MONTH,
+                FILE_GENERIC_READ | (FILE_GENERIC_WRITE & !FILE_WRITE_DATA),
+            )?
+        } else {
+            fs_at::OpenOptions::default()
+                .read(true)
+                .write(fs_at::OpenOptionsWriteMode::Append)
+                .follow(false)
+                .open_at(&self.journal.file, MONTH)?
+        };
         self.verify_month(&file)?;
         Ok(file)
     }

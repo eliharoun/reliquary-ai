@@ -282,9 +282,15 @@ fn private_file(file: &File) -> Result<()> {
 }
 
 fn private_create(parent: &Directory, name: &str) -> Result<File> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
     parent.check_chain()?;
     private_parent(&parent.file)?;
-    let file = exclusive(parent, name)?;
+    let file = crate::fsx::windows_acl::create_private_file(
+        &parent.file,
+        name,
+        FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+    )?;
+    recheck(parent, name, &file)?;
     private_file(&file)?;
     private_parent(&parent.file)?;
     recheck(parent, name, &file)?;

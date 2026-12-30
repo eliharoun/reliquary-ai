@@ -119,12 +119,11 @@ pub(super) fn stage(parent: &File, name: &str, bytes: &[u8]) -> Result<File> {
     if present(parent, name)? {
         return Err(Failure::io(io::ErrorKind::AlreadyExists));
     }
-    let mut file = fs_at::OpenOptions::default()
-        .desired_access(FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE)
-        .create_options(FILE_NO_FOLLOW)
-        .follow(false)
-        .create_new(true)
-        .open_at(parent, name)?;
+    let mut file = windows_acl::create_private_file(
+        parent,
+        name,
+        FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE,
+    )?;
     let empty = snapshot(&file).inspect_err(|_| report::Step::Metadata.note())?;
     if empty.key.0 != id(parent)?.0
         || empty.len != 0

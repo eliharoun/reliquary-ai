@@ -55,7 +55,7 @@ class WindowsEvidence(unittest.TestCase):
 
     def test_private_access_phases_are_exact_and_do_not_include_descriptors(self):
         failed = f"test {JOURNAL_PROBE} ... FAILED"
-        for step in ("parent_acl", "file_acl"):
+        for step in ("parent_acl", "file_acl", "file_owner"):
             label = f"RLQ_STEP={step}"
             self.assertEqual(self.failed([failed, JOURNAL, label + "/private", label, "RLQ_STEP=exercise"]),
                              f"FAILED, skipped or missing {JOURNAL_PROBE} {label}\n")

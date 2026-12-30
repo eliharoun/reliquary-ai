@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Bind Windows trial files to the process user at creation · 30 December 2026
+
+D740 Hosted job 163084440170 isolated eight failures to file_acl after D737. Default token owner is a possible cause. Portable trial 7, evidence parser 14, focused vault ACL, scoped formatting, policy, diff and both Windows MSVC cross-Clippy checks passed. Windows native execution pending. Full workspace not repeated. Test harness only.
+
 ## 2.7 • Open tested Qwen and SmolLM2 GGUF files from Browse · 30 December 2026
 
 D739 Gallery 107, policy, language and diff passed. After fixing an early test wait, SmolLM2 passed but Qwen correctly refused insufficient space. Cleared only generated build caches. Live Mac previews then verified both revisions, filenames, download totals, weight sizes and SHA-256 against prior chat trials. Both cancelled before approval. No new model execution. Rust unchanged by this UI task.

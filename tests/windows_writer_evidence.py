@@ -63,7 +63,7 @@ PROBES = {
 
 STEPS = {f"RLQ_STEP={step}".encode("ascii"): f"RLQ_STEP={step}" for step in (
     "root", "stage", "destination", "payload", "reopen", "exercise", "ready",
-    "rename", "reconcile", "profile", "acl", "file_acl", "parent_acl", "metadata", "writer", "cleanup",
+    "rename", "reconcile", "profile", "acl", "file_acl", "file_owner", "parent_acl", "metadata", "writer", "cleanup",
 )}
 ERRORS = {kind.encode("ascii"): f"Error: Failure({kind})" for kind in (
     "NotFound", "PermissionDenied", "AlreadyExists", "WouldBlock", "NotADirectory",

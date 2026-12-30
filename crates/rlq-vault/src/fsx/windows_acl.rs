@@ -38,6 +38,10 @@ fn profile_policy(sid: &str) -> Option<(String, u16)> {
     })
 }
 
+// Request inheritance without supplying a DACL. SE_DACL_PRESENT must be
+// clear: a present NULL DACL would instead grant unrestricted access.
+const CHILD_CONTROL: u16 = 0x0100; // SE_DACL_AUTO_INHERIT_REQ
+
 fn owner_policies(sid: &str, scope: Scope) -> Option<[String; 2]> {
     if !account(sid) {
         return None;
@@ -57,6 +61,7 @@ fn matches_access(
     user: &windows_permissions::Sid,
     descriptor: &windows_permissions::SecurityDescriptor,
     scope: Scope,
+    wrong_owner: impl FnOnce(),
 ) -> std::io::Result<bool> {
     use std::io::ErrorKind;
     use windows_permissions::{
@@ -69,6 +74,7 @@ fn matches_access(
     };
     // Check the actual owner SID independently of any textual aliases.
     if GetSecurityDescriptorOwner(descriptor)? != Some(user) {
+        wrong_owner();
         return Ok(false);
     }
     let sid = ConvertSidToStringSid(user)?
@@ -92,6 +98,10 @@ fn matches_access(
 }
 
 #[cfg(windows)]
+#[path = "../../../../tests/windows_acl_report.rs"]
+mod report;
+
+#[cfg(windows)]
 pub(super) fn private_access(handle: &std::fs::File, scope: Scope) -> std::io::Result<()> {
     use windows_permissions::{
         constants::{SeObjectType::SE_FILE_OBJECT, SecurityInformation as Security},
@@ -100,10 +110,53 @@ pub(super) fn private_access(handle: &std::fs::File, scope: Scope) -> std::io::R
     };
     let user = current_process_sid()?;
     let descriptor = GetSecurityInfo(handle, SE_FILE_OBJECT, Security::Owner | Security::Dacl)?;
-    if !matches_access(&user, &descriptor, scope)? {
+    if !matches_access(&user, &descriptor, scope, || {
+        if matches!(scope, Scope::File) {
+            report::file_owner();
+        }
+    })? {
         return Err(std::io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn create_private_file(
+    parent: &std::fs::File,
+    name: &str,
+    access: u32,
+) -> std::io::Result<std::fs::File> {
+    use fs_at::os::windows::{OpenOptionsExt as _, SECURITY_DESCRIPTOR};
+    use std::{io::ErrorKind, ptr};
+    use windows_permissions::utilities::current_process_sid;
+    use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
+    const FILE_NO_FOLLOW: u32 = 0x40 | 0x0020_0000; // FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT
+    if !crate::paths::component(name) {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    private_access(parent, Scope::Parent)?;
+    // The default owner in an elevated token may be a group. Bind the
+    // process user explicitly, keeping its SID alive through NtCreateFile.
+    // Reopens never receive a descriptor or change existing ownership.
+    let user = current_process_sid()?;
+    let file = fs_at::OpenOptions::default()
+        .desired_access(access | READ_CONTROL)
+        .create_options(FILE_NO_FOLLOW)
+        .security_descriptor(SECURITY_DESCRIPTOR {
+            Revision: 1,
+            Sbz1: 0,
+            Control: CHILD_CONTROL,
+            Owner: user.as_ptr().cast(),
+            Group: ptr::null_mut(),
+            Sacl: ptr::null_mut(),
+            Dacl: ptr::null_mut(),
+        })
+        .follow(false)
+        .create_new(true)
+        .open_at(parent, name)?;
+    private_access(&file, Scope::File).inspect_err(|_| report::file_acl())?;
+    private_access(parent, Scope::Parent)?;
+    Ok(file)
 }
 
 #[cfg(windows)]
@@ -167,8 +220,15 @@ fn native_descriptors() -> std::io::Result<()> {
         .map_err(|_| std::io::ErrorKind::InvalidData)?;
     let accepts = |policy: &str, scope| {
         let descriptor: LocalBox<SecurityDescriptor> = policy.parse()?;
-        matches_access(&user, &descriptor, scope)
+        matches_access(&user, &descriptor, scope, || {})
     };
+    for (owner, flags, mismatch) in [("BA", "ID", true), (id.as_str(), "", false)] {
+        let descriptor: LocalBox<SecurityDescriptor> =
+            format!("O:{owner}D:AI(A;{flags};FA;;;{id})").parse()?;
+        let mut observed = false;
+        assert!(!matches_access(&user, &descriptor, File, || observed = true)?);
+        assert_eq!(observed, mismatch);
+    }
     for auto in ["", "AI"] {
         // Equivalent numeric full-control mask, rendered by the OS.
         assert!(accepts(
@@ -201,6 +261,7 @@ fn exact_private_descriptors_only() -> std::io::Result<()> {
     use Scope::{File, Parent};
     #[cfg(windows)]
     native_descriptors()?;
+    assert_eq!(CHILD_CONTROL, 0x0100);
     let matches_owner = |id: &str, descriptor: &str, scope| {
         owner_policies(id, scope).is_some_and(|policies| policies.iter().any(|p| p == descriptor))
     };
@@ -215,6 +276,7 @@ fn exact_private_descriptors_only() -> std::io::Result<()> {
         assert!(!matches_owner(id, &file, Parent));
         assert!(!matches_owner(id, &parent, File));
         for bad in [
+            file.replacen(id, "BA", 1),
             parent.replace("D:P", "D:"),
             parent.replace("OICI", "CI"),
             parent.replace("OICI", "OICIIO"),
