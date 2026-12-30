@@ -111,6 +111,9 @@ def trial(root,provider,port,inventory,chat):
             if mode == "invented-capacity":
                 if ctx["observations"]:
                     assert ctx["observations"] == [{"error": "INVALID_RESPONSE"}]
+                    assert ctx["permitted"] == [] and "64GB" not in json.dumps(doc)
+                    grammar = doc["format"] if provider == "ollama" else doc["response_format"]["json_schema"]["schema"]
+                    assert sorted(c["required"] for c in grammar["anyOf"]) == [["answer"], ["question"]]
                     reply = {"question": "How much space is available?"}
                 else:
                     assert "plan_set" in [tool["action"] for tool in ctx["permitted"]]

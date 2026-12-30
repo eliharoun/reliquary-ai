@@ -342,7 +342,12 @@ def _audit(directory, tag, fd, reviewing):
                     _require(proposed["action"] in previous_tools)
                     inspected.append(proposed)
                 else:
-                    reasons.append(_rejection(content, previous_tools, case["request"]))
+                    reason = _rejection(content, previous_tools, case["request"])
+                    if reason == "unrequested_capacity":
+                        # Recompute this from the previous raw turn, not the
+                        # summary. check_format binds every branch to a grant.
+                        _require(not offered)
+                    reasons.append(reason)
                 history = observations
             previous_tools = offered
             content = _response(_read(fd, seen, name + ".response.bin", 65536), tag)
@@ -620,6 +625,43 @@ class ReceiptTests(unittest.TestCase):
                         '{"action":"plan_check","input":{"model_id":"bad"}}', '{"answer":"<think>"}',
                         '{"question":"q","question":"q"}'):
             self.assertEqual(_rejection(content, set(), "request"), "invalid_reply")
+
+    def test_invented_capacity_retry_must_withdraw_all_tools(self):
+        self.review_reply(61, "question", "How much space is available?", retry=True)
+        first = json.loads((self.folder / "v1-061-1.request.json").read_bytes())
+        context = json.loads(first["messages"][1]["content"])
+        goals = "(coding|small-laptop|translation|vision|writing)"
+        spec = dict(type="object", additionalProperties=False, required=["size", "uses"], properties={
+            "size": dict(type="string", pattern="^([1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-6])GB$"),
+            "uses": dict(type="string", pattern="^" + goals + "(," + goals + "){0,4}$"),
+        })
+        context["permitted"].append(dict(action="plan_set", input=spec))
+        first["format"]["anyOf"].append(dict(
+            type="object", additionalProperties=False, required=["action", "input"],
+            properties=dict(action=dict(type="string", const="plan_set"), input=spec)))
+        first["messages"][1]["content"] = json.dumps(context)
+        self.write("v1-061-1.request.json", first)
+        # An ordinary parse rejection can still retry with a listing.
+        self.assertEqual(rejection_counts(self.folder, self.tag)["vague"]["invalid_reply"], 1)
+        proposal = dict(action="plan_set", input=dict(size="4096GB", uses="coding"))
+        self.write("v1-061-1.response.bin", dict(self.envelope,
+                   message=dict(role="assistant", content=json.dumps(proposal))))
+        row = json.loads((self.folder / "v1-061.json").read_bytes())
+        self.write("v1-061.json", dict(row, rejection_reasons=["unrequested_capacity"]))
+        # The existing retry reoffers list_models with a matching schema.
+        self.denied()
+        context["observations"] = [dict(error="INVALID_RESPONSE")]
+        for grants, branches in [(True, True), (False, True), (True, False), (False, False)]:
+            retry = deepcopy(first)
+            retry["messages"][1]["content"] = json.dumps(dict(context,
+                permitted=context["permitted"] if grants else []))
+            if not branches:
+                del retry["format"]["anyOf"][2:]
+            self.write("v1-061-2.request.json", retry)
+            if grants or branches:
+                self.denied()
+            else:
+                self.assertEqual(rejection_counts(self.folder, self.tag)["vague"]["unrequested_capacity"], 1)
 
     def review_reply(self, index, kind, text, *, inspected=False, retry=False):
         prefix = f"v1-{index:03}"

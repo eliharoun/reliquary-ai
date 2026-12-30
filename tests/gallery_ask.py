@@ -4,6 +4,7 @@ import re
 import shutil
 
 from gallery_chat import ADDRESS
+from contracts.cpu_rehearsal import check_format
 
 
 PERMITTED = {"list_models", "list_drives", "check_fit", "plan_check", "plan_remove", "plan_set", "plan_shrink"}
@@ -65,7 +66,8 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     send("cancel")
     replay(identifier)
 
-    def ask(identifier, scope, replies, kind, text, inspections, prompt="private-prompt", *, summary=None):
+    def ask(identifier, scope, replies, kind, text, inspections, prompt="private-prompt", *,
+            summary=None, capacity_retry=False):
         assert not server.answers
         server.answers.extend(replies)
         before = len(server.asks)
@@ -88,7 +90,13 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
             assert turn["request"] == prompt
             tools = [item["action"] for item in turn["permitted"]]
             assert len(tools) == len(set(tools))
-            assert set(tools) == SCOPES[scope]
+            if capacity_retry and contexts:
+                assert len(contexts) == 1 and turn["permitted"] == []
+                assert turn["observations"] == [dict(error="INVALID_RESPONSE")]
+                assert all(value not in str(body) for value in replies[0]["input"].values())
+                check_format(body["format"], [])
+            else:
+                assert set(tools) == SCOPES[scope]
             if scope == "question":
                 assert not any("result" in item for item in turn["observations"])
             contexts.append(turn)
@@ -133,6 +141,14 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
         allowed = dict(action="list_" + scope, input={})
         offer, turns = ask(offer, scope, [denied, allowed, answer], "answer", "AB", [allowed["action"]])
         check_narrow(scope, turns, model)
+    # An invented budget removes all tools on retry, even a previously
+    # permitted list operation. The second reply can still ask for a size.
+    budget = dict(action="plan_set", input=dict(size="3967GB", uses="translation,coding,vision"))
+    prompt = "Plan a collection. What do you need from me?"
+    ask(offer, "inventory", [budget, models], None, "", [], prompt, capacity_retry=True)
+    clarify = "How much storage is available?"
+    offer, _ = ask(inquiry(), "inventory", [budget, dict(question=clarify)],
+                   "question", clarify, [], prompt, capacity_retry=True)
     offer, _ = ask(offer, "question", [answer], "answer", "AB", [])
     listed = dict(completed_inspections=6, rejected_replies=0, approval_previews=0,
                   blocked_previews=0, unresolved=["no_final_reply"])

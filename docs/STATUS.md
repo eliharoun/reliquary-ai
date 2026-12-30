@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Withdraw helper tools after an invented storage budget · 30 December 2026
+
+D797 Fixed test indexing and reference comparisons. Both provider fixtures, gallery, external consent, 23 receipt checks, signed synthetic campaign and 25 signed inspections passed. Workspace 753 passed and 74 ignored. Native and cross Clippy, schema, format, language, deny, policy and diff passed. Real Qwen diagnostic underway. Independent qualification and gates pending.
+
 ## 4.6 • Distinguish private helper rejections before retry and after refusal · 30 December 2026
 
 D796 Verified isolated Qwen3.5 2B completed 100 unscored cases with 203 exchanges and peak runner RSS 2908487680 bytes. Matched 66 of 70 actions. Vague requests had 18 invalid replies and 6 unrequested budgets. Unrelated requests had 18 and 10 respectively. Those groups had 26 failures and four inspections. Ordinary requests had five invalid replies. No hostile case rejections. No semantic verdicts. Unloaded unchanged. After fixture updates all 22 receipt tests passed. Signed synthetic campaign, 25 signed scenario inspections, workspace 753 passed and 74 ignored, format, Clippy, policy, schema, language, deny and diff passed. Windows job 163409607531 passed the previous push. Helper selection and all gates pending.

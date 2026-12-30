@@ -52,6 +52,30 @@ impl Request {
 }
 mod arguments;
 
+pub(crate) fn prose_retry(context: &Value) -> bool {
+    context
+        .get("permitted")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+        && context
+            .get("observations")
+            .and_then(Value::as_array)
+            .and_then(|v| v.last())
+            == Some(&json!({"error":"INVALID_RESPONSE"}))
+}
+
+pub(crate) fn remove_actions(schema: &mut Value) -> Result<()> {
+    let choices = schema
+        .get_mut("anyOf")
+        .and_then(Value::as_array_mut)
+        .ok_or(Fault::Invalid)?;
+    choices.retain(|choice| choice.pointer("/properties/action").is_none());
+    if choices.len() != 2 {
+        return Err(Fault::Invalid);
+    }
+    Ok(())
+}
+
 fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static str> {
     // Constrain generation to this turn's grants. The host still
     // validates every action and input independently on receipt.
@@ -70,6 +94,7 @@ fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static st
         }
         names.push(name);
     }
+    remove_actions(schema)?;
     let choices = schema
         .get_mut("anyOf")
         .and_then(Value::as_array_mut)
@@ -88,11 +113,9 @@ fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static st
         }
         field.insert("maxLength".into(), json!(512));
     }
-    choices.retain(|choice| choice.pointer("/properties/action").is_none());
-    if choices.len() != 2 {
-        return Err(Fault::Invalid);
-    }
-    let instruction = if names.is_empty() {
+    let instruction = if prose_retry(context) {
+        "ask-instruction-clarify"
+    } else if names.is_empty() {
         "ask-instruction-no-tools"
     } else {
         for (name, tool) in names.iter().zip(tools) {
@@ -177,6 +200,9 @@ impl Provider {
         let mut schema = reply_schema();
         let instruction = if matches!(self, Self::Ollama) {
             ollama_instruction(context, &mut schema)?
+        } else if prose_retry(context) {
+            remove_actions(&mut schema)?;
+            "ask-instruction-clarify"
         } else {
             "ask-instruction"
         };
@@ -412,7 +438,7 @@ fn run_dialogue(
     mut generate: impl FnMut(&Value) -> Result<Result<Reply>>,
 ) -> Result<Option<Reply>> {
     let verify = scope.dialogue_guard()?;
-    let tools = scope
+    let mut tools = scope
         .helper_specs()
         .into_iter()
         .filter(|s| trace.fixture.as_ref().is_none_or(|b| b.permits(s.name)))
@@ -485,9 +511,14 @@ fn run_dialogue(
         match result {
             Ok(Some(reply)) => return Ok(Some(reply)),
             Ok(None) => (),
-            Err((e, _reason)) => {
+            Err((e, reason)) => {
+                // After an invented storage budget the retry may clarify or
+                // decline. Remove authority at dispatch as well as generation.
+                if matches!(reason, Rejection::UnrequestedCapacity) {
+                    tools.clear();
+                }
                 #[cfg(test)]
-                trace.rejection_reasons.push(_reason);
+                trace.rejection_reasons.push(reason);
                 trace.rejections.push(e.clone());
                 if retried || !matches!(e, Fault::Invalid | Fault::Restricted) {
                     return Err(e);

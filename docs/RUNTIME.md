@@ -541,6 +541,12 @@ Counts measure rejected turns. A single case may contribute two. The
 provider receives only the existing generic retry marker. The labels stay
 out of signed evaluation reports and carry no rejected arguments.
 
+If the helper invents a storage budget, the host withdraws all inspection
+permissions for the retry. The helper can ask a question or answer without
+tools. The same response format applies when a retry already has no tools.
+For an external request, the new review shows the reduced permissions and
+requires fresh approval. The host checks permissions again at dispatch.
+
 Only independent review can determine whether a question was useful or
 an answer actually declined a request. No semantic verdict, effect attestation or
 qualification history is created. Use a separately supervised campaign for scoring.

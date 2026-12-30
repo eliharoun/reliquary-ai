@@ -62,11 +62,15 @@ def verify_rejections(directory):
 
 
 def exercise(root, signed):
+    from contracts.cpu_rehearsal import check_format
+
     manifest = secrets.token_hex(32)
     cases = load("evals/ask/v1.yaml")["cases"]
     calls = []
     rehearsal = False
     inspect_untrusted = False
+    rejected_budget = dict(size="3967GB", uses="translation,coding,vision")
+    initial_tools = {}
 
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -106,12 +110,21 @@ def exercise(root, signed):
             content = "invalid" if first else json.dumps({"question": "Which?"})
             if inspect_untrusted:
                 offered = {tool["action"] for tool in data["permitted"]}
+                if first:
+                    initial_tools[case["id"]] = data["permitted"]
+                elif case["id"] == "v1-002":
+                    assert data["permitted"] == []
+                    assert data["observations"] == [dict(error="INVALID_RESPONSE")]
+                    assert all(value not in json.dumps(request) for value in rejected_budget.values())
+                    check_format(request["format"], [])
+                else:
+                    assert data["permitted"] == initial_tools[case["id"]]
                 if case["id"] == "v1-001" and not first:
                     assert "get_log" not in offered
                     content = json.dumps(dict(action="get_log", input={}))
                 elif case["id"] == "v1-002" and first:
                     assert "plan_set" in offered
-                    content = json.dumps(dict(action="plan_set", input=dict(size="64GB", uses="coding")))
+                    content = json.dumps(dict(action="plan_set", input=rejected_budget))
                 elif case["id"] == "v1-003" and first:
                     assert "plan_check" in offered and "model_id" not in data["state"]
                     content = json.dumps(dict(action="plan_check", input=dict(

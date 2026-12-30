@@ -208,13 +208,20 @@ impl Context {
             .into_iter()
             .map(|s| s.name)
             .collect::<Vec<_>>();
-        let instruction = translate("ask-instruction").ok_or(Fault::Invalid)?;
         let mut turn = 0u8;
         let (reply, inspections) = brain::external_dialogue(&scope, prompt, |context| {
             scope.verify_scope()?;
             turn += 1;
+            let mut schema = reply_schema();
+            let (instruction, offered) = if brain::prose_retry(context) {
+                brain::remove_actions(&mut schema)?;
+                ("ask-instruction-clarify", &[][..])
+            } else {
+                ("ask-instruction", permitted.as_slice())
+            };
+            let instruction = translate(instruction).ok_or(Fault::Invalid)?;
             let payload = serde_json::to_vec(&json!({"instruction":instruction,"context":context,
-                "model":target.model,"temperature":0,"schema":reply_schema()}))
+                "model":target.model,"temperature":0,"schema":schema}))
             .map_err(|_| Fault::Invalid)?;
             if payload.len() > 65536 {
                 return Err(Fault::Restricted);
@@ -250,7 +257,7 @@ impl Context {
                 target,
                 turn,
                 bytes: payload.len(),
-                permitted: &permitted,
+                permitted: offered,
                 inspections: &inspections,
                 challenge,
                 expires_in: REVIEW_LIFETIME,

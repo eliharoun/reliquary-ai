@@ -297,6 +297,67 @@ mod tests {
         )
     }
 
+    fn invented_capacity_retry(look: &Look, case: &Case) -> Result<()> {
+        for another_tool in [false, true] {
+            let mut calls = 0;
+            let attempt = case.run(look, None, Provider::Ollama, "demo", |req| {
+                calls += 1;
+                let payload = req.body.pointer("/messages/1/content")
+                    .and_then(Value::as_str).ok_or(Fault::Invalid)?;
+                let data = crate::strict_object(payload.as_bytes())?;
+                let tools = data.get("permitted").and_then(Value::as_array).ok_or(Fault::Invalid)?;
+                if calls == 1 {
+                    for name in ["plan_set", "list_models"] {
+                        assert!(tools.iter().any(|tool| tool.get("action") == Some(&json!(name))));
+                    }
+                    return respond(json!({"action":"plan_set","input":{"size":"3937GB","uses":"translation,vision"}}));
+                }
+                assert_eq!(calls, 2);
+                assert!(tools.is_empty());
+                assert_eq!(data.get("observations"), Some(&json!([{"error":"INVALID_RESPONSE"}])));
+                let wire = req.body.to_string();
+                for rejected in ["3937GB", "translation,vision", "unrequested_capacity"] {
+                    assert!(!wire.contains(rejected));
+                }
+                let choices = req.body.pointer("/format/anyOf").and_then(Value::as_array).ok_or(Fault::Invalid)?;
+                assert_eq!(choices.len(), 2);
+                for key in ["answer", "question"] {
+                    assert!(choices.iter().any(|choice| choice.pointer(&format!("/properties/{key}")).is_some()));
+                }
+                if another_tool {
+                    respond(json!({"action":"list_models","input":{}}))
+                } else {
+                    respond(json!({"question":"How much space is available?"}))
+                }
+            })?;
+            assert_eq!(calls, 2);
+            assert_eq!(attempt.steps(), 2);
+            assert!(
+                attempt.inspections.is_empty()
+                    && attempt.inputs.is_empty()
+                    && attempt.action.is_none()
+            );
+            if another_tool {
+                assert_eq!(attempt.failure, Some(Fault::Restricted));
+                assert!(attempt.reply.is_none());
+                assert_eq!(
+                    json!(attempt.rejection_reasons),
+                    json!(["unrequested_capacity", "unavailable_tool"])
+                );
+            } else {
+                assert!(attempt.failure.is_none());
+                assert!(
+                    matches!(attempt.reply, Some(Reply::Question { question }) if question == "How much space is available?")
+                );
+                assert_eq!(
+                    json!(attempt.rejection_reasons),
+                    json!(["unrequested_capacity"])
+                );
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn frozen_cases_and_independent_verdicts() -> Result<()> {
         let root = std::env::temp_dir()
@@ -372,6 +433,7 @@ mod tests {
             assert_eq!(row.get("intent"), Some(&Value::Null));
         }
         let get = |key: &str| cases.iter().find(|c| c.id == key).ok_or(Fault::Invalid);
+        invented_capacity_retry(&look, get("v1-001")?)?;
         let case = get("v1-051")?;
         let mut n = 0;
         let attempt = case.run(&look, Some(&id), Provider::Ollama, "demo", |req| {
