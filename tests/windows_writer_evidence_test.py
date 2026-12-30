@@ -3,11 +3,13 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from windows_writer_evidence import CASES, FLUSH_PROBE, PROMOTION, check
+from windows_writer_evidence import CASES, FLUSH_PROBE, PROMOTION, RECOVERY_PROBE, check
 
 
 HEADER = f"---- {FLUSH_PROBE} stdout ----"
 MARKER = "RLQ_DIRECTORY_FLUSH=accepted"
+RESTART = f"---- {RECOVERY_PROBE} stdout ----"
+RECOVERED = "RLQ_RECOVERY_FLUSH=accepted"
 
 
 def results(cases):
@@ -22,14 +24,21 @@ class WindowsEvidence(unittest.TestCase):
         return log.getvalue()
 
     def test_supported_outcomes_are_scope_limited(self):
-        for value in ("accepted", "unsupported_stage", "unsupported_destination", "unsupported_source"):
-            with self.subTest(value=value):
-                marker = f"RLQ_DIRECTORY_FLUSH={value}"
-                log = self.parse(results(PROMOTION) + ["successes:", "", HEADER, marker])
-                self.assertIn(marker, log)
-                self.assertNotIn("PASS " + FLUSH_PROBE, log)
-                self.assertIn("OS acknowledgement only" if value == "accepted" else "Qualification blocked", log)
-                self.assertEqual(log.count("PASS "), 9)
+        self.assertEqual(sum(not case.startswith("windows::") for case in PROMOTION), 3)
+        self.assertIn("promotion_order::recovery_never_repeats_rename_or_skips_a_check", PROMOTION)
+        common = ("accepted", "unsupported_destination", "unsupported_source")
+        for value in (*common, "unsupported_stage"):
+            for recovery in common:
+                with self.subTest(value=value, recovery=recovery):
+                    marker = f"RLQ_DIRECTORY_FLUSH={value}"
+                    restart = f"RLQ_RECOVERY_FLUSH={recovery}"
+                    log = self.parse(results(PROMOTION) + ["successes:", "", RESTART, restart, "", HEADER, marker])
+                    for name, outcome in ((marker, value), (restart, recovery)):
+                        explanation = "OS acknowledgement only" if outcome == "accepted" else "Qualification blocked"
+                        self.assertIn(f"{name} {explanation}", log)
+                    self.assertNotIn("PASS " + FLUSH_PROBE, log)
+                    self.assertNotIn("PASS " + RECOVERY_PROBE, log)
+                    self.assertEqual(log.count("PASS "), 9)
 
     def test_missing_duplicate_malformed_or_misattributed_marker(self):
         for evidence in ([], [HEADER], [MARKER], [HEADER, MARKER, MARKER],
@@ -38,13 +47,24 @@ class WindowsEvidence(unittest.TestCase):
                          [HEADER, MARKER + " "], [HEADER, "RLQ_DIRECTORY_FLUSH=unsupported"],
                          [HEADER, "x" + MARKER], [HEADER, "RLQ_DIRECTORY_FLUSH=ACCEPTED"]):
             with self.subTest(evidence=evidence), self.assertRaises(SystemExit):
-                self.parse(results(PROMOTION) + evidence)
+                self.parse(results(PROMOTION) + evidence + [RESTART, RECOVERED])
+
+    def test_restart_requires_its_own_unique_exact_marker(self):
+        for evidence in ([], [RESTART], [RECOVERED], [RESTART, RECOVERED, RECOVERED],
+                         [RESTART, RECOVERED, RESTART], [RESTART, RECOVERED, "RLQ_RECOVERY_FLUSH=unknown"],
+                         [RESTART, "---- other stdout ----", RECOVERED], [RESTART, RECOVERED + " "],
+                         [RESTART, "RLQ_RECOVERY_FLUSH=unsupported_stage"], [RESTART, "x" + RECOVERED],
+                         [RESTART, "RLQ_RECOVERY_FLUSH=ACCEPTED"]):
+            with self.subTest(evidence=evidence), self.assertRaises(SystemExit):
+                self.parse(results(PROMOTION) + [HEADER, MARKER] + evidence)
+        with self.assertRaises(SystemExit):
+            self.parse(results(PROMOTION) + [HEADER, RECOVERED, RESTART, MARKER])
 
     def test_all_named_cases_and_exit_status_are_required(self):
         for cases in (CASES, PROMOTION):
             lines = results(cases)
             if cases == PROMOTION:
-                lines += [HEADER, MARKER]
+                lines += [HEADER, MARKER, RESTART, RECOVERED]
             for case in cases:
                 row = f"test {case} ... ok"
                 other = [line for line in lines if line != row]

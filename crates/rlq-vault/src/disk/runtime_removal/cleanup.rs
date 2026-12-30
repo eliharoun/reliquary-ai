@@ -153,6 +153,7 @@ impl Ticket {
 pub struct RuntimeCleanup {
     ticket: Ticket,
     staging: Object,
+    installed: Directory,
     version: String,
     remaining: Remaining,
     state: Retention,
@@ -189,6 +190,7 @@ impl RuntimeCleanup {
         Ok(Some(Self {
             ticket,
             staging: v.staging.identity(),
+            installed,
             version: version.into(),
             remaining,
             state: Retention::capture(v, local, version)?,
@@ -214,6 +216,7 @@ impl RuntimeCleanup {
         let dirs: Vec<_> = self.remaining.dirs.keys().collect();
         hash(&(
             &self.ticket,
+            id(&self.installed),
             &self.state,
             &self.remaining.files,
             dirs,
@@ -232,39 +235,44 @@ impl RuntimeCleanup {
         ensure(
             self.staging == v.staging.identity()
                 && tx.staging_identity() == self.staging
+                && v.root.child("engines")?.child("llama.cpp")?.identity()
+                    == self.installed.identity()
                 && (!self.retained() || release),
         )?;
+        let staged = format!("remove-engine-{}", self.operation());
         let verify = || {
             tx.verify()?;
-            ensure(
-                maybe(
-                    v.root
-                        .child("engines")?
-                        .child("llama.cpp")?
-                        .child(&self.version),
-                )?
-                .is_none(),
-            )?;
+            self.installed.controlled()?;
+            v.staging.controlled()?;
+            ensure(maybe(self.installed.child(&self.version))?.is_none())?;
+            if let Some(root) = &self.root {
+                root.verify()?;
+            } else {
+                // A missing stage permits retirement only, never a new move or unlink.
+                ensure(maybe(v.staging.child(&staged))?.is_none())?;
+            }
             self.state.verify(v)
         };
         let check_tree = || {
             verify()?;
             let mut remaining = Remaining::default();
             if let Some(root) = &self.root {
-                root.verify()?;
                 remaining.scan(root, "", 0, &self.ticket)?;
-            } else {
-                ensure(
-                    maybe(
-                        v.staging
-                            .child(&format!("remove-engine-{}", self.operation())),
-                    )?
-                    .is_none(),
-                )?;
             }
             ensure(remaining == self.remaining)?;
             verify()
         };
+        // A signed selection can be visible in staging before either parent
+        // flush returned. Restore both barriers before retiring the receipt.
+        if let Some(root) = &self.root {
+            self.installed.recover_promotion(
+                &self.version,
+                root.identity(),
+                &v.staging,
+                &staged,
+                verify,
+            )?;
+        }
         check_tree()?;
         tx.record(operation, Phase::Intent, "engines_cleanup")?;
         verify()?;
@@ -277,6 +285,70 @@ impl RuntimeCleanup {
         }
         tx.record(operation, Phase::Completed, "engines_cleanup")
     }
+}
+
+#[test]
+fn engine_restart_binds_both_parents_before_retirement() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let fixture = Uuid::now_v7().to_string();
+    let base = Directory::absolute(&tmp)?.mkdir(&fixture)?;
+    let local = base.mkdir("host")?;
+    let key = local.identity_key(true)?;
+    let v = Vault::create(&base, "vault", "Test", &key, b"test")?;
+    let engines = v.root.mkdir("engines")?;
+    let installed = engines.mkdir("llama.cpp")?;
+    let version = "v1.2.3";
+    let dir = installed.mkdir(version)?;
+    dir.put_new("source.tar.gz", b"fixture")?;
+    let mut removal = RuntimeRemoval::capture(&v, &local, version)?;
+    removal.selection(&dir, &BTreeSet::from(["source.tar.gz".to_string()]))?;
+    let tx = v.writer(Uuid::now_v7())?;
+    let op = Uuid::now_v7();
+    let raw = removal.ticket(&v, op, "signer", &key)?;
+    let inspect = || RuntimeCleanup::review(&v, &local, version, "signer", &raw, &key)?.ok_or(BAD);
+    let stage = format!("remove-engine-{op}");
+    let root = tmp.join(&fixture).join("vault");
+    let parent = root.join("engines/llama.cpp");
+    let detached = root.join("engines/old");
+    // Simulate interruption directly after rename, without either parent sync.
+    std::fs::rename(
+        parent.join(version),
+        root.join(".reliquary/staging").join(&stage),
+    )?;
+    let reviewed = inspect()?;
+    let binding = reviewed.binding()?;
+    std::fs::rename(&parent, &detached)?;
+    engines.mkdir("llama.cpp")?;
+    assert_ne!(binding, inspect()?.binding()?);
+    let refused = |review: RuntimeCleanup| {
+        let mut retired = false;
+        assert!(
+            review
+                .apply(&v, &tx, Uuid::now_v7(), true, || {
+                    retired = true;
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert!(!retired);
+    };
+    refused(reviewed);
+    std::fs::remove_dir(&parent)?;
+    std::fs::rename(&detached, &parent)?;
+    let reviewed = inspect()?;
+    installed.mkdir(version)?;
+    refused(reviewed);
+    std::fs::remove_dir(parent.join(version))?;
+    assert_eq!(v.staging.child(&stage)?.identity(), dir.identity());
+    inspect()?.apply(&v, &tx, Uuid::now_v7(), true, || Ok(()))?;
+    let absent = inspect()?;
+    assert!(absent.absent());
+    let replacement = v.staging.mkdir(&stage)?;
+    refused(absent);
+    replacement.verify()?;
+    drop(tx);
+    std::fs::remove_dir_all(tmp.join(fixture))?;
+    Ok(())
 }
 
 impl Ticket {

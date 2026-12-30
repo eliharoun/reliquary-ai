@@ -76,6 +76,7 @@ mod windows {
     use super::*;
     use fs_at::os::windows::OpenOptionsExt as _;
     use std::{
+        cell::Cell,
         ffi::OsStr,
         fs::{self, File},
         io::{self, Read, Write},
@@ -436,31 +437,62 @@ mod windows {
                 let _ = child.wait();
                 return Err(e);
             }
-            let root = open_root(path)?;
-            if id(&root)? != id(&t.root)? || observed(&root, "models")? != Some(models) {
-                return Err(BAD);
-            }
-            let destination = directory(&root, "models", false)?;
-            let source = observed(&root, "stage")?;
-            let target = observed(&destination, "final")?;
-            let remaining = if after {
-                exact_members(&root, &["models"])?;
-                exact_members(&destination, &["final"])?;
-                if source.is_some() || target != Some(expected) {
+            let verify = || -> Result {
+                let root = open_root(path)?;
+                if id(&root)? != id(&t.root)? || observed(&root, "models")? != Some(models) {
                     return Err(BAD);
                 }
-                directory(&destination, "final", false)?
-            } else {
-                exact_members(&root, &["models", "stage"])?;
-                exact_members(&destination, &[])?;
-                if source != Some(expected) || target.is_some() {
+                let destination = directory(&root, "models", false)?;
+                let source = observed(&root, "stage")?;
+                let target = observed(&destination, "final")?;
+                let remaining = if after {
+                    exact_members(&root, &["models"])?;
+                    exact_members(&destination, &["final"])?;
+                    if source.is_some() || target != Some(expected) {
+                        return Err(BAD);
+                    }
+                    directory(&destination, "final", false)?
+                } else {
+                    exact_members(&root, &["models", "stage"])?;
+                    exact_members(&destination, &[])?;
+                    if source != Some(expected) || target.is_some() {
+                        return Err(BAD);
+                    }
+                    directory(&root, "stage", false)?
+                };
+                if fingerprint(&root, &destination, &remaining)? != original {
                     return Err(BAD);
                 }
-                directory(&root, "stage", false)?
+                Ok(())
             };
-            if fingerprint(&root, &destination, &remaining)? != original {
+            if !after {
+                return verify();
+            }
+            // Recovery must never reissue the rename. Check the complete
+            // transition from new handles on both sides of each flush.
+            use report::Directory::{Destination, Source};
+            let source = writable_root(path)?;
+            if id(&source)? != id(&t.root)? {
                 return Err(BAD);
             }
+            let destination = writable(&source, "models")?;
+            let named = directory(&t.root, "models", false)?;
+            if id(&named)? != models || id(&destination)? != models {
+                return Err(BAD);
+            }
+            let blocked = Cell::new(None);
+            let result = promotion_order::recover(
+                verify,
+                || flush(&blocked, Destination, &destination, &named),
+                || flush(&blocked, Source, &source, &t.root),
+            );
+            match (result, blocked.get()) {
+                (Ok(()), None) => (),
+                (Err(_), Some(Destination | Source)) => verify()?,
+                (Err(error), _) => return Err(error),
+                _ => return Err(BAD),
+            }
+            report::recovery_observation(blocked.get());
             Ok(())
         })
     }
@@ -475,61 +507,72 @@ mod windows {
         exit_trial(true)
     }
 
+    fn writable_root(path: &Path) -> Result<File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        Ok(File::options()
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?)
+    }
+
+    fn writable(parent: &File, name: &str) -> Result<File> {
+        use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE;
+        if !paths::component(name) {
+            return Err(BAD);
+        }
+        Ok(fs_at::OpenOptions::default()
+            .desired_access(DIR | FILE_GENERIC_WRITE)
+            .create_options(DIRECTORY_NO_FOLLOW)
+            .follow(false)
+            .open_dir_at(parent, name)?)
+    }
+
+    fn flush(
+        blocked: &Cell<Option<report::Directory>>,
+        role: report::Directory,
+        handle: &File,
+        original: &File,
+    ) -> Result {
+        use windows_sys::Win32::Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_INVALID_FUNCTION, ERROR_INVALID_HANDLE, ERROR_NOT_SUPPORTED,
+        };
+        let identity = id(original)?;
+        if id(handle)? != identity {
+            return Err(BAD);
+        }
+        let result = handle.sync_all();
+        if id(handle)? != identity || id(original)? != identity {
+            return Err(BAD);
+        }
+        if let Err(error) = &result
+            && matches!(
+                error.raw_os_error().and_then(|n| u32::try_from(n).ok()),
+                Some(
+                    ERROR_INVALID_FUNCTION
+                        | ERROR_NOT_SUPPORTED
+                        | ERROR_ACCESS_DENIED
+                        | ERROR_INVALID_HANDLE
+                )
+            )
+        {
+            blocked.set(Some(role));
+        }
+        result.map_err(Failure::from)
+    }
+
     // Probe directory flushing separately from rename semantics. Only a
     // refusal from sync_all on a still-valid writable directory is a
     // capability observation. Setup, identity and device errors stay fatal.
     #[test]
     fn directory_flush_probe() -> Result {
         use report::Directory::{Destination, Source, Stage};
-        use std::{cell::Cell, os::windows::fs::OpenOptionsExt};
-        use windows_sys::Win32::{
-            Foundation::{
-                ERROR_ACCESS_DENIED, ERROR_INVALID_FUNCTION, ERROR_INVALID_HANDLE,
-                ERROR_NOT_SUPPORTED,
-            },
-            Storage::FileSystem::FILE_GENERIC_WRITE,
-        };
         owned_trial("flush", |path, t| {
             let expected = fingerprint(&t.root, &t.destination, &t.stage)?;
             let blocked = Cell::new(None);
-            let flush = |role, handle: &File, original: &File| -> Result {
-                let identity = id(original)?;
-                if id(handle)? != identity {
-                    return Err(BAD);
-                }
-                let result = handle.sync_all();
-                if id(handle)? != identity || id(original)? != identity {
-                    return Err(BAD);
-                }
-                if let Err(error) = &result
-                    && matches!(
-                        error.raw_os_error().and_then(|n| u32::try_from(n).ok()),
-                        Some(
-                            ERROR_INVALID_FUNCTION
-                                | ERROR_NOT_SUPPORTED
-                                | ERROR_ACCESS_DENIED
-                                | ERROR_INVALID_HANDLE
-                        )
-                    )
-                {
-                    blocked.set(Some(role));
-                }
-                result.map_err(Failure::from)
-            };
-            let writable = |name: &str| {
-                fs_at::OpenOptions::default()
-                    .desired_access(DIR | FILE_GENERIC_WRITE)
-                    .create_options(DIRECTORY_NO_FOLLOW)
-                    .follow(false)
-                    .open_dir_at(&t.root, name)
-            };
-            let source = File::options()
-                .read(true)
-                .write(true)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(path)?;
-            let destination = writable("models")?;
+            let source = writable_root(path)?;
+            let destination = writable(&t.root, "models")?;
             let verify = |moved: bool| -> Result {
                 let root = open_root(path)?;
                 let models = directory(&root, "models", false)?;
@@ -553,7 +596,7 @@ mod windows {
             };
             t.ready()?;
             let result = promotion_order::commit(
-                || flush(Stage, &writable("stage")?, &t.stage),
+                || flush(&blocked, Stage, &writable(&t.root, "stage")?, &t.stage),
                 || {
                     t.ready()?;
                     if id(&source)? != id(&t.root)? || id(&destination)? != id(&t.destination)? {
@@ -566,8 +609,8 @@ mod windows {
                     )?;
                     Ok(())
                 },
-                || flush(Destination, &destination, &t.destination),
-                || flush(Source, &source, &t.root),
+                || flush(&blocked, Destination, &destination, &t.destination),
+                || flush(&blocked, Source, &source, &t.root),
                 || verify(true),
             );
             match (result, blocked.get()) {

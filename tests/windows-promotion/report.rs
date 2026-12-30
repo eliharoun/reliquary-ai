@@ -15,3 +15,13 @@ pub fn observation(blocked: Option<Directory>) {
     };
     println!("RLQ_DIRECTORY_FLUSH={status}");
 }
+
+pub fn recovery_observation(blocked: Option<Directory>) {
+    let status = match blocked {
+        None => "accepted",
+        Some(Directory::Stage) => panic!("already promoted directory cannot flush a stage"),
+        Some(Directory::Destination) => "unsupported_destination",
+        Some(Directory::Source) => "unsupported_source",
+    };
+    println!("RLQ_RECOVERY_FLUSH={status}");
+}

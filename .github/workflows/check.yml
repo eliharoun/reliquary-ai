@@ -229,7 +229,7 @@ jobs:
       - run: cargo +1.100.1 clippy --offline --locked --manifest-path tests/windows-promotion/Cargo.toml --tests -- -D warnings
       - name: Test the Windows evidence parser
         run: python -B tests/windows_writer_evidence_test.py
-      - name: Verify both portable tests and seven native cases and report directory flush support
+      - name: Verify three portable tests and eight native cases including both directory flush probes
         run: python -B tests/windows_writer_evidence.py --promotion
   dependency-probe:
     runs-on: ubuntu-24.04

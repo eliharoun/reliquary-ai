@@ -343,7 +343,7 @@ impl Directory {
         )
     }
 
-    fn promote_observed(
+    pub(crate) fn promote_observed(
         &self,
         name: &str,
         expected: Object,
@@ -380,21 +380,52 @@ impl Directory {
             },
             || Ok(destination.file.sync_all()?),
             || Ok(self.file.sync_all()?),
+            || self.check_promoted(name, expected, destination, final_name),
+        )
+    }
+
+    fn check_promoted(
+        &self,
+        name: &str,
+        expected: Object,
+        destination: &Directory,
+        final_name: &str,
+    ) -> Result<()> {
+        // Arrival alone does not establish a clean move. If the old name
+        // was reused or a parent detached, leave both trees for review.
+        ensure(paths::component(name) && self.identity.device == destination.identity.device)?;
+        self.verify()?;
+        self.check_alias(name)?;
+        match fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(rustix::io::Errno::NOENT) => (),
+            Err(error) => return Err(error.into()),
+            Ok(_) => return Err(INVALID),
+        }
+        let published = destination.child(final_name)?;
+        ensure(published.identity == expected)?;
+        self.verify()?;
+        published.verify()
+    }
+
+    /// Only for a previously authenticated, already visible promotion.
+    /// A restart cannot tell which parent reached stable storage.
+    pub(crate) fn recover_promotion(
+        &self,
+        name: &str,
+        expected: Object,
+        destination: &Directory,
+        final_name: &str,
+        mut authorize: impl FnMut() -> Result<()>,
+    ) -> Result<()> {
+        super::promotion_order::recover(
             || {
-                // Arrival alone does not establish a clean move. If the old name
-                // was reused or a parent detached, leave both trees for review.
-                self.verify()?;
-                self.check_alias(name)?;
-                match fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW) {
-                    Err(rustix::io::Errno::NOENT) => (),
-                    Err(error) => return Err(error.into()),
-                    Ok(_) => return Err(INVALID),
-                }
-                let published = destination.child(final_name)?;
-                ensure(published.identity == expected)?;
-                self.verify()?;
-                published.verify()
+                authorize()?;
+                self.controlled()?;
+                destination.controlled()?;
+                self.check_promoted(name, expected, destination, final_name)
             },
+            || Ok(destination.file.sync_all()?),
+            || Ok(self.file.sync_all()?),
         )
     }
     pub fn identity_key(&self, create: bool) -> Result<Identity> {

@@ -46,7 +46,7 @@ cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target 
 python -B tests/windows_writer_evidence.py --promotion
 ```
 
-Record the OS and filesystem, exit codes, two portable results, seven named native promotion checks and one directory flush observation. The portable tests cover the identity transition and the first error at every step from stage sync through final readback. Keep paths and account details private. Require all of the following.
+Record the OS and filesystem, exit codes, three portable results and eight named native checks including two directory flush observations. The portable tests cover the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.
 
 - A successful move preserves the original directory identity and bytes and removes the original name.
 - A directory inserted at the destination after review retains its identity and contents. The source stays in place.
@@ -64,11 +64,15 @@ The flush probe uses [write-capable handles](https://learn.microsoft.com/en-us/w
 | `unsupported_stage` | Stop before rename. The original staging tree must remain intact. |
 | `unsupported_destination` or `unsupported_source` | Stop after rename. Reopen the original payload at the destination and preserve it for reconciliation. |
 
-An unsupported result blocks write qualification. The test checks safe refusal and can succeed on a host without directory flushing. A missing or malformed observation, failed identity check or unexpected I/O error fails the test job. Never infer power-loss durability from these trials. Journal recovery, physical media and native production integration remain separate requirements.
+After the child exits just after rename, require a separate `RLQ_RECOVERY_FLUSH` result. Reopen both parents with write access. Verify the original identities, exact membership, payload and absence of the old name before, between and after syncing the destination and then the source. Never rename again. Require `accepted`, `unsupported_destination` or `unsupported_source` from this test alone. A stage sync is invalid here because the directory has already moved.
+
+An unsupported result from either probe blocks write qualification. The test checks safe refusal and can succeed on a host without directory flushing. A missing or malformed observation, failed identity check or unexpected I/O error fails the test job. Never infer power-loss durability from these trials. Journal recovery, physical media and native production integration remain separate requirements.
 
 ### Unix directory promotion • Task 1.4
 
-Run `cargo test --offline --locked -p rlq-vault --lib promotion` on macOS and Linux. Expect four passing tests including the ordered sync failure cases. The ignored child runs twice under its controller, exiting with 81 before the rename and 82 after it, before syncing the parents. Verify exact file bytes, identities and membership from new handles. If another directory appears at the staging name after rename, require an error and preserve both directories. A successful process-exit trial does not establish power-loss durability.
+Run `cargo test --offline --locked -p rlq-vault --lib promotion` on macOS and Linux. Expect five passing tests including the ordered sync and restart failure cases. The ignored child runs twice under its controller, exiting with 81 before the rename and 82 after it, before syncing the parents. Verify exact file bytes, identities and membership from new handles. If another directory appears at the staging name after rename, require an error and preserve both directories. Run `cargo test --offline --locked -p rlq-vault --lib c09_c10_c17_c18` for saves and copies. Exit after the rename before either parent sync, restart and exit after the destination sync, then restart again and exit after both syncs. Require the original visible identity, an empty staging directory, the prepared phase and no pin at each of those boundaries. Complete only after a fresh authentication and both syncs. A successful process-exit trial does not establish power-loss durability.
+
+For interrupted engine or recovery kit removal, run `cargo test --offline --locked -p rlq-vault --lib runtime_removal`. Verify the approved remainder stays intact if the original name returns, the source parent changes after review or authority is lost during restart. A visible retired directory must pass destination and source syncs before cleanup. If the stage is already absent, never move or unlink a replacement.
 
 ### Codec and recovery
 

@@ -204,6 +204,16 @@ impl KitRemoval {
             tx.record_as(operation, Phase::Intent, "kit_cleanup", caller)?;
             retired()?;
             self.verify_location(v)?;
+            // A visible retirement may have stopped before either parent
+            // was synced. Recheck the approved remainder across both syncs
+            // before unlinking even an empty stage.
+            if let Some(root) = &self.root {
+                v.recovery
+                    .recover_promotion(&leaf, root.identity(), &v.staging, &name, || {
+                        retired()?;
+                        check(root, &self.remaining)
+                    })?;
+            }
             "kit_cleanup"
         } else {
             ensure(self.issued.get() == Some(operation))?;
@@ -364,6 +374,51 @@ mod tests {
             assert_ne!(empty, absent.binding()?);
             assert_eq!(absent.staged(), Some(op));
             absent.apply(v, &v.writer(Uuid::now_v7())?, Uuid::now_v7())?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn kit_removal_rechecks_authority_after_recovering_promotion() -> Result<()> {
+        fixture(|v, owner, kit, key| {
+            let op = Uuid::now_v7();
+            let initial = KitRemoval::review(v, kit, key, None, owner)?;
+            let ticket = initial.ticket(v, op, owner)?;
+            let root = initial.root.as_ref().ok_or(BAD)?;
+            v.recovery.promote(
+                &format!("kit-{kit}"),
+                root.identity(),
+                &v.staging,
+                &stage(op),
+            )?;
+            let review = || KitRemoval::review(v, kit, key, Some(&ticket), owner);
+            let pending = review()?;
+            let binding = pending.binding()?;
+            assert_eq!(pending.files().len(), 3);
+            assert!(v.journal.entries()?.is_empty());
+            let checks = Cell::new(0);
+            let denied = Failure::io(io::ErrorKind::PermissionDenied);
+            let revoke = || {
+                if !v.journal.entries()?.is_empty() {
+                    // After cleanup intent: initial location check, then
+                    // before and after each of the two parent syncs.
+                    checks.set(checks.get() + 1);
+                    if checks.get() == 4 {
+                        return Err(denied);
+                    }
+                }
+                Ok(())
+            };
+            {
+                let tx = v.guarded_writer(Uuid::now_v7(), &revoke)?;
+                assert_eq!(pending.apply(v, &tx, Uuid::now_v7()), Err(denied));
+            }
+            assert_eq!(checks.get(), 4);
+            let fresh = review()?;
+            assert_eq!(fresh.binding()?, binding);
+            assert_eq!(fresh.files(), initial.files());
+            fresh.apply(v, &v.writer(Uuid::now_v7())?, Uuid::now_v7())?;
+            assert!(v.staging.entries()?.is_empty());
             Ok(())
         })
     }

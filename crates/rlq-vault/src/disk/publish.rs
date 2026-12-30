@@ -637,9 +637,18 @@ impl Target<'_> {
                 self.tx.record(state.job, Phase::Prepared, self.action)?;
             }
             self.tx.verify()?;
-            self.vault
-                .staging
-                .promote(&name, stage.identity(), dest, self.leaf)?;
+            self.vault.staging.promote_observed(
+                &name,
+                stage.identity(),
+                dest,
+                self.leaf,
+                || self.tx.verify(),
+                #[cfg(test)]
+                || {
+                    crash(self.action, "before-sync");
+                    Ok(())
+                },
+            )?;
             #[cfg(test)]
             crash(self.action, "renamed");
         } else {
@@ -654,6 +663,31 @@ impl Target<'_> {
         check_output_tree(&visible, &check, stamp_digest)?;
         visible.verify()?;
         self.tx.verify()?;
+        if location == Location::NeedsAuthentication {
+            #[cfg(test)]
+            let mut pass = 0;
+            self.vault.staging.recover_promotion(
+                &state.job.to_string(),
+                visible.identity(),
+                dest,
+                self.leaf,
+                || {
+                    #[cfg(test)]
+                    {
+                        pass += 1;
+                        if pass == 2 {
+                            crash(self.action, "destination-synced");
+                        }
+                    }
+                    self.tx.verify()
+                },
+            )?;
+            check_output_tree(&visible, &check, stamp_digest)?;
+            visible.verify()?;
+            self.tx.verify()?;
+            #[cfg(test)]
+            crash(self.action, "reconciled");
+        }
         if matches!(phase, Phase::Intent | Phase::Prepared) {
             self.tx.record(state.job, Phase::Promoted, self.action)?;
         }
@@ -1047,6 +1081,8 @@ mod tests {
         }
         for scenario in [
             "save-prepared",
+            "save-before-sync",
+            "copy-before-sync",
             "save-renamed",
             "copy-prepared",
             "copy-renamed",
@@ -1088,6 +1124,26 @@ mod tests {
             let pin = reference.pin();
             assert_eq!(local.pin(dst.id, pin.model)?.is_some(), committed);
             assert_eq!(parent.entries()?.is_empty(), staged);
+            // Stop a second process after it has confirmed the two directory
+            // flushes. Neither a new pin nor a later phase may precede them.
+            if scenario.ends_with("-before-sync") || scenario.ends_with("-renamed") {
+                for boundary in ["destination-synced", "reconciled"] {
+                    let action = if copy { "copy" } else { "save" };
+                    let status = Command::new(std::env::current_exe()?)
+                        .args(["--exact", "disk::publish::tests::c09_c10_c17_c18"])
+                        .env("RLQ_PUBLISH_FIXTURE", &tmp)
+                        .env("RLQ_TEST_PUBLISH", format!("{action}-{boundary}"))
+                        .status()?;
+                    assert_eq!(status.code(), Some(77), "{scenario} restart");
+                    assert!(local.pin(dst.id, pin.model)?.is_none());
+                    assert_eq!(
+                        dst.review_phase(local.local_id(false)?, job, action)?,
+                        Some(Phase::Prepared)
+                    );
+                    assert!(dst.staging.entries()?.is_empty());
+                    folder.verify()?;
+                }
+            }
             // Journal strings can veto replay. They cannot establish a pin or select a location.
             if scenario == "save-prepared" && dst.journal.entries()?.len() == 1 {
                 let files = dst.journal.entries()?;

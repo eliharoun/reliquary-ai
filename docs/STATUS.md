@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Recheck both directory flushes before completing interrupted moves · 29 December 2026
+
+D695 Reproduced missing restart confirmation and added process exits before the first parent sync, between syncs and before the next journal phase. Apple silicon passed 662 workspace tests with 68 ignored, five focused promotion tests, seven removal tests and the save and copy restart matrix. Three isolated portable tests and five synthetic Windows evidence groups passed. Locked build, formatting, Clippy, Linux vault and isolated Windows MSVC cross-Clippy, both dependency checks, policy, schema, language and diff checks exited 0. Engine parent identity is bound from review through cleanup. Model disposal and retained repair have separate source evidence requirements. Native Windows execution, physical durability and gates remain pending.
+
 ## 2.7 • Show LM Studio placement and verified weight checksums in both previews · 29 December 2026
 
 D694 Updated engine, source inventory, actions, schema, CLI, gallery, strings, guides and tests. Reproduced the spaced path refusal and corrected a Fluent help continuation after the first build. Cleared regenerable build caches after the free space guard stopped a trial. Apple silicon passed 659 workspace tests with 68 ignored, 97 Node tests, native Mac preview and unchanged file checks, gallery and CLI parity, isolated service metadata and consent trials, split weights, formatting, Clippy, dependency, policy, language, schema and diff checks. No installed LM Studio CLI, live import, hardware qualification or gate approval.

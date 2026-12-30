@@ -126,6 +126,36 @@ fn promotion_interrupted_before_and_after_rename() -> Result<()> {
         file.take(PAYLOAD.len() as u64 + 1)
             .read_to_end(&mut bytes)?;
         assert_eq!(bytes, PAYLOAD);
+        if code == AFTER {
+            let recover = |expected, authorize: &mut dyn FnMut() -> Result<()>| {
+                source.recover_promotion("stage", expected, &dest, "final", authorize)
+            };
+            let mut visits = 0;
+            recover(stage.identity(), &mut || {
+                visits += 1;
+                Ok(())
+            })?;
+            assert_eq!(visits, 3);
+            assert!(recover(source.identity(), &mut || Ok(())).is_err());
+            let mut count = 0;
+            assert!(
+                recover(stage.identity(), &mut || {
+                    count += 1;
+                    if count == 2 {
+                        source.mkdir("stage")?.put_new("different", b"keep")?;
+                    }
+                    Ok(())
+                })
+                .is_err()
+            );
+            assert_eq!(count, 2);
+            assert_eq!(dest.child("final")?.identity(), stage.identity());
+            assert_eq!(object(&stage.read("payload")?)?, payload);
+            assert_eq!(
+                source.child("stage")?.read("different")?.metadata()?.len(),
+                4
+            );
+        }
     }
     std::fs::remove_dir_all(path)?;
     Ok(())

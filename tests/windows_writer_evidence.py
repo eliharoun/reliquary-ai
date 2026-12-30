@@ -14,37 +14,47 @@ CASES = tuple("fsx::windows_read::writer_tests::" + name for name in (
 ))
 
 FLUSH_PROBE = "windows::directory_flush_probe"
+RECOVERY_PROBE = "windows::exit_after_promotion"
 PROMOTION = (
     "promotion_requires_the_exact_transition",
     "promotion_order::all_stops_preserve_the_first_error",
+    "promotion_order::recovery_never_repeats_rename_or_skips_a_check",
     "windows::published_identity_and_payload",
     "windows::collision_after_review",
     "windows::source_replaced_after_review",
     "windows::destination_detached_after_review",
     "windows::lost_acknowledgement",
     "windows::exit_before_promotion",
-    "windows::exit_after_promotion",
+    RECOVERY_PROBE,
     FLUSH_PROBE,
 )
 
 
-def flush_outcome(lines):
+PROBES = {
+    FLUSH_PROBE: b"RLQ_DIRECTORY_FLUSH",
+    RECOVERY_PROBE: b"RLQ_RECOVERY_FLUSH",
+}
+
+
+def flush_outcome(lines, case):
     # The isolated test uses println! and libtest --show-output. A marker
     # attributed to any other case is not evidence from the flush probe.
-    header = f"---- {FLUSH_PROBE} stdout ----".encode("ascii")
-    markers = [i for i, line in enumerate(lines) if b"RLQ_DIRECTORY_FLUSH" in line]
+    header = f"---- {case} stdout ----".encode("ascii")
+    name = PROBES[case]
+    markers = [i for i, line in enumerate(lines) if name in line]
     if len(markers) != 1 or lines.count(header) != 1 or markers[0] != lines.index(header) + 1:
         raise SystemExit("Missing, duplicate or misplaced directory flush evidence")
     outcomes = {
-        b"RLQ_DIRECTORY_FLUSH=accepted": "OS acknowledgement only. Power-loss durability remains unverified.",
-        b"RLQ_DIRECTORY_FLUSH=unsupported_stage": "Qualification blocked. Staging directory flush unsupported.",
-        b"RLQ_DIRECTORY_FLUSH=unsupported_destination": "Qualification blocked. Destination directory flush unsupported.",
-        b"RLQ_DIRECTORY_FLUSH=unsupported_source": "Qualification blocked. Source directory flush unsupported.",
+        name + b"=accepted": "OS acknowledgement only. Power-loss durability remains unverified.",
+        name + b"=unsupported_destination": "Qualification blocked. Destination directory flush unsupported.",
+        name + b"=unsupported_source": "Qualification blocked. Source directory flush unsupported.",
     }
+    if case == FLUSH_PROBE:
+        outcomes[name + b"=unsupported_stage"] = "Qualification blocked. Staging directory flush unsupported."
     marker = lines[markers[0]]
     if marker not in outcomes:
         raise SystemExit("Invalid directory flush evidence")
-    print(marker.decode("ascii"), outcomes[marker])
+    return marker.decode("ascii"), outcomes[marker]
 
 
 def check(output, status, cases=CASES):
@@ -57,12 +67,13 @@ def check(output, status, cases=CASES):
         if results != [prefix + b"ok"]:
             print("FAILED, skipped or missing", case)
             passed = False
-        elif case != FLUSH_PROBE:
+        elif case not in PROBES:
             print("PASS", case)
     if not passed:
         raise SystemExit("Windows writer test evidence incomplete")
-    if FLUSH_PROBE in cases:
-        flush_outcome(lines)
+    observations = [flush_outcome(lines, case) for case in PROBES if case in cases]
+    for marker, outcome in observations:
+        print(marker, outcome)
 
 
 if __name__ == "__main__":
