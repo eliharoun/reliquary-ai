@@ -425,10 +425,28 @@ The parser still rejects a length stop even if the text looks complete.
 This hint applies to structured Ask requests, leaving ordinary chat and
 the portable reply schema unchanged.
 
-This measures transport coverage. Ordinary case failures count toward
-coverage. The one-model vault has no named selection or additional fixture
-grants. No semantic verdict, effect attestation or qualification history
-is created. Use a separately supervised campaign for scoring.
+Build both the fixture CLI and ordinary binaries as described in the
+[Ollama smoke test](#live-ollama-smoke-test-on-apple-silicon). Before loading
+the runner, the host prepares a separate scenario vault. It contains a
+confirmed sample folder. The host registers an empty backup destination,
+completes a copy to a different vault, and requests an archive estimate
+from a loopback HTTPS fixture. It stops that fixture before inference.
+The public repository name in this scenario refers to synthetic metadata.
+
+The helper receives only the current case’s permitted tools. The host checks
+the signed job and cached estimate and keeps approval handles, job IDs and
+local paths out of requests. Fit and preview cases use a small sample archive,
+so their estimates do not measure Qwen itself. Run the fixture checks without
+a model on a Unix development host with the same CLI builds.
+
+```sh
+python3 -B tests/cpu_fixtures.py
+python3 -B tests/cpu_scenario.py
+```
+
+This measures transport and tool coverage. Ordinary case failures count
+toward coverage. No semantic verdict, effect attestation or qualification
+history is created. Use a separately supervised campaign for scoring.
 
 ### Check fresh chats with SmolLM2
 

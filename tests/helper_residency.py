@@ -71,6 +71,10 @@ def exercise(root, model, *, rehearsal=False):
     pin = (DIGEST, 1280835840)
     assert fingerprint(source) == pin
     harness = test_binary()
+    grants = {}
+    if rehearsal:
+        from cpu_fixtures import prepare
+        grants = prepare(root)
     observer = build(root)
     with isolated_server(root / f"cpu-provider-{uuid4()}", cpu_trial=True) as (models, server):
         item = import_copy(root, vault, models, model, source, server, by_id=True)
@@ -82,7 +86,7 @@ def exercise(root, model, *, rehearsal=False):
 
         def snapshot():
             return {p: (s.st_ino, s.st_size, s.st_mtime_ns, s.st_mode)
-                    for base in (vault, gallery.state, models) for p in base.rglob("*") for s in [p.lstat()]}
+                    for base in (vault, gallery.state, models, root / "scenario") for p in base.rglob("*") for s in [p.lstat()]}
 
         before = snapshot()
         seen = set()
@@ -101,7 +105,7 @@ def exercise(root, model, *, rehearsal=False):
                            RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
                 env.pop("RLQ_CPU_REHEARSAL", None)
                 if rehearsal:
-                    env["RLQ_CPU_REHEARSAL"] = "1"
+                    env.update(grants, RLQ_CPU_REHEARSAL="1", RELIQUARY_OFFLINE="1")
                 with observe(observer, pid) as (before_task, finish):
                     assert runner(server, weight)[0] == pid
                     identity = sha256(f"{RUNNER_HASH}:{pid}:{before_task[2]}:{before_task[3]}".encode()).digest()

@@ -419,10 +419,10 @@ fn live_cpu_preflight() -> Result<()> {
         }
         Ok(())
     };
-    let scope = crate::Look::new(root.join("state"), root.join("vault"), true)?;
     if env::var_os("RLQ_CPU_REHEARSAL").is_some() {
-        return rehearsal::run(&root, &scope, &mut cpu, &verify);
+        return rehearsal::live(&root, &mut cpu, &verify);
     }
+    let scope = crate::Look::new(root.join("state"), root.join("vault"), true)?;
     let case = suite()?.into_iter().next().ok_or(Fault::Missing)?;
     assert_eq!(case.id(), "v1-001");
     let attempt = case.run(&scope, None, Provider::Ollama, &model, |mut request| {

@@ -228,6 +228,10 @@ jobs:
           python3 -B tests/agent_search.py
           python3 -B tests/agent_save.py
           python3 -B tests/cached_ask.py
+          if [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]; then
+            python3 -B tests/cpu_fixtures.py
+            python3 -B tests/cpu_scenario.py
+          fi
           python3 -B tests/pack_batch.py
           python3 -B tests/family.py
           python3 -B tests/engine_fetch.py

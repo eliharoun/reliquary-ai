@@ -122,9 +122,21 @@ pub(super) struct Binding<'a> {
 }
 impl Binding<'_> {
     pub(super) fn permits(&self, name: &str) -> bool {
-        self.state
-            .get("permitted")
-            .is_none_or(|list| list.as_array().is_some_and(|v| v.iter().any(|k| k == name)))
+        // An optional grant for one preview case must not leak into
+        // unrelated questions in the same evaluation session.
+        match self.state.get("permitted") {
+            Some(list) => list.as_array().is_some_and(|v| v.iter().any(|k| k == name)),
+            None => matches!(
+                name,
+                "list_models"
+                    | "list_drives"
+                    | "check_fit"
+                    | "plan_check"
+                    | "plan_remove"
+                    | "plan_set"
+                    | "plan_shrink"
+            ),
+        }
     }
     pub(super) fn inspect(&self, scope: &Look, action: &str, raw: &Value) -> Result<Value> {
         let mut args = raw.clone();
