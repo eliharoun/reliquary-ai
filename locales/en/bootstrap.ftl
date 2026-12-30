@@ -582,6 +582,7 @@ run-runtime = No compatible runtime has been verified. Check the engine inventor
 chat-title = Private chat
 chat-send = Send
 chat-input = Your message
+chat-invalid-prompt = Your message wasn’t sent. Enter text up to 16,384 characters and remove control characters or text direction marks. Tabs and line breaks are allowed. Some symbols count as two characters.
 chat-failure = Chat stopped. Open a new private link to try again.
 chat-clear = Clear this page
 chat-limit = This conversation has reached its limit. Clear this page to start again.

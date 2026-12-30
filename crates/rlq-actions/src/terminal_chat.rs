@@ -84,7 +84,7 @@ where
             Input::Prompt(p) if p.trim().is_empty() => continue,
             Input::Prompt(p) => p,
         };
-        if prompt.chars().any(char::is_control) || prompt.encode_utf16().count() > 16384 {
+        if prompt.chars().any(crate::is_display_control) || prompt.encode_utf16().count() > 16384 {
             return Err(Fault::Invalid);
         }
         if turns.len() >= 16
@@ -163,6 +163,19 @@ mod tests {
             None,
             || false,
         )?;
+        for prompt in ["x\u{2028}y\n", "x\u{200f}\n", "x\u{061c}\n", "x\u{202e}\n"] {
+            assert!(matches!(
+                terminal_chat(
+                    &gate,
+                    prompt.as_bytes(),
+                    &mut output,
+                    &mut backend,
+                    None,
+                    || false
+                ),
+                Err(Fault::Invalid)
+            ));
+        }
         let text = String::from_utf8(output).map_err(|_| Fault::Invalid)?;
         assert!(text.contains("hi��!") && text.contains("History is off"));
         assert!(!text.contains("private") && !text.contains('\u{1b}'));

@@ -51,12 +51,12 @@ struct Prompt {
 impl Prompt {
     fn parse(json: Value) -> Result<Self, Denied> {
         let p: Self = serde_json::from_value(json).map_err(|_| Denied::BadRequest)?;
-        let valid = |s: &str| !s.trim().is_empty() && s.encode_utf16().count() <= 16384;
+        let valid = |s: &str| super::valid_chat_text(s) && s.encode_utf16().count() <= 16384;
         if !valid(&p.prompt)
             || p.turns.len() >= 16
             || p.turns
                 .iter()
-                .any(|[q, a]| !valid(q) || a.trim().is_empty())
+                .any(|[q, a]| !valid(q) || !super::valid_chat_text(a))
         {
             return Err(Denied::BadRequest);
         }

@@ -2138,6 +2138,28 @@ test('Ollama prompts are bounded by UTF-8 bytes and deltas are ordered plain tex
   }
 })
 
+test('both chat engines reject directional controls and fail closed on unsanitized streams', () => {
+  const controls = [
+    '\0','\b','\v','\r','\x1b','\x1f','\x7f','\x85','\x9f','\ud800','\udfff',
+    '\u061c','\u200e','\u200f','\u2028','\u2029','\u202a','\u202b','\u202c','\u202d','\u202e',
+    '\u2066','\u2067','\u2068','\u2069',
+  ]
+  for (const valid of [ollamaPromptValid, vaultPromptValid]) {
+    assert.ok(valid('مرحبا\n\tשלום 🧪'))
+    for (const control of controls) assert.equal(valid('a'+control+'z'), false)
+  }
+  for (const control of [...controls, '\t']) {
+    const output = []
+    const stream = ollamaStream('request', chunk => output.push(chunk))
+    for (const text of ['مرحبا','\n','שלום 🧪','\ufffd']) assert.ok(stream.accept({id:'request', text}))
+    assert.ok(stream.complete())
+    assert.equal(stream.accept({id:'request', text:'before'+control+'after'}), false)
+    assert.equal(stream.accept({id:'request', text:'later'}), false)
+    assert.equal(stream.complete(), false)
+    assert.deepEqual(output, ['مرحبا','\n','שלום 🧪','\ufffd'])
+  }
+})
+
 test('only a tested, local Ollama estimate can offer a separate import', () => {
   const provider = {engine:'ollama',weight_match:null,installation_checked:true,
     tested_cli_version:'0.35.1',import_approved:false,weight_copy_bytes:123,requires_drive:false}

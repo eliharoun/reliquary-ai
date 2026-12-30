@@ -43,11 +43,7 @@ pub struct DesktopVaultChat {
 
 fn validate_prompt(prompt: &str, turns: &[[String; 2]]) -> Result<()> {
     if prompt.len() > 8192
-        || prompt.trim().is_empty()
-        || prompt.chars().any(|c| {
-            (c.is_control() && !matches!(c, '\t' | '\n'))
-                || matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-        })
+        || !rlq_engine::chat::valid_chat_text(prompt)
         || turns.len() >= 16
         || serde_json::to_vec(turns).map_err(|_| Fault::Invalid)?.len() > 524288
     {

@@ -4,6 +4,8 @@
   history.replaceState(null, "", "/");
   const el = id => document.getElementById(id);
   const messages = el("messages"), input = el("prompt"), send = el("send");
+  const invalid = el("invalid");
+  input.oninput = () => { invalid.hidden = true; };
   const enable = () => { input.disabled = send.disabled = false; input.focus(); };
   const stop = () => { el("failure").hidden = false; };
   const turns = [];
@@ -29,6 +31,7 @@
     turns.length = 0;
     messages.replaceChildren();
     input.value = "";
+    invalid.hidden = true;
     el("limit").hidden = true;
     if (authenticated) enable();
   };
@@ -69,11 +72,19 @@
   globalThis.addEventListener?.("pagehide", () => { authenticated = false; proof = ""; clear(); });
   document.querySelector("form").onsubmit = async event => {
     event.preventDefault();
-    if (send.disabled || !input.value.trim()) return;
+    if (send.disabled) return;
+    const prompt = input.value;
+    // Unicode mode matches lone surrogates but keeps valid pairs intact.
+    if (prompt.length > 16384 || !prompt.trim() ||
+        /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/u.test(prompt)) {
+      invalid.hidden = false;
+      input.focus();
+      return;
+    }
+    invalid.hidden = true;
     resetSave();
     input.disabled = send.disabled = true;
     const request = active = new AbortController();
-    const prompt = input.value;
     input.value = "";
     const question = document.createElement("p"), answer = document.createElement("p");
     question.textContent = prompt;

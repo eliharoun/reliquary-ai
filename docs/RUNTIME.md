@@ -680,6 +680,13 @@ On Apple silicon with HTTPS support, a matching Ollama review can be used once f
 
 The worker holds the model selection, trust record stamp, vault generation, private profile, provider folder and file observations. Require the private store before and after service checks. Validate the evidence around every turn, at first visible output and periodically during streaming. Use the single-model gateway and the same restricted Ollama response conversion as terminal chat. Only a clean stop and EOF with successful final checks can advance the conversation. Rotate the single-use ID on each turn. A malformed request, another operation, cancellation or failed check consumes the session. Poll cancellation while waiting for HTTP metadata, headers or chunks without retrying a POST.
 
+Reject explicit directional marks, directional formatting controls and
+Unicode line and paragraph separators in gallery, browser and terminal
+chat prompts. Allow natural right-to-left text. The browser also checks
+prior turns on receipt. When a draft fails local validation, keep it
+editable without adding a turn or sending the prompt. Replace unsafe
+display controls in model output before rendering or reusing the text.
+
 Accept a nonblank prompt of at most 8,192 UTF-8 bytes. Permit tab and line feed but reject other controls. Limit the session to one hour, 16 turns and at most 512 KiB of serialized previous turns before submitting another message. Display only bounded plain text through ordered WebKit callbacks. Never save drafts or transcripts. The local service may retain or forward messages.
 
 After a completed reply the Mac window can end the idle conversation and offer a fresh chat review. Both this option and memory management consume the last chat ticket and discard the draft, turns and gateway. Recheck local evidence before returning a new review. Never forward a prompt, draft or approval to the new conversation. Require fresh address confirmation and recheck the loaded model before accepting another prompt. A new review requests no change to model residency.

@@ -13,7 +13,8 @@
 <p id="limit" role="status" hidden>{{chat-limit}}</p>
 <form autocomplete="off">
 <label for="prompt">{{chat-input}}</label>
-<textarea id="prompt" maxlength="16384" required disabled spellcheck="false"></textarea>
+<textarea id="prompt" required disabled spellcheck="false" aria-describedby="invalid"></textarea>
+<p id="invalid" role="alert" hidden>{{chat-invalid-prompt}}</p>
 <button id="send" disabled>{{chat-send}}</button>
 <button id="clear" type="button">{{chat-clear}}</button>
 </form>

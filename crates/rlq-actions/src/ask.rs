@@ -24,14 +24,7 @@ pub fn strict_object(raw: &[u8]) -> Result<Value> {
     }
     rlq_vault::records::parse(raw).map_err(|_| Fault::Invalid)
 }
-/// Terminal control codes, explicit directional formatting and line separators.
-/// Callers render escapes for display, strip prose or reject changed arguments.
-pub fn is_display_control(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-        '\u{061c}' | '\u{200e}' | '\u{200f}' |
-        '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
+pub use rlq_engine::chat::is_display_control;
 
 const FIELD_LIMIT: usize = 2000;
 

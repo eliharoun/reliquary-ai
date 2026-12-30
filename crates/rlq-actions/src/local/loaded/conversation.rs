@@ -16,18 +16,24 @@ pub struct DesktopConversation {
 }
 
 fn prompt_ok(prompt: &str) -> bool {
-    prompt.len() <= 8192
-        && !prompt.trim().is_empty()
-        && !prompt
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    prompt.len() <= 8192 && rlq_engine::chat::valid_chat_text(prompt)
 }
 
 #[test]
 fn bounded_desktop_prompts() {
     assert!(prompt_ok("one\n\ttwo"));
     assert!(prompt_ok(&"🦀".repeat(2048)));
-    for text in ["   ", "\t\n", "one\r", "a\0", "a\u{7f}", &"🦀".repeat(2049)] {
+    for text in [
+        "   ",
+        "\t\n",
+        "one\r",
+        "a\0",
+        "a\u{7f}",
+        "x\u{200f}",
+        "x\u{202e}",
+        "x\u{061c}",
+        &"🦀".repeat(2049),
+    ] {
         assert!(!prompt_ok(text));
     }
 }

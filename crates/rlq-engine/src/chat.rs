@@ -212,12 +212,42 @@ pub fn visible_delta(event: &serde_json::Value) -> Option<String> {
     let text = event.pointer("/choices/0/delta/content")?.as_str()?;
     Some(display_text(text))
 }
+/// Terminal control codes, explicit directional formatting and line separators.
+/// Callers render escapes for display, strip prose or reject changed arguments.
+pub fn is_display_control(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' |
+        '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Preserve multilingual text and the two line editing characters allowed
+/// in multiline prompts. Never rewrite a request before disclosure.
+pub fn valid_chat_text(text: &str) -> bool {
+    !text.trim().is_empty()
+        && !text
+            .chars()
+            .any(|c| is_display_control(c) && !matches!(c, '\n' | '\t'))
+}
+
+#[test]
+fn display_controls_are_replaced_before_output_and_rejected_in_requests() {
+    for c in [
+        '\0', '\r', '\u{85}', '\u{061c}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}',
+        '\u{202e}', '\u{2066}', '\u{2069}',
+    ] {
+        let text = format!("a{c}b");
+        assert!(!valid_chat_text(&text));
+        assert_eq!(display_text(&text), "a�b");
+    }
+    assert!(valid_chat_text("مرحبا\tשלום\nこんにちは"));
+    assert_eq!(display_text("مرحبا\nשלום"), "مرحبا\nשלום");
+}
+
 pub(crate) fn display_text(text: &str) -> String {
     text.chars()
         .map(|c| {
-            if (c.is_control() && c != '\n')
-                || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-            {
+            if is_display_control(c) && c != '\n' {
                 '�'
             } else {
                 c

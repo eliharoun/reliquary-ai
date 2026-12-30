@@ -99,6 +99,7 @@ pub fn chat_asset(route: &str) -> Option<(&'static str, String)> {
                 "chat-close",
                 "ollama-chat-closed",
                 "chat-input",
+                "chat-invalid-prompt",
                 "chat-send",
                 "chat-clear",
                 "chat-failure",

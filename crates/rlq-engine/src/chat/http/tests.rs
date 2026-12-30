@@ -240,6 +240,13 @@ fn bounded_answers_drop_the_producer() -> io::Result<()> {
 #[test]
 fn bounded_turns_do_not_accept_client_roles() {
     use serde_json::json;
+    for bad in ["a\u{200e}", "a\u{061c}", "a\u{2029}", "a\u{2067}", "a\0"] {
+        assert!(Prompt::parse(json!({"prompt":bad})).is_err());
+        for turns in [[["q", bad]], [[bad, "a"]]] {
+            assert!(Prompt::parse(json!({"prompt":"next","turns":turns})).is_err());
+        }
+    }
+    assert!(Prompt::parse(json!({"prompt":"שלום\n\tمرحبا"})).is_ok());
     for turns in [
         json!([{"role":"system","content":"no"}]),
         json!([["user", "assistant", "extra"]]),

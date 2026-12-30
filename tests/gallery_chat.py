@@ -266,7 +266,9 @@ def exercise(root):
         send("cancel")
         spent(ticket)
 
-        for change in (dict(prompt=""), dict(turns=[]), dict(id=drive), dict(model=drive), dict(drive=model)):
+        for change in (dict(prompt=""), dict(prompt="secret-prompt\u200f"),
+                       dict(prompt="secret-prompt\u2028"), dict(prompt="secret-prompt\u061c"),
+                       dict(turns=[]), dict(id=drive), dict(model=drive), dict(drive=model)):
             ticket = start()
             send("ollamaturn", **dict(ticket, prompt="secret-prompt") | change, refuse=True)
             spent(ticket)

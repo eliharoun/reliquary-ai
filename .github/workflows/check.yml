@@ -143,6 +143,9 @@ jobs:
       - name: Verify isolated conversion handoff and recoverable publication
         if: ${{ runner.os == 'macOS' && runner.arch == 'ARM64' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -B tests/conversion_worker.py
+      - name: Check private browser and gallery chat controls
+        if: ${{ runner.os != 'Windows' && !cancelled() }}
+        run: node --test tests/chat.mjs tests/gallery.mjs
       - name: Check offline gallery approvals and vault management
         if: ${{ runner.os == 'macOS' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         shell: bash
@@ -154,7 +157,6 @@ jobs:
           python3 -B tests/comparison_native.py
           python3 -B tests/sizing_native.py
           python3 -B tests/quantize_native.py
-          node --test tests/gallery.mjs
           python3 -B tests/gallery.py
           python3 -B tests/gallery_jobs.py
           python3 -B tests/transfer_usage.py

@@ -68,14 +68,17 @@ export async function retireVaultChat(post, {drive, model}, id) {
   return false
 }
 
+// Allow LF in both directions and tabs only in prompts. The worker
+// replaces display controls in replies before sending text to the view.
+const unsafeChatText = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cs}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u
+
 export function ollamaPromptValid(text) {
   return typeof text === 'string' && text.length <= 8192 && !!text.trim() &&
-    !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cs}]/u.test(text) &&
-    chatEncoder.encode(text).length <= 8192
+    !unsafeChatText.test(text) && chatEncoder.encode(text).length <= 8192
 }
 
 export function vaultPromptValid(text) {
-  return ollamaPromptValid(text) && !/[\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(text)
+  return ollamaPromptValid(text)
 }
 
 export function ollamaStream(id, append) {
@@ -84,6 +87,7 @@ export function ollamaStream(id, append) {
     accept(event) {
       if (!valid || event?.id !== id || Object.keys(event).length !== 2 ||
         typeof event.text !== 'string' || !event.text || event.text.length > 1048576 ||
+        unsafeChatText.test(event.text) || event.text.includes('\t') ||
         ++frames > 65536 || (size += chatEncoder.encode(event.text).length) > 1048576) {
         valid = false
         return false

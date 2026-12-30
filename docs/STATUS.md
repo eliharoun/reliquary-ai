@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Align private chat text checks across the gallery browser and terminal · 30 December 2026
+
+D803 New gallery and browser regressions failed before the fixes. Both suites passed 116 tests combined. Apple silicon Qwen2.5 0.5B live download, independent hash, isolated signed Ollama 0.35.1 native import, scoped Ask, CLI and native WebKit chats, transcript clear, unload, no history and intact original passed. Synthetic Ollama refusal, 97 native consent checks, vault worker, local chat, four watcher request tests and 31 socket tests passed. Workspace 760 passed and 74 ignored. Locked builds, Swift typecheck, native and Windows cross Clippy, format, policy, language, schema, deny and diff passed. Bundled inference, hardware and gates pending.
+
 ## 2.3 • Check captured server options against the private watcher offline · 30 December 2026
 
 D802 Fixed the initial array acceptance found by the integration test. Synthetic option, alias, missing switch, arity, duplicate, digest, privacy, CRLF, CPU and GPU boundary tests passed. All 31 socket tests including exact watcher arguments passed. Workspace 759 passed and 74 ignored. Format, policy, language, schema, native and Windows cross Clippy, deny and diff passed. Added the example check to CI. Anonymous CLI probe found v1.2.0 commit 7b923e60af99239b876f33c192b736623ab573cf missing all five standard and seventeen extended assets. Actual release captures, publisher verification, live bundled inference, hardware and gates remain pending.

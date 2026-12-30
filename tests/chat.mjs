@@ -2,7 +2,7 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 const bodies=[], events = [], elements = {send:{disabled:true}, prompt:{focus(){}}, clear:{}, failure:{hidden:true}, limit:{hidden:true}, messages:{replaceChildren(){this.nodes=[];},append(...nodes){this.nodes=nodes}}};
-for (const id of ["close","closed","history","save","saved","review","unsaved"]) elements[id]={hidden:true,disabled:true};
+for (const id of ["close","closed","history","save","saved","review","unsaved","invalid"]) elements[id]={hidden:true,disabled:true};
 const form = {};
 const hostile = "<img src=x onerror=alert(1)>";
 await vm.runInNewContext(readFileSync("crates/rlq-actions/chat/chat.js","utf8"),{
@@ -45,13 +45,36 @@ assert.equal(elements.save.disabled,true);
 await elements.save.onclick();
 assert.equal(events.includes("/chat/save"),false);
 assert.deepEqual(bodies[0],{prompt:hostile});
+const previous=elements.messages.nodes;
+const invalid=[" ", "\n\t", "\ud800", "\udfff", "😀".repeat(8192)+"a"];
+for(const [lo,hi] of [[0,8],[11,31],[127,159],[0x61c,0x61c],[0x200e,0x200f],[0x2028,0x202e],[0x2066,0x2069]])
+  for(let i=lo;i<=hi;i++)invalid.push("a"+String.fromCharCode(i)+"b");
+for(const text of invalid){
+  await submit(text);
+  assert.equal(elements.invalid.hidden,false);
+  assert.equal(elements.prompt.value,text);
+  assert.equal(elements.messages.nodes,previous);
+  assert.equal(elements.failure.hidden,true);
+  assert.equal(elements.send.disabled,false);
+  assert.equal(elements.prompt.disabled,false);
+  assert.equal(events.length,3);
+}
+elements.prompt.oninput();
+assert.equal(elements.invalid.hidden,true);
 await submit("next");
 assert.deepEqual(bodies[1],{prompt:"next",turns:[[hostile,hostile]]});
+const boundary="😀".repeat(8191)+"\n\t";
+await submit(boundary);
+assert.equal(bodies[2].prompt,boundary);
 const active=submit("pause");
 elements.clear.onclick();
 await active;
 assert.equal(elements.failure.hidden,true);
 assert.equal(elements.send.disabled,false);
+await submit("bad\0draft");
+elements.clear.onclick();
+assert.equal(elements.invalid.hidden,true);
+assert.equal(elements.prompt.value,"");
 await submit("new");
 assert.deepEqual(bodies.at(-1),{prompt:"new"});
 for(let i=0;i<15;i++)await submit("sample");

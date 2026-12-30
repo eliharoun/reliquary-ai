@@ -2054,16 +2054,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
     }
-    if op == "ollamachat" || op == "ollamaturn" {
-      let field = op == "ollamachat" ? "confirmation" : "prompt"
-      guard Set(request.keys) == ["op", "id", "drive", "model", field] else {
+    if op == "ollamachat" {
+      guard Set(request.keys) == ["op", "id", "drive", "model", "confirmation"] else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
       }
     }
-    if op == "vaultturn" || op == "vaultend" {
+    let isTurn = op == "ollamaturn" || op == "vaultturn"
+    if isTurn || op == "vaultend" {
       var fields: Set<String> = ["op", "id", "drive", "model"]
-      if op == "vaultturn" {
+      if isTurn {
         fields.insert("prompt")
         guard let prompt = request["prompt"], prompt.utf8.count <= 8192,
           !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -2085,7 +2085,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
     }
-    let turnID = ["ollamaturn", "vaultturn"].contains(op) ? request["id"] : nil
+    let turnID = isTurn ? request["id"] : nil
     var payload: [String: Any] = request
     if lmPicker || shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "ollamaimport", "diagnostic", "servetext", "vaultchat"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {

@@ -18,12 +18,7 @@ fn content<'a>(message: &'a Value, role: &str) -> Result<&'a str, Denied> {
     if text.len() > HISTORY_BYTES || (role == "user" && text.encode_utf16().count() > 16_384) {
         return Err(Denied::Limit);
     }
-    if text.trim().is_empty()
-        || text.chars().any(|c| {
-            (c.is_control() && !matches!(c, '\n' | '\t'))
-                || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-    {
+    if !crate::chat::valid_chat_text(text) {
         return Err(Denied::BadRequest);
     }
     Ok(text)
@@ -169,6 +164,8 @@ mod tests {
             "a\0",
             "a\u{1b}",
             "a\u{85}",
+            "a\u{2028}",
+            "a\u{2029}",
             "a\u{202e}",
             "a\u{2066}",
             KEY,
