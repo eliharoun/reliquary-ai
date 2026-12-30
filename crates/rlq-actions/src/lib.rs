@@ -466,6 +466,63 @@ impl RunCheck {
     }
 }
 
+/// Render each relevant instruction once, in priority order. Only bundled
+/// text can reach the report, even if an outcome has an unknown status.
+pub fn drill_next_steps(outcomes: &[serde_json::Value]) -> String {
+    let mut lines = include_str!("../../../locales/en/drill-next.txt").lines();
+    let title = lines.next().unwrap_or_default();
+    let mut steps = String::new();
+    for (key, instruction) in lines.filter_map(|line| line.split_once('=')) {
+        if outcomes
+            .iter()
+            .any(|row| row.get("status").and_then(serde_json::Value::as_str) == Some(key))
+        {
+            if steps.is_empty() {
+                steps.push_str(title);
+            }
+            steps.push_str("\n- ");
+            steps.push_str(instruction);
+        }
+    }
+    steps
+}
+
+#[test]
+fn drill_steps_cover_each_status_once_without_copying_unknown_text() {
+    use RunStatus::*;
+    use serde_json::json;
+    let mut rows = vec![
+        json!({"status":"unknown\n/private/path"}),
+        json!({"status":null}),
+    ];
+    assert!(drill_next_steps(&rows).is_empty());
+    for status in [
+        FailedVerification,
+        IdentityUnconfirmed,
+        ArchiveOnly,
+        Incomplete,
+        TooLarge,
+        Unsupported,
+        MissingRuntime,
+        RuntimeChecksPending,
+        RuntimeVerificationFailed,
+    ] {
+        let row = json!({"status":status,"model_id":"/private/path"});
+        let one = drill_next_steps(std::slice::from_ref(&row));
+        assert_eq!(one.lines().count(), 2);
+        assert_eq!(drill_next_steps(&[row.clone(), row.clone()]), one);
+        rows.push(row);
+    }
+    let all = drill_next_steps(&rows);
+    assert_eq!(
+        all.lines().collect::<std::collections::BTreeSet<_>>().len(),
+        10
+    );
+    assert!(!all.contains("/private/path"));
+    rows.reverse();
+    assert_eq!(drill_next_steps(&rows), all);
+}
+
 #[cfg(any(unix, windows))]
 impl Drill {
     fn offline_report(

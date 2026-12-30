@@ -114,6 +114,7 @@ jobs:
           python3 -B tests/gallery_jobs.py
           python3 -B tests/transfer_usage.py
           python3 -B tests/drill_export.py
+          python3 -B tests/drill_export.py --native
           python3 -B tests/disclosure.py
           cargo test --offline --locked -p rlq-actions --features https --example gallery location_requires
           cargo test --offline --locked -p rlq-actions --features https --lib reports_interfaces -- --ignored

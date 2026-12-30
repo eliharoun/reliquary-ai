@@ -136,8 +136,15 @@ impl DrillSnapshot {
         parent.require_vault_mount()?;
         let vault = self.vault.id;
         let report = &self.report;
-        let raw = serde_json::to_vec_pretty(&json!({"vault_id":vault,"report":report}))
-            .map_err(|_| Fault::Invalid)?;
+        let document = json!({"vault_id":vault,"report":report});
+        let raw = serde_json::to_vec_pretty(&document).map_err(|_| Fault::Invalid)?;
+        let steps = crate::drill_next_steps(
+            document
+                .pointer("/report/outcomes")
+                .and_then(Value::as_array)
+                .ok_or(Fault::Invalid)?,
+        );
+        drop(document);
         let label = |value: Value| value.as_str().map(str::to_owned).ok_or(Fault::Invalid);
         let mut text = include_str!("../../../../locales/en/drill.txt")
             .replace("{vault}", &vault.to_string())
@@ -158,6 +165,11 @@ impl DrillSnapshot {
                 },
                 label(json!(row.status))?
             ));
+        }
+        if !steps.is_empty() {
+            text.push('\n');
+            text.push_str(&steps);
+            text.push('\n');
         }
         let bytes = raw.len().saturating_add(text.len());
         if bytes > 32 * 1024 * 1024 {

@@ -52,7 +52,7 @@ Use **Drives → Create a vault** to choose a parent folder and name a new vault
 
 On a new Mac, choose **Verify recovery records** on the registration receipt. Enter your independently saved SHA-256 and select the recovery folder. If the reference matches and the vault is connected, **Find matching model** selects the exact copy, even among duplicates. [Confirm its identity](../docs/guides/RECOVERY.md#confirm-one-model-in-a-fresh-profile) if needed. The confirmation receipt offers **Check offline chat readiness**, which opens a form without running checks or starting a model.
 
-Choose **Drives → Manage → Check offline readiness** to inspect a vault. You can [save the results](../docs/guides/RUNTIMES.md#save-an-offline-drill-report) in the vault or another folder after reviewing the destination.
+Choose **Drives → Manage → Check offline readiness** to inspect a vault. **[Save the results](../docs/guides/RUNTIMES.md#save-an-offline-drill-report) before leaving the report.** Unsaved results are discarded. When a result matches exactly one currently listed model, its [next step](../docs/guides/RUNTIMES.md#check-the-whole-collection-offline) opens the identity confirmation, memory estimate or chat readiness form, the local runtime inventory, or model details.
 
 - **Drives → Undo a change** lets you [review and reverse an eligible action](../docs/guides/LIBRARY.md#undo-a-change) on the active vault. Undoing an import moves its vault entry to Model Trash.
 - **Drives → Chat & gateway** lets you [choose whether to allow local chat saves and set the gateway port](../docs/guides/CLI.md#gateway-and-chat-settings) for this profile. Open a registered vault first. Changing either preference leaves saved chats intact.

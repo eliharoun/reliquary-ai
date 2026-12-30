@@ -249,6 +249,9 @@ func smoke(_ host: Host) {
           click('.approveDrillSave')
           await wait(()=>one('.drillSaved'))
           if(!one('.drillSaved').textContent.includes(target+'/drill-'))throw Error('wrong receipt')
+          click('.drillRevisit')
+          if(!one('.drillNext')||one('.drillSaveVault')||one('.drillSaveFolder'))
+            throw Error('unexpected saved snapshot controls')
           click('dialog .actions button')
         }
         await wait(()=>!one('dialog[open]'))
@@ -1939,12 +1942,33 @@ func smoke(_ host: Host) {
       await wait(()=>one('.runStatus'))
       if(one('.runStatus').textContent!=='No runtime has been verified for this model.' ||
         one('.reviewVaultChat'))throw Error('unexpected readiness result')
+      for(const confirmed of [false,true]){
+        if(one('.adoptReference'))click('dialog .actions button') // Back to model details
+        click('dialog .actions button')
+        await wait(()=>!one('dialog[open]'))
+        click('[data-page=drives]')
+        click('.manageDrive')
+        click('.drill')
+        click('dialog .primary')
+        await wait(()=>one('.drillSaveVault'))
+        const rows=Array.from(document.querySelectorAll('.drillRow'))
+        if(rows.length!==2)throw Error('expected both physical copies')
+        const selected=rows.find(r=>r.textContent.includes(modelID)===confirmed)
+        const link=selected.querySelector('.drillNext')
+        if(!link)throw Error('missing drill follow-up')
+        link.click()
+        await wait(()=>one(confirmed?'.runSubmit':'.adoptReference'))
+        if(one('dialog').textContent.includes(modelID)!==confirmed ||
+          one('.adoptReference')?.value || one('.runKey')?.value)
+          throw Error('wrong model or inherited credentials after drill')
+      }
       """, arguments: ["modelID": CommandLine.arguments[5], "digest": CommandLine.arguments[6]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 4,
           observedOperations.filter({ $0 != "list" && $0 != "cancel" }) ==
-            ["register", "approve", "verifyrecords", "verifyrecords", "adopt", "approve", "runcheck"]
+            ["register", "approve", "verifyrecords", "verifyrecords", "adopt", "approve", "runcheck",
+             "drill", "drill"]
         else { print(observedOperations); exit(10) }
         print("Fresh profile, matching recovery records and offline readiness passed")
         exit(0)

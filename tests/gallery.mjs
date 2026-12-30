@@ -2760,3 +2760,30 @@ test('Hub review covers the pinned inventory once and binds drive, filters, sche
   assert.deepEqual(hubReviewSummary(plain,{...request,include:undefined,exclude:undefined},drive,selected),
     {count:0,bytes:0,groups:[]})
 })
+
+import { drillFollowups } from '../desktop/readiness.mjs'
+
+test('drill follow-ups keep copies separate and reject stale or ambiguous identities', () => {
+  const a = {id:evidencePin.model, content_id:evidencePin.content, location:'a/one', confirmed:true}
+  const b = {...a,id:a.id.replace('5678','6789'),location:'a/two',confirmed:false}
+  const row = {model_id:a.id,status:'missing_runtime',execution:false,history:false}
+  const other = {...row,model_id:b.id,status:'identity_unconfirmed'}
+  const links = (outcomes = [row,other], models = [a,b]) => drillFollowups(outcomes, models)
+  assert.deepEqual(links().get(a.id), {action:'runCheck',model:a})
+  assert.deepEqual(links().get(b.id), {action:'adoptRecords',model:b})
+  for (const [status,action] of Object.entries({
+    missing_runtime:'runCheck',runtime_checks_pending:'runCheck',runtime_verification_failed:'runtimeInventory',
+    too_large:'memoryFit',unsupported:'memoryFit',failed_verification:'openSaved',
+    archive_only:'openSaved',incomplete:'openSaved'
+  })) assert.equal(links([{...row,status}]).get(a.id)?.action,action)
+  for (const patch of [{status:'identity_unconfirmed'}, {status:'unknown'}, {status:'constructor'},
+      {execution:true}, {history:true}, {model_id:''}, {model_id:'changed'}])
+    assert.equal(links([{...row,...patch}]).size,0)
+  for (const patch of [{confirmed:false},{confirmed:1},{content_id:''},{location:''}])
+    assert.equal(links([row],[{...a,...patch}]).size,0)
+  assert.equal(links([row,row,other]).size,1)
+  assert.equal(links([row,other],[b,a,a]).size,1)
+  assert.equal(links([row,other],[b]).get(b.id)?.model,b)
+  assert.equal(links([row],[b]).size,0)
+  assert.equal(links([{...other,status:'failed_verification'}],[b]).get(b.id)?.action,'openSaved')
+})

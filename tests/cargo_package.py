@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -14,6 +15,20 @@ from cargo_release import PACKAGES, VERSION, package_all, ASSETS
 
 if not __debug__:
     raise RuntimeError("Cargo package checks require assertions")
+
+
+def action_locales():
+    # Include native consent sheets even on hosts where those modules are disabled.
+    includes = re.compile(r'\binclude_(?:str|bytes)!\s*\(\s*"([^"]*locales/[^"]+)"')
+    required = {"locales/en/drill.txt", "locales/en/drill-next.txt"}
+    for source in (ROOT/"crates/rlq-actions/src").rglob("*.rs"):
+        for path in includes.findall(source.read_text()):
+            required.add((source.parent/path).resolve().relative_to(ROOT).as_posix())
+    missing = required.difference(ASSETS["rlq-actions"])
+    assert not missing, sorted(missing)
+    for path in sorted(required):
+        assert (ROOT/path).is_file(), path
+    print("All compile-time rlq-actions locales listed for Cargo packaging")
 
 
 def packages(work):
@@ -122,6 +137,9 @@ def install(work, env):
 
 
 if __name__ == "__main__":
+    action_locales()
+    if sys.argv[1:] == ["--check-locales"]:
+        sys.exit(0)
     with tempfile.TemporaryDirectory(dir=ROOT/"target") as temp:
         work = Path(temp)/"rehearsal"
         env = package_all(work)

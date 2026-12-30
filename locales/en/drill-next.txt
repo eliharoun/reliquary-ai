@@ -1,0 +1,10 @@
+Next steps
+failed_verification=Keep the original files. Check the drive connection and compare a separate backup before attempting recovery.
+identity_unconfirmed=Verify the model against an exported identity record and a SHA-256 digest kept separately.
+archive_only=Keep this archive. For chat, save a separate GGUF with an embedded tokenizer and chat template.
+incomplete=Check for missing files and choose a complete GGUF with both a tokenizer and a chat template.
+too_large=Check memory estimates with a shorter context or a smaller model.
+unsupported=Check the model format and platform requirements before trying another device.
+missing_runtime=Review installed runtimes for this computer. Repeat the drill with an independently verified public key.
+runtime_verification_failed=Check the runtime files, private cache and signer against independent records before retrying.
+runtime_checks_pending=Review runtime approval and isolation for this computer. Matching files alone do not prove offline operation.

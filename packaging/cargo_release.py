@@ -16,7 +16,11 @@ PACKAGES["rlq-cli"] = "reliquary-ai"
 ASSETS = {
     "rlq-actions": ("crates/rlq-actions/chat/index.html", "crates/rlq-actions/chat/chat.js",
                     "crates/rlq-actions/chat/chat.css", "data/licences.toml", "data/models.toml", "data/helpers.json", "evals/ask/v1.yaml",
-                    "locales/en/bootstrap.ftl", "locales/en-XA/bootstrap.ftl"),
+                    "locales/en/bootstrap.ftl", "locales/en-XA/bootstrap.ftl",
+                    "locales/en/drill.txt", "locales/en/drill-next.txt",
+                    "locales/en/comparison.json", "locales/en/diagnostic.json",
+                    "locales/en/quantize.json", "locales/en/serving.json",
+                    "locales/en/vault-chat.json"),
     "rlq-engine": ("locales/en/gateway.ftl", "tests/contracts/llama-2026-12-25.json"),
     "rlq-vault": ("locales/en/archive.ftl", "locales/en/recovery.txt", "locales/en/verify-windows.txt",
                   "docs/repair-vectors.json",

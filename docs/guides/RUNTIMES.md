@@ -186,6 +186,18 @@ In the macOS gallery, open your source vault and choose **Drives → Manage → 
 
 To include stored runtimes, expand **Check a stored runtime too** and enter an independently confirmed public key. You can also specify a stable version. Leave both fields blank to skip runtime verification.
 
+**[Save the report](#save-an-offline-drill-report) before following a link** if you want to keep it. Choose **Back to results** after saving. The Mac app offers a next step when it can match a result to exactly one model currently listed on that vault. Run the drill again after making changes.
+
+| Result | What opens |
+| --- | --- |
+| Identity unconfirmed | The [model identity confirmation form](RECOVERY.md#confirm-one-model-in-a-fresh-profile) |
+| Model too large or unsupported | The memory estimate form |
+| Runtime missing or check pending | The [offline chat readiness form](#check-the-runtime-for-a-model) |
+| Runtime verification failed | The **Local runtimes** inventory |
+| Other outcomes | Model details |
+
+In Terminal, the human-readable results and saved `report.txt` include suggested next steps. The JSON output and `report.json` keep their existing format.
+
 ```sh
 rlq check --drill --verify-key KEY
 rlq --json check --drill --verify-key KEY --engine-version v1.2.3

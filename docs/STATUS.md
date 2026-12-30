@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Guide offline drill follow-up in the gallery, CLI and saved report · 29 December 2026
+
+D712 Apple silicon passed 694 workspace tests with 68 ignored, 100 gallery tests, native duplicate-copy follow-up, CLI and native report export, cancellation and revisit, bundled client, diagnostic and standalone checks. Corrected the plain error stream and Back navigation in tests. Staged source passed locked offline workspace check and locale inventory. Locked build, formatting, Clippy including Linux vault, dependencies, policy, language, schema and diff checks passed. Full registry-format installation, real inference, hardware, Intel CI and gates remain pending.
+
 ## 2.8 • Connect fresh Mac vault registration to exact model confirmation and chat readiness · 29 December 2026
 
 D711 Apple silicon native WebKit with disposable picker choices passed fresh registration, signature-only refusal of the shortcut, independent verification, exact confirmation among duplicate GGUF fixtures and missing runtime reporting. Only the selected copy became confirmed. Original profile, vault and evidence stayed unchanged. Passed 99 gallery tests, 692 workspace tests with 68 ignored, development bundle, client, diagnostic and portable checks, locked build, formatting, Clippy including Linux vault, dependencies, policy, language, schema and diff checks. No inference, independent physical host, Intel CI, production approval or gate result.

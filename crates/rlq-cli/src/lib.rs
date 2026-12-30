@@ -1544,6 +1544,26 @@ fn lmstudio_refuses_inconsistent_or_private_review_fields() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn drill_guidance_follows_all_plain_rows_without_changing_json() {
+    let report = json!({"recovery_kit":"missing", "outcomes":[
+        {"model_id":"first","execution":false,"status":"archive_only"},
+        {"model_id":"second","execution":false,"status":"archive_only"},
+        {"model_id":"third","execution":false,"status":"too_large"}
+    ]});
+    let value = json!({"action":"check.drill","error":{"inspection":report}});
+    let plain = output(&value, false, false);
+    let steps = drill_next_steps(&[
+        json!({"status":"too_large"}),
+        json!({"status":"archive_only"}),
+    ]);
+    assert_eq!(steps.lines().count(), 3);
+    assert!(plain.ends_with(&steps));
+    assert_eq!(plain.matches(&steps).count(), 1);
+    assert!(plain.contains("first  ") && plain.contains("second  ") && plain.contains("third  "));
+    assert_eq!(output(&value, true, false), value.to_string());
+}
+
 fn text(data: &Value) -> String {
     if lmstudio_report(data) {
         return lmstudio_text(data).unwrap_or_else(|| t("lmstudio-invalid"));
@@ -1796,7 +1816,7 @@ fn text(data: &Value) -> String {
             Some("unverified") => "drill-kit-unverified",
             _ => "drill-kit-unreadable",
         });
-        return std::iter::once(kit)
+        let mut report = std::iter::once(kit)
             .chain(rows.iter().map(|r| {
                 format!(
                     "{}  {}",
@@ -1810,6 +1830,12 @@ fn text(data: &Value) -> String {
             }))
             .collect::<Vec<_>>()
             .join("\n");
+        let steps = drill_next_steps(rows);
+        if !steps.is_empty() {
+            report.push_str("\n\n");
+            report.push_str(&steps);
+        }
+        return report;
     }
     if let Some(eligible) = data.get("eligible_precision").and_then(Value::as_bool) {
         let matrix = data.get("importance_matrix").filter(|v| v.is_object());

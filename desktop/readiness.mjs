@@ -145,10 +145,15 @@ async function exportDrill(drive, report, external, restore) {
     const receipt = await request('drillsave', {hash:p.hash})
     if (receipt === undefined) return
     if (active !== drive || !drillSavedMatches(receipt,p)) return problem('CHECK_INCOMPLETE')
+    const revisit = button(w.drillRevisit, () => {
+      if (busy || !dialog.open || !revisit.isConnected) return
+      if (active !== drive) return problem('PLAN_CHANGED')
+      restore(true)
+    }, 'drillRevisit')
     sheet(w.drillResults,
       el('section', 'drillSaved', success(w.drillSaved), fact(w.destination, destination),
         el('p', 'muted', w.drillContents)),
-      actions(button(w.done,dismiss)))
+      actions(button(w.done,dismiss), revisit))
   })
   approve.classList.add('approveDrillSave')
   sheet(w.drillSaveReview,
@@ -161,8 +166,64 @@ async function exportDrill(drive, report, external, restore) {
   cancel.focus({preventScroll:true})
 }
 
+// Failed scans can have no ID. Never infer their source from position, a
+// display name, or a sibling with the same content.
+export function drillFollowups(outcomes, models) {
+  const links = new Map()
+  if (!Array.isArray(outcomes) || !Array.isArray(models)) return links
+  const byID = new Map()
+  for (const model of models) {
+    if (shrinkID(model?.id)) byID.set(model.id, byID.has(model.id) ? null : model)
+  }
+  const seen = new Set()
+  for (const row of outcomes) {
+    const id = row?.model_id, model = byID.get(id)
+    if (!model) continue
+    if (seen.has(id)) {
+      links.delete(id)
+      continue
+    }
+    seen.add(id)
+    if (row.execution !== false || row.history !== false || !shrinkHash(model.content_id) ||
+      typeof model.location !== 'string' || !model.location || typeof model.confirmed !== 'boolean') continue
+    if (row.status === 'identity_unconfirmed' ? model.confirmed :
+      row.status !== 'failed_verification' && !model.confirmed) continue
+    let action
+    switch (row.status) {
+      case 'identity_unconfirmed': action = 'adoptRecords'; break
+      case 'too_large': case 'unsupported': action = 'memoryFit'; break
+      case 'missing_runtime': case 'runtime_checks_pending': action = 'runCheck'; break
+      case 'runtime_verification_failed': action = 'runtimeInventory'; break
+      case 'failed_verification': case 'archive_only': case 'incomplete': action = 'openSaved'; break
+      default: continue
+    }
+    links.set(id, {action, model})
+  }
+  return links
+}
+
+function drillFollowupButton(drive, held, {action, model}) {
+  const open = button(w[action], () => {
+    if (busy || reviewing || !dialog.open || !open.isConnected) return
+    if (active !== drive || collection !== held) return problem('PLAN_CHANGED')
+    return reload(drive.id, 'models', model.id, model.content_id, copy => {
+      if (active.path !== drive.path || copy.location !== model.location ||
+        copy.confirmed !== model.confirmed) return problem('PLAN_CHANGED')
+      switch (action) {
+        case 'adoptRecords': return adoptRecords(copy)
+        case 'memoryFit': return memoryReview(copy)
+        case 'runCheck': return runCheckForm(copy)
+        case 'runtimeInventory': return runtimeInventory(active)
+        case 'openSaved': return details(copy)
+      }
+    })
+  }, 'link drillNext', 'arrow')
+  return open
+}
+
 function drillReview() {
   const drive = active
+  const held = collection
   const key = el('input', 'rename runtimeKey')
   const version = el('input', 'rename runtimeVersion')
   for (const field of [key, version]) {
@@ -191,6 +252,8 @@ function drillReview() {
     key.focus()
   }
   async function start() {
+    if (!drive || active !== drive || collection !== held || held?.id !== drive.id)
+      return problem('PLAN_CHANGED')
     const fields = {}
     if (key.value.trim()) fields.key = key.value.trim()
     if (version.value.trim()) fields.version = version.value.trim()
@@ -198,14 +261,16 @@ function drillReview() {
     error.textContent = ''
     const report = await request('drill', fields, w.drillWorking, invalid)
     if (!report) return
-    if (drive !== active || !drillRuntimeMatches(report, fields)) return problem('CHECK_INCOMPLETE')
-    const names = new Map(collection.models.map((m) => [m.id, m.name]))
+    if (drive !== active || held !== collection || !drillRuntimeMatches(report, fields))
+      return problem('CHECK_INCOMPLETE')
+    const links = drillFollowups(report.outcomes, held.models)
     const rows = report.outcomes.map((row) => {
+      const link = links.get(row.model_id)
       const status = w['drill_' + row.status] || w.unknown
       const failed = ['failed_verification', 'runtime_verification_failed', 'identity_unconfirmed'].includes(row.status)
       const item = el(
         'section', 'workItem drillRow',
-        el('h3', '', safe(names.get(row.model_id) || row.model_id || w.unknown)),
+        el('h3', '', safe(link?.model.name || row.model_id || w.unknown)),
         row.model_id ? fact(w.identity, row.model_id) : null,
         failed ? warning(status) : el('p', '', status),
         row.inputs ? fact(w.fitContext, row.inputs.context) : null,
@@ -220,14 +285,19 @@ function drillReview() {
           if (read.local_shortfall_bytes) item.append(fact(w.shortfall, bytes(read.local_shortfall_bytes)))
         }
       }
+      if (link) item.append(drillFollowupButton(drive, held, link))
       return item
     })
-    const results = () => sheet(w.drillResults, fact(w.drive, driveInfo(drive)),
+    // Returning from the receipt reuses the displayed snapshot only. The
+    // worker has consumed the export review and cannot save it a second time.
+    const results = (saved = false) => sheet(w.drillResults, fact(w.drive, driveInfo(drive)),
       warning(w.drillPending),
       fields.key ? null : el('p', 'muted', w.drillSkipped),
       fact(w.drillKit, w['kit_' + report.recovery_kit] || w.unknown),
+      saved ? el('p', 'muted', w.drillSnapshot) :
+        links.size ? el('p', 'muted', w.drillLeave) : null,
       ...rows, raw(w.technical, report),
-      el('section', 'workItem',
+      saved ? null : el('section', 'workItem',
         el('h3', '', w.drillSave), el('p', 'muted', w.drillOptionalSave),
         el('div', 'driveChoices',
           button(w.drillSaveVault, () => exportDrill(drive, report, false, results), 'drillSaveVault'),

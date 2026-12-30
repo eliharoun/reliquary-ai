@@ -68,7 +68,7 @@ def trial(root, native=False):
         result = subprocess.run([*base, *args], env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=45)
         assert result.returncode == status, (args, result.returncode, result.stderr[:400])
-        return result.stdout
+        return result.stderr if status and "--plain" in args else result.stdout
 
     def private(raw):
         for value in (str(root).encode(), b"synthetic-secret", b"private-sentinel",
@@ -85,6 +85,9 @@ def trial(root, native=False):
     assert row["model_id"] == model and row["status"] == "archive_only"
     assert original["offline"] and not original["isolation_verified"]
     assert not row["execution"] and not row["history"] and not original["capability_passes"]
+    plain = invoke("--plain", *drill, status=6)
+    guidance = b"Keep this archive. For chat, save a separate GGUF"
+    assert plain.count(guidance) == 1 and guidance not in raw
 
     def reports(parent):
         return set(parent.glob("drill-*"))
@@ -100,6 +103,7 @@ def trial(root, native=False):
         text = (path / "report.txt").read_bytes()
         assert json.loads(body) == dict(vault_id=drive, report=original)
         assert text.decode("utf-8").strip() and model.encode() in text
+        assert text.count(guidance) == 1 and guidance not in body
         assert size is None or size == len(body) + len(text)
         return body, text
 
