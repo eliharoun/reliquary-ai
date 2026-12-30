@@ -1925,11 +1925,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::ImportOllama {
             model,
             provider_folder,
+            context,
         }) => {
             if o.yes && stored.is_none() {
                 return Err(Fault::Invalid);
             }
-            cx.select_ollama(&model, provider_folder)?
+            cx.select_ollama_at(&model, provider_folder, context)?
         }
         Some(Cmd::Run {
             model,
@@ -2785,6 +2786,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             result => result?,
         },
     };
+    if (matches!(input, Input::ImportOllama { .. })
+        || matches!(p.input, Input::ImportOllama { .. }))
+        && p.input != input
+    {
+        return Err(Fault::Changed);
+    }
     if (matches!(input, Input::RemoveKit { .. }) || matches!(p.input, Input::RemoveKit { .. }))
         && (p.input != input || !p.permanent)
     {

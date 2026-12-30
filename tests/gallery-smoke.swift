@@ -1438,6 +1438,8 @@ func smoke(_ host: Host) {
         const plan=JSON.parse(one('dialog details pre').textContent)
         const tag='reliquary/'+plan.plan_id
         if(plan.input.action!=='import_ollama'||plan.input.model!==modelID||plan.input.port!==11434||
+          plan.input.context!==Number(tokens)||
+          !Array.from(document.querySelectorAll('.ollamaReview .fact bdi')).some(v=>v.textContent===tokens)||
           plan.destination!==address+'/'+tag||plan.files.length!==1||plan.files[0].path!=='weights.gguf'||
           plan.files[0].sha256!==digest||plan.files[0].size!==pinnedSize||plan.copy_bytes!==pinnedSize)
           throw Error('unexpected public model copy plan')
@@ -1824,6 +1826,8 @@ func smoke(_ host: Host) {
       await wait(()=>one('.ollamaReview'))
       const tag=one('.ollamaReview').textContent.match(/reliquary[/][0-9a-f-]{36}/)?.[0]
       if(!tag)throw Error('missing proposed tag')
+      if(!Array.from(document.querySelectorAll('.ollamaReview .fact bdi')).some(v=>v.textContent==='512'))
+        throw Error('missing reviewed context')
       const field=one('.ollamaConfirmation')
       field.value='127.0.0.1:11434'
       field.dispatchEvent(new Event('input'))
@@ -1861,6 +1865,7 @@ func smoke(_ host: Host) {
       click('.providerCheck')
       await wait(()=>one('.providerSubmit'))
       if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
+      one('.providerTokens').value='512'
       click('.providerSubmit')
       await wait(()=>one('.providerResults'))
       if(!one('.ollamaImport'))throw Error('the tested Ollama CLI is required for import review')
@@ -1872,6 +1877,12 @@ func smoke(_ host: Host) {
         if(!text.includes(value))throw Error('incomplete Ollama review')
       }
       if(document.activeElement!==one('.ollamaCancel'))throw Error('Ollama review must default to cancel')
+      click('dialog details summary')
+      await wait(()=>one('dialog details pre'))
+      const plan=JSON.parse(one('dialog details pre').textContent)
+      if(plan.input.context!==512||
+         !Array.from(document.querySelectorAll('.ollamaReview .fact bdi')).some(v=>v.textContent==='512'))
+        throw Error('import context differs from estimate')
       const field=one('.ollamaConfirmation')
       const approve=one('.ollamaApprove')
       const type=value=>{field.value=value;field.dispatchEvent(new Event('input'))}
@@ -1884,14 +1895,29 @@ func smoke(_ host: Host) {
       if(approve.disabled)throw Error('exact Ollama endpoint refused')
       click('.ollamaCancel')
       await wait(()=>one('.providerSubmit')&&!one('.ollamaReview'))
+      const post=(op,context)=>window.webkit.messageHandlers.library.postMessage({
+        op,drive:plan.vault_id,model:modelID,...(context===undefined?{}:{context})
+      })
+      for(const invalid of [undefined,'0','0512','+512','512 ','4294967296']){
+        if((await post('ollamafolder',invalid)).error!=='INVALID_INPUT')
+          throw Error('invalid context reached the picker')
+      }
+      for(const invalid of [undefined,'1024']){
+        if((await post('ollamafolder','512')).result!==storePath)
+          throw Error('missing disposable store')
+        if((await post('ollamaimport',invalid)).error!=='INVALID_INPUT'||
+           (await post('ollamaimport','512')).error!=='INVALID_INPUT')
+          throw Error('missing, changed or replayed picker context accepted')
+      }
       """, arguments: [
         "storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
         "digest": CommandLine.arguments[5]
       ]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 1,
-          observedOperations == ["list", "providercheck", "ollamafolder", "ollamaimport", "cancel"]
+        guard host.process.terminationStatus == 0, picks == 3,
+          observedOperations == ["list", "providercheck", "ollamafolder", "ollamaimport", "cancel",
+            "ollamafolder", "ollamafolder"]
         else { print(observedOperations); exit(10) }
         print("Native Ollama store review, exact endpoint confirmation and cancellation passed")
         exit(0)
@@ -4780,7 +4806,7 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--ollama-review" {
-    guard picks == 1 else { return nil }
+    guard picks <= 3 else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {

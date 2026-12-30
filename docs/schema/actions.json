@@ -3202,6 +3202,15 @@
             "const": "import_ollama",
             "type": "string"
           },
+          "context": {
+            "format": "uint64",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "folder_digest": {
             "type": "string"
           },
@@ -5870,6 +5879,15 @@
               "action": {
                 "const": "import_ollama",
                 "type": "string"
+              },
+              "context": {
+                "format": "uint64",
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "folder_digest": {
                 "type": "string"

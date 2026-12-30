@@ -183,7 +183,7 @@ Choose one intact, confirmed single-file chat GGUF that fits the host.
 1. Open the model in **My models** and select **Check Ollama or LM Studio**.
 2. Select **Ollama** and **Estimate space**. If you might already have the model, choose **Find an existing copy…**. Pick the Ollama models folder, select a candidate and wait for the weight check. This works offline and keeps the context length from the estimate. If the weights match, skip the import. To [manage the existing copy](#load-or-unload-an-ollama-import), run the check with offline mode off and review the service address.
 3. For a new copy, select **Choose Ollama models folder** and pick the service’s models root. If you can’t see it in Finder, press **Command-Shift-G** and enter its path.
-4. Check the folder, new tag, weight digest and peak space. Cancel is selected by default. To proceed, type `127.0.0.1:11434` exactly and choose **Import into Ollama**.
+4. Check the context length from your estimate, folder, new tag, weight digest and peak space. Cancel is selected by default. To proceed, type `127.0.0.1:11434` exactly and choose **Import into Ollama**.
 5. Keep the drive connected until verification finishes. On the receipt, choose **Manage Ollama memory** to check the new tag and compare its weights offline. This can take a while for large models. Review the context length before confirming a load. If you close the receipt or the shortcut is unavailable, use the displayed tag to [find the model again](#load-or-unload-an-ollama-import).
 
 If the folder button is missing, check that offline mode is off, the storage estimate found a supported GGUF and the tested Ollama version appears. A library comparison offers different actions. Return to the estimate to start a new import.
@@ -192,11 +192,14 @@ If the folder button is missing, check that offline mode is off, the storage est
 
 Set `STORE` to the absolute models root and replace `MODEL` with its
 Reliquary AI model ID. Check the destination tag, copy size and peak storage before
-approving. The dry run makes no connection.
+approving. The dry run makes no connection. Use the same context length
+you checked earlier in both commands. The example uses 512 tokens.
+Omit `--context` from both commands to use the default fit estimate.
+Importing copies the weights. Loading them into memory is a separate step.
 
 ```sh
-rlq --json import-ollama MODEL --provider-folder "$STORE" --dry-run > import-plan.json
-rlq --apply-plan import-plan.json --yes import-ollama MODEL --provider-folder "$STORE"
+rlq --json import-ollama MODEL --provider-folder "$STORE" --context 512 --dry-run > import-plan.json
+rlq --apply-plan import-plan.json --yes import-ollama MODEL --provider-folder "$STORE" --context 512
 ```
 
 ### What happens after approval

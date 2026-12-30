@@ -2150,17 +2150,26 @@ test('only a tested, local Ollama estimate can offer a separate import', () => {
     assert.ok(!canImportOllama({...provider,...change},false))
 })
 
-test('Ollama import binds one GGUF, exact CLI, probe, costs, fixed service and unique tag to its receipt', () => {
-  const fields = {drive:'vault',model:'model',version:'0.35.1',weightBytes:123}
+test('Ollama import binds one GGUF, reviewed context, exact CLI, probe, costs, fixed service and unique tag to its receipt', () => {
+  const fields = {drive:'vault',model:'model',context:'512',version:'0.35.1',weightBytes:123}
   const id = '0193a000-1111-7000-8000-1111ccdd1234'
   const input = {action:'import_ollama',model:fields.model,version:fields.version,port:11434,
-    store_probe_bytes:32,folder_digest:'a'.repeat(64)}
+    store_probe_bytes:32,folder_digest:'a'.repeat(64),context:512}
   const file = {path:'weights.gguf',size:123,sha256:'c'.repeat(64)}
   const plan = {version:1,plan_id:id,plan_hash:'b'.repeat(64),vault_id:fields.drive,caller:'desktop',
     destination:'127.0.0.1:11434/reliquary/'+id,input,files:[file],effect:'costly',permanent:false,
     network:true,disclosure:true,execution:true,offline:false,trust_change:false,
     created_at:1700000000,expires_at:1700001800,download_bytes:0,copy_bytes:123,peak_bytes:2**28,free_bytes:2**32}
   assert.ok(ollamaImportMatches(plan,fields))
+  const missing = {...input}
+  delete missing.context
+  assert.ok(!ollamaImportMatches({...plan,input:missing},fields))
+  for (const context of [undefined,null,512,'','0512','1024','512 '])
+    assert.ok(!ollamaImportMatches(plan,{...fields,context}))
+  for (const context of [1,4294967295])
+    assert.ok(ollamaImportMatches({...plan,input:{...input,context}},{...fields,context:String(context)}))
+  for (const context of [undefined,null,'512',0,-1,1.5,4294967296])
+    assert.ok(!ollamaImportMatches({...plan,input:{...input,context}},{...fields,context:String(context)}))
   for (const change of [{caller:'cli'},{vault_id:'other'},{destination:plan.destination+'x'},
     {destination:plan.destination.replace('11434','1234')},{network:false},{disclosure:false},
     {execution:false},{offline:true},{permanent:true},{trust_change:true},{effect:'read'},

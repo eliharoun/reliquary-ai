@@ -275,8 +275,16 @@ fn summary(p: &Plan) -> String {
                 field(&mut rows, "engine-missing", name);
             }
         }
-        Input::ImportOllama { model, version, .. } => {
+        Input::ImportOllama {
+            model,
+            version,
+            context,
+            ..
+        } => {
             field(&mut rows, "ollama-import-model", model);
+            if let Some(tokens) = context {
+                field(&mut rows, "fit-context", &tokens.to_string());
+            }
             field(&mut rows, "provider-tested-cli", version);
             rows.push(t("ollama-import-risk"));
         }

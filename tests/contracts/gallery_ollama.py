@@ -13,7 +13,7 @@ def gallery_import(root, vault, models, port, model, data, server, *, apply):
     pin, = state.glob(f"*-{model}.pin")
     drive = pin.name.removesuffix(f"-{model}.pin")
     address = f"127.0.0.1:{port}"
-    request = dict(drive=drive, model=model, folder=str(models))
+    request = dict(drive=drive, model=model, folder=str(models), context=512)
     manifests = models / "manifests/registry.ollama.ai/reliquary"
     digest = sha256(data).hexdigest()
     blob = models / "blobs" / ("sha256-" + digest)
@@ -57,14 +57,15 @@ def gallery_import(root, vault, models, port, model, data, server, *, apply):
                 send("ollamaimport", **request, error="SOURCE_UNAVAILABLE")
                 continue
 
-            def preview():
-                plan = send("ollamaimport", **request)
+            def preview(context=512):
+                plan = send("ollamaimport", **dict(request, context=context))
                 selection = plan["input"]
                 tag = "reliquary/" + plan["plan_id"]
                 # An accidentally substituted production worker must never get approval.
                 if selection["port"] != port or plan["destination"] != f"{address}/{tag}":
                     raise RuntimeError("Unexpected Ollama destination")
                 assert selection["action"] == "import_ollama" and selection["model"] == model
+                assert type(selection["context"]) is int and selection["context"] == context
                 assert selection["store_probe_bytes"] == 32 and selection["version"] == "0.35.1"
                 assert plan["vault_id"] == drive and not plan["offline"]
                 assert plan["caller"] == "desktop" and not plan["trust_change"]
@@ -82,6 +83,17 @@ def gallery_import(root, vault, models, port, model, data, server, *, apply):
                 approve(plan, error="PLAN_USED")
 
             if not apply:
+                without_context = {k: v for k, v in request.items() if k != "context"}
+                send("ollamaimport", **without_context, error="INVALID_INPUT")
+                for invalid in (None, "512", False, 512.0, -1, 0, 4097, 2**32):
+                    send("ollamaimport", **dict(request, context=invalid), error="INVALID_INPUT")
+                # A second review with another valid context retires the
+                # previous approval, even for the same model and destination.
+                old = preview(4096)
+                current = preview()
+                approve(current, hash=old["plan_hash"], error="PLAN_CHANGED")
+                spent(current)
+                spent(old)
                 for extra in (dict(port=port), dict(url="http://" + address), dict(confirmation=address)):
                     send("ollamaimport", **request, **extra, error="INVALID_INPUT")
                 send("ollamaimport", **dict(request, drive=model), error="PLAN_CHANGED")

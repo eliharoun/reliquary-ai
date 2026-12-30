@@ -178,6 +178,9 @@ pub enum Input {
     ImportOllama {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         store_probe_bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(range(min = 1, max = 4294967295u64))]
+        context: Option<u64>,
         model: String,
         folder_digest: String,
         port: u16,
@@ -2614,6 +2617,7 @@ fn legacy_ollama_input_does_not_acquire_probe_consent() -> Result<()> {
         input,
         Input::ImportOllama {
             store_probe_bytes: None,
+            context: None,
             ..
         }
     ));
@@ -2626,8 +2630,22 @@ fn legacy_ollama_input_does_not_acquire_probe_consent() -> Result<()> {
         .as_object_mut()
         .ok_or(Fault::Invalid)?
         .insert("store_probe_bytes".into(), serde_json::json!(32));
-    let fresh: Input = serde_json::from_value(current).map_err(|_| Fault::Invalid)?;
+    let fresh: Input = serde_json::from_value(current.clone()).map_err(|_| Fault::Invalid)?;
     assert_ne!(input, fresh);
+    assert_eq!(
+        serde_json::to_value(&fresh).map_err(|_| Fault::Invalid)?,
+        current
+    );
+    current
+        .as_object_mut()
+        .ok_or(Fault::Invalid)?
+        .insert("context".into(), serde_json::json!(512));
+    let explicit: Input = serde_json::from_value(current.clone()).map_err(|_| Fault::Invalid)?;
+    assert_ne!(fresh, explicit);
+    assert_eq!(
+        serde_json::to_value(explicit).map_err(|_| Fault::Invalid)?,
+        current
+    );
     Ok(())
 }
 

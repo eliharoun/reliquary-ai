@@ -276,6 +276,8 @@ enum Cmd {
         model: String,
         #[arg(long)]
         provider_folder: PathBuf,
+        #[arg(long)]
+        context: Option<u64>,
     },
     #[cfg(unix)]
     OllamaMemory {

@@ -195,7 +195,35 @@ def trial(root, *, generation=False, pair=False):
         return exercise(root,vault,run,report,DATA,BIN)
     if sys.argv[1:] == ["--ollama-import"]:
         from contracts.ollama_import import exercise
-        return exercise(root,vault,run,report,NAME,DATA)
+        exercise(root,vault,run,report,NAME,DATA)
+        # Model a 32 MiB KV cache per layer at 8192 tokens. The inert
+        # header makes the default exceed physical RAM without allocating it.
+        ram = int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"]))
+        source = root / "context-bound"
+        source.mkdir()
+        (source / NAME).write_bytes(gguf(layers=ram // (32 << 20) + 1, limit=8192))
+        model = run("add", source, "--source", "folder-chat", "--yes")["model_id"]
+        check = ("run", model, "--engine", "ollama", "--dry-run")
+        assert run(*check)["status"] == "too_large"
+        assert run(*check, "--context", "512")["inputs"]["context"] == 512
+        store = root / "short-context-store"
+        store.mkdir(mode=0o700)
+        for folder in ("blobs", "manifests"):
+            (store / folder).mkdir(mode=0o700)
+        env.pop("RELIQUARY_OFFLINE")
+        preview = ("import-ollama", model, "--provider-folder", store, "--dry-run")
+        run(*preview, code=2)
+        plan = run(*preview, "--context", "512")
+        assert plan["input"]["context"] == 512
+        for binary in ("target/debug/rlq", "target/debug/reliquary"):
+            human = subprocess.run([binary, "--plain", "--vault", vault, *preview, "--context", "512"],
+                                   stdin=subprocess.DEVNULL, env=env, capture_output=True,
+                                   check=True, timeout=45)
+            assert b"Context in tokens  512" in human.stdout
+            assert str(root).encode() not in human.stdout
+        assert not any(store.glob("*/*"))
+        print("Short import context fits when default exceeds physical RAM")
+        return
     if generation:
         from runtime_selection import exercise
         return exercise(root, vault, run, generation=True)

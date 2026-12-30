@@ -7,17 +7,37 @@ use engine_cache::Review;
 use rlq_vault::fsx::Writer;
 type Apply<'a> = (&'a Plan, &'a Catalogue, &'a Directory, &'a Writer<'a>);
 
+pub(super) fn valid_context(context: Option<u64>) -> bool {
+    context.is_none_or(|tokens| tokens > 0 && u32::try_from(tokens).is_ok())
+}
+
 impl Context {
     pub fn select_ollama(&mut self, selector: &str, folder: PathBuf) -> Result<Input> {
+        self.select_ollama_at(selector, folder, None)
+    }
+    pub fn select_ollama_at(
+        &mut self,
+        selector: &str,
+        folder: PathBuf,
+        context: Option<u64>,
+    ) -> Result<Input> {
         if self.offline {
             return Err(Fault::Offline);
         }
         if self.caller != "cli" || self.kit.is_some() {
             return Err(Fault::Restricted);
         }
-        self.ollama_selection(selector, folder)
+        self.ollama_selection(selector, folder, context)
     }
-    pub(super) fn ollama_selection(&mut self, selector: &str, folder: PathBuf) -> Result<Input> {
+    pub(super) fn ollama_selection(
+        &mut self,
+        selector: &str,
+        folder: PathBuf,
+        context: Option<u64>,
+    ) -> Result<Input> {
+        if !valid_context(context) {
+            return Err(Fault::Invalid);
+        }
         let folder = host_path(folder)?;
         separate(&folder, &self.vault)?;
         separate(&folder, &self.home)?;
@@ -26,6 +46,7 @@ impl Context {
         self.provider_folder = Some(folder);
         Ok(Input::ImportOllama {
             store_probe_bytes: Some(32),
+            context,
             model: model.id,
             folder_digest,
             port: port(),
@@ -118,6 +139,7 @@ pub(super) mod native {
         ) -> Result<Review> {
             let Input::ImportOllama {
                 store_probe_bytes: Some(32),
+                context,
                 model,
                 folder_digest,
                 port: approved,
@@ -126,6 +148,9 @@ pub(super) mod native {
             else {
                 return Err(Fault::Invalid);
             };
+            if !valid_context(*context) {
+                return Err(Fault::Invalid);
+            }
             let folder = self.provider_folder.as_ref().ok_or(Fault::Restricted)?;
             let desktop = self.caller == "desktop"
                 && self.desktop_engine_action.as_deref() == Some(input)
@@ -158,8 +183,12 @@ pub(super) mod native {
             absent()?;
             let generation = self.open()?.generation(&self.vault)?;
             let (report, selection) =
-                self.provider_selection(model, None, "ollama", false, None, None)?;
+                self.provider_selection(model, *context, "ollama", false, None, None)?;
             let selection = selection.ok_or(Fault::Unsupported)?;
+            let tokens = report.run.inputs.ok_or(Fault::Unsupported)?.context;
+            if context.is_some_and(|expected| expected != u64::from(tokens)) {
+                return Err(Fault::Changed);
+            }
             let cost = report.provider.ok_or(Fault::Unsupported)?;
             if cost.tested_cli_version.as_ref() != Some(version) || report.run.model_id != *model {
                 return Err(Fault::Unsupported);
@@ -236,7 +265,8 @@ pub(super) mod native {
                 .ok_or(Fault::Invalid)?;
             self.verify_input(&v, &selection)?;
             if let Some((p, catalogue, local, lock)) = apply {
-                if !p.execution
+                if p.input != *input
+                    || !p.execution
                     || !p.network
                     || !p.disclosure
                     || p.offline

@@ -10,6 +10,7 @@ fn only_one_typed_ollama_import_is_authorized() -> Result<()> {
         model: model.clone(),
         version: "0.35.1".into(),
         store_probe_bytes: Some(32),
+        context: None,
         folder_digest: "b".repeat(64),
         port: ollama::port(),
     };
@@ -47,6 +48,20 @@ fn only_one_typed_ollama_import_is_authorized() -> Result<()> {
         assert!(Approval::desktop_ollama(&p, typed).is_err());
     }
     Approval::desktop_ollama(&p, Some(&address))?;
+    for tokens in [0, 1, 512, u64::from(u32::MAX), u64::from(u32::MAX) + 1] {
+        let mut explicit = p.clone();
+        let Input::ImportOllama { context, .. } = &mut explicit.input else {
+            return Err(Fault::Invalid);
+        };
+        *context = Some(tokens);
+        assert_ne!(explicit.input, p.input);
+        assert!(Approval::desktop(&explicit).is_err());
+        assert!(Approval::desktop_ollama(&explicit, None).is_err());
+        assert_eq!(
+            Approval::desktop_ollama(&explicit, Some(&address)).is_ok(),
+            (1..=u64::from(u32::MAX)).contains(&tokens)
+        );
+    }
     for mutate in [
         |p: &mut Plan| p.network = false,
         |p: &mut Plan| p.execution = false,
@@ -103,7 +118,16 @@ impl DesktopReview {
 
     /// Only this owned review can enable desktop execution of a local import.
     /// Resolving the source and planning the copy never contacts the service.
-    pub fn import_ollama(mut context: Context, model: &str, folder: PathBuf) -> Result<Self> {
+    pub fn import_ollama(context: Context, model: &str, folder: PathBuf) -> Result<Self> {
+        Self::import_ollama_at(context, model, folder, None)
+    }
+
+    pub fn import_ollama_at(
+        mut context: Context,
+        model: &str,
+        folder: PathBuf,
+        tokens: Option<u64>,
+    ) -> Result<Self> {
         if !context.offline_desktop()
             || context.provider_folder.is_some()
             || context.desktop_engine_action.is_some()
@@ -118,8 +142,9 @@ impl DesktopReview {
         let binding = profile.binding(&context)?;
         let vault = context.open()?;
         let generation = vault.generation(&context.vault)?;
-        let input = context.ollama_selection(model, folder)?;
-        if !matches!(&input,Input::ImportOllama{model: id,..} if id == model) {
+        let input = context.ollama_selection(model, folder, tokens)?;
+        if !matches!(&input,Input::ImportOllama{model: id, context: requested, ..} if id == model && *requested == tokens)
+        {
             return Err(Fault::Changed);
         }
         context.desktop_engine_action = Some(Box::new(input.clone()));
@@ -138,6 +163,7 @@ impl Plan {
     pub(crate) fn is_desktop_ollama(&self) -> bool {
         let Input::ImportOllama {
             model,
+            context,
             folder_digest,
             port,
             version,
@@ -157,6 +183,7 @@ impl Plan {
             && *port != 0
             && *port == ollama::port()
             && version == "0.35.1"
+            && ollama::valid_context(*context)
             && records::id(model).is_ok()
             && self
                 .vault_id

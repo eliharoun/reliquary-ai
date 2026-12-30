@@ -248,7 +248,8 @@ tasks:
                     query = dict(**binding, engine="ollama", mode="copy", context=512)
                     estimate = capture("providercheck", **query)
                     capture("cancel")  # native folder selection
-                    plan = capture("ollamaimport", folder=str(store), **binding)
+                    plan = capture("ollamaimport", folder=str(store), context=query["context"], **binding)
+                    assert plan["input"]["context"] == estimate["report"]["inputs"]["context"] == 512
                     local.stdin.close()
                     assert local.wait(timeout=10) == 0
 

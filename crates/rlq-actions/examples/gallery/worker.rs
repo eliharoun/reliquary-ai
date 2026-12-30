@@ -122,6 +122,7 @@ enum Request {
         drive: String,
         model: String,
         folder: String,
+        context: u64,
     },
     #[cfg(feature = "https")]
     Providerloaded {
@@ -1234,12 +1235,14 @@ impl Session {
                 drive,
                 model,
                 folder,
+                context,
             } => {
                 let cx = self.active_model_context(&drive, &model)?;
                 if env::var_os("RELIQUARY_OFFLINE").is_some_and(|v| v == "1") {
                     return Err(Fault::Offline);
                 }
-                let review = DesktopReview::import_ollama(cx, &model, folder.into())?;
+                let review =
+                    DesktopReview::import_ollama_at(cx, &model, folder.into(), Some(context))?;
                 return self.present_for_drive(&drive, review);
             }
             #[cfg(feature = "https")]

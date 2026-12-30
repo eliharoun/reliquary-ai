@@ -120,7 +120,7 @@ help = Reliquary AI · Local model archives
                                Review a smaller copy with --dry-run.
                                Saving requires a qualified writer and full
                                plan hash approval in a terminal.
-    import-ollama MODEL --provider-folder PATH --dry-run
+    import-ollama MODEL --provider-folder PATH [--context N] --dry-run
                                Review an import to local Ollama.
     ollama-memory load|unload MODEL_ID --provider-folder DIR
         (--provider-item ITEM | --find-copy) --context N

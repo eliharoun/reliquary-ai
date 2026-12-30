@@ -21,12 +21,14 @@ export function canImportOllama(provider, offline) {
     Number.isSafeInteger(provider.weight_copy_bytes) && provider.weight_copy_bytes > 0
 }
 
-export function ollamaImportMatches(p, {drive, model, version, weightBytes}) {
+export function ollamaImportMatches(p, {drive, model, context, version, weightBytes}) {
   const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
   const input = p?.input
   if (!drive || !model || version !== ollamaBuild || input?.action !== 'import_ollama' ||
     input.model !== model || input.version !== version || input.store_probe_bytes !== 32 ||
-    input.port !== 11434 || !digest(input.folder_digest) || Object.keys(input).length !== 6 ||
+    !Number.isSafeInteger(input.context) || input.context < 1 || input.context > 4294967295 ||
+    String(input.context) !== context ||
+    input.port !== 11434 || !digest(input.folder_digest) || Object.keys(input).length !== 7 ||
     p.version !== 1 || p.caller !== 'desktop' || p.vault_id !== drive || p.effect !== 'costly' ||
     p.permanent !== false || p.trust_change !== false || p.offline !== false || p.network !== true ||
     p.execution !== true || p.disclosure !== true || p.download_bytes !== 0 || !digest(p.plan_hash) ||
@@ -251,8 +253,10 @@ function ollamaReviewButtons(model, candidate, context, inquiry, cancel) {
 
 async function planOllama(model, {provider, inputs}, edit) {
   if (busy || !canImportOllama(provider, offline)) return
+  if (!Number.isSafeInteger(inputs?.context) || inputs.context < 1 || inputs.context > 4294967295)
+    return problem('PLAN_CHANGED')
   const drive = active
-  const fields = {drive:drive.id, model:model.id}
+  const fields = {drive:drive.id, model:model.id, context:String(inputs.context)}
   const folder = await request('ollamafolder', fields, null)
   if (!folder) return
   if (active !== drive || offline || typeof folder !== 'string' || !folder.startsWith('/')) {
@@ -280,7 +284,7 @@ async function planOllama(model, {provider, inputs}, edit) {
   }, 'ollamaCancel')
   const tag = 'reliquary/' + plan.plan_id
   const destination = () => el('div', '', fact(w.ollamaFolder, folder),
-    fact(w.providerAddress, ollamaAddress), fact(w.ollamaTag, tag))
+    fact(w.providerAddress, ollamaAddress), fact(w.ollamaTag, tag), fact(w.fitContext, plan.input.context))
   const expired = () => Date.now() >= plan.expires_at * 1000
   const approve = primary(w.ollamaApprove, async () => {
     if (busy || !reviewing || !approve.isConnected || approve.disabled || expired() ||
@@ -304,6 +308,7 @@ async function planOllama(model, {provider, inputs}, edit) {
     const next = reviewing && !offline && active === drive
     sheet(w.ollamaImported, el('div', 'ollamaImported', success(out.ollama_tag)),
       fact(w.identity, out.model_id), fact(w.receipt, out.operation_id), fact(w.ollamaFolder, folder),
+      fact(w.fitContext, plan.input.context),
       el('p', '', w.ollamaChecked), next ? el('p', 'muted', w.ollamaContinueHint) : null,
       actions(close(), next ? button(w.ollamaManage,
         () => reviewImportedOllama(drive, model, folder, out.ollama_tag, inputs, edit),

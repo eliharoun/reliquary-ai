@@ -1829,7 +1829,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     switch op {
     case "ollamafolder":
-      guard Set(request.keys) == ["op", "drive", "model"] else {
+      guard Set(request.keys) == ["op", "drive", "model", "context"],
+        valid("drive", id), valid("model", id),
+        let text = request["context"], let tokens = UInt32(text), tokens > 0, String(tokens) == text
+      else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
       }
@@ -2073,7 +2076,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     let turnID = ["ollamaturn", "vaultturn"].contains(op) ? request["id"] : nil
     var payload: [String: Any] = request
-    if shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "diagnostic", "servetext", "vaultchat"].contains(op), let text = request["context"] {
+    if shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "ollamaimport", "diagnostic", "servetext", "vaultchat"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return

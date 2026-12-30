@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Preserve the reviewed context through Ollama import · 30 December 2026
+
+D798 After fixing a duplicate temporary fixture name, the signed isolated provider passed both CLI and gallery imports and refusal cases. The 8192 token fixture exceeded physical memory while 512 fit and both CLI aliases displayed 512. Native picker and receipt tests passed. A fresh Qwen2.5 0.5B starter passed gallery download, vault inspection, independent pin, separate provider import at 512, scoped Ask, native and terminal answers, unload, no history and original preservation. Workspace 753 passed and 74 ignored. All 113 Node tests, Swift typecheck, cross and native Clippy, build, format, policy, language, deny, regenerated schema and diff passed. D797 isolated Qwen3.5 2B diagnostic completed 100 cases in 203 exchanges with 66 of 70 exact actions and peak RSS 2883485696 bytes. Vague and unrelated failures fell from 26 to 18 with eight retry answers, zero retry questions and four inspections. Unloaded unchanged. No semantic verdict or qualification. Bundled execution, hardware and gates pending.
+
 ## 4.6 • Withdraw helper tools after an invented storage budget · 30 December 2026
 
 D797 Fixed test indexing and reference comparisons. Both provider fixtures, gallery, external consent, 23 receipt checks, signed synthetic campaign and 25 signed inspections passed. Workspace 753 passed and 74 ignored. Native and cross Clippy, schema, format, language, deny, policy and diff passed. Real Qwen diagnostic underway. Independent qualification and gates pending.

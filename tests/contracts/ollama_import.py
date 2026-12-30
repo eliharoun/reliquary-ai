@@ -118,13 +118,17 @@ def exercise(root, vault, run, report, name, data):
 
 def product_import(root,vault,models,port,source,data,original):
     env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"),RLQ_FIXTURE_OLLAMA=str(port))
-    def cli(*args,code=0,where=models):
+    def cli(*args,code=0,where=models,context=None,error=None):
+        flags=[] if context is None else ["--context",str(context)]
         r=subprocess.run(["target/fixture-rlq","--json","--vault",vault,*args,
-                          "import-ollama","sample","--provider-folder",where],
+                          "import-ollama","sample","--provider-folder",where,*flags],
                          env=env,capture_output=True,timeout=60)
         assert r.returncode==code,(r.returncode,r.stdout[:350],r.stderr[-240:])
         assert str(root).encode() not in r.stdout
-        return json.loads(r.stdout).get("data")
+        reply=json.loads(r.stdout)
+        if error:
+            assert reply["error"]["code"]==error
+        return reply.get("data")
     with source.open("rb") as extra:
         probe=subprocess.run(["target/fixture-rlq","--import-channel-probe"],env=env,pass_fds=(extra.fileno(),),timeout=5)
         assert probe.returncode==1
@@ -132,6 +136,12 @@ def product_import(root,vault,models,port,source,data,original):
     cli("--dry-run",where=vault,code=2)
     before={p:p.stat().st_mtime_ns for p in root.rglob("*")}
     plan=cli("--dry-run")
+    assert "context" not in plan["input"]
+    for invalid in (0,4097,2**32):
+        cli("--dry-run",context=invalid,code=2,error="INVALID_INPUT")
+    explicit=cli("--dry-run",context=512)
+    assert type(explicit["input"]["context"]) is int and explicit["input"]["context"]==512
+    assert explicit["input"]==dict(plan["input"],context=512)
     assert plan["input"]["store_probe_bytes"]==32
     assert plan["network"] and plan["execution"] and plan["disclosure"]
     assert plan["copy_bytes"]==len(data) and plan["peak_bytes"]>=2*len(data)
@@ -141,8 +151,13 @@ def product_import(root,vault,models,port,source,data,original):
     cli("--yes",code=2)
     assert before=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
     saved=root/"apply.json"
-    saved.write_text(json.dumps(plan))
     apply=["--apply-plan",saved,"--yes"]
+    saved.write_text(json.dumps(explicit))
+    cli(*apply,code=4,error="PLAN_CHANGED")
+    cli(*apply,context=1024,code=4,error="PLAN_CHANGED")
+    assert not (root/"state"/(explicit["plan_id"]+".receipt")).exists()
+    saved.write_text(json.dumps(plan))
+    cli(*apply,context=512,code=4,error="PLAN_CHANGED")
     cli(*apply,where=root/"isolated",code=4)
     # Substitute an empty private directory at the same path before approval.
     # No request may be sent, and the original plan must still work once restored.
