@@ -409,8 +409,14 @@ def mixed(root):
         assert report["short"]["context_exceeded"]=={"requested":4096,"maximum":2048}
         assert report["long"]["estimate"]["context"]==4096
         assert "context_exceeded" not in report["long"]
-    message=invoke("fit","mixed","--context","4096",human=True)
-    assert "2048" in message and "4096" in message and "Rough estimate" in message
+    for budget, too_large in [("16GB Mac",False), ("2GB laptop",True)]:
+        message=invoke("fit","mixed","--context","4096","--on",budget,human=True)
+        assert "2048" in message and "4096" in message
+        assert message.count("The context cache size is unknown") == 1
+        assert "Expected to fit" not in message
+        assert ("Too large for this memory budget" in message) == too_large
+    known=invoke("fit","mixed","--context","2048","--on","16GB Mac",human=True)
+    assert known.count("Expected to fit") == 1
     error=invoke("fit","mixed","--context","8193",status=2)
     assert error["maximum"]==8192 and error["requested"]==8193
     assert before=={p:p.stat().st_mtime_ns for p in root.rglob("*")}

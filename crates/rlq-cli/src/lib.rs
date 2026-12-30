@@ -2477,9 +2477,10 @@ fn text(data: &Value) -> String {
                 continue;
             };
             let key = match e.get("rating").and_then(Value::as_str) {
+                Some("too_large") => "fit-large",
+                _ if e.get("qualified") == Some(&Value::Bool(true)) => "fit-qualified",
                 Some("graphics") => "fit-graphics",
                 Some("system") => "fit-system",
-                Some("too_large") => "fit-large",
                 _ => "fit-unknown",
             };
             out.push_str(&format!("\n{}", t(key)));
@@ -2511,7 +2512,7 @@ fn text(data: &Value) -> String {
             } else if data.pointer("/hardware/graphics_bytes") == Some(&Value::from(0)) {
                 out.push_str(&format!("\n{}", t("fit-no-gpu")));
             }
-            if e.get("qualified") == Some(&Value::Bool(true)) {
+            if key == "fit-large" && e.get("qualified") == Some(&Value::Bool(true)) {
                 out.push_str(&format!("\n{}", t("fit-qualified")));
             }
             if let Some(n) = e.get("context").and_then(Value::as_u64) {
@@ -4269,6 +4270,29 @@ fn storage_errors_keep_the_public_code_and_distinct_advice() {
         assert_eq!(report.pointer("/error/message"), Some(&json!(t(key))));
         assert_ne!(t(key), key);
         assert_eq!(json!(Fault::StorageIssue(issue)), json!("STORAGE"));
+    }
+}
+
+#[test]
+fn lower_bound_never_promises_a_memory_fit() {
+    for (rating, label) in [
+        ("graphics", "fit-graphics"),
+        ("system", "fit-system"),
+        ("too_large", "fit-large"),
+    ] {
+        for qualified in [true, false] {
+            let output = text(&json!({"estimates":[{"estimate":{
+                "rating":rating, "qualified":qualified, "kv_bytes":(!qualified).then_some(1024)
+            }}]}));
+            assert_eq!(
+                output.contains(&t(label)),
+                !qualified || rating == "too_large"
+            );
+            assert_eq!(
+                output.matches(&t("fit-qualified")).count(),
+                usize::from(qualified)
+            );
+        }
     }
 }
 

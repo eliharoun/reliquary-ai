@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.2 • Avoid promising a fit when the context cache is unknown · 30 December 2026
+
+D752 Reproduced a misleading graphics fit for pinned Qwen3.5 2B and a failing unit regression before correction. The same 4096-token preview now reports unknown cache and unconfirmed fit. The disposable vault was removed. All 63 CLI tests, mixed-shard integration with both memory budgets and a known control, offline fit checks, formatting, Clippy, policy, language, schema and diff checks passed. Shared workspace results in D751.
+
 ## 4.6 • Open verified helper copies offline from the Mac gallery · 30 December 2026
 
 D751 Mac gallery downloaded the pinned Qwen3.5 2B and card. Independent SHA-256 and pinned entry verification passed. A fresh offline window reopened and inspected the exact copy and withheld runtime inputs. The CLI reported unsupported at 4096 tokens with unknown cache size. Removing the disposable weight excluded the copy and restoring it verified again. No inference or qualification. The first worker check used a stale build. After rebuilding, both evidence suites, 109 Node tests, Mac bundle checks, portable verification, formatting, Clippy, policy, schema, language and dependency checks passed. Workspace 724 passed and 70 ignored.
