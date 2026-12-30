@@ -33,6 +33,30 @@ Record the Windows build, filesystem, account type, exit codes and test counts. 
 
 These tests use disposable directories and no signing key. A successful run covers the permission primitives. Production qualification still requires integration with profile selection, protection against concurrent changes, no-replace promotion, durable readback and interruption trials on supported media.
 
+### Windows directory promotion • Task 1.4
+
+Use a disposable local NTFS temporary directory with a standard Windows x64 account. The isolated [test manifest](../tests/windows-promotion/Cargo.toml) pins [arcforge-platform-fs 0.3.0](https://crates.io/crates/arcforge-platform-fs/0.3.0) for its handle-based `publish_open_file` operation. Both the source and destination parent are opened before the operation. The trial passes one final component and requests no replacement. The dependency requires Rust 1.100.1. Keep the main workspace on its existing compiler and lockfile.
+
+Prepare the compiler and dependency cache before disconnecting. Run from the repository root with cargo-deny 0.22.3 installed.
+
+```powershell
+rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+cargo +1.100.1 fetch --locked --manifest-path tests/windows-promotion/Cargo.toml
+cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target x86_64-pc-windows-msvc --locked --config deny.toml check
+cargo +1.100.1 test --offline --locked --manifest-path tests/windows-promotion/Cargo.toml --test promotion -- --exact promotion_requires_the_exact_transition
+python -B tests/windows_writer_evidence.py --promotion
+```
+
+Record the OS and filesystem, exit codes, one portable result and five named native successes. Keep paths and account details private. Require all of the following.
+
+- A successful move preserves the original directory identity and bytes and removes the original name.
+- A directory inserted at the destination after review retains its identity and contents. The source stays in place.
+- Replacing the staging name at the last instant cannot substitute another payload. Only the original open directory may move. Treat the unexpected second entry as an uncertain outcome.
+- Detaching and replacing the destination during approval stops the operation before either directory receives a payload.
+- Losing the acknowledgement after a successful move leaves the destination intact and prevents a blind retry.
+
+The native tests exercise the rename and identity checks. They cannot establish power-loss durability or authorize production writes. Directory syncing, recovery across process death, removable media and native integration remain separate requirements.
+
 ### Codec and recovery
 
 Start each row from fresh fixtures. “Wipe” overwrites existing data bytes with zeroes without changing length. Use nonzero deterministic test bytes. For refusal assert the entire sealed directory matches its damaged pre-check snapshot. Include independent file comparisons in addition to internal status.

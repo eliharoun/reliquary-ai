@@ -215,6 +215,21 @@ jobs:
             python3 -B tests/gallery_clients.py
             cargo test --offline --locked -p rlq-actions --features https --lib comparison_sealed_handoff -- --ignored
           fi
+  windows-promotion:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - run: cargo +1.100.1 install cargo-deny --version 0.22.3 --locked
+      - run: cargo +1.100.1 fetch --locked --manifest-path tests/windows-promotion/Cargo.toml
+      - run: cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target x86_64-pc-windows-msvc --locked --config deny.toml check
+      - run: cargo +1.100.1 fmt --manifest-path tests/windows-promotion/Cargo.toml -- --check
+      - run: cargo +1.100.1 clippy --offline --locked --manifest-path tests/windows-promotion/Cargo.toml --tests -- -D warnings
+      - run: cargo +1.100.1 test --offline --locked --manifest-path tests/windows-promotion/Cargo.toml --test promotion -- --exact promotion_requires_the_exact_transition
+      - name: Confirm all five Windows promotion tests passed
+        run: python -B tests/windows_writer_evidence.py --promotion
   dependency-probe:
     runs-on: ubuntu-24.04
     steps:

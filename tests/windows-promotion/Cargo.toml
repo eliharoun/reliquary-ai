@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "windows-promotion-trial"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+license = "Apache-2.0"
+
+[[test]]
+name = "promotion"
+path = "../../crates/rlq-vault/src/fsx/windows_promotion.rs"
+
+[target.'cfg(windows)'.dev-dependencies]
+arcforge-platform-fs = "=0.3.0"
+fs_at = "=0.2.1"
+uuid = { version = "1", features = ["v7"] }
+winapi-util = "=0.1.11"
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+rlq-vault = { path = "../../crates/rlq-vault" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"

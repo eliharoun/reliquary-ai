@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Exercise Windows no-replace directory promotion through held handles · 29 December 2026
+
+D691 Added a test-only fsx Windows promotion backend, five native trials, isolated CI evidence checks and acceptance instructions. Installed Rust 1.100.1 alongside the workspace compiler. The portable test passed 27 outcome combinations. Windows MSVC cross-Clippy, isolated format, Windows dependency checks, synthetic evidence validation and production dependency separation passed. Corrected an initial cargo-deny option placement. Apple silicon passed 652 workspace tests with 67 ignored, locked build, formatting, Clippy, dependencies, policy, schema, language and diff checks. No native Windows execution. Directory durability, interruption recovery, product integration, hardware and gates pending.
+
 ## 1.4 • Test protected Windows profiles from the first directory handle · 29 December 2026
 
 D690 Added three Windows profile trials, extended the portable ACL test and updated Windows CI and acceptance instructions. Apple silicon passed 652 workspace tests with 67 ignored, locked build, formatting, Clippy, dependency, policy, schema, language and diff checks. Windows x64 MSVC vault and offline CLI cross-Clippy passed. Checked six expected names and eight synthetic result scenarios. No Windows execution, production write grant, signing key or publication. Native filesystem behavior, no-replace promotion, durability and gates pending.
