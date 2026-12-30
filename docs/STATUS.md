@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.11 • Build the HTTPS gallery fixture before Linux alternative tests · 30 December 2026
+
+D724 GitHub jobs 163030830170 and 163030830094 lacked target/fixture-gallery and reported the inventory failure addressed in D720. Both alternative tests and gallery fetch passed on macOS with local fixtures. Gallery sources stopped on the helper preview requiring 7338716396 bytes. No reserve was relaxed. Clean Linux jobs pending.
+
 ## 2.1 • Verify a signed runtime set before installation · 30 December 2026
 
 D723 Passed locked example build, signed replacement unit test, disposable signed matrix with rejected invalid inputs, engine all-target Clippy, format, policy and diff checks. All payloads were inert. No production assets, signing, installation, execution or qualification.

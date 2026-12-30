@@ -140,13 +140,17 @@ jobs:
           python3 -B tests/gallery_loaded.py
           RLQ_RETAINED_GALLERY_TEST=1 cargo test --offline --locked -p rlq-vault --lib disk::publish::tests::c01_c06_c07_c08_c16 -- --exact
           python3 -B tests/manage.py
-      - name: Check gallery downloads against isolated HTTPS metadata
-        if: ${{ runner.os == 'macOS' && !cancelled() && steps.workspace_build.outcome == 'success' }}
+      - name: Build isolated HTTPS gallery fixtures for Unix workers
+        if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         shell: bash
         run: |
           cargo build --offline --locked -p rlq-actions -p rlq-source --features rlq-actions/https,rlq-source/fixture-hub --example gallery
           cp target/debug/examples/gallery target/fixture-gallery
           cargo build --offline --locked -p rlq-actions --features https --example gallery
+      - name: Check gallery downloads against isolated HTTPS metadata
+        if: ${{ runner.os == 'macOS' && !cancelled() && steps.workspace_build.outcome == 'success' }}
+        shell: bash
+        run: |
           python3 -B tests/gallery_fetch.py
           python3 -B tests/gallery_sources.py
       - name: Test offline agents and runtime inventories
