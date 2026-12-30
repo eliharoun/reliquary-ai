@@ -210,7 +210,11 @@ impl Transcript {
 
 impl Job {
     pub fn comparison_identity(&self, content: &str) -> Result<&str, Denied> {
-        if !self.scope.comparison_only
+        self.private_identity(content)
+    }
+
+    pub(super) fn private_identity(&self, content: &str) -> Result<&str, Denied> {
+        if !self.scope.private_turns
             || !self.ready
             || !self.evidence.private_ipc
             || !self.evidence.application_offline
@@ -268,11 +272,28 @@ impl Job {
         let request = json!({"model":self.scope.model,"messages":[{"role":"user","content":prompt}],
             "temperature":temperature,"seed":seed,"max_tokens":limit,"stream":true,
             "stream_options":{"include_usage":true},"logprobs":true});
+        self.private_exchange(request, limit, || false, |_| Ok(()))
+            .await
+    }
+
+    /// Both private protocols require authenticated SSE, per-token byte
+    /// agreement, a clean stop and final accounting. Only chat emits deltas.
+    pub(super) async fn private_exchange(
+        &self,
+        request: Value,
+        limit: u32,
+        cancelled: impl Fn() -> bool,
+        mut output: impl FnMut(&str) -> Result<(), Denied>,
+    ) -> Result<Turn, Denied> {
+        let key = &self.credential.as_ref().ok_or(Bad)?.key;
         let bytes = serde_json::to_vec(&request).map_err(|_| Bad)?;
         let head = hyper::Request::post(ROUTE)
             .header("content-type", "application/json")
             .header("content-length", bytes.len());
         self.check_mappings().await.map_err(|_| Bad)?;
+        if cancelled() {
+            return Err(Bad);
+        }
         let start = Clock::now();
         let exchange = async {
             let reply = self
@@ -285,6 +306,7 @@ impl Job {
             let mut transcript = Transcript::default();
             while let Some(chunk) = stream.next().await {
                 self.alive().map_err(|_| Bad)?;
+                let before = transcript.text.len();
                 transcript.push(
                     chunk.map_err(|_| Bad)?,
                     &self.scope.model,
@@ -292,6 +314,9 @@ impl Job {
                     limit,
                     start.elapsed(),
                 )?;
+                if before < transcript.text.len() {
+                    output(transcript.text.get(before..).ok_or(Bad)?)?;
+                }
                 tokio::task::yield_now().await;
             }
             let turn = transcript.finish(start.elapsed(), key)?;

@@ -13,7 +13,7 @@ impl Job {
     pub async fn forward(self: &Arc<Self>, call: Dispatch<'_>) -> Result<Reply, Denied> {
         use Denied::*;
         let key = &self.credential.as_ref().ok_or(Unavailable)?.key;
-        if self.scope.comparison_only
+        if self.scope.private_turns
             || !self.ready
             || !bool::from(key.as_bytes().ct_eq(call.upstream_key.as_bytes()))
         {
@@ -231,6 +231,10 @@ fn check_fragment(
     let Some(text) = delta.and_then(Value::as_str) else {
         return Ok(());
     };
+    check_text_fragment(text, key, prefix)
+}
+
+pub(super) fn check_text_fragment(text: &str, key: &str, prefix: &mut usize) -> io::Result<()> {
     let mut joined = Zeroizing::new(String::with_capacity(key.len() + text.len()));
     joined.push_str(key.get(..*prefix).ok_or_else(invalid)?);
     joined.push_str(text);

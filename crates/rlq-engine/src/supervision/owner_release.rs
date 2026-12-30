@@ -36,6 +36,19 @@ impl Approved {
         std::iter::empty()
     }
 
+    // Interactive user prompts need a separate grant from diagnostics,
+    // timed comparisons and client protocols, including for the same build.
+    fn chats() -> impl Iterator<Item = Self> {
+        std::iter::empty()
+    }
+
+    pub(super) fn for_chat(version: &str, target: &str, method: &Method) -> io::Result<Self> {
+        Self::for_host(version, target, method, false)?.require_capability(
+            (std::env::consts::OS, std::env::consts::ARCH),
+            Self::chats(),
+        )
+    }
+
     pub(super) fn for_comparison(version: &str, target: &str, method: &Method) -> io::Result<Self> {
         Self::for_host(version, target, method, false)?.require_capability(
             (std::env::consts::OS, std::env::consts::ARCH),
@@ -332,6 +345,37 @@ fn owner_table_requires_one_exact_independent_release() {
     let mut malformed = Approved::fixture();
     malformed.source.clear();
     assert!(select(vec![Approved::fixture(), malformed]).is_err());
+}
+
+#[cfg(feature = "gateway-http")]
+#[test]
+fn chat_requires_a_unique_independent_native_grant() -> io::Result<()> {
+    let linux = ("linux", "x86_64");
+    let pin = Approved::fixture;
+    assert!(Approved::chats().next().is_none());
+    assert!(Approved::for_chat("v1.2.3", "linux-x64-cpu", &Method::Namespace).is_err());
+    let grant = |rows: Vec<Approved>| pin().require_capability(linux, rows.into_iter());
+    let comparison = grant(vec![pin()])?;
+    assert!(
+        comparison
+            .require_capability(linux, Approved::chats())
+            .is_err()
+    );
+    assert!(grant(vec![pin(), pin()]).is_err());
+    let mut different = pin();
+    different.server = "7".repeat(64);
+    assert!(grant(vec![different]).is_err());
+    let limited = || Approved {
+        method: Method::LandlockTcpUdp,
+        ..pin()
+    };
+    assert!(
+        limited()
+            .require_capability(linux, std::iter::once(limited()))
+            .is_err()
+    );
+    assert!(grant(vec![pin()]).is_ok_and(|p| p.preflight(&fixture_candidate(), linux, false)));
+    Ok(())
 }
 
 #[cfg(feature = "gateway-http")]

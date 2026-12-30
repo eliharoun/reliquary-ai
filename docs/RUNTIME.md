@@ -682,6 +682,29 @@ The watcher derives the payload directory from the verified cache snapshot,
 retains the original local model pin and limits requests to the chat route.
 No runtime is qualified for production use. Ordinary run previews and the gallery stop at review.
 
+### Interactive vault chat in the watcher
+
+The engine requires a separate, exact chat approval in addition to the
+native release checks. The chat approval table is empty. The signed fixture
+can exercise preparation, but cannot authorise a production runtime.
+`ReviewedChat` binds the original inputs to a private session. After
+authenticated readiness, `ChatLaunch::start` verifies the content ID,
+runtime cache and enforced offline isolation before returning `VaultChat`.
+The handle exposes no gateway, comparison or diagnostic recording operation.
+
+Poll `tick` while idle. Submit one terminal or browser dialogue at a time,
+with at most 15 earlier pairs and one new user question. The watcher fixes
+the route, alias, usage accounting and 512-token output limit. It checks
+token bytes against the streamed text and withholds possible credential
+prefixes across fragments. Only provisional display text goes to the bounded
+sink. Wait for successful completion before using the reply in another turn
+or offering to save it. Missing usage, an incomplete stop, a failed sink or
+cancellation retires the worker. Check `stop` before reporting cleanup.
+The engine does not save chat history. Caller consent and the private
+connection to the user interface remain separate integration work.
+
+### Diagnostic consent
+
 The shared `Context::review_diagnostic` action accepts only offline CLI and
 desktop contexts with an exact vault, confirmed model ID, context and version.
 Its in-memory review binds the release, input and template digests, caller,

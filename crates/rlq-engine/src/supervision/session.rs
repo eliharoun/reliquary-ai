@@ -24,7 +24,7 @@ impl Session {
         path: &Path,
         vault: Vault,
     ) -> io::Result<(Self, PathBuf)> {
-        if job.scope.comparison_only
+        if job.scope.private_turns
             || !job.ready
             || job.scope.routes.is_empty()
             || job.alive().is_err()

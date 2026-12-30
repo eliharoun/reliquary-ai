@@ -320,6 +320,25 @@ print(key,cache)
         .ok_or("comparison preparation")?
         .verify(&comparison_launch)?;
     let stale_comparison = comparison()?;
+    // An authenticated runtime and a comparison review are both insufficient
+    // for an interactive chat grant. Bind only the in-test approval here.
+    assert!(ReviewedChat::review(select()?.0, &state, version, key).is_err());
+    let chat = || -> Result<ReviewedChat, Box<dyn std::error::Error>> {
+        Ok(ReviewedChat::fixture(request(approve(server.clone()))?))
+    };
+    let reviewed_chat = chat()?;
+    reviewed_chat.verify()?;
+    assert_eq!(reviewed_chat.candidate().manifest_sha256, manifest);
+    let chat_launch = reviewed_chat.bind(&session)?.into_launch();
+    assert!(chat_launch.application_offline);
+    assert_eq!(chat_launch.routes, ["/v1/chat/completions"]);
+    assert_eq!(chat_launch.payload, payload);
+    chat_launch
+        .prepared
+        .as_ref()
+        .ok_or("chat preparation")?
+        .verify(&chat_launch)?;
+    let stale_chat = chat()?;
     assert_eq!(home.entries()?, before_clients);
     assert_eq!(session_dir.entries()?, session_entries);
     let mut stale_clients = Vec::new();
@@ -433,6 +452,8 @@ print(key,cache)
     assert!(stale_review.bind(&session).is_err());
     assert!(stale_comparison.verify().is_err());
     assert!(stale_comparison.bind(&session).is_err());
+    assert!(stale_chat.verify().is_err());
+    assert!(stale_chat.bind(&session).is_err());
     for client in stale_clients {
         assert!(client.verify().is_err());
         assert!(client.bind(&session).is_err());

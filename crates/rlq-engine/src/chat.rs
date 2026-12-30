@@ -184,19 +184,20 @@ impl ResponseBudget {
 }
 pub fn visible_delta(event: &serde_json::Value) -> Option<String> {
     let text = event.pointer("/choices/0/delta/content")?.as_str()?;
-    Some(
-        text.chars()
-            .map(|c| {
-                if (c.is_control() && c != '\n')
-                    || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-                {
-                    '�'
-                } else {
-                    c
-                }
-            })
-            .collect(),
-    )
+    Some(display_text(text))
+}
+pub(crate) fn display_text(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if (c.is_control() && c != '\n')
+                || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            {
+                '�'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 #[test]
 fn f24_private_session() -> Result<(), Denied> {

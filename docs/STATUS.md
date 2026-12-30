@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Stream supervised offline chat under a dedicated runtime approval · 29 December 2026
+
+D686 Updated engine supervision, chat text handling, runtime instructions and tests. Apple silicon passed 637 workspace tests with 67 ignored, 141 gateway-enabled engine tests with 49 ignored, the separate signed generation fixture and 30 explicit socket-policy tests. The synthetic child waited for visible text before continuing, served a second turn and stalled during the cancelled third turn. Formatting, Clippy, dependency checks, policy, schema, language and diff passed. Engine tests cross-checked with Clippy for Intel Mac and Linux x64 and arm64. No production approvals or inference. Consent, watcher transport, UI and CLI integration, native cross-platform execution and gates remain pending.
+
 ## 2.1 • Offer optional offline runtime review after saving models · 29 December 2026
 
 D685 Updated CLI, Mac receipts, pack and installer checks, English copy, runtime guide and fixtures. The native cost test failed before implementation and then matched CLI estimates. Signed offline installation, cancellation, verification, repair, removal, fetch and resume passed. Both focused native source runs passed, including pack reuse and optional offline inventory. The second also tested renderer checks on worker pack receipts. Passed CLI engine_add, 94 Node tests, locked workspace (631 passed, 66 ignored), formatting, Clippy, dependency checks, policy, schema, language and diff checks on Apple silicon. Large previews excluded for space. No production engine launched. Hardware and gates pending.

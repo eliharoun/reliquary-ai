@@ -131,6 +131,8 @@ fn leader() -> Test {
     #[cfg(feature = "gateway-http")]
     if Path::new("../session").exists()
         || Path::new("../health").exists()
+        || Path::new("../vault_chat").exists()
+        || Path::new("../vault_reject").exists()
         || Path::new("../bad200").exists()
         || Path::new("../bad503").exists()
         || Path::new("../redirect").exists()
@@ -318,6 +320,8 @@ fn watcher() -> Test {
     if [
         "mapping",
         "health",
+        "vault_chat",
+        "vault_reject",
         "bad200",
         "bad503",
         "redirect",
@@ -361,6 +365,8 @@ fn watcher() -> Test {
     #[cfg(feature = "gateway-http")]
     for mode in [
         "health",
+        "vault_chat",
+        "vault_reject",
         "bad200",
         "bad503",
         "redirect",
@@ -731,6 +737,8 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
                 mode,
                 "mapping"
                     | "health"
+                    | "vault_chat"
+                    | "vault_reject"
                     | "bad200"
                     | "bad503"
                     | "redirect"
@@ -752,8 +760,9 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         } else {
             assert_eq!(stopped, expected);
             match mode {
-                "health" | "session" | "foreign" | "handoff" | "unmapped" | "unlisted"
-                | "stalled" | "partial_body" | "redirect" | "bad200" | "bad503" => {
+                "vault_chat" | "vault_reject" | "health" | "session" | "foreign" | "handoff"
+                | "unmapped" | "unlisted" | "stalled" | "partial_body" | "redirect" | "bad200"
+                | "bad503" => {
                     assert!(!socket.try_exists()?, "left socket for {mode}")
                 }
                 "impostor" | "rebind" => {
@@ -834,13 +843,17 @@ fn serve_fixture(key: &str) -> Test {
             .as_bytes(),
         )?;
     }
-    if Path::new("../session").exists() || Path::new("../health").exists() {
+    if Path::new("../vault_chat").exists() {
+        vault_chat::serve(socket, key)?;
+    } else if Path::new("../session").exists() || Path::new("../health").exists() {
         forward::serve(socket, key)?;
     }
     Ok(())
 }
 #[cfg(feature = "gateway-http")]
 pub(super) mod forward;
+#[cfg(feature = "gateway-http")]
+mod vault_chat;
 #[cfg(feature = "gateway-http")]
 fn check_rekey(mut job: Job) -> Test {
     let name = job
@@ -893,6 +906,9 @@ fn check_health(job: Job, mode: &str) -> Test {
     let result = rt
         .block_on(async { tokio::time::timeout(Duration::from_secs(3), job.wait_ready()).await })?;
     match (mode, result) {
+        ("vault_chat" | "vault_reject", Ok(job)) => rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), vault_chat::exercise(job, mode)).await
+        })??,
         ("session", Ok(job)) => rt.block_on(async {
             tokio::time::timeout(Duration::from_secs(3), forward::session(job)).await
         })??,

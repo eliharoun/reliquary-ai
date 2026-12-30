@@ -21,6 +21,10 @@ use zeroize::Zeroizing;
 #[cfg(feature = "gateway-http")]
 mod comparison;
 #[cfg(feature = "gateway-http")]
+mod vault_chat;
+#[cfg(feature = "gateway-http")]
+pub use vault_chat::VaultChat;
+#[cfg(feature = "gateway-http")]
 mod forward;
 #[cfg(feature = "gateway-http")]
 pub use comparison::Turn as ComparisonTurn;
@@ -40,7 +44,7 @@ pub use session::{Session, SessionEnd};
 mod readiness;
 #[cfg(feature = "gateway-http")]
 struct Scope {
-    comparison_only: bool,
+    private_turns: bool,
     recording: Option<generation::Recording>,
     model: String,
     routes: Vec<String>,
@@ -122,8 +126,8 @@ mod prepare;
 use namespace::native::Boundary;
 #[cfg(feature = "gateway-http")]
 pub use prepare::{
-    ClientLaunch, ComparisonLaunch, OfflineDiagnostic, ReviewedClient, ReviewedComparison,
-    ReviewedDiagnostic,
+    ChatLaunch, ClientLaunch, ComparisonLaunch, OfflineDiagnostic, ReviewedChat, ReviewedClient,
+    ReviewedComparison, ReviewedDiagnostic,
 };
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "gateway-http"))]
@@ -641,7 +645,7 @@ impl Watcher {
             evidence,
             #[cfg(feature = "gateway-http")]
             scope: Scope {
-                comparison_only: false,
+                private_turns: false,
                 model: spec.inputs.alias().to_owned(),
                 recording: None,
                 routes: spec.routes,
