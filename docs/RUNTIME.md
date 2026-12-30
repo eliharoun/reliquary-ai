@@ -322,7 +322,21 @@ checks that loading requires fresh consent, chats and unloads, then
 independently verifies the copied bytes and the empty loaded-model list.
 The regular CLI and gallery checks reuse that copy.
 
-The CLI fetches Qwen2.5 0.5B Instruct Q4_K_M from the pinned upstream
+To start in **Browse**, run `python3 -B tests/live_starters.py`. It opens
+both small GGUF cards in the Mac window, requests public Hub metadata,
+checks the selected filenames, revisions, sizes and SHA-256 values,
+then cancels each plan and checks that the temporary vault is empty.
+
+For the full Mac workflow, run
+`python3 -B tests/live_starters.py --save-and-chat`. This still cancels
+SmolLM2. It approves the reviewed Qwen download in the window, opens
+the saved model and checks its files. It then uses the separate Ollama
+import and chat trial described above. The CLI creates the disposable
+vault and independently checks its inventory. Keep port 11434 free.
+For a private browser trial, make Playwright available to Node and set
+`RLQ_LIVE_BROWSER=1` and `RLQ_TEST_CHROME` as shown above.
+
+The download uses Qwen2.5 0.5B Instruct Q4_K_M from the pinned upstream
 revision with its licence and model card (491,416,231 bytes total).
 The trial checks the archived GGUF against its independent SHA-256,
 runs a private loopback-only sandboxed service, approves a separate

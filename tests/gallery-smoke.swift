@@ -91,7 +91,8 @@ func smoke(_ host: Host) {
       }
     }
   }
-  if CommandLine.arguments.count == 9, CommandLine.arguments[2] == "--starter-review" {
+  if CommandLine.arguments.count == 9, ["--starter-review", "--starter-save"].contains(CommandLine.arguments[2]) {
+    let saving = CommandLine.arguments[2] == "--starter-save"
     check("""
       await wait(()=>one('[data-page=sources]'))
       click('[data-page=sources]')
@@ -118,16 +119,39 @@ func smoke(_ host: Host) {
          weights[0].path!==file||weights[0].size!==Number(size)||
          weights[0].algorithm!=='sha256'||weights[0].hash!==digest)
         throw Error('starter plan differs from the tested public model')
-      click('dialog .actions button')
-      await wait(()=>!one('dialog[open]'))
+      if(saving){
+        if(plan.remote.selected.length!==3||plan.remote.selected.some(row=>!['card','licence','weights'].includes(row.role)))
+          throw Error('unexpected starter companions')
+        click('dialog .primary')
+        await wait(()=>one('dialog .success')&&one('.openSaved'),18000)
+        click('dialog details summary')
+        await wait(()=>one('dialog details pre'))
+        const receipt=JSON.parse(one('dialog details pre').textContent)
+        if(receipt.vault_id!==plan.vault_id||!receipt.model_id||receipt.operation_id!==plan.plan_id)
+          throw Error('incorrect download receipt')
+        click('.openSaved')
+        await wait(()=>one('.inspectSaved'))
+        click('.inspectSaved')
+        await wait(()=>one('dialog .success')&&one('.providerCheck'),3600)
+        click('dialog details summary')
+        await wait(()=>one('dialog details pre'))
+        const scan=JSON.parse(one('dialog details pre').textContent)
+        if(!scan.intact||!scan.integrity_matches||scan.model.id!==receipt.model_id||
+          scan.vault_id!==plan.vault_id||!scan.model.confirmed)
+          throw Error('saved starter inspection failed')
+      } else {
+        click('dialog .actions button')
+        await wait(()=>!one('dialog[open]'))
+      }
       """, arguments: ["repo": CommandLine.arguments[3], "revision": CommandLine.arguments[4],
                         "file": CommandLine.arguments[5], "digest": CommandLine.arguments[6],
-                        "size": CommandLine.arguments[7], "total": CommandLine.arguments[8]]) {
+                        "size": CommandLine.arguments[7], "total": CommandLine.arguments[8], "saving": saving]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, observedOperations == ["list","repository","hub","cancel"]
+        let expected = ["list","repository","hub"] + (saving ? ["approve","list","inspect"] : ["cancel"])
+        guard host.process.terminationStatus == 0, observedOperations == expected
         else { print(observedOperations); exit(10) }
-        print("Verified pinned starter preview and cancellation", CommandLine.arguments[3])
+        print(saving ? "Verified saved starter and inspection" : "Verified pinned starter preview and cancellation", CommandLine.arguments[3])
         exit(0)
     }
     return

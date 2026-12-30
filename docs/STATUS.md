@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Verify the native Qwen download through private chat and shutdown · 30 December 2026
+
+D741 On Apple silicon the initial trial passed native chat then stopped on missing Playwright resolution. After configuring the installed module and Chrome, the full trial passed with signed Ollama 0.35.1. SmolLM2 cancelled. Qwen saved and checked in the Mac window, independent hash, separate import, native answer, browser reset, CLI, scoped Ask, fresh window, unload, no history, intact original and private shutdown all passed. Workspace 716 passed with 70 ignored, gallery 107 passed. Mac build, resources, diagnostics, clients, portable recovery, formatting, Clippy, dependency, policy, language, schema and diff checks exited 0. D738 positive control remains blocked.
+
 ## 1.4 • Bind Windows trial files to the process user at creation · 30 December 2026
 
 D740 Hosted job 163084440170 isolated eight failures to file_acl after D737. Default token owner is a possible cause. Portable trial 7, evidence parser 14, focused vault ACL, scoped formatting, policy, diff and both Windows MSVC cross-Clippy checks passed. Windows native execution pending. Full workspace not repeated. Test harness only.
