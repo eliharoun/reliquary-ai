@@ -256,6 +256,9 @@ enum Cmd {
     },
     Run {
         model: String,
+        #[arg(long, group = "browser_source", requires_all = ["verify_key", "engine_version", "context"],
+            conflicts_with_all = ["diagnostic", "provider_folder", "provider_item", "check_loaded", "connected_drive"])]
+        chat: bool,
         #[arg(long, requires_all = ["verify_key", "engine_version", "context"],
             conflicts_with_all = ["provider_folder", "provider_item", "check_loaded", "connected_drive", "browser"])]
         diagnostic: bool,
@@ -267,7 +270,7 @@ enum Cmd {
         engine: Option<String>,
         #[arg(long, requires = "engine")]
         provider_folder: Option<PathBuf>,
-        #[arg(long, requires = "provider_folder")]
+        #[arg(long, requires = "provider_folder", group = "browser_source")]
         provider_item: Option<String>,
         #[arg(long, requires = "provider_folder", conflicts_with_all = ["provider_item", "connected_drive", "browser", "verify_key"])]
         check_loaded: bool,
@@ -277,7 +280,7 @@ enum Cmd {
         context: Option<u64>,
         #[arg(long)]
         no_history: bool,
-        #[arg(long, requires = "provider_item")]
+        #[arg(long, requires = "browser_source")]
         browser: bool,
     },
     Fit {
@@ -2743,6 +2746,10 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             t("ask-stop")
         } else if action == "diagnostic.chat-v1" && f == Fault::Restricted {
             t("diagnostic-blocked")
+        } else if action == "run.chat" && f == Fault::Restricted {
+            t("vault-chat-blocked")
+        } else if action == "run.chat" && f == Fault::Invalid {
+            t("vault-chat-invalid")
         } else if matches!(action, "serve.text-v1" | "serve.pair-v1") && f == Fault::Restricted {
             t("serve-blocked")
         } else if matches!(action, "serve.text-v1" | "serve.pair-v1") && f == Fault::Cancelled {
@@ -2794,6 +2801,7 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         );
     }
     let next = match (action, f) {
+        ("run.chat", _) => "rlq --help",
         ("decline", _) => "rlq approvals",
         ("vault.remove-kit", _) => "rlq vault kits",
         ("vault.kits", _) => "rlq --help",
@@ -3305,6 +3313,13 @@ fn run_cli() -> ExitCode {
         .eq([std::ffi::OsString::from("--runtime-comparison-worker")])
     {
         return ExitCode::from(rlq_actions::comparison_worker());
+    }
+    #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--runtime-chat-worker")])
+    {
+        return ExitCode::from(rlq_actions::vault_chat_worker());
     }
     let help = if cfg!(windows) {
         "help-windows"

@@ -112,6 +112,11 @@ help = Reliquary AI · Local model archives
     import-ollama MODEL --provider-folder PATH --dry-run
                                Review an import to local Ollama.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
+    run MODEL --chat --offline --vault PATH --context N
+        --verify-key KEY --engine-version TAG [--browser] [--no-history]
+                               Review a local chat session in the terminal.
+                               Requires a qualified release and verified cache.
+                               No bundled release is qualified yet.
     run MODEL_ID --diagnostic --offline --vault PATH --context N
         --verify-key KEY --engine-version TAG [--dry-run]
                                Review a fixed test on a registered vault.
@@ -961,6 +966,16 @@ cache-space = Estimated space for a private cache copy
 cache-shortfall = The local copy would leave too little free space. Keep at least 2 GiB free.
 terminal-chat-help = /help for commands, /new to start again, /save to save, /quit to leave
 terminal-no-history = History is off. This session cannot be saved.
+vault-chat-review = Review offline chat. Approval starts an isolated local runtime for this model.
+vault-chat-terminal = Chat in this terminal. Prompts and answers may remain visible in terminal scrollback.
+vault-chat-browser = Open a private loopback page with a single-use link. Choose a trusted browser. Extensions may see messages and the link.
+vault-chat-id = Model ID
+vault-chat-limits = Allow 2 GiB free beyond the temporary workspace. Each reply is limited to 512 tokens.
+    Earlier turns are sent to the local model for context. Answers are untrusted and may be incomplete if interrupted.
+vault-chat-history = Saving is available. Only a separate confirmation in this terminal saves a completed conversation as plain text on this computer.
+vault-chat-type = Type the full plan hash to approve this chat session. Press Enter to cancel.
+vault-chat-blocked = Offline chat requires a live terminal, a confirmed model, an independently approved runtime release and a verified local cache. Use run MODEL --dry-run to check readiness.
+vault-chat-invalid = Choose a registered vault, exact runtime version, verification key and context. Use --offline and omit --yes, --apply-plan and --dry-run for chat.
 terminal-new = Started a new conversation.
 terminal-empty = No completed messages to save.
 terminal-saved = Saved this conversation locally.

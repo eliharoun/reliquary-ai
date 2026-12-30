@@ -27,7 +27,7 @@ mod history;
 mod local;
 pub use history::Save;
 use history::{History, Recording};
-pub use local::run_local;
+pub use local::{run_local, run_local_owned};
 type Assets = fn(&str) -> Option<(&'static str, String)>;
 pub struct Browser {
     listener: TcpListener,

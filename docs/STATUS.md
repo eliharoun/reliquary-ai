@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Bind terminal and browser chat to one approved private watcher · 29 December 2026
+
+D687 Updated actions, gallery worker entry, CLI, browser cancellation, English strings, runtime guides and tests. Fixed an ambiguous Rust import and a test using nonportable home paths. Corrected the test filter command and supplied the installed Playwright path after an initial missing-module failure. Apple silicon passed 647 workspace tests with 67 ignored, focused approval, private subprocess, termination and cancellation tests, both aliases under PTY and refusal checks, local model imports, Chrome with synthetic chat and history, and Node chat tests. Builds, formatting, Clippy, dependencies, schema, policy, language and diff checks passed. Offline Mac and Windows MSVC CLI Clippy passed. No production runtime qualifies. Real inference, Mac chat controls, native cross-platform trials and gates pending.
+
 ## 2.3 • Stream supervised offline chat under a dedicated runtime approval · 29 December 2026
 
 D686 Updated engine supervision, chat text handling, runtime instructions and tests. Apple silicon passed 637 workspace tests with 67 ignored, 141 gateway-enabled engine tests with 49 ignored, the separate signed generation fixture and 30 explicit socket-policy tests. The synthetic child waited for visible text before continuing, served a second turn and stalled during the cancelled third turn. Formatting, Clippy, dependency checks, policy, schema, language and diff passed. Engine tests cross-checked with Clippy for Intel Mac and Linux x64 and arm64. No production approvals or inference. Consent, watcher transport, UI and CLI integration, native cross-platform execution and gates remain pending.

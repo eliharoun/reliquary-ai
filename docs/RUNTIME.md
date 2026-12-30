@@ -700,8 +700,22 @@ prefixes across fragments. Only provisional display text goes to the bounded
 sink. Wait for successful completion before using the reply in another turn
 or offering to save it. Missing usage, an incomplete stop, a failed sink or
 cancellation retires the worker. Check `stop` before reporting cleanup.
-The engine does not save chat history. Caller consent and the private
-connection to the user interface remain separate integration work.
+The engine does not save chat history. The CLI binds the history preference,
+browser choice, selection, caller and private profile to a fresh approval
+that expires after 30 minutes. Only a foreground terminal can confirm it.
+The worker independently verifies the same selection and the signed
+challenge before launch. CLI and desktop signatures have separate purposes.
+The Mac gallery still needs its native consent and chat controls.
+
+Use the anonymous socket for one turn at a time. Match the worker proof
+before sending a prompt. Each frame carries an eight-byte turn index and
+four-byte payload length in network byte order. A zero-length response
+commits the preceding deltas. A zero-length request ends an idle session.
+Keep the control pipe and socket open until the worker exits successfully.
+An abandoned iterator cannot return a worker to the next turn. The maximum
+session duration is one hour. The browser adapter checks disconnection even
+while waiting on a silent worker. History remains opt-in and requires an
+independent save review.
 
 ### Diagnostic consent
 

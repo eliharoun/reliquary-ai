@@ -58,6 +58,15 @@ fn main() -> std::io::Result<std::process::ExitCode> {
     #[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
     if std::env::args_os()
         .skip(1)
+        .eq([std::ffi::OsString::from("--runtime-chat-worker")])
+    {
+        return Ok(std::process::ExitCode::from(
+            rlq_actions::desktop_vault_chat_worker(),
+        ));
+    }
+    #[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+    if std::env::args_os()
+        .skip(1)
         .eq([std::ffi::OsString::from("--runtime-comparison-worker")])
     {
         return Ok(std::process::ExitCode::from(

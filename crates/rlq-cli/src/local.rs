@@ -7,6 +7,8 @@ mod reports;
 mod resume;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod serving;
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+mod vault_chat;
 use super::*;
 fn line(prompt: &str) -> Result<String> {
     Ok(exact_line(prompt)?.trim().to_owned())
@@ -693,6 +695,15 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         };
         #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
         return serving::run(o, interactive);
+        #[cfg(not(all(feature = "https", any(target_os = "macos", target_os = "linux"))))]
+        return Err(Fault::Unsupported);
+    }
+    // A chat approval is for one foreground session. Reject other sources
+    // of authority before reading a saved plan, including one on stdin.
+    if matches!(o.command, Some(Cmd::Run { chat: true, .. })) {
+        *action = "run.chat";
+        #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+        return vault_chat::run(o, interactive);
         #[cfg(not(all(feature = "https", any(target_os = "macos", target_os = "linux"))))]
         return Err(Fault::Unsupported);
     }
@@ -1547,6 +1558,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         }
         Some(Cmd::Run {
             model,
+            chat: _,
             diagnostic: _,
             verify_key,
             engine_version,

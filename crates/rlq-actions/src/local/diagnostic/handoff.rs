@@ -138,6 +138,9 @@ enum Purpose {
     Diagnostic,
     Serving,
     Relay,
+    Chat,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    DesktopChat,
     Comparison,
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     DesktopComparison,
@@ -151,6 +154,9 @@ impl Purpose {
             Self::Diagnostic => "--runtime-diagnostic-worker",
             Self::Serving => "--runtime-serving-worker",
             Self::Relay => "--runtime-relay-worker",
+            Self::Chat => "--runtime-chat-worker",
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Self::DesktopChat => "--runtime-chat-worker",
             Self::Comparison => "--runtime-comparison-worker",
             #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
             Self::DesktopComparison => "--runtime-comparison-worker",
@@ -172,6 +178,9 @@ impl Purpose {
                 Self::Diagnostic => "diagnostic.execute-and-record.v1",
                 Self::Serving => "gateway.serve-reviewed-client.v1",
                 Self::Relay => "gateway.model-relay.v1",
+                Self::Chat => "chat.cli-relay.v1",
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+                Self::DesktopChat => "chat.desktop-relay.v1",
                 Self::Comparison => "comparison.model-relay.v1",
                 #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
                 Self::DesktopComparison => "comparison.desktop-relay.v1",
@@ -772,6 +781,9 @@ pub(super) fn exercise(local: &Directory, original: &Consent, mut second: Consen
         Purpose::Conversion.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Serving.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Relay.binding(5, 6, &nonce, hash, "first")?,
+        Purpose::Chat.binding(5, 6, &nonce, hash, "first")?,
+        #[cfg(feature = "https")]
+        Purpose::DesktopChat.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Comparison.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Diagnostic.binding(4, 6, &nonce, hash, "first")?,
         Purpose::Diagnostic.binding(5, 7, &nonce, hash, "first")?,

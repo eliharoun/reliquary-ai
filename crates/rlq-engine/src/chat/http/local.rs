@@ -21,6 +21,29 @@ pub fn run_local<S>(
 where
     S: Iterator<Item = Event>,
 {
+    run_local_owned(model, assets, save, display, |body, closed| {
+        generate(body, closed.as_ref())
+    })
+}
+
+// Retaining the cancellation probe must not keep the HTTP body open.
+fn disconnected(output: &mpsc::Sender<Event>) -> Box<dyn Fn() -> bool> {
+    let weak = output.downgrade();
+    Box::new(move || weak.upgrade().is_none_or(|sender| sender.is_closed()))
+}
+
+/// The event iterator can poll the disconnect probe during each bounded
+/// transport wait, including the wait for its first visible response.
+pub fn run_local_owned<S>(
+    model: &str,
+    assets: Assets,
+    save: Option<Save>,
+    display: impl FnOnce(&str) -> io::Result<()> + Send,
+    mut generate: impl FnMut(Value, Box<dyn Fn() -> bool>) -> Result<S, Denied>,
+) -> io::Result<()>
+where
+    S: Iterator<Item = Event>,
+{
     std::thread::scope(|scope| {
         let (send, recv) = sync_channel::<Work>(1);
         let server = std::thread::Builder::new().spawn_scoped(scope, move || {
@@ -87,7 +110,7 @@ where
             if output.is_closed() {
                 continue;
             }
-            match generate(body, &|| output.is_closed()) {
+            match generate(body, disconnected(&output)) {
                 Err(e) => {
                     let _ = ready.send(Err(e));
                 }
@@ -107,4 +130,19 @@ where
         }
         server.join().map_err(|_| io::ErrorKind::Other)?
     })
+}
+
+#[test]
+fn retained_probe_tracks_both_ends_without_keeping_the_channel_open() {
+    let (tx, rx) = mpsc::channel(1);
+    let closed = disconnected(&tx);
+    assert!(!closed());
+    drop(rx);
+    assert!(closed());
+
+    let (tx, mut rx) = mpsc::channel(1);
+    let closed = disconnected(&tx);
+    drop(tx);
+    assert!(closed());
+    assert_eq!(rx.try_recv(), Err(mpsc::error::TryRecvError::Disconnected));
 }

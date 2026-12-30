@@ -7,6 +7,7 @@ These advanced commands are for people with independently verified runtime mater
 - [Inspect an engine inventory](#inspect-an-engine-inventory)
 - [Budget for engines](#budget-for-engines)
 - [Check the runtime for a model](#check-the-runtime-for-a-model)
+- [Chat with a stored runtime](#chat-with-a-stored-runtime)
 - [Compare a stored runtime with the latest release](#compare-a-stored-runtime-with-the-latest-release)
 - [Check the whole collection offline](#check-the-whole-collection-offline)
 - [Fetch a runtime for a separate offline installation](#fetch-a-runtime-for-a-separate-offline-installation)
@@ -114,6 +115,23 @@ rlq --offline run MODEL --verify-key KEY --engine-version v1.2.3 --dry-run
 ```
 
 An eligible model can return `runtime_checks_pending` with the selected version, target, commit and inventory digests. The preview checks Apple Silicon Metal or a native Ubuntu CPU target. An explicit pin never falls back. A missing target or higher minimum OS can exclude a version. Damaged data or a failed signature stops selection. No program is launched. Loader, operating system trust and isolation checks are still required.
+
+### Chat with a stored runtime
+
+**This preview has no approved chat runtime.** The following command shows how to request a session on a build with an approved release. Today it stops before opening a chat. You can still check readiness with the commands above.
+
+Choose a registered vault, a confirmed chat model and an exact runtime version. The runtime needs a verified private cache. Replace the example path, model, version and public key with your own.
+
+```sh
+rlq --offline --vault "/Volumes/Travel/Library" run MODEL --chat \
+  --engine-version v1.2.3 --verify-key KEY --context 2048 --no-history
+```
+
+Use an interactive terminal. Add `--browser` for a single-use local link and keep the terminal open. Keep the link private. A browser extension could read the page.
+
+Check the model ID, drive, runtime fingerprint and temporary storage before typing the displayed approval hash. Press Enter to cancel. You can’t approve chat with `--yes` or a saved plan.
+
+The terminal accepts `/new` to clear the current conversation and `/quit` to end the session. With `--no-history`, saving is disabled. Terminal scrollback may still contain messages. If history is enabled and you omit that flag, saving a completed conversation still requires separate approval.
 
 ### Why a signed runtime can still be blocked
 

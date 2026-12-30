@@ -62,6 +62,23 @@ def exercise(root, binary):
     blocked = call(*run, "--dry-run", status=10)
     assert blocked["action"] == "diagnostic.chat-v1"
     assert "plan" not in blocked["error"]
+    chat = ["run", model, "--chat", *fields[1:]]
+    browser = [*chat, "--browser", "--no-history"]
+    for request in [chat, browser]:
+        refused = call(*request, status=10)
+        assert refused["action"] == "run.chat" and "plan" not in refused["error"]
+        piped = subprocess.run(
+            [binary, "--plain", "--offline", "--vault", vault, *request], env=env,
+            input=b"yes\nprivate-prompt\n", capture_output=True, timeout=10,
+        )
+        assert piped.returncode == 10
+        assert all(token not in piped.stdout + piped.stderr for token in [KEY.encode(), b"private-prompt"])
+        call(*request, offline=False, status=2)
+        call(*request, path=None, status=2)
+        call("--apply-plan", "-", "--yes", *request, status=2)
+        for flags in [["--yes"], ["--dry-run"], ["--permanently"], ["--engine", "ollama"],
+                      ["--diagnostic"], ["--provider-folder", source], ["--connected-drive"]]:
+            call(*request, *flags, status=2)
     turns = []
     for client in ("codex", "claude-code"):
         preview = ["serve", model, "--for", client]
@@ -85,7 +102,7 @@ def exercise(root, binary):
     # Terminal presence cannot turn an ineligible selection into a review.
     # Each invocation gets a fresh terminal. Accumulated error text on an
     # unread pseudo-terminal can otherwise block later writers on macOS.
-    for request in [run, *turns]:
+    for request in [run, chat, browser, *turns]:
         master, slave = pty.openpty()
         try:
             result = subprocess.run(
@@ -96,9 +113,10 @@ def exercise(root, binary):
         finally:
             os.close(master)
             os.close(slave)
-    worker = subprocess.run([binary, "--runtime-diagnostic-worker"], env=env,
-                            stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
-    assert worker.returncode > 0 and not worker.stdout
+    for switch in ["--runtime-diagnostic-worker", "--runtime-chat-worker"]:
+        worker = subprocess.run([binary, switch], env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        assert worker.returncode > 0 and not worker.stdout
     assert snapshot() == before
 
 
