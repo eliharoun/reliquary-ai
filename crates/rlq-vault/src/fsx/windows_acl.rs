@@ -26,9 +26,9 @@ pub(super) fn profile_policy(sid: &str) -> Option<String> {
     account(sid).then(|| format!("O:{sid}D:P(A;OICI;FA;;;{sid})"))
 }
 
-pub(super) fn matches_owner(sid: &str, descriptor: &str, scope: Scope) -> bool {
+fn owner_policies(sid: &str, scope: Scope) -> Option<[String; 2]> {
     if !account(sid) {
-        return false;
+        return None;
     }
     // P prevents changes higher up from propagating into the parent.
     // OI and CI carry the grant into child files and directories. Require
@@ -37,35 +37,59 @@ pub(super) fn matches_owner(sid: &str, descriptor: &str, scope: Scope) -> bool {
         Scope::Parent => ("P", "OICI"),
         Scope::File => ("", "ID"),
     };
-    ["", "AI"]
-        .iter()
-        .any(|auto| descriptor == format!("O:{sid}D:{flags}{auto}(A;{ace};FA;;;{sid})"))
+    Some(["", "AI"].map(|auto| format!("O:{sid}D:{flags}{auto}(A;{ace};FA;;;{sid})")))
+}
+
+#[cfg(windows)]
+fn matches_access(
+    user: &windows_permissions::Sid,
+    descriptor: &windows_permissions::SecurityDescriptor,
+    scope: Scope,
+) -> std::io::Result<bool> {
+    use std::io::ErrorKind;
+    use windows_permissions::{
+        LocalBox, SecurityDescriptor,
+        constants::SecurityInformation as Security,
+        wrappers::{
+            ConvertSecurityDescriptorToStringSecurityDescriptor, ConvertSidToStringSid,
+            GetSecurityDescriptorOwner,
+        },
+    };
+    // Check the actual owner SID independently of any textual aliases.
+    if GetSecurityDescriptorOwner(descriptor)? != Some(user) {
+        return Ok(false);
+    }
+    let sid = ConvertSidToStringSid(user)?
+        .into_string()
+        .map_err(|_| ErrorKind::InvalidData)?;
+    let expected = owner_policies(&sid, scope).ok_or(ErrorKind::InvalidData)?;
+    let selection = Security::Owner | Security::Dacl;
+    // Ask the same Windows renderer to spell both sides. Parse only our
+    // locally constructed templates. Never dereference an on-disk DACL
+    // (including a present but NULL one) or strip any ACEs or flags.
+    let render =
+        |d: &SecurityDescriptor| ConvertSecurityDescriptorToStringSecurityDescriptor(d, selection);
+    let actual = render(descriptor)?;
+    for policy in expected {
+        let trusted: LocalBox<SecurityDescriptor> = policy.parse()?;
+        if actual == render(&trusted)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(windows)]
 pub(super) fn private_access(handle: &std::fs::File, scope: Scope) -> std::io::Result<()> {
-    use std::io::ErrorKind;
     use windows_permissions::{
         constants::{SeObjectType::SE_FILE_OBJECT, SecurityInformation as Security},
         utilities::current_process_sid,
-        wrappers::{
-            ConvertSecurityDescriptorToStringSecurityDescriptor, ConvertSidToStringSid,
-            GetSecurityInfo,
-        },
+        wrappers::GetSecurityInfo,
     };
     let user = current_process_sid()?;
-    let sid = ConvertSidToStringSid(&user)?
-        .into_string()
-        .map_err(|_| ErrorKind::InvalidData)?;
-    let selection = Security::Owner | Security::Dacl;
-    let descriptor = GetSecurityInfo(handle, SE_FILE_OBJECT, selection)?;
-    // Inspect the entire owner and DACL. Never dereference a DACL obtained
-    // from disk, including a descriptor with a present but NULL DACL.
-    let rendered = ConvertSecurityDescriptorToStringSecurityDescriptor(&descriptor, selection)?
-        .into_string()
-        .map_err(|_| ErrorKind::InvalidData)?;
-    if !matches_owner(&sid, &rendered, scope) {
-        return Err(ErrorKind::PermissionDenied.into());
+    let descriptor = GetSecurityInfo(handle, SE_FILE_OBJECT, Security::Owner | Security::Dacl)?;
+    if !matches_access(&user, &descriptor, scope)? {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
 }
@@ -120,9 +144,56 @@ pub(super) fn create_profile(
     Ok(file)
 }
 
-#[test]
-fn exact_private_descriptors_only() {
+#[cfg(windows)]
+fn native_descriptors() -> std::io::Result<()> {
     use Scope::{File, Parent};
+    use windows_permissions::{
+        LocalBox, SecurityDescriptor, utilities::current_process_sid,
+        wrappers::ConvertSidToStringSid,
+    };
+    let user = current_process_sid()?;
+    let id = ConvertSidToStringSid(&user)?
+        .into_string()
+        .map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let accepts = |policy: &str, scope| {
+        let descriptor: LocalBox<SecurityDescriptor> = policy.parse()?;
+        matches_access(&user, &descriptor, scope)
+    };
+    for auto in ["", "AI"] {
+        // Equivalent numeric full-control mask, rendered by the OS.
+        assert!(accepts(
+            &format!("O:{id}D:P{auto}(A;OICI;0x001f01ff;;;{id})"),
+            Parent
+        )?);
+        assert!(accepts(&format!("O:{id}D:{auto}(A;ID;FA;;;{id})"), File)?);
+    }
+    for policy in [
+        format!("O:{id}D:(A;OICI;FA;;;{id})"),
+        format!("O:{id}D:P(A;OICIIO;FA;;;{id})"),
+        format!("O:{id}D:P(A;OICINP;FA;;;{id})"),
+        format!("O:{id}D:P(A;OICI;FA;;;{id})(A;;FR;;;{id})"),
+        format!("O:{id}D:P(A;OICI;FA;;;WD)"),
+        format!("O:BAD:P(A;OICI;FA;;;{id})"),
+        format!("O:{id}D:AI(A;;FA;;;{id})"),
+        format!("O:{id}D:AI(A;ID;FR;;;{id})"),
+        format!("O:{id}D:AI(A;ID;FA;;;{id})(A;;FR;;;WD)"),
+        format!("O:{id}D:"),
+        format!("O:{id}"),
+    ] {
+        assert!(!accepts(&policy, Parent)?);
+        assert!(!accepts(&policy, File)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn exact_private_descriptors_only() -> std::io::Result<()> {
+    use Scope::{File, Parent};
+    #[cfg(windows)]
+    native_descriptors()?;
+    let matches_owner = |id: &str, descriptor: &str, scope| {
+        owner_policies(id, scope).is_some_and(|policies| policies.iter().any(|p| p == descriptor))
+    };
     for id in ["S-1-5-21-1-2-3-1001", "S-1-12-1-4294967295-0-123-456"] {
         let parent = format!("O:{id}D:P(A;OICI;FA;;;{id})");
         let file = format!("O:{id}D:AI(A;ID;FA;;;{id})");
@@ -170,4 +241,5 @@ fn exact_private_descriptors_only() {
             Parent
         ));
     }
+    Ok(())
 }
