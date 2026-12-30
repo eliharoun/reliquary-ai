@@ -165,3 +165,5 @@ fn windows_metadata_writes_remain_unavailable() -> Result<()> {
         Ok(())
     })
 }
+
+mod rollback;

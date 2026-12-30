@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Report Windows staging counts and exercise guarded rollback on disposable handles · 29 December 2026
+
+D680 Apple silicon passed portable staging and CLI checks, standalone verification and workspace (625 passed, 66 ignored). Formatting, Clippy, dependency, policy, schema, language and diff checks passed. Linux and Windows vault cross-Clippy and Windows offline CLI and portable list checks passed. Four Windows rollback tests compiled for linting only. Native Windows and gates pending.
+
 ## 1.4 • Share bounded transaction journal review with the portable vault reader · 29 December 2026
 
 D679 Added Connected::review_phase and shared replay validation. Apple silicon passed the portable inventory suite, mid-replay earlier month replacement and writer-change checks, phase tests and workspace (621 passed, 66 ignored). Formatting, Clippy, policy, dependency, schema, language and diff checks exited 0. Windows MSVC cross-Clippy for vault all targets and the offline CLI and portable tests passed. Portable test cross-check passed. Additional default-feature CLI cross-Clippy stopped in aws-lc-sys because the Windows C headers are absent on this Mac. No native Windows execution or gate attempted. Production Windows writing remains disabled pending access control, no-replace promotion, durability and native verification.

@@ -67,6 +67,15 @@ struct Drive {
     id: uuid::Uuid,
 }
 
+/// Only immediate counts leave the portable reader. A staging name
+/// provides no evidence of who created it or whether a retry is safe.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct StagingReport {
+    pub folders: usize,
+    pub files: usize,
+    pub incomplete: bool,
+}
+
 pub struct Connected {
     drive: Drive,
     models: Directory,
@@ -302,6 +311,44 @@ impl Connected {
         self.drive.verify()?;
         ensure(self.drive.root.child("models")?.identity() == self.models.identity())
     }
+    pub fn staging_report(&self) -> Result<StagingReport> {
+        self.inspect_staging(|| Ok(()))
+    }
+
+    fn inspect_staging(
+        &self,
+        before_recheck: impl FnOnce() -> Result<()>,
+    ) -> Result<StagingReport> {
+        self.drive.verify()?;
+        let open = || maybe(self.drive.control.child("staging"));
+        let staging = open()?;
+        let members = staging
+            .as_ref()
+            .map(Directory::staging_members)
+            .transpose()?;
+        before_recheck()?;
+        let current = open()?;
+        ensure(
+            staging.as_ref().map(Directory::identity) == current.as_ref().map(Directory::identity),
+        )?;
+        ensure(
+            members
+                == current
+                    .as_ref()
+                    .map(Directory::staging_members)
+                    .transpose()?,
+        )?;
+        self.verify()?;
+        let incomplete = members.is_none();
+        let members = members.unwrap_or_default();
+        let folders = members.iter().filter(|(_, folder, _)| *folder).count();
+        Ok(StagingReport {
+            folders,
+            files: members.len() - folders,
+            incomplete,
+        })
+    }
+
     pub fn journal_health(&self) -> Result<crate::fsx::JournalHealth> {
         let report = match &self.drive.journal {
             Some(dir) => dir.journal_health(),
@@ -547,6 +594,43 @@ fn portable_replay_rechecks_earlier_months_and_writer() -> Result<()> {
         });
         assert!(changed && result.is_err());
     }
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn portable_staging_rechecks_members_and_parent() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = uuid::Uuid::now_v7().to_string();
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let key = root.mkdir("profile")?.identity_key(true)?;
+    crate::layout::Vault::create(&root, "drive", "Test", &key, b"fixture")?;
+    let path = tmp.join(name);
+    let drive = path.join("drive");
+    let staging = drive.join(".reliquary/staging");
+    let leaf = staging.join("part");
+    std::fs::write(&leaf, b"inert")?;
+    let held = inventory_unconfirmed(&drive)?;
+    assert_eq!(held.staging_report()?.files, 1);
+    assert!(
+        held.inspect_staging(|| {
+            std::fs::rename(&leaf, path.join("old"))?;
+            std::fs::write(&leaf, b"inert")?;
+            Ok(())
+        })
+        .is_err()
+    );
+    let held = inventory_unconfirmed(&drive)?;
+    assert!(
+        held.inspect_staging(|| {
+            std::fs::rename(&staging, path.join("held"))?;
+            std::fs::create_dir(&staging)?;
+            std::fs::rename(path.join("held/part"), &leaf)?;
+            Ok(())
+        })
+        .is_err()
+    );
     std::fs::remove_dir_all(path)?;
     Ok(())
 }

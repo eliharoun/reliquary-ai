@@ -800,6 +800,29 @@ fn journal_warnings(report: &Value) -> Vec<String> {
     }
     warnings
 }
+#[test]
+fn portable_staging_reports_only_immediate_counts() {
+    let baseline = text(&serde_json::json!({"models":[],"metadata_only":true}));
+    let render = |folders: u64, files: u64, incomplete: bool| {
+        text(
+            &serde_json::json!({"models":[],"metadata_only":true,"staging":{
+                "folders":folders,"files":files,"incomplete":incomplete,"name":"private-sentinel"
+            }}),
+        )
+    };
+    assert_eq!(render(0, 0, false), baseline);
+    let missing = render(0, 0, true);
+    assert!(missing.contains(&t("staging-incomplete")));
+    assert!(!missing.contains(&t("staging-folders")));
+    for (folders, files) in [(1, 0), (0, 2), (3, 4)] {
+        let notice = render(folders, files, false);
+        assert!(notice.contains(&format!("{}  {folders}", t("staging-folders"))));
+        assert!(notice.contains(&format!("{}  {files}", t("staging-files"))));
+        assert!(notice.contains(&t("staging-keep")));
+        assert!(!notice.contains(&t("staging-incomplete")));
+        assert!(!notice.contains("private-sentinel"));
+    }
+}
 fn refresh_command(row: &Value) -> Option<String> {
     let atom = |s: &str| {
         !s.is_empty()
@@ -2426,6 +2449,23 @@ fn text(data: &Value) -> String {
         if let Some(report) = data.get("journal") {
             for warning in journal_warnings(report) {
                 out.push_str(&format!("\n{warning}"));
+            }
+        }
+        if let Some(staging) = data.get("staging") {
+            if staging.get("incomplete") == Some(&Value::Bool(true)) {
+                out.push_str(&format!("\n{}", t("staging-incomplete")));
+            }
+            if let (Some(folders), Some(files)) = (
+                staging.get("folders").and_then(Value::as_u64),
+                staging.get("files").and_then(Value::as_u64),
+            ) && (folders > 0 || files > 0)
+            {
+                out.push_str(&format!(
+                    "\n{}  {folders}\n{}  {files}\n{}",
+                    t("staging-folders"),
+                    t("staging-files"),
+                    t("staging-keep")
+                ));
             }
         }
         if let Some(jobs) = data.get("unfinished").and_then(Value::as_array) {

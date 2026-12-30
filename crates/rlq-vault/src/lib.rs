@@ -27,7 +27,8 @@ pub use reader::Check;
 pub use reader::inspect_model;
 #[cfg(any(unix, windows))]
 pub use reader::inventory::{
-    Connected, HeaderView, KitContents, ListedRecord, RecoveryInventory, inventory_unconfirmed,
+    Connected, HeaderView, KitContents, ListedRecord, RecoveryInventory, StagingReport,
+    inventory_unconfirmed,
 };
 
 pub fn protection(lengths: &[u64]) -> Result<(u64, u64), fsx::Failure> {

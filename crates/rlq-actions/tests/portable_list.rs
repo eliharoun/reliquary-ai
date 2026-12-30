@@ -428,6 +428,98 @@ mod transactions {
     }
 
     #[test]
+    fn portable_staging_counts_only_direct_entries_without_disclosure() -> TestResult {
+        let (root, _) = fixture()?;
+        let control = root.join(".reliquary");
+        let staging = control.join("staging");
+        let check = |folders: usize, files: usize, incomplete: bool| -> TestResult {
+            let data = portable_list(&root, None).map_err(|_| "portable staging")?;
+            assert_eq!(
+                data.get("staging"),
+                Some(&serde_json::json!({
+                    "folders": folders, "files": files, "incomplete": incomplete
+                }))
+            );
+            assert!(!data.to_string().contains("private-"));
+            assert!(!control.join("lock").exists());
+            Ok(())
+        };
+        check(0, 0, true)?;
+        assert!(!staging.exists());
+        fs::create_dir(&staging)?;
+        check(0, 0, false)?;
+        assert_eq!(fs::read_dir(&staging)?.count(), 0);
+
+        let unknown = staging.join("private-unknown");
+        let nested = unknown.join("private-nested");
+        fs::create_dir_all(&nested)?;
+        fs::create_dir(staging.join("private-other"))?;
+        let file = staging.join("private-transfer.part");
+        fs::write(&file, b"private-checkpoint")?;
+        // A hard link below the first level would fail a recursive inspection.
+        // Nothing in that folder is needed to count its parent.
+        let inside = nested.join("private-payload");
+        fs::write(&inside, b"private-data")?;
+        let alias = root.join("private-alias");
+        fs::hard_link(&inside, &alias)?;
+        let snapshot = || {
+            [&control, &staging, &unknown, &nested, &inside, &file]
+                .into_iter()
+                .map(|path| fs::metadata(path)?.modified())
+                .collect::<std::io::Result<Vec<_>>>()
+        };
+        let before = snapshot()?;
+        check(2, 1, false)?;
+        assert_eq!(snapshot()?, before);
+        assert_eq!(fs::read_dir(&staging)?.count(), 3);
+        assert_eq!(fs::read(&file)?, b"private-checkpoint");
+        assert_eq!(fs::read(&inside)?, b"private-data");
+        assert_eq!(fs::read(&alias)?, b"private-data");
+
+        let linked = staging.join("private-linked");
+        fs::hard_link(&alias, &linked)?;
+        assert!(portable_list(&root, None).is_err());
+        assert_eq!(fs::read(&linked)?, b"private-data");
+        fs::remove_file(&linked)?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&nested, &linked)?;
+            assert!(portable_list(&root, None).is_err());
+            assert_eq!(fs::read_link(&linked)?, nested);
+            fs::remove_file(&linked)?;
+        }
+        check(2, 1, false)?;
+        fs::rename(&staging, root.join("private-held"))?;
+        fs::write(&staging, b"private-wrong-kind")?;
+        assert!(portable_list(&root, None).is_err());
+        assert_eq!(fs::read(&staging)?, b"private-wrong-kind");
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn portable_staging_limit_counts_folders_and_files_together() -> TestResult {
+        let (root, _) = fixture()?;
+        let staging = root.join(".reliquary/staging");
+        fs::create_dir(&staging)?;
+        fs::create_dir(staging.join("unknown"))?;
+        for index in 0..1023 {
+            fs::File::create(staging.join(index.to_string()))?;
+        }
+        let report = portable_list(&root, None).map_err(|_| "staging at limit")?;
+        assert_eq!(
+            report.get("staging"),
+            Some(&serde_json::json!({"folders":1,"files":1023,"incomplete":false}))
+        );
+        fs::create_dir(staging.join("overflow"))?;
+        assert!(portable_list(&root, None).is_err());
+        assert_eq!(fs::read_dir(&staging)?.count(), 1025);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn portable_review_phase_is_read_only() -> TestResult {
         let (root, mut event) = fixture()?;
         let control = root.join(".reliquary");

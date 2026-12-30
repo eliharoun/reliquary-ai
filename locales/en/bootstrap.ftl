@@ -418,6 +418,10 @@ available = Available space
 low-space = Less than the 2 GiB reserve remains. Choose a drive with more space.
 unfinished-hint = Unfinished work is available. Use rlq list to review it.
 staging-residual = Unverified staging folder. Keep it separate from saved models. Check the drive and original job before taking action.
+staging-incomplete = Reliquary AI could not check the staging area. Keep any files in place until you can check the drive.
+staging-folders = Top-level folders in staging
+staging-files = Top-level files in staging
+staging-keep = Keep these files in place. Review the original job before cleaning up.
 more-models = Use rlq list to see all saved models.
 alternative-risk = This separate web archive must match the missing public Hub file.
     Check that you trust the alternate website before approving.

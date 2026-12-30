@@ -815,6 +815,25 @@ impl Directory {
         self.enumerate(false)
     }
     fn enumerate(&self, links: bool) -> Result<Vec<(String, bool)>> {
+        self.enumerate_with(links, 100_000, |_| Ok(()))
+            .map(|names| names.into_iter().map(|(n, d, ())| (n, d)).collect())
+    }
+    pub(crate) fn staging_members(&self) -> Result<Vec<(String, bool, Object)>> {
+        let parent = fs::fstat(&self.file)?;
+        self.enumerate_with(false, 1024, |st| {
+            ensure(st.st_dev == parent.st_dev)?;
+            Ok(Object {
+                device: self.identity.device,
+                inode: st.st_ino,
+            })
+        })
+    }
+    fn enumerate_with<T>(
+        &self,
+        links: bool,
+        limit: usize,
+        observe: impl Fn(&fs::Stat) -> Result<T>,
+    ) -> Result<Vec<(String, bool, T)>> {
         self.verify()?;
         let mut names = Vec::new();
         for item in fs::Dir::read_from(&self.file)? {
@@ -823,7 +842,7 @@ impl Directory {
             if matches!(name, "." | "..") {
                 continue;
             }
-            ensure(paths::component(name) && names.len() < 100_000)?;
+            ensure(paths::component(name) && names.len() < limit)?;
             let st = fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW)?;
             let is_dir = match FileType::from_raw_mode(st.st_mode) {
                 FileType::Directory => true,
@@ -831,10 +850,10 @@ impl Directory {
                 FileType::Symlink if links => false,
                 _ => return Err(INVALID),
             };
-            names.push((name.to_owned(), is_dir));
+            names.push((name.to_owned(), is_dir, observe(&st)?));
         }
-        ensure(paths::distinct(names.iter().map(|(n, _)| n.as_str())))?;
-        names.sort_unstable();
+        ensure(paths::distinct(names.iter().map(|(n, ..)| n.as_str())))?;
+        names.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         self.verify()?;
         Ok(names)
     }

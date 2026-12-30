@@ -283,10 +283,22 @@ impl Directory {
     }
 
     pub(crate) fn entries(&self) -> Result<Vec<(String, bool)>> {
+        self.enumerate_with(100_000, |name, folder, _| (name, folder))
+    }
+
+    pub(crate) fn staging_members(&self) -> Result<Vec<(String, bool, Id)>> {
+        self.enumerate_with(1024, |name, folder, id| (name, folder, id))
+    }
+
+    fn enumerate_with<T>(
+        &self,
+        limit: usize,
+        map: impl Fn(String, bool, Id) -> T,
+    ) -> Result<Vec<T>> {
         let mut names = Vec::new();
         self.check_chain()?;
-        Self::scan(&self.file, 100_000, |name| {
-            if names.len() >= 100_000 || !paths::component(name) {
+        Self::scan(&self.file, limit, |name| {
+            if names.len() >= limit || !paths::component(name) {
                 return Err(BAD);
             }
             names.push(name.to_owned());
@@ -309,7 +321,7 @@ impl Directory {
                 if id.0 != self.ids.first().ok_or(BAD)?.0 || self.ids.contains(&id) {
                     return Err(BAD);
                 }
-                Ok((name, dir))
+                Ok(map(name, dir, id))
             })
             .collect::<Result<Vec<_>>>()?;
         self.check_chain()?;

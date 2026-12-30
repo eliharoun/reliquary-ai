@@ -202,10 +202,13 @@ def exercise(root, build):
                                     stdin=subprocess.DEVNULL, timeout=30, check=True)
             data = json.loads(result.stdout)["data"]
             assert data["journal"] == dict(incomplete=False, torn=1, invalid=1)
+            assert data["staging"] == dict(incomplete=True, folders=0, files=0)
             assert b"private_" not in result.stdout + result.stderr
             plain = subprocess.run([command[0], "--vault", root / "vault", "--plain", "list"],
                                    cwd=root, env=env, capture_output=True, check=True, timeout=30)
             assert b"incomplete final line" in plain.stdout and b"invalid record" in plain.stdout
+            assert b"could not check the staging area" in plain.stdout
+            assert b"Top-level folders in staging" not in plain.stdout
             assert b"private_" not in plain.stdout + plain.stderr
             record, = data["models"]
             assert data["metadata_only"] and not record["confirmed"]
@@ -255,6 +258,34 @@ def exercise(root, build):
                                      stdin=subprocess.DEVNULL, timeout=30)
             assert refused.returncode == 2
         assert snapshot() == before
+        staging = root / "vault/.reliquary/staging"
+        staging.mkdir()
+        for folders, files in [(0, 0), (2, 1)]:
+            if folders:
+                (staging / "private_first").mkdir()
+                (staging / "private_second/nested").mkdir(parents=True)
+                (staging / "private_second/nested/private_inner").write_bytes(b"private_inner_data")
+                (staging / "private_file").write_bytes(b"private_payload")
+            before = snapshot()
+            for alias in ("rlq.exe", "reliquary.exe"):
+                args_list = [(build / alias).resolve(), "--vault", root / "vault"]
+                for mode in ("--json", "--plain"):
+                    proc = subprocess.run([*args_list, mode, "list"], cwd=root, env=env,
+                                          stdin=subprocess.DEVNULL, capture_output=True,
+                                          timeout=30, check=True)
+                    assert b"private_" not in proc.stdout + proc.stderr
+                    if mode == "--json":
+                        view = json.loads(proc.stdout)["data"]
+                        assert view["staging"] == dict(incomplete=False, folders=folders, files=files)
+                    else:
+                        assert b"could not check the staging area" not in proc.stdout
+                        if folders:
+                            assert b"Top-level folders in staging  2" in proc.stdout
+                            assert b"Top-level files in staging  1" in proc.stdout
+                            assert b"Review the original job before cleaning up" in proc.stdout
+                        else:
+                            assert b"in staging" not in proc.stdout
+                    assert snapshot() == before
     payload = model / "files/payload"
     link = root / "alias"
     os.link(payload, link)

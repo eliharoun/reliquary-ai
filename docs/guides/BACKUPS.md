@@ -221,6 +221,17 @@ incomplete report. If the reader cannot establish a stable inventory, it
 refuses the listing. This includes journals with more than 1,024 entries.
 The reader leaves damaged lines in place and shows only counts.
 
+Windows `list` also checks the staging area. If it contains anything, you’ll
+see separate counts for files and folders directly inside it. Reliquary AI
+keeps their names private and skips the contents of those folders. A missing
+staging area triggers a warning. An empty one needs no action. The reader
+refuses the listing if it detects a substituted entry, an unsafe link or
+more than 1,024 entries in staging.
+
+These counts can include work in progress. Leave the files in place and
+review the job on the machine that started it. Windows cannot resume or
+clean up the job yet.
+
 An “Unfinished download” warning identifies the latest approved attempt for
 a selection on this machine. Use `rlq list --offline` to review it without
 network access. Preview the original selection again before approving a
