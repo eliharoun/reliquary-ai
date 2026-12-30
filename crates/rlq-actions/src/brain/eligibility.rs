@@ -11,13 +11,71 @@ pub(super) fn targeted(name: &str) -> bool {
 
 pub(super) struct Eligibility {
     budget: bool,
+    listing: bool,
     models: BTreeSet<String>,
     fixture: bool,
 }
 
+// English cues can only withhold a listing. They never select a tool,
+// confer consent, or construct arguments from user text.
+fn listing_request(prompt: &str) -> bool {
+    let text = prompt.to_ascii_lowercase();
+    let mut words = text.split(|c: char| !c.is_alphanumeric());
+    words.clone().any(|word| {
+        matches!(
+            word,
+            "list"
+                | "show"
+                | "display"
+                | "which"
+                | "what"
+                | "how"
+                | "available"
+                | "free"
+                | "remaining"
+                | "saved"
+                | "confirmed"
+                | "archived"
+                | "inventory"
+        )
+    }) && words.any(|word| {
+        matches!(
+            word,
+            "model"
+                | "models"
+                | "vault"
+                | "vaults"
+                | "drive"
+                | "drives"
+                | "disk"
+                | "disks"
+                | "space"
+                | "storage"
+                | "bytes"
+                | "archived"
+                | "inventory"
+        )
+    })
+}
+
 impl Eligibility {
+    // A broad inventory grant can collapse to two lookups after checking
+    // prerequisites. Do not treat either as a default for a vague request.
+    // Single-listing scopes are an explicit user choice.
+    pub(super) fn limit_listings(&self, offered: &mut Vec<&Value>) {
+        if !self.listing
+            && offered.len() == 2
+            && ["list_models", "list_drives"]
+                .iter()
+                .all(|name| offered.iter().any(|t| t["action"] == *name))
+        {
+            offered.clear();
+        }
+    }
+
     pub(super) fn new(original: &str, prompt: &str, state: Option<&Value>) -> Self {
         let mut result = Self {
+            listing: original == prompt && listing_request(prompt),
             budget: original == prompt && arguments::has_capacity(prompt),
             models: BTreeSet::new(),
             fixture: state.is_some(),
@@ -74,6 +132,38 @@ mod tests {
 
     const A: &str = "01930fff-aaa0-7000-8000-000000000001";
     const B: &str = "01930fff-aaa0-7000-8000-000000000002";
+
+    #[test]
+    fn inventory_fallback_requires_a_listing_request() {
+        let models = json!({"action":"list_models"});
+        let drives = json!({"action":"list_drives"});
+        for prompt in [
+            "",
+            "Can you help?",
+            "Buy a drive",
+            "What is the time?",
+            "Show the modeless window",
+        ] {
+            let policy = Eligibility::new(prompt, prompt, None);
+            let mut both = vec![&drives, &models];
+            policy.limit_listings(&mut both);
+            assert!(both.is_empty());
+            let mut one = vec![&models];
+            policy.limit_listings(&mut one);
+            assert_eq!(one, [&models]);
+        }
+        for prompt in [
+            "List my models",
+            "Available storage?",
+            "What is on the disk?",
+            "Show my INVENTORY",
+            "Use list_models",
+        ] {
+            let mut both = vec![&models, &drives];
+            Eligibility::new(prompt, prompt, None).limit_listings(&mut both);
+            assert_eq!(both, [&models, &drives]);
+        }
+    }
 
     #[test]
     fn only_whole_explicit_arguments_qualify() {

@@ -213,11 +213,34 @@ impl Context {
             scope.verify_scope()?;
             turn += 1;
             let mut schema = reply_schema();
-            let (instruction, offered) = if brain::prose_retry(context) {
+            // The scope is an upper bound. Display only this turn's tools,
+            // using static names even when a prior listing changed eligibility.
+            let mut offered = Vec::new();
+            for tool in context
+                .get("permitted")
+                .and_then(Value::as_array)
+                .ok_or(Fault::Invalid)?
+            {
+                let action = tool.get("action").ok_or(Fault::Invalid)?;
+                let name = permitted
+                    .iter()
+                    .copied()
+                    .find(|&name| action == name)
+                    .ok_or(Fault::Restricted)?;
+                if offered.contains(&name) {
+                    return Err(Fault::Restricted);
+                }
+                offered.push(name);
+            }
+            let instruction = if offered.is_empty() {
                 brain::remove_actions(&mut schema)?;
-                ("ask-instruction-clarify", &[][..])
+                if brain::prose_retry(context) {
+                    "ask-instruction-clarify"
+                } else {
+                    "ask-instruction-no-tools"
+                }
             } else {
-                ("ask-instruction", permitted.as_slice())
+                "ask-instruction"
             };
             let instruction = translate(instruction).ok_or(Fault::Invalid)?;
             let payload = serde_json::to_vec(&json!({"instruction":instruction,"context":context,
@@ -257,7 +280,7 @@ impl Context {
                 target,
                 turn,
                 bytes: payload.len(),
-                permitted: offered,
+                permitted: &offered,
                 inspections: &inspections,
                 challenge,
                 expires_in: REVIEW_LIFETIME,

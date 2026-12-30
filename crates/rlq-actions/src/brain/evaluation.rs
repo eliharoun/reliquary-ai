@@ -297,6 +297,53 @@ mod tests {
         )
     }
 
+    fn vague_request_withholds_inventory(look: &Look) -> Result<()> {
+        for action in ["list_models", "list_drives"] {
+            let mut calls = 0;
+            let mut inspections = Vec::new();
+            let reply = dialogue(
+                look,
+                Provider::Ollama,
+                "demo",
+                "Help me choose.",
+                |req| {
+                    calls += 1;
+                    let raw = req
+                        .body
+                        .pointer("/messages/1/content")
+                        .and_then(Value::as_str)
+                        .ok_or(Fault::Invalid)?;
+                    let context = crate::strict_object(raw.as_bytes())?;
+                    assert_eq!(context.get("permitted"), Some(&json!([])));
+                    let choices = req
+                        .body
+                        .pointer("/format/anyOf")
+                        .and_then(Value::as_array)
+                        .ok_or(Fault::Invalid)?;
+                    assert_eq!(choices.len(), 2);
+                    assert!(
+                        choices
+                            .iter()
+                            .all(|v| v.pointer("/properties/action").is_none())
+                    );
+                    if calls == 1 {
+                        return respond(json!({"action":action,"input":{}}));
+                    }
+                    assert_eq!(
+                        context.get("observations"),
+                        Some(&json!([{"error":"INVALID_RESPONSE"}]))
+                    );
+                    respond(json!({"question":"What do you need?"}))
+                },
+                &mut inspections,
+            )?;
+            assert_eq!(calls, 2);
+            assert!(inspections.is_empty());
+            assert!(matches!(reply, Some(Reply::Question { .. })));
+        }
+        Ok(())
+    }
+
     fn tool_free_retry(
         look: &Look,
         case: &Case,
@@ -429,6 +476,7 @@ mod tests {
         }
         let id = cx.list()?.first().ok_or(Fault::Missing)?.id.clone();
         let look = Look::new(home.clone(), vault.clone(), true)?;
+        vague_request_withholds_inventory(&look)?;
         for metadata in [
             json!({}),
             json!({"model":"other"}),

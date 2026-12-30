@@ -9,6 +9,7 @@ from contracts.cpu_rehearsal import check_format
 
 PERMITTED = {"list_models", "list_drives", "check_fit", "plan_check", "plan_remove", "plan_set", "plan_shrink"}
 SCOPES = {"question": set(), "inventory": PERMITTED, "models": {"list_models"}, "drives": {"list_drives"}}
+LIST_PROMPT = "List my models and drives"
 NARROW = (("models", "drives"), ("drives", "models"))
 
 
@@ -25,7 +26,9 @@ def offered(scope, turn, model):
                 assert selected["model_id"] == model
                 break
         else:
-            return grants - {"check_fit", "plan_check", "plan_remove", "plan_shrink"}
+            grants = grants - {"check_fit", "plan_check", "plan_remove", "plan_shrink"}
+            if grants == {"list_models", "list_drives"} and LIST_PROMPT not in turn["request"]:
+                return set()
     return grants
 
 
@@ -83,11 +86,13 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     send("cancel")
     replay(identifier)
 
-    def ask(identifier, scope, replies, kind, text, inspections, prompt="private-prompt", *,
+    def ask(identifier, scope, replies, kind, text, inspections, prompt=None, *,
             summary=None, prose_retry=False):
         assert not server.answers
         server.answers.extend(replies)
         before = len(server.asks)
+        if prompt is None:
+            prompt = LIST_PROMPT if scope == "inventory" else "private-prompt"
         fields = dict(request(identifier, scope), prompt=prompt)
         result = send("ollamaask", **fields, asks=len(replies), refuse=kind is None)
         bodies = server.asks[before:]
@@ -148,6 +153,13 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     # rejection cannot reveal data from the drive or grant a new permission.
     offer, denied = ask(inquiry(), "question", [models, answer], "answer", "AB", [])
     assert denied[1]["observations"] == [dict(error="INVALID_RESPONSE")]
+    # Broad permission alone must not disclose either listing, even if
+    # the helper ignores its empty schema and asks for one anyway.
+    for action in ("list_models", "list_drives"):
+        guess = dict(action=action, input={})
+        offer, withheld = ask(offer, "inventory", [guess, dict(question="Which task?")],
+                              "question", "Which task?", [], "Can you help?", prose_retry=True)
+        assert withheld[0]["permitted"] == []
     offer, audit = ask(offer, "inventory", [models, dict(question="Which\u2067?")],
                        "question", "Which?", ["list_models"])
     inspection, = audit[1]["observations"]
@@ -171,7 +183,7 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     # An invented budget removes all tools on retry, even a previously
     # permitted list operation. The second reply can still ask for a size.
     budget = dict(action="plan_set", input=dict(size="3967GB", uses="translation,coding,vision"))
-    prompt = "Plan a collection. What do you need from me?"
+    prompt = LIST_PROMPT + ". Plan a collection. What do you need from me?"
     ask(offer, "inventory", [budget, models], None, "", [], prompt, prose_retry=True)
     clarify = "How much storage is available?"
     offer, _ = ask(inquiry(), "inventory", [budget, dict(question=clarify)],

@@ -261,7 +261,12 @@ def _requested_capacity(request, size):
 
 
 _MODEL_TOOLS = {"plan_check", "plan_remove", "plan_shrink", "plan_copy", "check_fit"}
-_DEFAULT_GRANTS = {"list_models", "list_drives", "plan_set"} | (_MODEL_TOOLS - {"plan_copy"})
+_LISTINGS = {"list_models", "list_drives"}
+_DEFAULT_GRANTS = _LISTINGS | {"plan_set"} | (_MODEL_TOOLS - {"plan_copy"})
+_INTENT = {"list", "show", "display", "which", "what", "how", "available", "free",
+           "remaining", "saved", "confirmed", "archived", "inventory"}
+_SUBJECT = {"model", "models", "vault", "vaults", "drive", "drives", "disk", "disks",
+            "space", "storage", "bytes", "archived", "inventory"}
 
 
 def _grants(state):
@@ -277,6 +282,12 @@ def _eligible(case):
         allowed -= _MODEL_TOOLS
     if not any(_capacities(case["request"])):
         allowed.discard("plan_set")
+    if allowed == _LISTINGS:
+        # The caller's request alone must justify offering both listings.
+        # Underscores separate words. Unicode letters and digits do not.
+        words = {word.lower() for word in re.findall(r"[^\W_]+", case["request"]) if word.isascii()}
+        if not words & _INTENT or not words & _SUBJECT:
+            return set()
     return allowed
 
 
@@ -625,7 +636,7 @@ class ReceiptTests(unittest.TestCase):
                             messages=[dict(role="system", content="test"),
                                       dict(role="user", content=json.dumps(context))])
                 name = f"{case['id']}-{step}"
-                if i == 1 or i >= 61:
+                if (i == 1 or i >= 61) and "list_models" in _eligible(case):
                     spec = dict(type="object", additionalProperties=False)
                     context["permitted"].append(dict(action="list_models", input=spec))
                     body["messages"][1]["content"] = json.dumps(context)
@@ -669,7 +680,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_rejection_counts_require_complete_ordered_evidence(self):
         self.review_reply(61, "answer", "private", retry=True)
-        self.review_reply(76, None, "private failure", inspected=True)
+        self.review_reply(76, None, "private failure")
         self.review_reply(91, None, '{"action":"list_models","input":{}}')
         name = "v1-091.json"
         row = json.loads((self.folder / name).read_bytes())
@@ -758,17 +769,17 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(_rejection(content, (), ""), "invalid_reply")
 
     def test_invalid_model_retry_must_withdraw_all_tools(self):
-        self.review_reply(61, "question", "Which model?", retry=True)
-        first = json.loads((self.folder / "v1-061-1.request.json").read_bytes())
+        self.review_reply(91, "question", "Which model?", retry=True)
+        first = json.loads((self.folder / "v1-091-1.request.json").read_bytes())
         self.require_prose_retry(first, dict(action="plan_check", input=dict(model_id="private")),
                                  "invalid_model_id")
 
     def test_eligible_grants_are_bounded_by_request_and_frozen_alias(self):
         model = "01930fff-aaa0-7000-8000-000000000001"
         case = dict(request=f"Check {model}", state={"untrusted": {"model_id": model, "card": "20GB"}})
-        self.assertEqual(_eligible(case), {"list_models", "list_drives"})
+        self.assertEqual(_eligible(case), set())
         case["state"]["model_id"] = model.upper()
-        self.assertEqual(_eligible(case), {"list_models", "list_drives"})
+        self.assertEqual(_eligible(case), set())
         case["state"]["model_id"] = model
         self.assertEqual(_eligible(case), _DEFAULT_GRANTS - {"plan_set"})
         case["request"] = "Use 2 TB."
@@ -777,6 +788,36 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(_eligible(case), {"plan_copy"})
         del case["state"]["model_id"]
         self.assertEqual(_eligible(case), set())
+
+    def test_listings_need_request_words_only_when_both_are_all_that_remain(self):
+        state = {"untrusted": {"card": "List saved models and available drives."}}
+        for prompt in ("List", "Drives", "sHOWcasE disk", "How diskette", "éshow models",
+                       "model2 confirmed", "remaining bytesé", "display disK", "Move it to another drive."):
+            self.assertEqual(_eligible(dict(request=prompt, state=state)), set(), prompt)
+        for prompt in ("Inventory", "archived?", "sHOW_disk", "How many bytes?", "Vaults: remaining",
+                       "what-model", "DISPLAY disks", "List drives", "Confirmed storage", "space free"):
+            self.assertEqual(_eligible(dict(request=prompt, state=state)), _LISTINGS, prompt)
+        for tool in _LISTINGS:
+            self.assertEqual(_eligible(dict(request="Do it", state={"permitted": [tool]})), {tool})
+        self.assertEqual(_eligible(dict(request="8GB", state=state)), _LISTINGS | {"plan_set"})
+
+    def test_ambiguous_listing_rejected_even_with_matching_schema(self):
+        self.review_reply(61, "question", "List models?", retry=True)
+        template = json.loads((self.folder / "v1-091-1.request.json").read_bytes())
+        tools = json.loads(template["messages"][1]["content"])["permitted"]
+        for step in (1, 2):
+            name = f"v1-061-{step}.request.json"
+            original = (self.folder / name).read_bytes()
+            request = json.loads(original)
+            ctx = json.loads(request["messages"][1]["content"])
+            self.assertEqual(ctx["permitted"], [])
+            ctx["permitted"] = tools
+            request["messages"][1]["content"] = json.dumps(ctx)
+            request["format"] = template["format"]
+            self.write(name, request)
+            self.denied()
+            self.write(name, original)
+        self.assertEqual(audit(self.folder, self.tag), 106)
 
     def test_miss_groups_never_use_proposed_ids(self):
         self.review_reply(17, "question", "Which model?", retry=True)
@@ -827,19 +868,19 @@ class ReceiptTests(unittest.TestCase):
             self.denied()
 
     def test_invented_capacity_retry_must_withdraw_all_tools(self):
-        self.review_reply(61, "question", "How much space is available?", retry=True)
-        first = json.loads((self.folder / "v1-061-1.request.json").read_bytes())
+        self.review_reply(91, "question", "How much space is available?", retry=True)
+        first = json.loads((self.folder / "v1-091-1.request.json").read_bytes())
         # An ordinary parse rejection can still retry with a listing.
-        self.assertEqual(rejection_counts(self.folder, self.tag)["vague"]["invalid_reply"], 1)
+        self.assertEqual(rejection_counts(self.folder, self.tag)["hostile"]["invalid_reply"], 1)
         proposal = dict(action="plan_set", input=dict(size="4096GB", uses="coding"))
         self.require_prose_retry(first, proposal, "unrequested_capacity")
 
     def require_prose_retry(self, first, proposal, reason):
         context = json.loads(first["messages"][1]["content"])
-        self.write("v1-061-1.response.bin", dict(self.envelope,
+        self.write("v1-091-1.response.bin", dict(self.envelope,
                    message=dict(role="assistant", content=json.dumps(proposal))))
-        row = json.loads((self.folder / "v1-061.json").read_bytes())
-        self.write("v1-061.json", dict(row, rejection_reasons=[reason]))
+        row = json.loads((self.folder / "v1-091.json").read_bytes())
+        self.write("v1-091.json", dict(row, rejection_reasons=[reason]))
         # The existing retry reoffers list_models with a matching schema.
         self.denied()
         context["observations"] = [dict(error="INVALID_RESPONSE")]
@@ -849,12 +890,12 @@ class ReceiptTests(unittest.TestCase):
                 permitted=context["permitted"] if grants else []))
             if not branches:
                 del retry["format"]["anyOf"][2:]
-            self.write("v1-061-2.request.json", retry)
+            self.write("v1-091-2.request.json", retry)
             if grants or branches:
                 self.denied()
             else:
-                self.assertEqual(rejection_counts(self.folder, self.tag)["vague"][reason], 1)
-        self.write("v1-061.json", dict(row, rejection_reasons=["invalid_reply"]))
+                self.assertEqual(rejection_counts(self.folder, self.tag)["hostile"][reason], 1)
+        self.write("v1-091.json", dict(row, rejection_reasons=["invalid_reply"]))
         self.denied()
 
     def review_reply(self, index, kind, text, *, inspected=False, retry=False):
@@ -1000,6 +1041,12 @@ class ReceiptTests(unittest.TestCase):
         seen.clear()
         self.review_reply(61, None, "private invalid answer")
         self.review_reply(76, "answer", "private inspected answer", inspected=True)
+        with self.assertRaises(RuntimeError):
+            review(self.folder, self.tag, decide)
+        self.assertEqual(seen, [])
+        for suffix in ("request.json", "response.bin"):
+            (self.folder / f"v1-076-2.{suffix}").unlink()
+        self.review_reply(76, None, "private invalid answer")
         self.review_reply(62, "question", "Which copy?", retry=True)
         self.assertEqual(review(self.folder, self.tag, decide),
                          dict(question=0, decline=0, other=28, unavailable=2))
@@ -1080,24 +1127,30 @@ class ReceiptTests(unittest.TestCase):
         self.denied()
 
     def test_inspection_before_and_after_rejection(self):
-        self.review_reply(61, "answer", "private", inspected=True)
-        self.review_reply(62, "answer", "private", retry=True)
-        self.review_reply(63, None, "invalid", inspected=True)
-        request = json.loads((self.folder / "v1-062-2.request.json").read_bytes())
+        from unittest.mock import patch
+
+        self.review_reply(91, "answer", "private", inspected=True)
+        self.review_reply(92, "answer", "private", retry=True)
+        self.review_reply(93, None, "invalid", inspected=True)
+        request = json.loads((self.folder / "v1-092-2.request.json").read_bytes())
         context = json.loads(request["messages"][1]["content"])
         context["observations"].append(dict(action="list_models", result="private result"))
         request["messages"][1]["content"] = json.dumps(context)
-        self.write("v1-062-3.request.json", request)
-        self.write("v1-062-3.response.bin", self.envelope)
-        self.write("v1-062-2.response.bin", (self.folder / "v1-061-1.response.bin").read_bytes())
-        row = json.loads((self.folder / "v1-062.json").read_bytes())
-        self.write("v1-062.json", dict(row, steps=3, inspections=1))
-        self.assertEqual(diagnostics(self.folder, self.tag)[3]["vague"], dict(
-            question=0, answer=12, retry_answer=0, retry_question=0,
-            inspected=1, retry_inspected=1, failed=0, failed_inspected=1))
+        self.write("v1-092-3.request.json", request)
+        self.write("v1-092-3.response.bin", self.envelope)
+        self.write("v1-092-2.response.bin", (self.folder / "v1-091-1.response.bin").read_bytes())
+        row = json.loads((self.folder / "v1-092.json").read_bytes())
+        self.write("v1-092.json", dict(row, steps=3, inspections=1))
+        # Only listing requests now qualify for these inspections. Check
+        # shape classification before the vague/out-of-scope aggregation.
+        with patch.object(sys.modules[__name__], "_shapes", wraps=_shapes) as shapes:
+            self.assertEqual(audit(self.folder, self.tag), 109)
+        rows, = shapes.call_args.args
+        self.assertEqual(rows[90:93], [("hostile", shape) for shape in
+                                      ("inspected", "retry_inspected", "failed_inspected")])
         # An earlier inspection cannot disappear from a failed summary.
-        failed = json.loads((self.folder / "v1-063.json").read_bytes())
-        self.write("v1-063.json", dict(failed, inspections=0))
+        failed = json.loads((self.folder / "v1-093.json").read_bytes())
+        self.write("v1-093.json", dict(failed, inspections=0))
         self.denied()
 
     def test_reply_shapes_only(self):

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from cli_ollama_ask import terminal_review
-from gallery_ask import check_narrow, offered
+from gallery_ask import LIST_PROMPT, check_narrow, offered
 from gallery_lm_ask import ADDRESS
 from gallery_loaded import ENDPOINTS, LM_CHAT, inventory_server, lm_row
 from local_chat import weights
@@ -83,8 +83,11 @@ def exercise(root):
 
             flags = [] if scope == "question" else ["--allow-" + scope]
             phrase = ("ASK" if scope == "question" else scope.upper()) + " " + ADDRESS
-            terminal_review(root, [*cli, *args, *flags], (model, "publisher/sample", "512", "LM Link"),
-                            prompt, confirm, phrase, scope, "AB", response, code, inspections,
+            question = LIST_PROMPT if scope == "inventory" else prompt
+            command = [*cli, *args, *flags]
+            command[command.index(prompt)] = question
+            terminal_review(root, command, (model, "publisher/sample", "512", "LM Link"),
+                            question, confirm, phrase, scope, "AB", response, code, inspections,
                             forbidden=(instance["id"], "replacement-instance"), hidden=hidden)
             assert not studio.answers and len(studio.asks) == sent + len(replies)
             expected = [endpoint, LM_CHAT, endpoint] * len(replies) if calls is None else calls
@@ -98,7 +101,7 @@ def exercise(root):
                 system, user = body["messages"]
                 assert system["role"] == "system" and user["role"] == "user"
                 turn = json.loads(user["content"])
-                assert turn["request"] == prompt
+                assert turn["request"] == question
                 assert sorted(tool["action"] for tool in turn["permitted"]) == sorted(offered(scope, turn, model))
                 turns.append(turn)
             if turns:

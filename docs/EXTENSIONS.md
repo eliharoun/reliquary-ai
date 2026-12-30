@@ -578,6 +578,14 @@ fully visible in a prior list_models observation. Check the exact target
 again before dispatch. Listing requires its own grant. Never infer a target
 from a provider binding. Evaluation cases use only the selected state alias.
 
+If the broad inventory scope leaves only both listings, offer them only
+when the unchanged English question contains a listing cue and a relevant
+subject. For example, “Show my saved models” and “How much space is free?”
+qualify. This conservative wording check may miss paraphrases or match
+unrelated phrases. It never grants access. The two explicit single-listing
+scopes remain available. A turn with no tools permits only a question or
+answer. External approval must show the current turn’s available actions.
+
 An invented budget, malformed ID or unseen live target withdraws all inspections for the
 one permitted retry. The host checks this restriction even if the provider
 ignores the response schema.

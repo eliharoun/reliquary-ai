@@ -20,6 +20,17 @@ def trial(root,provider,port,inventory,chat):
     mode="answer"
     wrong_id = "01930fff-aaa0-7000-8000-000000000001"
     by_id = {"plan_check", "check_fit", "plan_remove", "plan_copy", "plan_shrink"}
+
+    def question():
+        if mode == "vague":
+            return "Can you help? sentinel"
+        if mode == "check":
+            return "sentinel " + saved["model_id"]
+        if mode in ("inventory", "changed", "listed-check", "wrong-id", "limit", "rejected-target",
+                    "invented-capacity", "previews"):
+            return "List my models and drives. sentinel"
+        return "sentinel"
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
@@ -99,8 +110,7 @@ def trial(root,provider,port,inventory,chat):
                     example = '{"action":"list_models","input":{}}'
                     assert (example in instruction) == ("list_models" in actions and not observed)
                 assert all(option.get("additionalProperties") is False for option in choices)
-            expected = "sentinel " + saved["model_id"] if mode == "check" else "sentinel"
-            assert ctx["request"] == expected and str(root) not in str(doc)
+            assert ctx["request"] == question() and str(root) not in str(doc)
             offers = {tool["action"] for tool in ctx["permitted"]}
             if mode != "check" and not any(row.get("action") == "list_models" for row in ctx["observations"]):
                 assert not offers & by_id
@@ -138,6 +148,13 @@ def trial(root,provider,port,inventory,chat):
                     if action == "check_fit":
                         args["on"] = "16GB Mac"
                     reply = {"action": action, "input": args}
+            if mode == "vague":
+                assert not offers and saved["model_id"] not in str(doc)
+                if ctx["observations"]:
+                    assert ctx["observations"] == [{"error":"INVALID_RESPONSE"}]
+                    reply = {"question":"Which task?"}
+                else:
+                    reply = {"action":listing, "input":{}}
             if mode=="deny":
                 reply={"action":"apply_plan","input":{}}
             if mode in ("inventory","changed") and not ctx["observations"]:
@@ -221,8 +238,8 @@ def trial(root,provider,port,inventory,chat):
         def run(*args,code=0):
             requests.clear()
             invocation = cmd.copy()
-            if mode == "check":
-                invocation[invocation.index("ask") + 1] = "sentinel " + saved["model_id"]
+            if question() != "sentinel":
+                invocation[invocation.index("ask") + 1] = question()
             p=subprocess.run([*invocation,*args],env=env,capture_output=True,timeout=15)
             assert p.returncode==code,(p.returncode,p.stdout[:400],p.stderr[:180])
             assert b"sentinel" not in p.stdout+p.stderr
@@ -246,7 +263,7 @@ def trial(root,provider,port,inventory,chat):
                         wait_for(b"Choose an action")
                         assert b"Chat" in output and b"Ask" in output
                         choice="2" if provider=="ollama" else "3"
-                        os.write(master,f"11\n{choice}\n{model}\n{scope}\nsentinel\n".encode())
+                        os.write(master,f"11\n{choice}\n{model}\n{scope}\n{question()}\n".encode())
                         wait_for(b"Type the displayed address")
                         assert b"keep or forward" in output and endpoint.encode() in output
                         assert (b"list_models" in output)==(scope in ("2","3"))
@@ -388,6 +405,11 @@ def trial(root,provider,port,inventory,chat):
         mode="answer"
         assert run()["reply"]=={"answer":"ok"}
         assert [r[0] for r in requests]==[inventory,chat,inventory] and not requests[1][1]["permitted"]
+        mode = "vague"
+        for listing in ("list_models", "list_drives"):
+            denied = run("--allow-inventory")
+            assert not denied["inspections"] and denied["reply"] == {"question":"Which task?"}
+            assert [r[0] for r in requests] == [inventory,chat,inventory]*2
         mode="inventory"
         result=run("--allow-inventory")
         assert result["inspections"][0]["action"]=="list_models" and result["disclosed"]

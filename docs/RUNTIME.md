@@ -554,7 +554,10 @@ out of signed evaluation reports and carry no rejected arguments.
 
 The host withholds collection estimates until the request states a supported
 budget. For model checks, supply the exact ID or allow a listing first.
-Only IDs fully shown in that listing count. Frozen trials use their selected
+Only IDs fully shown in that listing count. When only the two inventory
+listings remain, the broad scope also requires listing language in the
+original request. For predictable access, choose a single listing explicitly.
+Frozen trials use their selected
 alias independently of the physical sample.
 
 If the helper invents a storage budget or supplies a malformed or unseen live model ID,

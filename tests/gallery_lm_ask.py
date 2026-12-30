@@ -2,7 +2,7 @@
 import json
 import shutil
 
-from gallery_ask import NARROW, check_narrow, offered
+from gallery_ask import LIST_PROMPT, NARROW, check_narrow, offered
 
 ADDRESS = "127.0.0.1:1234"
 
@@ -62,6 +62,8 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
 
     def ask(scope, replies, *, kind="answer", text="AB", inspections=None):
         fields = fresh(scope)
+        if scope == "inventory":
+            fields["prompt"] = LIST_PROMPT
         assert not studio.answers
         studio.answers.extend(replies)
         start = len(studio.asks)

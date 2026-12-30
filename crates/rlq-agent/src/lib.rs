@@ -51,7 +51,7 @@ fn f30_bounded_retry_and_inspection() -> Result<()> {
         )
     };
     assert!(matches!(
-        ask(&look, Provider::Ollama, "demo", "hello", &mut fake)?,
+        ask(&look, Provider::Ollama, "demo", "List models", &mut fake)?,
         Reply::Answer { .. }
     ));
     assert_eq!(count, 3);
@@ -78,7 +78,7 @@ fn f30_bounded_retry_and_inspection() -> Result<()> {
     );
     assert_eq!(n, 2);
     n = 0;
-    assert!(ask(&look,Provider::LmStudio,"demo","hello",|_|{
+    assert!(ask(&look,Provider::LmStudio,"demo","List models",|_|{
     n+=1;
     Ok(json!({"model":"demo","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":json!({"action":"list_models","input":{}}).to_string()}}]}).to_string().into_bytes())
  }).is_err());

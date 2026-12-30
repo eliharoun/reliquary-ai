@@ -220,9 +220,17 @@ impl Provider {
         let mut schema = reply_schema();
         let instruction = if matches!(self, Self::Ollama) {
             ollama_instruction(context, &mut schema)?
-        } else if prose_retry(context) {
+        } else if context
+            .get("permitted")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
             remove_actions(&mut schema)?;
-            "ask-instruction-clarify"
+            if prose_retry(context) {
+                "ask-instruction-clarify"
+            } else {
+                "ask-instruction-no-tools"
+            }
         } else {
             "ask-instruction"
         };
@@ -497,7 +505,7 @@ fn run_dialogue(
     let mut observations = vec![];
     let mut retried = false;
     for _ in 0..MAX_TURNS {
-        let offered = tools
+        let mut offered = tools
             .iter()
             .filter(|t| {
                 t["action"]
@@ -505,6 +513,7 @@ fn run_dialogue(
                     .is_some_and(|name| eligible.offers(name))
             })
             .collect::<Vec<_>>();
+        eligible.limit_listings(&mut offered);
         let mut context = json!({"request":prompt,"permitted":offered,"observations":observations});
         if let Some(binding) = &trace.fixture {
             context
@@ -546,7 +555,7 @@ fn run_dialogue(
                 {
                     return Err((Fault::Restricted, Rejection::InvalidModelId));
                 }
-                if !eligible.offers(&action) {
+                if !offered.iter().any(|tool| tool["action"] == action) {
                     return Err((Fault::Restricted, Rejection::UnavailableTool));
                 }
                 let raw = Value::Object(input);
@@ -787,5 +796,30 @@ fn untrusted_fields_cannot_change_inspection_guidance() -> Result<()> {
         .ok_or(Fault::Invalid)?;
     assert!(instruction.contains(r#"{"action":"list_models","input":{}}"#));
     assert!(!instruction.contains("override"));
+    Ok(())
+}
+
+#[test]
+fn empty_turn_excludes_actions_for_both_providers() -> Result<()> {
+    let context = json!({"request":"Help?", "permitted":[], "observations":[]});
+    for (provider, path) in [
+        (Provider::Ollama, "/format/anyOf"),
+        (
+            Provider::LmStudio,
+            "/response_format/json_schema/schema/anyOf",
+        ),
+    ] {
+        let body = provider.request("demo", &context)?.body;
+        let options = body
+            .pointer(path)
+            .and_then(Value::as_array)
+            .ok_or(Fault::Invalid)?;
+        assert_eq!(options.len(), 2);
+        assert!(
+            options
+                .iter()
+                .all(|v| v.pointer("/properties/action").is_none())
+        );
+    }
     Ok(())
 }

@@ -9,7 +9,7 @@ import tempfile
 import termios
 import time
 
-from gallery_ask import PERMITTED, SCOPES, check_narrow, offered
+from gallery_ask import LIST_PROMPT, PERMITTED, SCOPES, check_narrow, offered
 from gallery_loaded import write_loaded_ollama
 from gallery_memory import ADDRESS, INVENTORY, memory_server
 from local_chat import weights
@@ -182,7 +182,8 @@ def exercise(root):
                 if change:
                     change()
 
-            terminal(root, vault, store, model, item, row, prompt, confirm, scope=scope,
+            question = LIST_PROMPT if scope == "inventory" else prompt
+            terminal(root, vault, store, model, item, row, question, confirm, scope=scope,
                      answer=response, status=code, inspections=inspections, find_copy=find, expected_reply="AB",
                      hidden=hidden)
             assert not server.answers and len(server.asks) == sent + len(replies)
@@ -200,7 +201,7 @@ def exercise(root):
                 system, user = body["messages"]
                 assert system["role"] == "system" and user["role"] == "user"
                 turn = json.loads(user["content"])
-                assert turn["request"] == prompt
+                assert turn["request"] == question
                 tools = [item["action"] for item in turn["permitted"]]
                 assert sorted(tools) == sorted(offered(scope, turn, model))
                 turns.append(turn)

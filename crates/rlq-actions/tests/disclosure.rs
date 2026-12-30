@@ -86,13 +86,10 @@ fn review_every_external_payload() -> Result<()> {
     let result = cx.external_ask(
         &target(),
         scope(true),
-        "ques\u{2028}tion\u{1b}\u{061c}\u{200f}",
+        "List my models.",
         |review| {
             assert_eq!(review.target.recipient, "example.invalid");
-            assert!(
-                review.permitted.contains(&"list_models")
-                    && !review.permitted.contains(&"apply_plan")
-            );
+            assert_eq!(review.permitted, ["list_models", "list_drives"]);
             assert_eq!(review.turn, approvals.get() + 1);
             assert_eq!(
                 review.inspections,
@@ -111,7 +108,10 @@ fn review_every_external_payload() -> Result<()> {
             assert_eq!(t.recipient, "example.invalid");
             assert_eq!(bytes.get(), raw.len());
             let doc: Value = serde_json::from_slice(raw).map_err(|_| Fault::Invalid)?;
-            assert_eq!(doc.pointer("/context/request"), Some(&json!("question")));
+            assert_eq!(
+                doc.pointer("/context/request"),
+                Some(&json!("List my models."))
+            );
             assert_eq!(doc.get("temperature"), Some(&json!(0)));
             assert!(!doc.to_string().contains("plan_id") && !doc.to_string().contains("Private"));
             Ok(match approvals.get() {
@@ -124,6 +124,37 @@ fn review_every_external_payload() -> Result<()> {
     )?;
     assert_eq!(result.pointer("/reply/answer"), Some(&json!("ok")));
     assert_eq!(approvals.get(), 3);
+    // Sanitising the request must not turn a vague or changed prompt into
+    // an inventory lookup. Both consent and wire schema must reflect this.
+    approvals.set(0);
+    let withheld = cx.external_ask(
+        &target(),
+        scope(true),
+        "ques\u{2028}tion\u{1b}\u{061c}\u{200f}",
+        |review| {
+            assert!(review.permitted.is_empty() && review.inspections.is_empty());
+            approvals.set(review.turn);
+            Ok(review.challenge.clone())
+        },
+        |_, raw| {
+            let doc: Value = serde_json::from_slice(raw).map_err(|_| Fault::Invalid)?;
+            assert_eq!(doc.pointer("/context/request"), Some(&json!("question")));
+            assert_eq!(doc.pointer("/context/permitted"), Some(&json!([])));
+            let choices = doc
+                .pointer("/schema/anyOf")
+                .and_then(Value::as_array)
+                .ok_or(Fault::Invalid)?;
+            assert_eq!(choices.len(), 2);
+            assert!(
+                choices
+                    .iter()
+                    .all(|v| v.pointer("/properties/action").is_none())
+            );
+            Ok(read.to_vec())
+        },
+    );
+    assert_eq!(withheld.err(), Some(Fault::Restricted));
+    assert_eq!(approvals.get(), 2);
     for (action, input, another_tool) in [
         ("plan_set", json!({"size":"3937GB","uses":"coding"}), false),
         (
@@ -141,7 +172,7 @@ fn review_every_external_payload() -> Result<()> {
         let clarification = cx.external_ask(
             &target(),
             scope(true),
-            "Suggest a coding collection",
+            "Suggest a coding collection for 10GB with 01930fff-aaa0-7000-8000-000000000001",
             |review| {
                 assert_eq!(review.turn, approvals.get() + 1);
                 if review.turn == 1 {
@@ -213,7 +244,7 @@ fn review_every_external_payload() -> Result<()> {
     let withheld = cx.external_ask(
         &target(),
         scope(true),
-        "question",
+        "List my models.",
         |r| {
             if r.inspections.is_empty() {
                 Ok(r.challenge.clone())
@@ -233,7 +264,7 @@ fn review_every_external_payload() -> Result<()> {
     let replay = cx.external_ask(
         &target(),
         scope(true),
-        "question",
+        "List my models.",
         |r| Ok(previous.get_or_insert_with(|| r.challenge.clone()).clone()),
         |_, _| {
             sent += 1;
@@ -278,7 +309,7 @@ fn review_every_external_payload() -> Result<()> {
             ..target()
         },
         scope(true),
-        "question",
+        "List my models.",
         |r| Ok(r.challenge.clone()),
         |_, _| Ok(read.to_vec()),
     )?;

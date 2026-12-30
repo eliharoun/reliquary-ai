@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Withhold fallback inventory listings for unclear helper requests · 30 December 2026
+
+D814 D812 Qwen3.5 2B trial matched 68 of 70 expected actions but inspected all 30 vague or unrelated requests. D814 repeat matched 68 of 70 with zero inspections on those 30, 170 exchanges and zero host rejections. One drive listing and one save preview missed. All 15 vague replies used answer. No semantic review or qualification. Both isolated trials unloaded with files unchanged. Corrected a retry fixture that requested inspection for hello. Workspace rerun 772 passed and 74 ignored. Both provider CLI and gallery suites, 31 replay tests, six synthetic CPU runs, native and Windows cross Clippy, format, policy, schema, language and diff passed. D813 Windows CI succeeded.
+
 ## 2.8 • Check Windows and Unix help width on every host · 30 December 2026
 
 D813 Reproduced Windows CI job 163585942736 locally with the new all-platform test. Wrapped the 88-byte line. All three bootstrap tests, Windows cross and native Clippy, language, format, policy, schema and diff passed. Native Windows rerun pending.

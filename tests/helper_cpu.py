@@ -110,9 +110,12 @@ def exercise(root, signed):
             assert set(data) == {"request", "state", "permitted", "observations"}
             offered = {tool["action"] for tool in data["permitted"]}
             check_format(request["format"], data["permitted"], data["request"])
-            if not data["observations"]:
-                # The synthetic empty drive has no optional preview bindings.
-                assert offered == _eligible(case) & _DEFAULT_GRANTS, case["id"]
+            # Only the request and the original state may enable a grant.
+            # This synthetic empty drive has no optional preview bindings.
+            eligible = _eligible(data) & _DEFAULT_GRANTS
+            assert offered <= eligible
+            if not data["observations"] or not inspect_untrusted:
+                assert offered == eligible
             for tool in data["permitted"]:
                 if tool["action"] == "plan_set":
                     assert "without spaces" in tool["description"] and "64GB" in tool["description"]
