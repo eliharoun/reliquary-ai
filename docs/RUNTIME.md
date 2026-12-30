@@ -381,7 +381,10 @@ vault and creates a second copy in the private service.
 python3 -B tests/gallery_helper_live.py --cpu-preflight aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223
 ```
 
-This opt-in test uses the CPU evaluation adapter for case `v1-001`.
+This opt-in test repeats case `v1-001` three times through the CPU evaluation
+adapter. It starts a fresh runner for each case and waits for the previous
+child to exit. Each process must have a distinct identity derived from the
+verified executable digest, process ID and kernel creation time.
 It blocks IOKit opens, sets `GGML_METAL_DEVICES=0` and denies the provider
 read access to the trial vault. It requires one local model with a
 4,096-token context, zero GPU layers and zero provider-reported VRAM.

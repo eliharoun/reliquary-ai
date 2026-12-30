@@ -7,7 +7,7 @@ from uuid import uuid4
 import subprocess
 import time
 
-from contracts.live_ollama import RUNNER, fingerprint, import_copy, isolated_server, own
+from contracts.live_ollama import RUNNER, RUNNER_HASH, fingerprint, import_copy, isolated_server, own
 from contracts.runner_peak import build, observe
 from contracts.switch_gallery import LIMIT, SwitchingGallery, identifier
 from gallery_helper_live import DIGEST, FILE
@@ -72,38 +72,51 @@ def exercise(root, model):
                     for base in (vault, gallery.state, models) for p in base.rglob("*") for s in [p.lstat()]}
 
         before = snapshot()
-        assert gallery._inventory("/api/ps") == []
-        load(server, tag, True)
-        try:
-            row, = gallery._inventory("/api/ps")
-            assert row["name"] == row["model"] == tag and row["digest"] == digest
-            assert row["context_length"] == 4096 and type(row["size_vram"]) is int and row["size_vram"] == 0
-            weight = models / "blobs" / ("sha256-" + DIGEST)
-            pid, initial = runner(server, weight)
-            print("Sole pinned manifest loaded at 4096 tokens with zero reported VRAM", flush=True)
-            env = dict(os.environ, RLQ_RESIDENCY_HOME=str(root), RLQ_RESIDENCY_PID=str(server.pid),
-                       RLQ_RESIDENCY_RUNNER=str(pid), RLQ_RESIDENCY_WEIGHT=str(weight),
-                       RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
-            with observe(observer, pid) as (before_task, finish):
-                assert runner(server, weight)[0] == pid
-                result = subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "rlq-actions",
-                    "--features", "https", "--lib", "brain::evaluation::provider::live_cpu_preflight",
-                    "--", "--exact", "--ignored"], env=env, text=True, capture_output=True, timeout=240)
-                if result.returncode or "1 passed" not in result.stdout:
-                    raise RuntimeError("CPU preflight failed. Check service identity, mapped weights and case outcome.")
-                current, final = runner(server, weight)
-                assert pid == current and snapshot() == before
-                _, peak = finish()
-                assert runner(server, weight)[0] == pid
-            print(f"One inventory inspection through CPU adapter. Runner RSS before/after {initial}/{final} KiB.")
-        finally:
-            load(server, tag, False)
-        deadline = time.monotonic() + 15
-        while gallery._inventory("/api/ps"):
-            assert time.monotonic() < deadline
-            time.sleep(.1)
-        own(server)
-        assert snapshot() == before and fingerprint(models / "blobs" / ("sha256-" + DIGEST)) == pin
+        seen = set()
+        for trial in range(1, 4):
+            assert gallery._inventory("/api/ps") == []
+            load(server, tag, True)
+            try:
+                row, = gallery._inventory("/api/ps")
+                assert row["name"] == row["model"] == tag and row["digest"] == digest
+                assert row["context_length"] == 4096 and type(row["size_vram"]) is int and row["size_vram"] == 0
+                weight = models / "blobs" / ("sha256-" + DIGEST)
+                pid, initial = runner(server, weight)
+                print("Sole pinned manifest loaded at 4096 tokens with zero reported VRAM", flush=True)
+                env = dict(os.environ, RLQ_RESIDENCY_HOME=str(root), RLQ_RESIDENCY_PID=str(server.pid),
+                           RLQ_RESIDENCY_RUNNER=str(pid), RLQ_RESIDENCY_WEIGHT=str(weight),
+                           RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
+                with observe(observer, pid) as (before_task, finish):
+                    assert runner(server, weight)[0] == pid
+                    identity = sha256(f"{RUNNER_HASH}:{pid}:{before_task[2]}:{before_task[3]}".encode()).digest()
+                    assert identity not in seen
+                    seen.add(identity)
+                    result = subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "rlq-actions",
+                        "--features", "https", "--lib", "brain::evaluation::provider::live_cpu_preflight",
+                        "--", "--exact", "--ignored"], env=env, text=True, capture_output=True, timeout=240)
+                    if result.returncode or "1 passed" not in result.stdout:
+                        raise RuntimeError("CPU preflight failed. Check service identity, mapped weights and case outcome.")
+                    current, final = runner(server, weight)
+                    assert pid == current and snapshot() == before
+                    _, peak, _, _ = finish()
+                    assert runner(server, weight)[0] == pid
+                print(f"One inventory inspection through CPU adapter. Runner RSS before/after {initial}/{final} KiB.")
+            finally:
+                load(server, tag, False)
+            deadline = time.monotonic() + 15
+            while True:
+                own(server)
+                children = subprocess.run(["/usr/bin/pgrep", "-P", str(server.pid)], capture_output=True, timeout=5)
+                assert children.returncode in (0, 1) and not children.stderr
+                if not gallery._inventory("/api/ps") and children.returncode == 1:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                assert time.monotonic() < deadline
+                time.sleep(.1)
+            own(server)
+            assert snapshot() == before and fingerprint(models / "blobs" / ("sha256-" + DIGEST)) == pin
+            print(f"Trial {trial} runner lifetime peak {peak} bytes including preload ({before_task[1]} before case).", flush=True)
     assert fingerprint(source) == pin
-    print(f"Runner lifetime peak through preflight {peak} bytes, including preload ({before_task[1]} bytes before case).")
     print("Unloaded. Files unchanged. No CPU qualification.")

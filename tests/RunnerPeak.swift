@@ -15,7 +15,13 @@ func report(_ task: mach_port_t, _ pid: pid_t) {
     }
     guard status == KERN_SUCCESS, count == words, info.resident_size > 0,
           info.resident_size_max >= info.resident_size else { exit(4) }
-    print(info.resident_size, info.resident_size_max)
+    var process = proc_bsdinfo()
+    let bytes = Int32(MemoryLayout<proc_bsdinfo>.size)
+    guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &process, bytes) == bytes,
+          process.pbi_pid == UInt32(pid), process.pbi_start_tvsec > 0,
+          process.pbi_start_tvusec < 1_000_000,
+          pid_for_task(task, &current) == KERN_SUCCESS, current == pid else { exit(6) }
+    print(info.resident_size, info.resident_size_max, process.pbi_start_tvsec, process.pbi_start_tvusec)
     fflush(stdout)
 }
 

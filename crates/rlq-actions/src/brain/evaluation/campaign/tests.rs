@@ -8,6 +8,7 @@ struct Host {
     reserved: Vec<String>,
     rows: usize,
     attempts: Vec<Value>,
+    requests: usize,
     replies: usize,
     releases: usize,
     interrupted: bool,
@@ -20,6 +21,7 @@ impl Observer for Host {
         Ok(())
     }
     fn request(&mut self, request: &Request) -> Result<()> {
+        self.requests += 1;
         assert_eq!(
             request.body.get("options"),
             Some(&json!({"num_gpu":0,"temperature":0,"num_ctx":4096,"use_mmap":true}))
@@ -48,6 +50,7 @@ impl Observer for Host {
 }
 impl CpuHost for Host {
     fn select(&mut self, pin: &CpuTrial) -> Result<CpuTarget> {
+        assert_eq!(self.selections, self.releases);
         self.selections += 1;
         Ok(CpuTarget {
             model: "demo".into(),
@@ -60,11 +63,25 @@ impl CpuHost for Host {
             } else {
                 pin.content_sha256.clone()
             },
-            runtime_sha256: "c".repeat(64),
+            runtime_sha256: if self.failure == Some("target") && self.selections == 2 {
+                "d".repeat(64)
+            } else {
+                "c".repeat(64)
+            },
             hardware_class: "test-only".into(),
             installed_bytes: pin.weight_bytes,
             context: 4096,
         })
+    }
+    fn runner_identity(&self) -> Result<[u8; 32]> {
+        assert_eq!(self.selections, self.releases + 1);
+        let generation = match self.failure {
+            Some("zero") => 0,
+            Some("reused") => 1,
+            Some("replaced") if self.replies > 0 => 255,
+            _ => u8::try_from(self.selections).map_err(|_| Fault::Invalid)?,
+        };
+        Ok([generation; 32])
     }
     fn verify(&self, _: &CpuTarget) -> Result<()> {
         if self.failure == Some("changed") && self.replies > 0 {
@@ -99,6 +116,10 @@ impl CpuHost for Host {
     }
     fn release(&mut self) -> Result<()> {
         self.releases += 1;
+        assert_eq!(self.selections, self.releases);
+        if self.failure == Some("release") {
+            return Err(Fault::Storage);
+        }
         Ok(())
     }
 }
@@ -164,11 +185,31 @@ fn refuses_restart(scope: &Look, directory: &Directory) -> Result<()> {
 }
 
 fn completed(directory: &Directory, host: &Host) -> Result<()> {
+    assert_eq!((host.selections, host.releases, host.requests), (6, 6, 600));
     let journal = directory.child("cpu-campaign")?;
+    let mut runners = std::collections::BTreeSet::new();
     assert!(persisted(&journal, "complete.json")?.is_object());
     for (index, run) in host.attempts.iter().enumerate() {
         let attempt = index + 1;
-        journal.read(&format!("{attempt}-reserved.json"))?;
+        let reservation = persisted(&journal, &format!("{attempt}-reserved.json"))?;
+        let digest = reservation
+            .get("runner_digest")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Damage)?;
+        let generation = u8::try_from(attempt).map_err(|_| Fault::Invalid)?;
+        assert_eq!(digest, records::digest(&[generation; 32]));
+        assert!(runners.insert(digest.to_owned()));
+        assert_eq!(reservation.get("run_id"), run.get("run_id"));
+        assert_eq!(reservation.get("environment"), run.get("environment"));
+        let settings = run.pointer("/environment/settings").ok_or(Fault::Damage)?;
+        assert_eq!(settings.get("use_mmap"), Some(&json!(true)));
+        assert_eq!(settings.get("think"), Some(&json!(false)));
+        assert_eq!(
+            settings.get("peak_method"),
+            Some(&json!("dedicated_runner_lifetime_rss"))
+        );
+        let public = run.to_string();
+        assert!(!public.contains("runner_digest") && !public.contains(digest));
         assert_eq!(
             &persisted(&journal, &format!("{attempt}-committed.json"))?,
             run
@@ -197,6 +238,8 @@ pub(crate) fn exercise(scope: &Look, root: &std::path::Path) -> Result<()> {
     let root = Directory::absolute(root)?;
     for (failure, expected) in [
         ("weight", Fault::Changed),
+        ("zero", Fault::Changed),
+        ("replaced", Fault::Changed),
         ("gpu", Fault::Restricted),
         ("changed", Fault::Changed),
         ("cancel", Fault::Cancelled),
@@ -214,13 +257,15 @@ pub(crate) fn exercise(scope: &Look, root: &std::path::Path) -> Result<()> {
         assert_eq!(host.selections, 1);
         assert_eq!(host.releases, 1);
         assert!(host.attempts.is_empty());
-        assert_eq!(host.interrupted, failure != "weight");
-        assert_eq!(host.replies, usize::from(failure != "weight"));
+        let started = !matches!(failure, "weight" | "zero");
+        assert_eq!(host.interrupted, started);
+        assert_eq!(host.requests, usize::from(started));
+        assert_eq!(host.replies, usize::from(started));
         refuses_restart(scope, &directory)?;
         let journal = directory.child("cpu-campaign")?;
         assert!(journal.read("complete.json").is_err());
         assert!(journal.read("1-committed.json").is_err());
-        if failure != "weight" {
+        if started {
             journal.read("1-reserved.json")?;
             journal.read("1-interrupted.json")?;
         }
@@ -232,12 +277,35 @@ pub(crate) fn exercise(scope: &Look, root: &std::path::Path) -> Result<()> {
             assert!(journal.read("1-002.json").is_err());
         }
     }
+    // No second prompt series, even when the first attempt scored poorly.
+    for (failure, expected, selections) in [
+        ("reused", Fault::Changed, 2),
+        ("target", Fault::Changed, 2),
+        ("release", Fault::Storage, 1),
+    ] {
+        let directory = root.mkdir(failure)?;
+        let mut host = Host {
+            failure: Some(failure),
+            ..Host::default()
+        };
+        assert_eq!(
+            exercise_mode(scope, &mut host, &directory).err(),
+            Some(expected)
+        );
+        assert_eq!((host.selections, host.releases), (selections, selections));
+        assert_eq!((host.requests, host.replies, host.rows), (100, 100, 100));
+        assert_eq!(host.reserved.len(), 1);
+        let journal = directory.child("cpu-campaign")?;
+        assert!(journal.read("2-reserved.json").is_err());
+        assert!(journal.read("complete.json").is_err());
+        refuses_restart(scope, &directory)?;
+    }
     let mut host = Host::default();
     let directory = root.mkdir("completed")?;
     let draft = exercise_mode(scope, &mut host, &directory)?;
     assert_eq!(
         (host.attempts.len(), host.rows, host.replies, host.releases),
-        (6, 600, 600, 2)
+        (6, 600, 600, 6)
     );
     assert!(!host.interrupted);
     refuses_restart(scope, &directory)?;
@@ -317,7 +385,7 @@ fn loopback_campaign() -> Result<()> {
     }
     assert_eq!(
         (host.attempts.len(), host.rows, host.replies, host.releases),
-        (6, 600, 600, 2)
+        (6, 600, 600, 6)
     );
     assert!(!host.interrupted);
     completed(&directory, &host)?;

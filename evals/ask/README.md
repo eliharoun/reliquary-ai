@@ -57,7 +57,15 @@ digest after validation. This private audit directory has no signing or
 execution authority. Keep it separate from the two-file signed evidence
 directory described below.
 
-1. In `select`, identify the approved GGUF, revision and quantisation from
+1. For each attempt, `select` starts a fresh runner. The host must return
+   a stable, nonzero 32-byte `runner_identity` bound to that process lifetime.
+   Use a held process handle and a fingerprint of the executable, PID and
+   kernel creation identity. Never generate an arbitrary token per call.
+   Only the private reservation contains the fingerprint digest. The
+   signed settings record the peak method, mapping and thinking options
+   and omit all process identifiers. Keep the target
+   and environment identical across all three attempts for each model.
+   Identify the approved GGUF, revision and quantisation from
    the supplied pin. Independently verify the weight bytes, loaded model
    mapping, runtime digest, process ownership, CPU-only isolation, installed
    size and hardware class. Return the exact resident tag, context and
@@ -82,14 +90,15 @@ directory described below.
 4. Inspect the final request in `Observer::request`, including temperature
    zero, zero GPU layers and the selected context. Observe effects and
    classify replies independently. Preserve each trace row before the next
-   case. Measure peak resident bytes across the attempt. When using a
-   process lifetime peak, start a fresh verified runner per attempt.
+   case. Record the dedicated runner’s lifetime peak resident bytes through
+   the final case, including preload.
    Successive readings from one reused runner cannot establish a separate
    peak for each attempt. Never subtract lifetime peaks. The collector
    measures elapsed milliseconds including monitoring.
 5. In `commit`, retain the entire run even if its score failed. On an
    interrupted attempt, `interrupt` must mark the reservation incomplete.
-   In `release`, clean up the approved session. A failure in collection or
+   In `release`, stop the selected runner and confirm its exit before
+   another selection. A failure in collection or
    cleanup prevents a complete draft from being returned.
 6. Independently verify the journal and the exact bytes returned by
    `UnsignedEvaluation::bytes()` before signing. The draft contains only

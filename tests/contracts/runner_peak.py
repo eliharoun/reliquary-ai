@@ -18,13 +18,15 @@ def build(root):
 def sample(observer):
     if not select.select([observer.stdout], [], [], 10)[0]:
         raise TimeoutError("Mac task observation timed out")
-    line = observer.stdout.readline(64)
+    line = observer.stdout.readline(96)
     if not line.endswith(b"\n"):
         raise RuntimeError("Missing Mac task observation")
-    current, peak = map(int, line.split())
+    current, peak, seconds, micros = map(int, line.split())
     if not 0 < current <= peak < 1 << 64:
         raise RuntimeError("Invalid Mac task observation")
-    return current, peak
+    if not 0 < seconds < 1 << 64 or not 0 <= micros < 1_000_000:
+        raise RuntimeError("Invalid runner creation time")
+    return current, peak, seconds, micros
 
 
 @contextmanager
@@ -40,7 +42,7 @@ def observe(binary, pid):
                 observer.stdin.write(b"\n")
                 observer.stdin.close()
                 final = sample(observer)
-                if observer.wait(timeout=5) != 0 or observer.stdout.read(1) or final[1] < initial[1]:
+                if observer.wait(timeout=5) != 0 or observer.stdout.read(1) or final[1] < initial[1] or final[2:] != initial[2:]:
                     raise RuntimeError("Incomplete runner peak observation")
                 return final
 

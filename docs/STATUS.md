@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Require distinct monitored runner lifetimes for CPU attempts · 30 December 2026
+
+D763 Three live repetitions of v1-001 on the same pinned Qwen3.5 import used distinct signed runner lifetimes. Kernel peaks including preload were 2945990656, 2946039808 and 2945990656 bytes. Confirmed exit between attempts and removed the disposable vault. Workspace 730 passed, 71 ignored. Reused and replaced runners, changed targets, failed release, six synthetic runs with 1800 loopback exchanges, independent scorer, restart, ephemeral signature, observer spike and exit, format, Clippy, language, policy, schema, deny and diff checks passed. These short real preflights do not establish monitored 100-case scores or qualify either candidate.
+
 ## 4.6 • Measure dedicated Mac runner lifetime RSS through the CPU preflight · 30 December 2026
 
 D762 Fresh gallery download and Qwen3.5 2B preflight on Apple silicon with Ollama 0.35.1 passed. The runner lifetime peak was 2946236416 bytes through case v1-001, including preload. Separate checks captured a released 64 MiB spike and rejected a stopped task. Workspace 730 passed, 71 ignored. Format, Clippy, schema, language, policy, deny, workflow parse and diff checks passed. Hosted Mac verification, per-attempt CPU campaign observation and gates remain pending.

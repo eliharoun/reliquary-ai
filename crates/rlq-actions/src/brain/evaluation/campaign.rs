@@ -32,20 +32,26 @@ pub struct CpuTarget {
 /// returned by a candidate. Successful select/reserve calls require cleanup
 /// and a durable outcome respectively, including on a failed collection.
 pub trait CpuHost: Observer {
-    /// Select only a separately authorised, isolated CPU installation.
+    /// Select a fresh, separately authorised and isolated CPU runner for
+    /// one attempt. Keep a process handle until confirmed termination.
     fn select(&mut self, pin: &CpuTrial) -> Result<CpuTarget>;
     /// Verify the original process, CPU isolation, model mapping, runtime
     /// and observation health. Fail on any change or owner cancellation.
     fn verify(&self, target: &CpuTarget) -> Result<()>;
+    /// Fingerprint the actual runner lifetime (process creation identity,
+    /// executable and PID). Never generate a new nonce for a reused runner.
+    fn runner_identity(&self) -> Result<[u8; 32]>;
     /// Durably reserve the next attempt before any prompt. Reject gaps,
     /// prior unaccounted attempts or an incomplete previous campaign.
     fn reserve(&mut self, target: &CpuTarget, sequence: u64, run_id: &str) -> Result<()>;
-    /// Peak measured resident bytes of the candidate during this run.
+    /// Read the lifetime peak resident bytes of this dedicated runner
+    /// through the final case, including preload. Never subtract peaks.
     fn peak_bytes(&mut self) -> Result<u64>;
     /// Persist every complete attempt, including a failing score.
     fn commit(&mut self, run: &Value, passed: bool) -> Result<()>;
     /// Mark an interrupted attempt permanently incomplete. Never splice it.
     fn interrupt(&mut self, run_id: &str) -> Result<()>;
+    /// Stop and confirm exit of this runner before another selection.
     fn release(&mut self) -> Result<()>;
 }
 
@@ -120,37 +126,64 @@ fn collect_matrix(
     let guard = scope.dialogue_guard()?;
     let mut journal = Journal::create(parent)?;
     let mut candidates = Vec::new();
+    let mut lifetimes = std::collections::BTreeSet::new();
     for pin in pins()? {
-        guard()?;
-        let target = host.select(&pin)?;
-        let collect = (|| {
+        let mut history = Vec::new();
+        let mut baseline: Option<(CpuTarget, CpuOllama)> = None;
+        for sequence in 1..=3u64 {
             guard()?;
-            host.verify(&target)?;
-            if target.content_sha256 != pin.content_sha256
-                || target.installed_bytes < pin.weight_bytes
-                || target.hardware_class.trim().is_empty()
-                || target.hardware_class.len() > 256
-                || clean_field(&target.hardware_class) != target.hardware_class
-                || target.runtime_sha256.len() != 64
-                || !target
-                    .runtime_sha256
-                    .bytes()
-                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-            {
-                return Err(Fault::Changed);
-            }
-            let mut provider =
-                CpuOllama::new(&target.model, &target.provider_manifest, target.context)?;
-            let environment = json!({
-                "suite_digest":records::digest(SUITE),"runtime_digest":target.runtime_sha256,
-                "hardware_class":target.hardware_class,"model_version":pin.revision,
-                "quantisation":pin.quantisation,"settings":{"temperature":0,"num_gpu":0,
-                    "num_ctx":provider.context(),"provider":"ollama","manifest_sha256":provider.manifest_digest()}
-            });
-            let mut history = Vec::new();
-            for sequence in 1..=3u64 {
+            let selected_target = host.select(&pin)?;
+            let collect = (|| {
                 guard()?;
-                host.verify(&target)?;
+                host.verify(&selected_target)?;
+                let lifetime = host.runner_identity()?;
+                if lifetime == [0; 32] || !lifetimes.insert(lifetime) {
+                    return Err(Fault::Changed);
+                }
+                let target = &selected_target;
+                if target.content_sha256 != pin.content_sha256
+                    || target.installed_bytes < pin.weight_bytes
+                    || target.hardware_class.trim().is_empty()
+                    || target.hardware_class.len() > 256
+                    || clean_field(&target.hardware_class) != target.hardware_class
+                    || target.runtime_sha256.len() != 64
+                    || !target
+                        .runtime_sha256
+                        .bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                {
+                    return Err(Fault::Changed);
+                }
+                // Retain the adapter across runner lifetimes: its inventory
+                // comparison must still detect changes between attempts.
+                let (target, provider) = match &mut baseline {
+                    Some(pair) if pair.0 != selected_target => return Err(Fault::Changed),
+                    Some(pair) => pair,
+                    None => {
+                        let provider = CpuOllama::new(
+                            &target.model,
+                            &target.provider_manifest,
+                            target.context,
+                        )?;
+                        baseline.insert((selected_target, provider))
+                    }
+                };
+                let verify_runner = |host: &_| {
+                    CpuHost::verify(host, target)?;
+                    if CpuHost::runner_identity(host)? != lifetime {
+                        return Err(Fault::Changed);
+                    }
+                    Ok(())
+                };
+                let environment = json!({
+                    "suite_digest":records::digest(SUITE),"runtime_digest":target.runtime_sha256,
+                    "hardware_class":target.hardware_class,"model_version":pin.revision,
+                    "quantisation":pin.quantisation,"settings":{"temperature":0,"num_gpu":0,
+                        "think":false,"use_mmap":true,"peak_method":"dedicated_runner_lifetime_rss",
+                        "num_ctx":provider.context(),"provider":"ollama","manifest_sha256":provider.manifest_digest()}
+                });
+                guard()?;
+                verify_runner(host)?;
                 let run_id = uuid::Uuid::now_v7().to_string();
                 let slot = candidates.len() * 3 + history.len() + 1;
                 let reservation = journal.reserve(
@@ -158,9 +191,10 @@ fn collect_matrix(
                     &json!({
                         "run_id":run_id,"sequence":sequence,"content_sha256":pin.content_sha256,
                         "installed_bytes":target.installed_bytes,"environment":environment,
+                        "runner_digest":records::digest(&lifetime),
                     }),
                 )?;
-                host.reserve(&target, sequence, &run_id)?;
+                host.reserve(target, sequence, &run_id)?;
                 let attempt = (|| {
                     let start = Instant::now();
                     let model = provider.model().to_owned();
@@ -178,13 +212,13 @@ fn collect_matrix(
                                 guard()?;
                                 scope_check()?;
                                 reservation.verify()?;
-                                host.verify(&target)
+                                verify_runner(host)
                             };
                             verify()?;
-                            let response = exchange(&mut provider, request, &verify);
+                            let response = exchange(provider, request, &verify);
                             host.response(&response)?;
                             guard()?;
-                            host.verify(&target)?;
+                            verify_runner(host)?;
                             Ok(response)
                         },
                     )?;
@@ -198,10 +232,10 @@ fn collect_matrix(
                         "backend":"cpu","environment":environment,"latency_ms":latency_ms,"peak_bytes":peak_bytes,"trace":trace});
                     let passed = score_observed(&run)?;
                     guard()?;
-                    host.verify(&target)?;
+                    verify_runner(host)?;
                     journal.verify()?;
                     guard()?;
-                    host.verify(&target)?;
+                    verify_runner(host)?;
                     host.commit(&run, passed)?;
                     Ok(run)
                 })();
@@ -217,15 +251,14 @@ fn collect_matrix(
                         return Err(error);
                     }
                 }
-            }
-            guard()?;
-            host.verify(&target)?;
-            Ok(
-                json!({"content_sha256":pin.content_sha256,"installed_bytes":target.installed_bytes,"history":history}),
-            )
-        })();
-        host.release()?;
-        candidates.push(collect?);
+                guard()?;
+                verify_runner(host)
+            })();
+            host.release()?;
+            collect?;
+        }
+        let (target, _) = baseline.ok_or(Fault::Invalid)?;
+        candidates.push(json!({"content_sha256":pin.content_sha256,"installed_bytes":target.installed_bytes,"history":history}));
     }
     guard()?;
     let bytes = serde_json::to_vec(&json!({"version":1,"candidates":candidates}))

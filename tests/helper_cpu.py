@@ -89,9 +89,17 @@ def exercise(root, signed):
     journal = root / "cpu-campaign"
     assert len(list(journal.iterdir())) == 613
     assert load(journal / "complete.json") == {"evidence_sha256": sha256(raw).hexdigest()}
+    lifetimes = set()
     for slot, run in enumerate(runs, 1):
         assert load(journal / f"{slot}-committed.json") == run
         reservation = load(journal / f"{slot}-reserved.json")
+        identity = reservation["runner_digest"]
+        assert len(identity) == 64 and bytes.fromhex(identity).hex() == identity
+        assert identity not in lifetimes and identity.encode() not in raw
+        lifetimes.add(identity)
+        settings = run["environment"]["settings"]
+        assert settings["use_mmap"] is True and settings["think"] is False
+        assert settings["peak_method"] == "dedicated_runner_lifetime_rss"
         assert all(reservation[key] == run[key] for key in
                    ("run_id", "sequence", "content_sha256", "environment"))
     print("Fresh observer refused completed and interrupted histories without contacting the provider.")
