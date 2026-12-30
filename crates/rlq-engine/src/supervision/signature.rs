@@ -203,6 +203,9 @@ fn verify_images(
     guard()
 }
 
+#[cfg(all(test, target_arch = "aarch64"))]
+mod diagnostic;
+
 // Keep this separate from the ad hoc compiler fixture. The signed image is
 // only a publisher control, never an approved release or a launch candidate.
 #[cfg(all(test, target_arch = "aarch64"))]
@@ -246,13 +249,30 @@ fn offline_developer_id_control() -> Result<(), Box<dyn std::error::Error>> {
     let images = verify_quantizer_images(&tree, &root, &files, TEAM, stable);
     let mismatch = verify_quantizer_images(&tree, &root, &files, WRONG, stable);
     stable()?;
+    let failure = if integrity.is_err() {
+        Some("offline signature integrity control unavailable")
+    } else if publisher.is_err() || images.is_err() {
+        Some("offline publisher control unavailable")
+    } else if !matches!(other, Err(e) if e.kind() == DENY)
+        || !matches!(mismatch, Err(e) if e.kind() == DENY)
+    {
+        Some("wrong publisher control did not return permission denied")
+    } else {
+        None
+    };
+    // Supplemental observations cannot turn a failure into a pass.
+    let report = failure.map(|reason| {
+        let phases = diagnostic::inspect(&code.program().path, TEAM, WRONG, stable)
+            .map_err(|error| error.kind());
+        format!("{reason} {phases:?}")
+    });
+    let unchanged = stable();
     tree.remove()?;
     assert!(!root.try_exists()?);
-    assert!(matches!(other, Err(e) if e.kind() == DENY));
-    assert!(matches!(mismatch, Err(e) if e.kind() == DENY));
-    integrity.map_err(|_| "offline signature integrity control unavailable")?;
-    publisher.map_err(|_| "offline server publisher control unavailable")?;
-    images.map_err(|_| "offline image publisher control unavailable")?;
+    unchanged?;
+    if let Some(message) = report {
+        return Err(message.into());
+    }
     Ok(())
 }
 

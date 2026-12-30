@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Separate offline signing diagnostics from publisher approval · 30 December 2026
+
+D738 Reproduced D732 exit 101 before and after instrumentation. Pinned display succeeded with authority unavailable. All three verification observations exited 1 with invalid signature. Root cause unresolved and launch blocked. Category test and ad hoc contract passed. Two process tests failed inside the outer sandbox. With a clean descriptor set outside it, engine 108 passed and 19 ignored. Engine Clippy, format, policy and diff passed. Workspace and schema not repeated for this test-only change.
+
 ## 1.4 • Request automatic inheritance in private Windows test profiles · 30 December 2026
 
 D737 Hosted Windows job 163079431268 failed eight metadata cases with PermissionDenied at a shared ACL checkpoint. Cause unconfirmed. Portable promotion 7, evidence parser 14, focused vault ACL, Windows MSVC cross-Clippy for both targets, workspace Clippy, format, policy, schema and diff checks passed. Dependency check passed on unchanged graph. Full workspace tests not repeated due to disk reserve. Native Windows and acceptance pending.

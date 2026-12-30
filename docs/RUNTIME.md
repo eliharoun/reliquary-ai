@@ -918,7 +918,16 @@ cargo test --offline --locked -p rlq-engine --lib \
 
 Require **one passed test**. A zero-test run on another architecture provides no evidence. The test verifies the pinned digest during staging and checks that the private file stays at mode 0600. It exercises both server and image-set checks with the expected team and an unrelated team and checks cleanup. The command fails if the expected publisher cannot be verified or the unrelated team succeeds.
 
-An integrity control failure means the offline verifier could not confirm the signed control even before a team match could establish publisher identity. A missing or different local build also blocks the trial at setup. Keep launch disabled in either case. A successful check outside the sandbox cannot substitute for this result. The Apple silicon trial on 30 December 2026 stopped at the offline integrity check. The exact cause remains unknown.
+An integrity control failure means the offline verifier could not confirm the signed control even before a team match could establish publisher identity. A missing or different local build also blocks the trial at setup. Keep launch disabled in either case. A successful check outside the sandbox cannot substitute for this result. On failure the test runs four additional observations against the same staged file under the same sandbox. It reports only the phase, exit code and a fixed category from up to 4 KiB of diagnostics per invocation. These observations cannot authorise launch. The Apple silicon trial on 30 December 2026 reported the following results.
+
+| Phase | Exit | Category |
+| --- | --- | --- |
+| Display signature metadata | 0 | authority-unavailable |
+| Verify designated requirement | 1 | invalid-signature |
+| Verify expected team | 1 | invalid-signature |
+| Verify unrelated team | 1 | invalid-signature |
+
+The last result cannot establish that the verifier distinguished the teams. The designated check already failed. The exact cause remains unknown.
 
 Keep the cache and staged libraries at 0600. The private Apple Silicon watcher starts with a separate 0600 session server. It verifies the selected bytes and probes isolation with the trusted worker while the server is still data. Only after the entire staged set passes the publisher checks may the watcher request owner read and execute (0500) on the session server. Require the signed program role, the exact staged identity, the llama-server leaf, a thin arm64 Mach-O executable header and the approved digest. Check the digest on the open file before and after the mode change, honour cancellation and recheck the complete session tree. Permit no further copies or second activation. The filesystem operation changes permissions only. The private watcher owns the trust decision.
 
