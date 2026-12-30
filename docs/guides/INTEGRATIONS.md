@@ -121,10 +121,17 @@ Add `--connected-drive` to preview a link instead. A link requires the drive
 to stay attached. Both modes are previews. Neither creates a folder, copies
 a file or runs LM Studio.
 
-On Apple Silicon an Ollama preview also checks the CLI in
-`/Applications/Ollama.app` against the exact build tested with an isolated
-import. A match shows `tested_cli_version`. This check never starts Ollama,
-connects to a server or authorizes an import. Use the separate command below to request an import.
+On Apple silicon, Reliquary AI checks the `ollama` command and its
+`llama-server` runner in `/Applications/Ollama.app/Contents/Resources`.
+The preview shows the tested version (`tested_cli_version` in JSON) only
+when both files match the tested build. It runs neither file and makes no
+connection. Verify the running service separately.
+
+**If Ollama updates during a session**, check the service and loaded model
+again. Replacing either executable can invalidate an open review or chat,
+even if you reinstall the same version. Repeat the file comparison and
+approve a new request. For a pending memory change, check Ollama’s current
+state before retrying.
 
 ## Ask a running app for its model list
 
@@ -159,7 +166,7 @@ Reliquary AI compares the local file with your archive and checks the reported p
 
 ## Import into local Ollama
 
-The HTTPS build on Apple Silicon supports the tested Ollama 0.35.1 CLI.
+The HTTPS build on Apple silicon requires both executables from the tested Ollama 0.35.1 build.
 Start your trusted local service separately. Confirm it listens on
 `127.0.0.1:11434`, cloud forwarding is disabled and the folder is its
 existing private models root on APFS with a user-owned `blobs` directory.
@@ -176,7 +183,7 @@ Choose one intact, confirmed single-file chat GGUF that fits the host.
 4. Check the folder, new tag, weight digest and peak space. Cancel is selected by default. To proceed, type `127.0.0.1:11434` exactly and choose **Import into Ollama**.
 5. Keep the drive connected until verification finishes. On the receipt, choose **Manage Ollama memory** to check the new tag and compare its weights offline. This can take a while for large models. Review the context length before confirming a load. If you close the receipt or the shortcut is unavailable, use the displayed tag to [find the model again](#load-or-unload-an-ollama-import).
 
-If the folder button is missing, check that offline mode is off, the storage estimate found a supported GGUF and the tested CLI version appears. A library comparison offers different actions. Return to the estimate to start a new import.
+If the folder button is missing, check that offline mode is off, the storage estimate found a supported GGUF and the tested Ollama version appears. A library comparison offers different actions. Return to the estimate to start a new import.
 
 ### From the terminal
 

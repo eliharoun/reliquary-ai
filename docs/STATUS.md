@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Verify both Ollama executables and reject changed session files · 30 December 2026
+
+D786 Command alone failed the new regression before implementation. Both images passed replacement, link, mode and digest cases. Isolated signed Ollama import, deterministic GGUF terminal and native replies, Chrome reset, scoped Ask, unload and runner exit passed. Offline provider comparisons, synthetic CLI memory, 111 gallery tests, workspace 739 passed with 73 ignored, Linux x64 and arm64 and Intel Mac engine cross-Clippy, native Clippy, formatting, policy, language, schema, dependency and diff checks passed. Hostile replacement used disposable fixtures only. Ubuntu ARM run 52771586828 passed signed generation, diagnostic consent and comparison handoffs. Bundled runtime, hardware and gates pending.
+
 ## 2.7 • Find an existing Ollama import for terminal chat and memory management · 30 December 2026
 
 D785 Parser regression failed before implementation. Offline parity, damaged blob, partial and duplicate search, conflict, no-write, synthetic memory and cancellation checks passed. First live trial stopped before launch on a busy port. After it cleared, signed isolated Ollama with the deterministic GGUF passed shortcut load and unload, runner exit, explicit and shortcut terminal replies, private Chrome chat and native gallery shutdown. Workspace 739 passed and 73 ignored. Both Linux and Intel Mac offline cross-Clippy, native Clippy, formatting, language, policy, schema, dependency and diff passed. Run 52770169614 separately confirmed signed generation handoff on Ubuntu x64 and arm64. Bundled engine execution, hardware and gates remain pending.

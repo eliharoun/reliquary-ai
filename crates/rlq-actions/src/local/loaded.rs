@@ -97,7 +97,7 @@ pub struct DesktopLoaded {
     target: Target,
     inventory_used: bool,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    tested_ollama: bool,
+    installation: Option<rlq_engine::provider::OllamaInstallation>,
 }
 
 fn disabled() -> bool {
@@ -141,6 +141,17 @@ impl Context {
         };
         let local = self.local(false)?.ok_or(Fault::Changed)?;
         let pin = Stamp::read(&local.read(&format!("{}-{model}.pin", vault.id))?)?;
+        // Keep inventory-only inquiries available even without a tested installation.
+        // A later installation can only qualify through a fresh comparison.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let installation = if matches!(target, Target::Ollama { .. })
+            && report.provider.as_ref().is_some_and(|p| {
+                p.installation_checked && p.tested_cli_version.as_deref() == Some("0.35.1")
+            }) {
+            rlq_engine::provider::OllamaInstallation::capture()
+        } else {
+            None
+        };
         let token = DesktopLoaded {
             id: Uuid::now_v7().to_string(),
             created: Instant::now(),
@@ -158,9 +169,7 @@ impl Context {
             target,
             inventory_used: false,
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            tested_ollama: report.provider.as_ref().is_some_and(|p| {
-                p.installation_checked && p.tested_cli_version.as_deref() == Some("0.35.1")
-            }),
+            installation,
         };
         token.verify(self)?;
         Ok((report, Some(token)))
@@ -168,6 +177,14 @@ impl Context {
 }
 
 impl DesktopLoaded {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn verify_installation(&self) -> Result<()> {
+        if !self.installation.ok_or(Fault::Unsupported)?.unchanged() {
+            return Err(Fault::Changed);
+        }
+        Ok(())
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -234,14 +251,16 @@ impl DesktopLoaded {
         confirmation: &str,
     ) -> Result<(Self, Value)> {
         use rlq_engine::provider::{Mode, tested_cli};
-        if !self.tested_ollama
+        if self.installation.is_none()
             || !matches!(self.target, Target::Ollama { .. })
             || ollama::port() != 11434
             || tested_cli(Mode::Ollama) != Some("0.35.1")
         {
             return Err(Fault::Restricted);
         }
+        self.verify_installation()?;
         let mut report = self.inventory(cx, id, drive, model, "ollama", confirmation)?;
+        self.verify_installation()?;
         self.inventory_used = true;
         self.id = Uuid::now_v7().to_string();
         report.as_object_mut().ok_or(Fault::Invalid)?.insert(

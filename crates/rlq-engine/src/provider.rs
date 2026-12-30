@@ -158,15 +158,10 @@ pub fn tested_cli(mode: Mode) -> Option<&'static str> {
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        if matches_cli(
-            std::path::Path::new("/Applications/Ollama.app/Contents/Resources"),
-            49_959_984,
-            "5f0e245e8369a66b7b24654c51c8ec95f3eab9a1e263f6e95e20d2d4374b8e26",
-        ) == Some(true)
-        {
-            return Some("0.35.1");
-        }
+        OllamaInstallation::capture()?;
+        Some("0.35.1")
     }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     None
 }
 
@@ -174,59 +169,7 @@ pub fn tested_cli(mode: Mode) -> Option<&'static str> {
     all(target_os = "macos", target_arch = "aarch64"),
     all(test, target_os = "linux")
 ))]
-fn matches_cli(folder: &std::path::Path, size: u64, hash: &str) -> Option<bool> {
-    use rlq_vault::fsx::{Directory, Stamp};
-    use std::os::unix::fs::MetadataExt;
-    let dir = Directory::absolute(folder).ok()?;
-    let file = dir.read("ollama").ok()?;
-    let before = Stamp::read(&file).ok()?;
-    let mode = file.metadata().ok()?.mode();
-    if before.len != size || mode & 0o100 == 0 || mode & 0o6022 != 0 {
-        return None;
-    }
-    crate::archive::readback(&file, size, Some(hash)).ok()?;
-    let fresh = Directory::absolute(folder).ok()?;
-    Some(
-        dir.identity() == fresh.identity()
-            && Stamp::read(&file).ok()? == before
-            && Stamp::read(&fresh.read("ollama").ok()?).ok()? == before,
-    )
-}
+mod installation;
 
-#[cfg(all(
-    test,
-    any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux")
-))]
-#[test]
-fn installed_cli_needs_exact_regular_executable() -> std::io::Result<()> {
-    use std::{
-        fs,
-        os::unix::fs::{PermissionsExt, symlink},
-    };
-    let mut nonce = [0; 16];
-    getrandom::fill(&mut nonce).map_err(|_| std::io::ErrorKind::Other)?;
-    let dir = std::env::temp_dir()
-        .canonicalize()?
-        .join(rlq_vault::records::digest(&nonce));
-    fs::create_dir(&dir)?;
-    let path = dir.join("ollama");
-    let expected = rlq_vault::records::digest(b"inert");
-    let matched = || matches_cli(&dir, 5, &expected) == Some(true);
-    assert!(!matched());
-    fs::write(&path, b"inert")?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    assert!(!matched());
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
-    assert!(matched());
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o777))?;
-    assert!(!matched());
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
-    fs::write(&path, b"other")?;
-    assert!(!matched());
-    fs::write(&path, b"inert")?;
-    fs::rename(&path, dir.join("real"))?;
-    symlink("real", &path)?;
-    assert!(!matched());
-    fs::remove_dir_all(dir)?;
-    Ok(())
-}
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use installation::OllamaInstallation;

@@ -35,7 +35,9 @@ def exercise(root, vault, run, report, name, data):
     human=subprocess.run(["target/debug/rlq","--vault",vault,*args],
                          env=dict(HOME=str(root),RELIQUARY_HOME=str(root/"state"),RELIQUARY_OFFLINE="1"),
                          capture_output=True,check=True,timeout=30)
-    assert b"Ollama CLI" in human.stdout and b"0.35.1" in human.stdout and str(root).encode() not in human.stdout
+    assert all(term in human.stdout for term in
+               (b"Ollama CLI", b"llama-server", b"0.35.1", b"cannot identify the running service"))
+    assert str(root).encode() not in human.stdout
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port = sock.getsockname()[1]

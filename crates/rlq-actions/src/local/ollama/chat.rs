@@ -4,6 +4,7 @@ use rlq_engine::gateway::{Denied, Gateway};
 use rlq_source::local_chat;
 use rlq_vault::fsx::Stamp;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
     let msg = row.get("message").ok_or(Denied::BadRequest)?;
@@ -94,6 +95,8 @@ impl Context {
         )
         .map_err(|_| Fault::Invalid)?;
         let tag = format!("reliquary/{id}:latest");
+        let installation =
+            rlq_engine::provider::OllamaInstallation::capture().ok_or(Fault::Unsupported)?;
         let generation = self.open()?.generation(&self.vault)?;
         let (report, selection) =
             self.provider_selection(model, context, "ollama", false, None, None)?;
@@ -145,6 +148,9 @@ impl Context {
             return Err(Fault::Restricted);
         }
         self.verify_input(&v, &selection)?;
+        if !installation.unchanged() {
+            return Err(Fault::Changed);
+        }
         approve(&tag, port())?;
         let flag = crate::transfer_cancellation();
         let cancelled = || flag.load(std::sync::atomic::Ordering::Acquire);
@@ -156,6 +162,9 @@ impl Context {
             self.verify_input(&v, &selection)?;
             generation.verify().map_err(|_| Fault::Changed)?;
             root.require_local_write()?;
+            if !installation.unchanged() {
+                return Err(Fault::Changed);
+            }
             running(id, &tag, &digest, ctx)?;
             if Directory::absolute(&folder)?.identity() != root.identity()
                 || Stamp::read(&dir.read_path(entry)?)? != stamp
@@ -172,6 +181,9 @@ impl Context {
             self.verify_input(&v, &selection)?;
             generation.verify().map_err(|_| Fault::Changed)?;
             root.require_local_write()?;
+            if !installation.unchanged() {
+                return Err(Fault::Changed);
+            }
             if cancelled() {
                 return Err(Fault::Cancelled);
             }
@@ -196,13 +208,22 @@ impl Context {
                 return Err(Fault::Cancelled);
             }
             let stream = local_chat::ollama_stream(&payload).map_err(|_| Fault::Offline)?;
-            let active = || {
+            let mut checked = None;
+            let mut active = || {
                 if disconnected() || cancelled() {
                     return Err(Fault::Cancelled);
                 }
+                if checked.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(250)) {
+                    if !installation.unchanged() {
+                        // The browser may submit another turn after a failed stream.
+                        rejected.set(true);
+                        return Err(Fault::Changed);
+                    }
+                    checked = Some(Instant::now());
+                }
                 Ok(())
             };
-            let reply = answer(name, stream, active)?;
+            let reply = answer(name, stream, &mut active)?;
             validate()?;
             active()?;
             let mut events = Vec::new();

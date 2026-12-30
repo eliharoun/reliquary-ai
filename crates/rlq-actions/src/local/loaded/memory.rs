@@ -142,9 +142,11 @@ impl DesktopLoaded {
         let local = || -> Result<()> {
             self.verify(cx)?;
             self.root.require_local_write()?;
+            self.verify_installation()?;
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
         };
         let changed = transition(key, tag, manifest, self.context, load, local)?;
+        self.verify_installation()?;
         self.id = Uuid::now_v7().to_string();
         self.created = Instant::now();
         let report = json!({"id":id,"vault_id":drive,"model_id":model,"context":self.context,
@@ -240,6 +242,8 @@ impl Context {
         )
         .map_err(|_| Fault::Invalid)?;
         let tag = format!("reliquary/{key}:latest");
+        let installation =
+            rlq_engine::provider::OllamaInstallation::capture().ok_or(Fault::Unsupported)?;
         let profile = Profile::capture(self)?;
         let binding = profile.binding(self)?;
         let vault = self.open()?;
@@ -294,6 +298,9 @@ impl Context {
                 return Err(Fault::Changed);
             }
             generation.verify().map_err(|_| Fault::Changed)?;
+            if !installation.unchanged() {
+                return Err(Fault::Changed);
+            }
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
         };
         local()?;

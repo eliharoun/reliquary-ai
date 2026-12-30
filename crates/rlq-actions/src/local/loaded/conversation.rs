@@ -47,9 +47,11 @@ impl DesktopLoaded {
             return Err(Fault::Unsupported);
         }
         self.root.require_local_write()?;
+        self.verify_installation()?;
         ollama::chat::running(id, tag, manifest, self.context)?;
         self.verify_current(cx)?;
         self.root.require_local_write()?;
+        self.verify_installation()?;
         Ok(tag)
     }
 
@@ -126,6 +128,7 @@ impl DesktopConversation {
         let mut proof = self.proof;
         proof.verify_current(cx)?;
         proof.root.require_local_write()?;
+        proof.verify_installation()?;
         if self.started.elapsed() >= Duration::from_secs(3600) {
             return Err(Fault::Expired);
         }
@@ -182,6 +185,7 @@ impl DesktopConversation {
             if checked.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(250)) {
                 self.proof.verify_current(cx)?;
                 self.proof.root.require_local_write()?;
+                self.proof.verify_installation()?;
                 checked = Some(Instant::now());
             }
             self.check_time()
@@ -191,9 +195,11 @@ impl DesktopConversation {
             self.check_time()?;
             self.proof.verify_current(cx)?;
             self.proof.root.require_local_write()?;
+            self.proof.verify_installation()?;
             display(text)?;
         }
         self.check_time()?;
+        self.proof.verify_installation()?;
         self.turns.push([prompt, reply]);
         self.ticket = Uuid::now_v7().to_string();
         Ok(self)
