@@ -222,6 +222,13 @@ async function request(op, fields = {}, text = w.working, edit) {
             primary(w.chooseChatFolder, () => choose('save', 'chat'))))
         return
       }
+      if (op === 'hub' && edit && (fields.include || fields.exclude) && reply.error === 'INVALID_INPUT') {
+        const error = el('p','error hubFilterError',w.hubFilterRejected)
+        error.role = 'alert'
+        sheet(w.failed, error, el('p','muted',safe(reply.error)),
+          actions(close(),button(w.adjust,edit,'link editHub')))
+        return
+      }
       if (edit && (['helperevidence','sizereview','convertreview','shrinkmatrix','shrinkfolder','shrinkchildren','shrinkderived'].includes(op) ||
         op === 'runcheck' || op === 'shrinktool' || op === 'providercheck' || op === 'providerloaded' || op === 'discover' || op === 'discoverfolder' ||
         op === 'removeengine' || op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' ||
@@ -1230,7 +1237,7 @@ async function choose(op, mode) {
     }, path)
   show()
 }
-async function plan(op, fields, m, d, donors, edit, folder, helper) {
+async function plan(op, fields, m, d, donors, edit, folder, helper, listedFiles) {
   const retry = donors ? (reply) => recoveryProblem(m, donors, reply) : edit ? () => edit(fields.name ?? '') : null
   const alternative = op === 'alternative'
   const web = alternative || op === 'direct'
@@ -1238,10 +1245,13 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
   const response = await request(op, fields, w.pending, retry)
   if (!response) return
   const p = web ? response.plan : response
+  const validHub = () => !offline && active === drive && p?.created_at <= Date.now()/1000 &&
+    Date.now()/1000 < p.expires_at && hubReviewSummary(p, fields, drive, listedFiles)
+  const selection = op === 'hub' && validHub()
   const validWeb = () => !offline && drive && active === drive &&
     webPlanMatches(p,op,fields,drive,response.sourceDigest) &&
     p.created_at <= Date.now()/1000 && Date.now()/1000 < p.expires_at
-  if ((web && !validWeb()) ||
+  if ((web && !validWeb()) || (op === 'hub' && !selection) ||
       (op === 'save' && !folderSaveMatches(p, fields, folder, active?.id)) ||
       (op === 'helperdownload' && (offline || !drives.includes(d) || !helperDownloadMatches(p,fields,d,helper))) ||
       (donors && !rescueMatches(p, m, active, d, donors))) {
@@ -1278,10 +1288,10 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
           ? title
           : w[op]
   const approve = primary(caption, async () => {
-    if (busy || !approve.isConnected) return
+    if (busy || !approve.isConnected || approve.disabled || !reviewing) return
     reviewing = false
     approve.disabled = true
-    if ((web && !validWeb()) ||
+    if ((web && !validWeb()) || (op === 'hub' && !validHub()) ||
         (op === 'helperdownload' && (offline || !drives.includes(d) || !helperDownloadMatches(p,fields,d,helper)))) {
       await request('cancel', {}, null)
       return problem('PLAN_CHANGED')
@@ -1386,6 +1396,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
         )
       : null,
     remote ? fact(w.revision, remote.revision) : null,
+    selection ? hubSelection(p,selection) : null,
     helper ? el('section', 'workItem helperDownloadPlan', fact(w.digest,helper.sha256),
       fact(w.weightSize,bytes(helper.weight_bytes)), el('p', 'muted', w.helperDownloadScope)) : null,
     remote ? fact(w.license, remote.licence || w.unknown) : null,
@@ -1441,14 +1452,15 @@ async function plan(op, fields, m, d, donors, edit, folder, helper) {
     actions(
       button(w.cancel, dismiss),
       edit ? button(p.network ? w.adjust : w.edit, async () => {
-        if (web) {
+        if (web || op === 'hub') {
           if (busy || !reviewing || !approve.isConnected) return
           reviewing = false
+          approve.disabled = true
           await request('cancel', {}, null)
           if (!approve.isConnected) return
         }
         edit(fields.name)
-      }) : null,
+      }, op === 'hub' ? 'editHub' : '') : null,
       approve,
     ),
   )

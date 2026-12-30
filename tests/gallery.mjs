@@ -2459,3 +2459,48 @@ test('conversion requires separate writer approval and space for both copies', (
     {bytes:0},{bytes:cap+1},{bytes:1.5},{created:null},{execution:true}])
     assert.equal(conversionReceiptMatches({...receipt,...bad},plan),false)
 })
+
+import { hubPatterns, hubReviewSummary, hubOmissionPage } from '../desktop/sources.mjs'
+
+test('Hub filters enforce raw UTF-8 and line bounds before trimming or dropping blanks', () => {
+  assert.equal(hubPatterns('   \n\t\n'), '')
+  assert.equal(hubPatterns('  *.bin \n\n docs/** \n'), '*.bin\ndocs/**')
+  assert.equal(hubPatterns('a\n'.repeat(32)), 'a\n'.repeat(31)+'a')
+  assert.equal(hubPatterns(' '.repeat(4094)+'é'), 'é')
+  for (const bad of [42, null, '\n'.repeat(33), ' '.repeat(4095)+'é', 'é'.repeat(513),
+    '../notes','dir//file','a\\b','/root','./name','a\tb','abc\u202e.exe','a\ud800'])
+    assert.equal(hubPatterns(bad),null)
+})
+
+test('Hub review covers the pinned inventory once and binds drive, filters, schedule and byte totals', () => {
+  const drive = {id:'0193a000-1111-7000-8000-1111ccdd1234',path:'/vault'}
+  const request = {drive:drive.id,repo:'sample/model',revision:'1'.repeat(40),variant:'archive',
+    include:'*.bin\n*.txt',exclude:'note*.txt',limit:'1MB/s',between:'10:00-13:00'}
+  const {repo,revision,variant,limit,between} = request
+  const input = {action:'hub',name:'model',repo,revision,variant,limit,between,include:['*.bin','*.txt'],exclude:['note*.txt']}
+  const excluded = Array.from({length:17},(_,i)=>['note'+i+'.txt',2,'excluded'])
+  excluded.push(['other',0,'unselected'])
+  const selected = [{path:'model.bin',size:8,algorithm:'sha256',hash:'1'.repeat(64)}]
+  const files = [...selected,...excluded.map(([path,size])=>({path,size}))]
+  const remote = {revision,source_url:'https://huggingface.co/'+repo+'/tree/'+revision,selected,excluded,
+    licence_review:{summary:'unknown'},missing:[],bytes:8}
+  const plan = {version:1,caller:'desktop',vault_id:drive.id,plan_id:drive.id.replace('1234','abcd'),
+    plan_hash:'a'.repeat(64),input,destination:drive.path,remote,copy_bytes:8,download_bytes:8,files:[],
+    network:true,execution:false,permanent:false,offline:false,disclosure:false,trust_change:false,effect:'costly'}
+  const check = patch => hubReviewSummary({...plan,...patch},request,drive,files)
+  assert.deepEqual(check({}),{count:18,bytes:34,groups:[{reason:'excluded',count:17,bytes:34},
+    {reason:'unselected',count:1,bytes:0}]})
+  assert.deepEqual(hubOmissionPage(excluded,0),excluded.slice(0,16))
+  assert.deepEqual(hubOmissionPage(excluded,1),excluded.slice(16))
+  for (const patch of [{destination:'/elsewhere'},{vault_id:plan.plan_id},{execution:true},{copy_bytes:0},
+    {input:{...input,include:[]}},{input:{...input,exclude:['other']}},{input:{...input,variant:'gguf'}},
+    {input:{...input,between:undefined}},{input:{...input,revision:'main'}},{remote:{...remote,bytes:7}},
+    {input:{...input,use_hf_token:true}},{remote:{...remote,selected:[{...selected[0],hash:'bad'}]}},
+    ...[[],null,[null],excluded.slice(1),...['unknown','__proto__'].map(reason=>[['note0.txt',2,reason],...excluded.slice(1)]),
+      [['note0.txt',1,'excluded'],...excluded.slice(1)],[...excluded,excluded[0]],[...excluded,['model.bin',8,'excluded']]]
+      .map(excluded=>({remote:{...remote,excluded}}))])
+    assert.equal(check(patch),null)
+  const plain = {...plan,input:{...input,include:[],exclude:[]},remote:{...remote,excluded:[]}}
+  assert.deepEqual(hubReviewSummary(plain,{...request,include:undefined,exclude:undefined},drive,selected),
+    {count:0,bytes:0,groups:[]})
+})

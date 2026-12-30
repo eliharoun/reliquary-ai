@@ -1159,6 +1159,28 @@ dialog .actions {
   min-width: 0;
   width: 100%;
 }
+.hubFilters textarea {
+  resize: vertical;
+  min-height: 5em;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+}
+.hubOmissionRow {
+  padding-block: 8px;
+  border-top: 1px solid var(--divider);
+}
+.hubOmissionRow > .muted {
+  text-align: end;
+}
+.hubOmissionNav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
 .spaceUses {
   border: 0;
   margin: 16px 0 0;

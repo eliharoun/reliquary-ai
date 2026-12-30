@@ -196,6 +196,24 @@ fn select_reviewed(
     Ok(plan)
 }
 
+// The native bridge sends a single string per field. Bound the raw input
+// (including whitespace) before trimming and use the CLI validator before
+// contacting the Hub. Matching and completeness checks stay in select().
+#[cfg(unix)]
+pub(crate) fn desktop_patterns(raw: &str) -> Result<Vec<String>> {
+    if raw.len() > 4096 || raw.lines().count() > 32 {
+        return Err(Fault::Invalid);
+    }
+    let values = raw
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    filters(&values)?;
+    Ok(values)
+}
+
 fn filters(patterns: &[String]) -> Result<Vec<(&str, bool)>> {
     if patterns.len() > 128 {
         return Err(Fault::Invalid);
@@ -598,6 +616,54 @@ mod variant_tests {
             let plan = select(&mut snapshot, &["README.md".to_owned()], &[], "archive")?;
             assert_eq!(plan.selected.len(), 1);
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_patterns_bound_raw_text_and_reuse_cli_selection() -> Result<()> {
+        assert!(desktop_patterns("  \r\n\t\n")?.is_empty());
+        assert_eq!(desktop_patterns(&"a\n".repeat(32))?.len(), 32);
+        assert_eq!(desktop_patterns(&" ".repeat(4096))?, Vec::<String>::new());
+        for bad in [
+            "\n".repeat(33),
+            "é".repeat(2049),
+            "a".repeat(1025),
+            "../a".into(),
+            "foo\\bar".into(),
+            "a\0b".into(),
+        ] {
+            assert_eq!(desktop_patterns(&bad), Err(Fault::Invalid));
+        }
+        let include = desktop_patterns("  a-*.gguf \r\n\n LICENSE \n")?;
+        let exclude = desktop_patterns(" a-Q8.gguf\n")?;
+        assert_eq!(include, ["a-*.gguf", "LICENSE"]);
+        let review = select(&mut sample(), &include, &exclude, "archive")?;
+        assert_eq!(review.bytes, 33);
+        assert_eq!(review.excluded.len(), 9);
+        assert!(
+            review
+                .excluded
+                .contains(&("a-Q8.gguf".into(), 11, "excluded".into()))
+        );
+        assert!(
+            review
+                .excluded
+                .contains(&("README.md".into(), 11, "unselected".into()))
+        );
+        assert_eq!(
+            select(&mut sample(), &desktop_patterns("missing")?, &[], "archive"),
+            Err(Fault::Invalid)
+        );
+        assert_eq!(
+            select(
+                &mut sample(),
+                &[],
+                &desktop_patterns("*00002-of-*")?,
+                "gguf"
+            ),
+            Err(Fault::Invalid)
+        );
         Ok(())
     }
 

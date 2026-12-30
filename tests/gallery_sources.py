@@ -19,6 +19,19 @@ from provider_review import NAME, SECOND_REV, gguf
 body = b"desktop source"
 chat_body = gguf()
 chat_path = f"/{REPO}/resolve/{SECOND_REV}/{NAME}"
+filtered_repo = "synthetic/patterns"
+filtered_metadata = f"/api/models/{filtered_repo}/revision/{REV}?blobs=true"
+filtered_prefix = f"/{filtered_repo}/resolve/{REV}/"
+filtered_files = {
+    "docs/deep/keep.txt": b"nested guide",
+    "docs/draft/omit.txt": b"excluded draft",
+    "images/a1.bin": b"one digit",
+    "images/a12.bin": b"two digits",
+    "root.txt": b"top-level",
+    "README.md": b"model card",
+    **{f"assets/page-{i}.png": b"optional" for i in range(12)},
+    NAME: chat_body,
+}
 requests = []
 payloads = []
 denied = False
@@ -171,6 +184,16 @@ class Source(BaseHTTPRequestHandler):
         elif self.path in helper_paths:
             data = helper_metadata(helper_paths[self.path], self.server.helper_drift)
             self.send_response(200)
+        elif self.path in (filtered_metadata, filtered_metadata.replace(REV, "main")):
+            siblings = []
+            for name, raw in filtered_files.items():
+                sha = hashlib.sha256(raw).hexdigest()
+                if self.server.selection_changed and name == "docs/deep/keep.txt":
+                    sha = "e" * 64
+                siblings.append(dict(rfilename=name, size=len(raw), lfs=dict(size=len(raw), sha256=sha)))
+            data = json.dumps(dict(id=filtered_repo, sha=REV, private=False, gated=False,
+                                   siblings=siblings)).encode()
+            self.send_response(200)
         elif self.path == f"/api/models/{REPO}/revision/{SECOND_REV}?blobs=true":
             weight = dict(size=len(chat_body), sha256=hashlib.sha256(chat_body).hexdigest())
             data = json.dumps(dict(
@@ -200,9 +223,12 @@ class Source(BaseHTTPRequestHandler):
             ).encode()
             self.send_response(200)
         else:
-            assert self.path in (f"/{REPO}/resolve/{REV}/file.bin", f"/synthetic/other/resolve/{REV}/other.bin", "/desktop.bin", chat_path)
             payloads.append(self.path)
-            data = chat_body if self.path == chat_path else body
+            if self.path.startswith(filtered_prefix):
+                data = filtered_files[self.path.removeprefix(filtered_prefix)]
+            else:
+                assert self.path in (f"/{REPO}/resolve/{REV}/file.bin", f"/synthetic/other/resolve/{REV}/other.bin", "/desktop.bin", chat_path)
+                data = chat_body if self.path == chat_path else body
             if self.headers.get("Range"):
                 self.send_response(206)
                 self.send_header("Content-Range", f"bytes 0-{len(data)-1}/{len(data)}")
@@ -281,6 +307,61 @@ def large_previews(send, approve, active, other, controls, root, server):
     assert requests[before:] == [(metadata_path, None)]
     assert not payloads
 
+
+
+def filtered_hub(send, approve, check_saved, root, server, active, other):
+    source = dict(repo=filtered_repo, revision=REV, variant="archive")
+    fields = dict(**source, drive=active)
+    before = len(requests)
+    first = len(payloads)
+    for key in ("include", "exclude"):
+        send("hub", **source, **{key: "**.txt"}, error="INVALID_INPUT")
+        for bad in (None, ["**.txt"], "../folder", "/file", "a\\b", "a//b", "a/./b",
+                    "\n".join(["*"] * 33), " " * 4095 + "é"):
+            send("hub", **fields, **{key: bad}, error="INVALID_INPUT")
+    send("hub", **source, drive=other, include="**.txt", error="PLAN_CHANGED")
+    assert len(requests) == before
+    # The engine chooses the primary weight and keeps companion metadata
+    # for a runnable selection. Neither can be excluded in GGUF mode.
+    for required in (NAME, "README.md"):
+        send("hub", **dict(fields, variant="gguf"), exclude=required, error="INVALID_INPUT")
+    send("hub", **fields, include="docs/*.txt", error="INVALID_INPUT")
+    send("hub", **fields, exclude="not-present", error="INVALID_INPUT")
+    send("hub", **fields, include="*.txt", exclude="root.txt", error="INVALID_INPUT")
+    assert requests[before:] == [(filtered_metadata, None)] * 5
+    # Blank lines and CRLF are ignored, while * stays in one component
+    # and ** can cross directories. An exclusion beats an explicit match.
+    patterns = dict(include="  **.txt  \r\n \n images/a?.bin \n",
+                    exclude=" *.txt\n docs/draft/* \n")
+    plan = send("hub", **fields, **patterns)
+    assert plan["vault_id"] == active and plan["caller"] == "desktop"
+    assert plan["input"]["include"] == ["**.txt", "images/a?.bin"]
+    assert plan["input"]["exclude"] == ["*.txt", "docs/draft/*"]
+    selected = {"docs/deep/keep.txt", "images/a1.bin"}
+    excluded = {"docs/draft/omit.txt", "root.txt"}
+    assert {f["path"] for f in plan["remote"]["selected"]} == selected
+    assert sorted(plan["remote"]["excluded"]) == sorted(
+        [name, len(raw), "excluded" if name in excluded else "unselected"]
+        for name, raw in filtered_files.items() if name not in selected
+    )
+    assert plan["download_bytes"] == sum(len(filtered_files[name]) for name in selected)
+    assert len(payloads) == first
+    server.selection_changed = True
+    try:
+        approve(plan, error="PLAN_CHANGED")
+    finally:
+        server.selection_changed = False
+    approve(plan, error="PLAN_USED")
+    assert len(payloads) == first
+    plan = send("hub", **fields, **patterns)
+    receipt = approve(plan)
+    approve(plan, error="PLAN_USED")
+    check_saved(plan, receipt)
+    assert sorted(payloads[first:]) == sorted(filtered_prefix + name for name in selected)
+    (guide,) = (root / "Travel/models").rglob("files/docs/deep/keep.txt")
+    saved = guide.parents[2]
+    assert {p.relative_to(saved).as_posix(): p.read_bytes()
+            for p in saved.rglob("*") if p.is_file()} == {name: filtered_files[name] for name in selected}
 
 
 def trial(root, server):
@@ -467,6 +548,7 @@ def trial(root, server):
         assert reused["model_id"] == receipt["model_id"]
         assert check_saved(plan, reused) == archived
         assert unexpected.read_bytes() == b"keep" and list(paused.rglob("data.part"))
+        filtered_hub(send, approve, check_saved, root, server, active, other)
         assert all(auth is None for _, auth in requests)
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0
@@ -507,6 +589,8 @@ def trial(root, server):
         dict(op="alternative", url="https://fixture.invalid/file.bin", sha256="a" * 64,
              repo=REPO, revision=REV, path="file.bin"),
         dict(op="checksources"),
+        dict(op="hub", drive=active, repo=filtered_repo, revision=REV,
+             variant="archive", include="**.txt"),
         dict(op="sourcehistory"),
     ]
     offline = subprocess.run(
@@ -521,15 +605,17 @@ def trial(root, server):
     first, *rest, history = map(json.loads, offline.stdout.splitlines())
     assert len(history["result"]) == 2
     assert first["result"]["offline"] and len(requests) == count
-    assert len(rest) == 7 and all("error" in row for row in rest)
+    assert len(rest) == 8 and all("error" in row for row in rest)
     assert rest[4]["error"] == rest[5]["error"] == "SOURCE_RESTRICTED"
     if "--native" in sys.argv:
         requests.clear()
         payloads.clear()
+        focused = "--source-checks" in sys.argv
         subprocess.run(
             [sys.executable, "-B", "tests/gallery-smoke.py", str(root / "screens")],
             env={
                 **os.environ,
+                "RLQ_SOURCE_FOCUS": "1" if focused else "0",
                 "RLQ_FIXTURE_PORT": env["RLQ_FIXTURE_PORT"],
                 "RLQ_FIXTURE_CA": env["RLQ_FIXTURE_CA"],
             },
@@ -542,8 +628,8 @@ def trial(root, server):
             "/api/models?search=demo&sort=downloads&limit=50",
             "/api/models?sort=downloads&limit=50",
         ]
-        assert requests.count((metadata_path, None)) == 1
-        assert requests.count((helper_path, None)) == 1
+        assert requests.count((metadata_path, None)) == (0 if focused else 1)
+        assert requests.count((helper_path, None)) == (0 if focused else 1)
         assert payloads == [f"/{REPO}/resolve/{REV}/file.bin", "/desktop.bin"]
         assert all(auth is None for _, auth in requests)
 
@@ -554,6 +640,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
     root = Path(tmp).resolve()
     server.socket = tls(root).wrap_socket(server.socket, server_side=True)
     server.changed_role = None
+    server.selection_changed = False
     server.helper_drift = None
     server.pack_changed = False
     server.fixture_root = root

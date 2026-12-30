@@ -251,6 +251,12 @@ enum Request {
         repo: String,
         revision: String,
         variant: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        drive: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        include: Option<String>,
+        #[serde(default, deserialize_with = "selected_value")]
+        exclude: Option<String>,
         limit: Option<String>,
         between: Option<String>,
     },
@@ -1445,12 +1451,37 @@ impl Session {
                 repo,
                 revision,
                 variant,
+                drive,
+                include,
+                exclude,
                 limit,
                 between,
             } => {
-                let review =
-                    DesktopReview::hub(self.current()?, repo, revision, variant, limit, between)?;
-                return self.present(review);
+                if drive.is_none() && (include.is_some() || exclude.is_some()) {
+                    return Err(Fault::Invalid);
+                }
+                let drive = drive
+                    .or_else(|| self.selected.clone())
+                    .ok_or(Fault::Missing)?;
+                if !picker_id(&drive) {
+                    return Err(Fault::Invalid);
+                }
+                if self.selected.as_ref() != Some(&drive) {
+                    return Err(Fault::Changed);
+                }
+                let review = DesktopReview::filtered_hub(
+                    self.connected_context(&drive)?,
+                    repo,
+                    revision,
+                    variant,
+                    limit,
+                    between,
+                    (
+                        include.as_deref().unwrap_or_default(),
+                        exclude.as_deref().unwrap_or_default(),
+                    ),
+                )?;
+                return self.present_for_drive(&drive, review);
             }
             #[cfg(feature = "https")]
             Request::Helperdownload {

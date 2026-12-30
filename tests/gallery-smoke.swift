@@ -718,48 +718,52 @@ func smoke(_ host: Host) {
     check(
       """
       await wait(()=>document.querySelectorAll('.tile').length===4)
-      click('[data-page=drives]')
-      click('.manageDrive')
-      click('.helpers')
-      await wait(()=>one('.helperDownload'))
-      const qwenDownload=()=>Array.from(document.querySelectorAll('.helperCandidate'))
-        .find(row=>row.innerText.includes('Qwen')).querySelector('.helperDownload').click()
-      qwenDownload()
-      if(document.activeElement!==one('.helperDownloadCancel')||
-         !one('.helperDownloadReview').innerText.includes('Hugging Face'))throw Error('helper consent')
-      click('.helperDownloadCancel')
-      qwenDownload()
-      click('.transferSettings summary')
-      one('.speedLimit').value='4'
-      click('.reviewHelperDownload')
-      await wait(()=>one('.helperDownloadPlan'))
-      for(const term of ['Qwen3.5-2B-Q4_K_M.gguf','README.md','4MB/s','Download to Travel',
-                         'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223'])
-        if(!one('dialog').textContent.includes(term))throw Error('missing helper detail '+term)
-      click('dialog .actions button:nth-child(2)')
-      await wait(()=>one('.helperDownloadReview'))
-      if(one('.speedLimit').value!=='4')throw Error('lost helper limits')
-      click('.helperDownloadCancel')
-      click('dialog .actions button')
-      await wait(()=>!one('dialog[open]'))
-      click('[data-page=sources]')
-      click('.spacePlan')
-      for(const box of document.querySelectorAll('.spaceUses input'))box.checked=box.value==='vision'
-      click('dialog .primary')
-      await wait(()=>one('.spaceChoice .pinnedReview'))
-      const vision=Array.from(document.querySelectorAll('.spaceChoice')).find(c=>c.innerText.includes('SmolVLM'))
-      vision.querySelector('.pinnedReview').click()
-      if(!one('dialog').innerText.includes('Travel')||!one('dialog').innerText.includes('Hugging Face'))throw Error('missing destination or source')
-      click('.transferSettings summary')
-      one('.speedLimit').value='3'
-      click('dialog .primary')
-      await wait(()=>one('dialog .actions button:nth-child(3)'))
-      for(const term of ['SmolVLM-500M-Instruct-Q8_0.gguf','mmproj-SmolVLM','README.md','3MB/s','Download to Travel'])
-        if(!one('dialog').textContent.includes(term))throw Error('missing pinned detail '+term)
-      click('dialog .actions button:nth-child(2)')
-      if(one('.speedLimit').value!=='3')throw Error('lost pinned transfer settings')
-      click('dialog .actions button')
-      await wait(()=>!one('dialog[open]'))
+      if (largePreviews) {
+        click('[data-page=drives]')
+        click('.manageDrive')
+        click('.helpers')
+        await wait(()=>one('.helperDownload'))
+        const qwenDownload=()=>Array.from(document.querySelectorAll('.helperCandidate'))
+          .find(row=>row.innerText.includes('Qwen')).querySelector('.helperDownload').click()
+        qwenDownload()
+        if(document.activeElement!==one('.helperDownloadCancel')||
+           !one('.helperDownloadReview').innerText.includes('Hugging Face'))throw Error('helper consent')
+        click('.helperDownloadCancel')
+        qwenDownload()
+        click('.transferSettings summary')
+        one('.speedLimit').value='4'
+        click('.reviewHelperDownload')
+        await wait(()=>one('.helperDownloadPlan'))
+        for(const term of ['Qwen3.5-2B-Q4_K_M.gguf','README.md','4MB/s','Download to Travel',
+                           'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223'])
+          if(!one('dialog').textContent.includes(term))throw Error('missing helper detail '+term)
+        click('dialog .actions button:nth-child(2)')
+        await wait(()=>one('.helperDownloadReview'))
+        if(one('.speedLimit').value!=='4')throw Error('lost helper limits')
+        click('.helperDownloadCancel')
+        click('dialog .actions button')
+        await wait(()=>!one('dialog[open]'))
+        click('[data-page=sources]')
+        click('.spacePlan')
+        for(const box of document.querySelectorAll('.spaceUses input'))box.checked=box.value==='vision'
+        click('dialog .primary')
+        await wait(()=>one('.spaceChoice .pinnedReview'))
+        const vision=Array.from(document.querySelectorAll('.spaceChoice')).find(c=>c.innerText.includes('SmolVLM'))
+        vision.querySelector('.pinnedReview').click()
+        if(!one('dialog').innerText.includes('Travel')||!one('dialog').innerText.includes('Hugging Face'))throw Error('missing destination or source')
+        click('.transferSettings summary')
+        one('.speedLimit').value='3'
+        click('dialog .primary')
+        await wait(()=>one('dialog .actions button:nth-child(3)'))
+        for(const term of ['SmolVLM-500M-Instruct-Q8_0.gguf','mmproj-SmolVLM','README.md','3MB/s','Download to Travel'])
+          if(!one('dialog').textContent.includes(term))throw Error('missing pinned detail '+term)
+        click('dialog .actions button:nth-child(2)')
+        if(one('.speedLimit').value!=='3')throw Error('lost pinned transfer settings')
+        click('dialog .actions button')
+        await wait(()=>!one('dialog[open]'))
+      } else {
+        click('[data-page=sources]')
+      }
       const enter=term=>{
         const field=one('.sourceFind input')
         field.value=term
@@ -809,11 +813,46 @@ func smoke(_ host: Host) {
       await wait(()=>one('dialog .variant'))
       if(!one('dialog .primary').disabled)throw Error('unrequested fallback')
       click('dialog .actions button')
+      enter('synthetic/patterns')
+      click('.sourceFind .primary')
+      await wait(()=>one('dialog[open] .variant'))
+      one('.variant').value='archive'
+      one('.variant').dispatchEvent(new Event('change'))
+      click('.hubFilters summary')
+      one('.hubInclude').value='../outside'
+      click('dialog .primary')
+      if(!one('.hubFilterError')?.textContent)throw Error('unsafe path accepted')
+      one('.hubInclude').value='docs/**'
+      one('.hubExclude').value='docs/draft/*'
+      click('dialog .primary')
+      await wait(()=>one('.hubOmissionNext'))
+      click('.hubOmissionDetails summary')
+      const omissions=()=>Array.from(document.querySelectorAll('.hubOmissionRow'),row=>row.innerText)
+      const firstPage=omissions()
+      if(firstPage.length!==16||!one('.hubOmissionPrevious').disabled)throw Error('first page')
+      click('.hubOmissionNext')
+      const allRows=firstPage.concat(omissions())
+      if(!one('.hubOmissionNext').disabled||new Set(allRows).size!==18||
+         !allRows.some(row=>row.includes('docs/draft/omit.txt')&&row.includes('Excluded by your filters'))||
+         allRows.some(row=>row.includes('keep.txt')))throw Error('omitted files')
+      click('.hubOmissionPrevious')
+      if(omissions().join()!==firstPage.join())throw Error('pagination')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
       enter('synthetic/input')
       click('.sourceFind .primary')
       await wait(()=>one('dialog[open] .variant'))
+      click('.hubFilters summary')
+      one('.hubInclude').value='file.bin'
       click('dialog .primary')
-      await wait(()=>one('dialog .actions button:nth-child(3)'))
+      await wait(()=>one('.editHub')&&one('.hubSelection'))
+      if(!one('.hubSelection').textContent.includes('file.bin'))throw Error('missing include')
+      click('.editHub')
+      await wait(()=>one('dialog[open] .hubInclude'))
+      if(one('.hubInclude').value!=='file.bin')throw Error('lost selection on edit')
+      one('.hubInclude').value='*.bin'
+      click('dialog .primary')
+      await wait(()=>one('.hubSelection')?.textContent.includes('*.bin'))
       click('dialog .primary')
       await inspectReceipt(5)
       click('[data-page=sources]')
@@ -904,7 +943,7 @@ func smoke(_ host: Host) {
       click('dialog .primary')
       await wait(()=>one('.noBudget'))
       if(one('dialog .primary'))throw Error('unexpected conversion action')
-      """
+      """, arguments: ["largePreviews": ProcessInfo.processInfo.environment["RLQ_SOURCE_FOCUS"] != "1"]
     ) {
       try? host.input.fileHandleForWriting.close()
       host.process.waitUntilExit()

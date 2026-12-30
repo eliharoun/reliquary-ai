@@ -297,6 +297,141 @@ function transferSettings(direct = false) {
   }
   return { details, read }
 }
+export function hubPatterns(raw) {
+  if (typeof raw !== 'string' || raw.length > 4096) return null
+  const utf8 = new TextEncoder()
+  const lines = raw.split('\n')
+  if (raw.endsWith('\n')) lines.pop()
+  if (lines.length > 32 || utf8.encode(raw).length > 4096) return null
+  const patterns = lines.map(line => line.trim()).filter(Boolean)
+  if (patterns.some(line => utf8.encode(line).length > 1024 ||
+    /[\\\p{Cc}\p{Cs}\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069]/u.test(line) ||
+    line.split('/').some(part => !part || part === '.' || part === '..'))) return null
+  return patterns.join('\n')
+}
+
+function hubFilters() {
+  const include = el('textarea','rename hubInclude')
+  const exclude = el('textarea','rename hubExclude')
+  for (const input of [include,exclude]) {
+    input.rows = 3
+    input.spellcheck = false
+    input.autocomplete = 'off'
+    input.setAttribute('autocorrect','off')
+    input.setAttribute('autocapitalize','none')
+  }
+  const error = el('p','error hubFilterError')
+  error.role = 'alert'
+  const details = el('details','hubFilters',el('summary','',w.hubFilters),
+    el('p','',w.hubFilterScope), el('p','muted',w.hubFilterHint),
+    el('label','',w.hubInclude,include),el('label','',w.hubExclude,exclude),error)
+  function read() {
+    const fields = {}
+    error.textContent = ''
+    for (const [name,input] of Object.entries({include,exclude})) {
+      const value = hubPatterns(input.value)
+      input.setAttribute('aria-invalid',String(value === null))
+      if (value === null) {
+        details.open = true
+        error.textContent = w.hubFilterError
+        input.focus()
+        return null
+      }
+      if (value) fields[name] = value
+    }
+    return fields
+  }
+  return {details,read}
+}
+
+// Account for every previously listed path exactly once, including zero-byte files.
+export function hubReviewSummary(p,fields,drive,files) {
+  const i = p?.input, r = p?.remote
+  if (!alertUUID(drive?.id) || fields.drive !== drive.id || p?.vault_id !== drive.id ||
+    p.destination !== drive.path || !alertUUID(p.plan_id) || typeof p.plan_hash !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(p.plan_hash) || p.version !== 1 || p.caller !== 'desktop' ||
+    p.effect !== 'costly' || p.network !== true || p.offline !== false || p.execution !== false ||
+    p.permanent !== false || p.disclosure !== false || p.trust_change !== false ||
+    !Array.isArray(p.files) || p.files.length || i?.action !== 'hub' ||
+    i.repo !== fields.repo || i.variant !== fields.variant || i.revision !== fields.revision ||
+    !/^[a-f0-9]{40}$/.test(i.revision) || i.limit !== fields.limit || i.between !== fields.between ||
+    Object.keys(i).some(k => !['action','name','repo','revision','variant','include','exclude','limit','between'].includes(k)) ||
+    r?.revision !== i.revision || r.source_url !== 'https://huggingface.co/'+i.repo+'/tree/'+i.revision ||
+    !Array.isArray(r.missing) || typeof r.licence_review?.summary !== 'string' ||
+    !Array.isArray(r.selected) || !r.selected.length || !Array.isArray(r.excluded) ||
+    !Array.isArray(files) || r.selected.length+r.excluded.length !== files.length) return null
+  for (const key of ['include','exclude']) {
+    if (fields[key] !== undefined && (!fields[key] || hubPatterns(fields[key]) !== fields[key])) return null
+    const requested = fields[key] === undefined ? [] : fields[key].split('\n')
+    if (!Array.isArray(i[key]) || i[key].length !== requested.length ||
+      i[key].some((value,index) => value !== requested[index])) return null
+  }
+  const pending = new Map()
+  for (const f of files) {
+    if (typeof f?.path !== 'string' || !f.path || !Number.isSafeInteger(f.size) || f.size < 0 ||
+      pending.has(f.path)) return null
+    pending.set(f.path,f.size)
+  }
+  let total = 0
+  for (const f of r.selected) {
+    if (!f || pending.get(f.path) !== f.size || !pending.delete(f.path) ||
+      !['sha256','git-blob-sha1','git-blob-sha256'].includes(f.algorithm) || typeof f.hash !== 'string' ||
+      !(f.algorithm === 'git-blob-sha1' ? /^[a-f0-9]{40}$/ : /^[a-f0-9]{64}$/).test(f.hash)) return null
+    total += f.size
+  }
+  if (!Number.isSafeInteger(total) || total !== r.bytes || p.copy_bytes !== p.download_bytes ||
+    (r.reuse && !alertUUID(r.reuse.model_id)) || p.download_bytes !== (r.reuse ? 0 : total)) return null
+  const groups = new Map()
+  let omitted = 0
+  for (const row of r.excluded) {
+    if (!Array.isArray(row) || row.length !== 3) return null
+    const [path,size,reason] = row
+    if (!['excluded','unselected','other_variant_or_optional','redundant'].includes(reason) ||
+      pending.get(path) !== size || !pending.delete(path)) return null
+    const group = groups.get(reason) || {reason,count:0,bytes:0}
+    group.count++
+    group.bytes += size
+    omitted += size
+    groups.set(reason,group)
+  }
+  if (pending.size || !Number.isSafeInteger(omitted)) return null
+  return {count:r.excluded.length,bytes:omitted,groups:[...groups.values()]}
+}
+
+const hubPageSize = 16
+export function hubOmissionPage(rows,index) {
+  return rows.slice(index*hubPageSize,(index+1)*hubPageSize)
+}
+
+function hubSelection(p,summary) {
+  const section = el('section','workItem hubSelection')
+  for (const [label,list] of [[w.hubInclude,p.input.include],[w.hubExclude,p.input.exclude]])
+    for (const pattern of list) section.append(fact(label,pattern))
+  if (!summary.count) return section.childElementCount ? section : null
+  const amount = row => format('hubOmittedAmount',{count:row.count,size:bytes(row.bytes),bytes:row.bytes})
+  const rows = el('div','')
+  const position = el('span','muted')
+  position.role = 'status'
+  let index = 0
+  const pages = Math.ceil(summary.count/hubPageSize)
+  const prev = button(w.savedPrevious,() => render(index-1),'hubOmissionPrevious')
+  const next = button(w.savedNext,() => render(index+1),'hubOmissionNext')
+  function render(current) {
+    index = current
+    position.textContent = format('hubOmissionPage',{page:index+1,pages})
+    prev.disabled = index === 0
+    next.disabled = index === pages-1
+    rows.replaceChildren(...hubOmissionPage(p.remote.excluded,index).map(([path,size,reason]) =>
+      el('div','hubOmissionRow',fact(w['hubReason_'+reason],path),el('div','muted',format('sizeBytes',{count:size})))))
+  }
+  render(0)
+  section.append(el('div','hubOmissions',fact(w.hubOmitted,amount(summary)),
+    ...summary.groups.map(group => fact(w['hubReason_'+group.reason],amount(group))),
+    el('details','hubOmissionDetails',el('summary','',w.hubOmissionFiles),rows,
+      pages > 1 ? el('div','hubOmissionNav',prev,position,next) : null)))
+  return section
+}
+
 async function repository({ repo, revision, file, preferred }) {
   const info = await request('repository', { repo, revision }, w.fetchFiles)
   if (!info) return
@@ -318,16 +453,22 @@ async function repository({ repo, revision, file, preferred }) {
   }
   const note = el('p', 'muted')
   const settings = transferSettings()
+  const filters = hubFilters()
   const review = primary(w.reviewDownload, () => {
     const limits = settings.read()
     if (!limits) return
+    const patterns = filters.read()
+    if (!patterns || !active) return
     return plan(
       'hub',
-      { repo: info.repo, revision: info.revision, variant: picker.value, ...limits },
+      { drive: active.id, repo: info.repo, revision: info.revision, variant: picker.value, ...limits, ...patterns },
       null,
       null,
       null,
       show,
+      null,
+      null,
+      info.files,
     )
   })
   picker.onchange = () => {
@@ -348,6 +489,7 @@ async function repository({ repo, revision, file, preferred }) {
       !info.creator ? el('p', 'muted', w.creatorUnknown) : fact(w.creator, info.creator),
       el('label', '', w.variant, picker),
       note,
+      filters.details,
       settings.details,
       el(
         'details',

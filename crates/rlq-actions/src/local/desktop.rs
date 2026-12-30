@@ -354,6 +354,21 @@ impl DesktopReview {
         limit: Option<String>,
         between: Option<String>,
     ) -> Result<Self> {
+        Self::filtered_hub(context, repo, revision, variant, limit, between, ("", ""))
+    }
+
+    #[cfg(feature = "https")]
+    pub fn filtered_hub(
+        context: Context,
+        repo: String,
+        revision: String,
+        variant: String,
+        limit: Option<String>,
+        between: Option<String>,
+        (include, exclude): (&str, &str),
+    ) -> Result<Self> {
+        let include = crate::remote::desktop_patterns(include)?;
+        let exclude = crate::remote::desktop_patterns(exclude)?;
         if !rlq_source::hub::valid_repo(&repo)
             || !crate::catalogue::hex(&revision, 40)
             || variant.is_empty()
@@ -369,8 +384,8 @@ impl DesktopReview {
             variant: Some(variant),
             use_hf_token: false,
             cached_token: false,
-            include: vec![],
-            exclude: vec![],
+            include,
+            exclude,
             expected: vec![],
             limit,
             between,

@@ -101,6 +101,16 @@ For a different revision, filtering, schedules or optional authentication, speci
 
 ## Select files and pin a revision
 
+In **Browse**, open a Hugging Face repository and check the full revision. Leave the file filters empty for the usual selection. To customize it, open **Advanced file filters** and enter one pattern per line in **Include** or **Exclude**. Each box accepts up to 32 lines and 4,096 UTF-8 bytes. Use forward slashes and paths relative to the repository.
+
+- With **Entire repository**, an include list limits the archive to matching paths. For example, enter `docs/**` and `README.md` on separate lines to save just the documentation from a repository that contains both. This archive alone cannot run a model.
+- With a GGUF or **Original Safetensors** selection, includes add files to the default set. Keep required weights, shards and companion files. Choose a different GGUF from the menu to change quantization.
+- Exclusions win when both lists match. For example, exclude `docs/drafts/**` to omit drafts from the documentation archive. Every pattern must match a path. Remove unmatched patterns if review fails.
+
+Choose **Review download**. Check the selected files and destination, then inspect skipped paths by reason and size. Editing your filters cancels the previous review. Review the new totals before approving.
+
+For the same workflow in the CLI, start with a preview.
+
 ```sh
 rlq save Qwen3-0.6B
 rlq save Qwen/Qwen3-0.6B --revision main --dry-run
