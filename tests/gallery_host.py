@@ -13,13 +13,17 @@ def compile_host(root, env):
     host = host.replace(end, """
     // Rendering a matched snapshot in this disposable window cannot change
     // the actual worker's release policy. It must reject the proposed turn.
-    window.smokeServing = async (model, key) => {
+    window.smokeServing = async (model, key, use = 'chat') => {
       const selected = rows.find(row => row.id === model)
       const fields = {drive:active.id, model, version:'v1.10.0', context:'512', key}
       const {check,signer} = await request('runcheck', fields, null)
       if (check.report.runtime.qualification !== 'unqualified' ||
           !check.report.runtime.cache_verified || !selected.confirmed) throw Error('invalid trial')
-      check.report.runtime.qualification = 'matched'
+      const runtime = check.report.runtime
+      if (!qualificationNotes(runtime) || Object.values(runtime.capabilities).some(Boolean))
+        throw Error('invalid unqualified approvals')
+      runtime.qualification = 'matched'
+      if (use !== 'diagnostic') runtime.capabilities[use] = true
       showRunCheck(active, selected, check, {...fields, signer, context:512}, () => {})
     }
     window.smokeConversion = (created, stale = false) => {

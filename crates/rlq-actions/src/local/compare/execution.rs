@@ -76,6 +76,7 @@ fn select(cx: &Context, selector: &str, version: &str, key: &str) -> Result<Sele
             .map_err(|_| Fault::Unsupported)?;
     let runtime = review.candidate();
     if runtime.qualification != Qualification::Matched
+        || !runtime.capabilities.comparison
         || !runtime.pinned
         || !runtime.cache_verified
         || runtime.version != version

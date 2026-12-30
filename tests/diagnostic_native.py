@@ -15,6 +15,7 @@ LABELS = Path("locales/en/diagnostic.json").read_bytes()
 
 def fixture():
     runtime = dict(
+        capabilities=dict(chat=False, comparison=False, codex=False, claude_code=False),
         qualification="matched", version="v1.10.0", commit="e" * 40,
         target="macos-arm64-metal", minimum_os="14.0", signer="1" * 64,
         manifest_sha256="2" * 64, source_manifest_sha256="3" * 64, server_sha256="4" * 64,
@@ -58,6 +59,16 @@ def cases():
     yield "escaped key", wire.replace(b'"caller"', br'"call\u0065r"'), ISSUED, False
     yield "duplicate", wire.replace(b'"history":false', b'"history":true,"history":false'), ISSUED, False
     yield "duplicate nested", wire.replace(b'"pinned":true', b'"pinned":true,"pinned":true'), ISSUED, False
+
+    for bad in (None, {"comparison": 0}, {"extra": True}, {"chat": "yes"}):
+        doc = deepcopy(original)
+        caps = doc["plan"]["runtime"]["capabilities"]
+        if bad is None:
+            del caps["codex"]
+        else:
+            caps.update(bad)
+        yield "invalid capabilities", encode(doc), ISSUED, False
+    yield "duplicate grant", wire.replace(b'"chat":false', b'"chat":true,"chat":false'), ISSUED, False
 
     invalid = {
         "": dict(challenge="A" * 64, labels_sha256="0" * 63),

@@ -84,6 +84,7 @@ impl Selection {
                 .map_err(|_| Fault::Restricted)?;
         let runtime = review.candidate();
         if runtime.qualification != Qualification::Matched
+            || !runtime.capabilities.chat
             || !runtime.pinned
             || !runtime.cache_verified
             || runtime.version != version

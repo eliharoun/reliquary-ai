@@ -44,6 +44,7 @@ def fixture(client="codex"):
     plan = doc["plan"]
     for key in ("effect", "isolation", "network", "offline", "state_budget_bytes", "max_tokens"):
         del plan[key]
+    plan["runtime"]["capabilities"][client.replace("-", "_")] = True
     if client == "codex":
         pin = dict(version="0.138.0", identifier="codex", team="2DC432GLL2", bytes=205539536,
                    sha256="708f8e554c28bc4bb4a01270cbaea99a5f683e02ebcb0b77511880d3d3a15c5a")
@@ -105,6 +106,10 @@ def pair_cases():
             del obj["extra"]
         other_client = "claude-code" if client == "codex" else "codex"
         other = pair_fixture(other_client)["plan"]["targets"][1]
+        for index in (0, 1):
+            bad = deepcopy(doc)
+            bad["plan"]["targets"][index]["runtime"]["capabilities"] = other["runtime"]["capabilities"]
+            yield "wrong client grant on one target", encode(bad), ISSUED, False
         mixed = dict(second, client_image=other["client_image"], routing=other["routing"])
         yield "mixed client", encode(dict(doc, plan=dict(plan, targets=[first, mixed]))), ISSUED, False
         renamed = dict(second, model=first["model"], routing=first["routing"])
@@ -147,6 +152,12 @@ def cases():
         for prompt in ["", " ", "é"*2049, "a\u202eb", "a\nb", "a\x00b", "a\u2028b"]:
             yield "prompt", encode(dict(d, prompt=prompt)), ISSUED, False
         plan = d["plan"]
+        caps = plan["runtime"]["capabilities"]
+        selected = client.replace("-", "_")
+        for invalid in (False, 1):
+            caps[selected] = invalid
+            yield "wrong grant", encode(d), ISSUED, False
+        caps[selected] = True
         routing = plan["routing"]
         for group in (d, plan, plan["runtime"], plan["inputs"], plan["client_image"], routing,
                       routing["child_environment"]):

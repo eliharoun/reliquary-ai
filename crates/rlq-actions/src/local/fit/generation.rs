@@ -143,6 +143,7 @@ mod tests {
     fn runtime() -> Runtime {
         Runtime {
             qualification: Qualification::Unqualified,
+            capabilities: Default::default(),
             server_sha256: "1".repeat(64),
             library_count: 2,
             required_library_count: 1,

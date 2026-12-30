@@ -1,8 +1,14 @@
 // This read-only report can never authorize a launch, even if a signed
 // measurement exists for the selected model and runtime.
+const releaseCapabilities = ['chat','comparison','codex','claude_code']
+
 export function qualificationNotes(runtime) {
   const verdict = runtime?.qualification
   if (!['unqualified','mismatch','matched'].includes(verdict)) return null
+  const flags = runtime.capabilities
+  if (!flags || Object.keys(flags).length !== releaseCapabilities.length ||
+      !releaseCapabilities.every(key => Object.hasOwn(flags,key) && typeof flags[key] === 'boolean' &&
+        (verdict === 'matched' || !flags[key]))) return null
   const notes = [verdict]
   if (verdict === 'matched') {
     if (!runtime.pinned) notes.push('version')
@@ -18,7 +24,11 @@ function qualificationView(runtime) {
   if (!notes) return warning(w.runFailed)
   return el('section', 'runtimeQualification',
     el('h3', '', w.releaseReview),
-    ...notes.map(key => key === 'matched' ? el('p', '', w.releaseNotes[key]) : warning(w.releaseNotes[key])))
+    ...notes.map(key => key === 'matched' ? el('p', '', w.releaseNotes[key]) : warning(w.releaseNotes[key])),
+    el('div', 'runtimeCapabilities',
+      fact(w.runtimeUses.diagnostic, runtime.qualification === 'matched' ? w.releaseApproved : w.releaseBlocked),
+      ...releaseCapabilities.map(key => fact(w.runtimeUses[key],
+        runtime.capabilities[key] ? w.releaseApproved : w.releaseBlocked))))
 }
 
 function validRunCandidate(r, version) {
@@ -112,8 +122,15 @@ export function diagnosticFields(result, selection) {
 }
 
 export function vaultChatFields(result, selection, offline) {
-  if (offline !== true || !selection || selection.drive === selection.model) return null
+  if (offline !== true || !selection || selection.drive === selection.model ||
+      result?.report?.runtime?.capabilities?.chat !== true) return null
   return diagnosticFields(result, selection)
+}
+
+export function approvedClients(runtime) {
+  if (!qualificationNotes(runtime)) return []
+  const {codex,claude_code} = runtime.capabilities
+  return [...(codex ? ['codex'] : []), ...(claude_code ? ['claude-code'] : [])]
 }
 
 export function diagnosticReceiptMatches(result, {drive, model}) {
@@ -137,7 +154,7 @@ export function servingFields(result, selection, client, prompt, second) {
   if (!result?.client_preview || !['codex','claude-code'].includes(client) ||
       !servingPromptValid(prompt)) return null
   const fields = diagnosticFields(result, selection)
-  if (!fields) return null
+  if (!fields || !approvedClients(result.report.runtime).includes(client)) return null
   if (second === undefined) return {...fields, client, prompt}
   if (!isInquiryId(second) || [fields.drive, fields.model].includes(second)) return null
   return {...fields, client, prompt, second}
@@ -338,7 +355,7 @@ function showRunCheck(drive, model, data, fields, edit) {
     fact(w.clientCodex, preview.codex), fact(w.clientClaude, preview.claude_code),
     preview.context_warning ? warning(w.clientShortContext) : null))
   const diagnostic = model.confirmed === true && diagnosticFields(data, fields)
-  if (diagnostic) {
+  if (diagnostic && r.capabilities.chat) {
     const start = button(w.reviewVaultChat, () => {
       if (busy || !dialog.open || !start.isConnected || currentChat) return
       const launch = vaultChatFields(data, fields, offline)
@@ -350,6 +367,8 @@ function showRunCheck(drive, model, data, fields, edit) {
     section.append(el('section', 'workItem', el('h3', '', w.vaultChatTitle),
       el('p', '', offline ? w.vaultChatExplain : w.vaultChatOffline),
       offline ? actions(start) : null))
+  }
+  if (diagnostic) {
     const review = button(w.reviewDiagnostic, async () => {
       if (busy || !dialog.open || !review.isConnected) return
       if (active !== drive || drive.id !== diagnostic.drive || model.id !== diagnostic.model)
@@ -381,7 +400,7 @@ function showRunCheck(drive, model, data, fields, edit) {
         el('p', 'muted', w.diagnosticScope)), actions(close()))
     }, 'reviewDiagnostic', 'arrow')
     section.append(el('section', 'workItem', el('p', '', w.diagnosticExplain), actions(review)))
-    if (preview) {
+    if (preview && approvedClients(r).length) {
       const open = button(w.reviewServing, () => {
         if (!busy && dialog.open && open.isConnected)
           servingForm(drive, model, data, fields, () => showRunCheck(drive, model, data, fields, edit))
@@ -398,10 +417,11 @@ function showRunCheck(drive, model, data, fields, edit) {
 function servingForm(drive, model, data, selection, back) {
   const current = () => active === drive && drive.id === selection.drive &&
     model.id === selection.model && model.confirmed === true
-  if (!current()) return problem('PLAN_CHANGED')
+  const clients = approvedClients(data.report.runtime)
+  if (!current() || !clients.length) return problem('PLAN_CHANGED')
   const client = el('select', 'rename servingClient')
-  for (const [id, label] of [['',w.servingChoose],['codex',w.clientCodex],['claude-code',w.clientClaude]]) {
-    const option = el('option', '', label)
+  for (const id of ['',...clients]) {
+    const option = el('option', '', id === 'codex' ? w.clientCodex : id === 'claude-code' ? w.clientClaude : w.servingChoose)
     option.value = id
     client.append(option)
   }
@@ -471,7 +491,7 @@ function servingForm(drive, model, data, selection, back) {
     prompt.setAttribute('aria-invalid', String(invalid))
     error.textContent = invalid ? w.servingInvalid : ''
     scope.textContent = second.value ? w.servingPairScope : w.servingScope
-    review.disabled = !valid || !client.value || second.selectedIndex < 0
+    review.disabled = !valid || !clients.includes(client.value) || second.selectedIndex < 0
   }
   client.onchange = second.onchange = prompt.oninput = update
   update()

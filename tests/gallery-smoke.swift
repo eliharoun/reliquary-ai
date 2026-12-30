@@ -1664,16 +1664,25 @@ func smoke(_ host: Host) {
         }else if(one('.runtimeQualification')||!report.includes('No eligible runtime matched v0.0.1')||report.includes('macos-arm64-metal'))
           throw Error('missing pin substituted')
       }
+      await window.smokeServing(modelID, publicKey, 'diagnostic')
+      await wait(()=>one('.reviewDiagnostic'))
+      const summary=one('.runtimeCapabilities')?.textContent
+      if(one('.reviewVaultChat') || one('.reviewServing') || !summary?.includes('Comparison task files') ||
+         !summary.includes('Diagnostic test') || !summary.includes('Approved for this release') ||
+         summary.split('Not approved').length!==5) throw Error('diagnostic approval leaked to another use')
       await window.smokeServing(modelID, publicKey)
       await wait(()=>one('.reviewVaultChat'))
+      if(one('.reviewServing'))throw Error('private chat approval exposed a client')
       click('.reviewVaultChat')
       await wait(()=>one('.vaultChatUncertain'))
       if(one('.ollamaPrompt')||one('dialog').textContent.includes(publicKey))throw Error('unqualified chat')
       for(const [client,pair] of [['codex',false],['claude-code',false],['codex',true],['claude-code',true]]){
-        await window.smokeServing(modelID, publicKey)
+        await window.smokeServing(modelID, publicKey, client==='codex'?'codex':'claude_code')
         await wait(()=>one('.reviewServing'))
+        if(one('.reviewVaultChat'))throw Error('client approval exposed vault chat')
         click('.reviewServing')
         const submit=one('.servingReview'), prompt=one('.servingPrompt'), picker=one('.servingClient')
+        if(picker.options.length!==2||picker.options[1].value!==client)throw Error('unexpected approved clients')
         const other=one('.servingSecond')
         if(!submit.disabled||prompt.value||picker.value||!other||other.value||other.options.length!==2||
           other.options[1].value!==secondID||!other.options[1].textContent.includes(secondID)||
@@ -1701,7 +1710,7 @@ func smoke(_ host: Host) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 0,
-          observedOperations == ["list", "runcheck", "runcheck", "runcheck", "runcheck", "vaultchat", "cancel",
+          observedOperations == ["list", "runcheck", "runcheck", "runcheck", "runcheck", "runcheck", "vaultchat", "cancel",
                                  "runcheck", "servetext", "runcheck", "servetext",
                                  "runcheck", "servetext", "runcheck", "servetext"]
         else { print(observedOperations); exit(10) }

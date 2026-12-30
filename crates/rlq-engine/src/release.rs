@@ -295,10 +295,21 @@ pub enum Qualification {
     Matched,
 }
 
+/// Independent application approvals for this exact release and host.
+/// Readiness, user consent and live launch checks remain separate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Capabilities {
+    pub chat: bool,
+    pub comparison: bool,
+    pub codex: bool,
+    pub claude_code: bool,
+}
+
 /// Static evidence for the requested host only. This is never a launch token.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct Candidate {
     pub qualification: Qualification,
+    pub capabilities: Capabilities,
     pub server_sha256: String,
     pub library_count: usize,
     pub required_library_count: usize,

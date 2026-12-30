@@ -262,6 +262,10 @@ impl Context {
         .map_err(|_| Fault::Restricted)?;
         let runtime = review.candidate();
         if runtime.qualification != Qualification::Matched
+            || !match client {
+                Client::Codex => runtime.capabilities.codex,
+                Client::ClaudeCode => runtime.capabilities.claude_code,
+            }
             || !runtime.pinned
             || !runtime.cache_verified
             || runtime.version != request.version

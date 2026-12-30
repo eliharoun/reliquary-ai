@@ -1228,6 +1228,86 @@ fn runtime_qualification(out: &mut String, runtime: &Value) {
         Some("mismatch") => line("run-release-mismatch"),
         _ => line("run-release-unqualified"),
     }
+    // A release match alone grants no role. Require the complete set of
+    // boolean decisions before displaying any positive capability.
+    let roles = [
+        ("chat", "run-role-chat"),
+        ("comparison", "run-role-comparison"),
+        ("codex", "run-role-codex"),
+        ("claude_code", "run-role-claude"),
+    ];
+    let grants = runtime
+        .get("capabilities")
+        .and_then(Value::as_object)
+        .filter(|map| {
+            runtime.get("qualification").and_then(Value::as_str) == Some("matched")
+                && map.len() == roles.len()
+                && roles
+                    .iter()
+                    .all(|(key, _)| map.get(*key).is_some_and(Value::is_boolean))
+        });
+    let mut allowed = Vec::new();
+    let mut blocked = Vec::new();
+    for (key, label) in roles {
+        if grants.and_then(|map| map.get(key)).and_then(Value::as_bool) == Some(true) {
+            allowed.push(t(label));
+        } else {
+            blocked.push(t(label));
+        }
+    }
+    for (label, items) in [
+        ("run-roles-approved", allowed),
+        ("run-roles-blocked", blocked),
+    ] {
+        if !items.is_empty() {
+            out.push_str(&format!("\n{}  {}", t(label), items.join(", ")));
+        }
+    }
+}
+
+#[test]
+fn release_roles_need_explicit_individual_approval_and_matching_files() {
+    let render = |qualification: &str, grants: Value| {
+        text(&json!({
+            "status":"runtime_checks_pending","execution":false,
+            "runtime":{"qualification":qualification, "capabilities":grants,
+                       "cache_verified":false, "launch_authorized":false}
+        }))
+    };
+    let grants = json!({"chat":true,"comparison":false,"codex":false,"claude_code":true});
+    let mixed = render("matched", grants.clone());
+    for (group, first, second) in [
+        ("run-roles-approved", "run-role-chat", "run-role-claude"),
+        ("run-roles-blocked", "run-role-comparison", "run-role-codex"),
+    ] {
+        let expected = format!("{}  {}, {}", t(group), t(first), t(second));
+        assert!(mixed.lines().any(|line| line == expected));
+    }
+    assert!(mixed.contains(&t("run-release-no-cache")));
+    for report in [
+        render("mismatch", grants.clone()),
+        render("unqualified", grants),
+        render("matched", json!({"chat":true})),
+        render(
+            "matched",
+            json!({"chat":true,"comparison":true,"codex":"true","claude_code":true}),
+        ),
+        render(
+            "matched",
+            json!({"chat":false,"comparison":false,"codex":false,"claude_code":false}),
+        ),
+    ] {
+        assert!(!report.contains(&t("run-roles-approved")));
+        assert!(report.contains(&t("run-roles-blocked")));
+        for label in [
+            "run-role-chat",
+            "run-role-comparison",
+            "run-role-codex",
+            "run-role-claude",
+        ] {
+            assert!(report.contains(&t(label)));
+        }
+    }
 }
 
 #[test]

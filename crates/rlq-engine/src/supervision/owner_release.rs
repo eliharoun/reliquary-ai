@@ -2,7 +2,7 @@
 //! portable records, the model, or the cache.
 use super::valid_key;
 #[cfg(feature = "gateway-http")]
-use crate::gateway::TextClient;
+use crate::{gateway::TextClient, release::Capabilities};
 use crate::{
     isolation::Method,
     release::{Candidate, Qualification},
@@ -86,16 +86,75 @@ impl Approved {
         host: (&str, &str),
         pins: impl Iterator<Item = Self>,
     ) -> io::Result<Self> {
+        self.check_capability(host, pins)?;
+        Ok(self)
+    }
+
+    fn check_capability(
+        &self,
+        host: (&str, &str),
+        pins: impl Iterator<Item = Self>,
+    ) -> io::Result<()> {
         if !strict_target(host)
             .is_some_and(|(target, method)| target == self.target && method == self.method)
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let release = Self::select(pins, host, &self.version, &self.target, &self.method, false)?;
-        if self != release {
+        if self != &release {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        Ok(self)
+        Ok(())
+    }
+}
+
+// Compute display evidence only. Never trust flags, including qualification,
+// already present in the candidate. Launch paths still select their own pins.
+#[cfg(feature = "gateway-http")]
+pub(crate) fn capabilities(current: &Candidate) -> Capabilities {
+    if cfg!(target_os = "linux") && sysinfo::System::distribution_id() != "ubuntu" {
+        return Capabilities::default();
+    }
+    capability_report(
+        current,
+        (std::env::consts::OS, std::env::consts::ARCH),
+        Approved::qualified(),
+        Approved::chats(),
+        Approved::comparisons(),
+        Approved::clients,
+    )
+}
+
+#[cfg(feature = "gateway-http")]
+fn capability_report<I: Iterator<Item = (TextClient, Approved)>>(
+    current: &Candidate,
+    host: (&str, &str),
+    releases: impl Iterator<Item = Approved>,
+    chats: impl Iterator<Item = Approved>,
+    comparisons: impl Iterator<Item = Approved>,
+    clients: impl Fn() -> I,
+) -> Capabilities {
+    let Some((target, method)) = strict_target(host) else {
+        return Capabilities::default();
+    };
+    let Ok(pin) = Approved::select(releases, host, &current.version, target, &method, false) else {
+        return Capabilities::default();
+    };
+    if !pin.same_release(current) {
+        return Capabilities::default();
+    }
+    let client = |wanted| {
+        pin.check_capability(
+            host,
+            clients().filter_map(|(mode, row)| (mode == wanted).then_some(row)),
+        )
+        .is_ok()
+    };
+    Capabilities {
+        chat: pin.check_capability(host, chats).is_ok(),
+        comparison: pin.check_capability(host, comparisons).is_ok(),
+        codex: client(TextClient::Codex),
+        claude_code: client(TextClient::ClaudeCode),
     }
 }
 
@@ -345,6 +404,115 @@ fn owner_table_requires_one_exact_independent_release() {
     let mut malformed = Approved::fixture();
     malformed.source.clear();
     assert!(select(vec![Approved::fixture(), malformed]).is_err());
+}
+
+#[cfg(feature = "gateway-http")]
+#[test]
+fn capability_report_requires_an_exact_unique_release_and_independent_grants() {
+    use TextClient::{ClaudeCode, Codex};
+    let pin = Approved::fixture;
+    let linux = ("linux", "x86_64");
+    let none = Capabilities::default();
+    let all = Capabilities {
+        chat: true,
+        comparison: true,
+        codex: true,
+        claude_code: true,
+    };
+    let mut row = fixture_candidate();
+    row.qualification = Qualification::Matched;
+    row.capabilities = all;
+    assert_eq!(capabilities(&row), none);
+    let both = || [(Codex, pin()), (ClaudeCode, pin())].into_iter();
+    let one = || std::iter::once(pin());
+    let duplicate = || [pin(), pin()].into_iter();
+    let changed = || Approved {
+        manifest: "9".repeat(64),
+        ..pin()
+    };
+    let full = |row: &Candidate, host, releases: Vec<Approved>| {
+        capability_report(row, host, releases.into_iter(), one(), one(), both)
+    };
+    assert_eq!(full(&row, linux, vec![]), none);
+    assert_eq!(full(&row, linux, vec![pin(), pin()]), none);
+    assert_eq!(full(&row, linux, vec![changed()]), none);
+    assert_eq!(full(&row, ("linux", "aarch64"), vec![pin()]), none);
+    assert_eq!(full(&row, ("macos", "x86_64"), vec![pin()]), none);
+    assert_eq!(
+        capability_report(
+            &row,
+            linux,
+            one(),
+            Approved::chats(),
+            Approved::comparisons(),
+            Approved::clients,
+        ),
+        none
+    );
+    let partial = capability_report(&row, linux, one(), one(), duplicate(), || {
+        [(Codex, changed()), (ClaudeCode, pin())].into_iter()
+    });
+    assert_eq!(
+        partial,
+        Capabilities {
+            chat: true,
+            claude_code: true,
+            ..none
+        }
+    );
+    let partial = capability_report(
+        &row,
+        linux,
+        one(),
+        std::iter::once(changed()),
+        one(),
+        || [(Codex, pin()), (ClaudeCode, pin()), (ClaudeCode, pin())].into_iter(),
+    );
+    assert_eq!(
+        partial,
+        Capabilities {
+            comparison: true,
+            codex: true,
+            ..none
+        }
+    );
+    // A release can be approved before the user has cached or selected it.
+    row.qualification = Qualification::Unqualified;
+    row.capabilities = none;
+    row.cache_verified = false;
+    row.local_space_sufficient = false;
+    row.pinned = false;
+    assert_eq!(full(&row, linux, vec![pin()]), all);
+    assert!(!pin().preflight(&row, linux, false));
+    row.server_sha256 = "f".repeat(64);
+    assert_eq!(full(&row, linux, vec![pin()]), none);
+}
+
+#[test]
+fn runtime_capabilities_are_required_and_default_to_no_grants() -> serde_json::Result<()> {
+    let value = serde_json::to_value(fixture_candidate())?;
+    assert_eq!(
+        value.get("capabilities"),
+        Some(&serde_json::json!({
+            "chat":false, "comparison":false, "codex":false, "claude_code":false
+        }))
+    );
+    let schema = serde_json::to_value(schemars::schema_for!(Candidate))?;
+    let required = |path| {
+        schema
+            .pointer(path)
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert!(required("/required").contains("capabilities"));
+    assert_eq!(
+        required("/$defs/Capabilities/required"),
+        ["chat", "comparison", "codex", "claude_code"].into()
+    );
+    Ok(())
 }
 
 #[cfg(feature = "gateway-http")]
@@ -600,6 +768,7 @@ fn mac_review_requires_an_exact_metal_release_and_sandbox() {
 fn fixture_candidate() -> Candidate {
     Candidate {
         qualification: Qualification::Unqualified,
+        capabilities: crate::release::Capabilities::default(),
         version: "v1.2.3".into(),
         target: "linux-x64-cpu".into(),
         signer: "1".repeat(64),

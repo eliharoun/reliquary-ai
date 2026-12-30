@@ -111,6 +111,7 @@ pub(crate) fn select_files(
             .is_some_and(|n| n <= free);
         let candidate = Candidate {
             qualification: crate::release::Qualification::Unqualified,
+            capabilities: crate::release::Capabilities::default(),
             server_sha256: code.program().digest.clone(),
             library_count: code.libraries().len(),
             required_library_count: code.required_libraries().count(),
@@ -137,6 +138,8 @@ pub(crate) fn select_files(
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let candidate = Candidate {
             qualification: crate::supervision::qualification(&candidate),
+            #[cfg(feature = "gateway-http")]
+            capabilities: crate::supervision::capabilities(&candidate),
             ..candidate
         };
         let code = code.with_cache(cache);

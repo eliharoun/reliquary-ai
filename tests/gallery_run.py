@@ -242,6 +242,7 @@ def exercise(root, runtime=False):
             pin = short["runtime"]
             assert pin["version"] == "v1.9.0" and pin["pinned"] and not pin["cache_verified"]
             assert pin["qualification"] == "unqualified"
+            assert pin["capabilities"] == dict(chat=False, comparison=False, codex=False, claude_code=False)
             current = review(key=key)["runtime"]
             assert current["version"] == "v1.10.0" and not current["pinned"] and current["cache_verified"]
             assert current["qualification"] == "unqualified"

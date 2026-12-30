@@ -191,8 +191,8 @@ struct DiagnosticConsent {
 
   private static func validHistory(_ runtime: Fields) -> Bool {
     guard let generated = flag(runtime["generated_text"]) else { return false }
-    if !generated { return runtime.count == 22 && runtime["previous_generation"] == nil }
-    guard runtime.count == 23, let old = runtime["previous_generation"] as? Fields,
+    if !generated { return runtime.count == 23 && runtime["previous_generation"] == nil }
+    guard runtime.count == 24, let old = runtime["previous_generation"] as? Fields,
       let date = old["date"] as? String, matches(date, "[0-9T:.\\-]{19,29}Z"),
       let tokens = number(old["visible_tokens"]), (1...UInt64(UInt32.max)).contains(tokens),
       number(old["measured_millitokens_per_second"]) != nil,
@@ -205,6 +205,8 @@ struct DiagnosticConsent {
 
   fileprivate static func validRuntime(_ r: Fields, profile: UInt64) -> Bool {
     guard validHistory(r), r["qualification"] as? String == "matched",
+      let grants = r["capabilities"] as? Fields, grants.count == 4,
+      ["chat", "comparison", "codex", "claude_code"].allSatisfy({ flag(grants[$0]) != nil }),
       r["target"] as? String == "macos-arm64-metal",
       let version = r["version"] as? String, matches(version, "v[0-9]+\\.[0-9]+\\.[0-9]+"),
       version.dropFirst().split(separator: ".").allSatisfy({ part in
@@ -246,7 +248,7 @@ struct DiagnosticConsent {
       previous = byte
     }
     let historical = (runtime["previous_generation"] as? Fields)?.count ?? 0
-    guard keys == envelope.count + p.count + inputs.count + runtime.count + historical,
+    guard keys == envelope.count + p.count + inputs.count + runtime.count + 4 + historical,
       number(p["version"]) == 1, p["caller"] as? String == "desktop",
       p["action"] as? String == "diagnostic.chat-v1", p["effect"] as? String == "costly",
       p["isolation"] as? String == "mac_sandbox",
@@ -947,10 +949,12 @@ struct ServingConsent {
       !matches(model, "(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\\..*)?"),
       let route = p["routing"] as? Fields, let image = p["client_image"] as? Fields,
       validClient(route, image: image, model: model, port: port, context: context),
+      let grants = runtime["capabilities"] as? Fields,
+      flag(grants[route["client"] as? String == "codex" ? "codex" : "claude_code"]) == true,
       let env = route["child_environment"] as? Fields
     else { return nil }
     let history = (runtime["previous_generation"] as? Fields)?.count ?? 0
-    let expected = e.count + p.count + inputs.count + runtime.count + history
+    let expected = e.count + p.count + inputs.count + runtime.count + 4 + history
     let consent = ServingConsent(challenge: challenge, labelsDigest: labels, plan: p, prompt: prompt,
                                  issued: issued, expires: expires, hash: hash)
     return (consent, expected + route.count + image.count + env.count)

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Show separate release approvals for chat, comparisons and each client · 29 December 2026
+
+D689 Updated engine selection, actions, schema, CLI, Mac gallery, native approvals, English labels, runtime guides and tests. Rebuilt an outdated test CLI and corrected a Rust fixture after the new required fields exposed both. Apple silicon passed 652 workspace tests with 67 ignored, 144 gateway engine tests with 49 ignored, explicit consent binding, 96 gallery tests, 163 diagnostic and 566 client validation trials, AppKit dialog checks, signed gallery and runtime selection, offline drill, bundle integrity and read-only client startup. Formatting, Clippy, dependency, policy, schema, language and diff checks passed. Positive grants were synthetic only. Production approvals, live inference, hardware and gates remain pending.
+
 ## 2.3 • Add private offline vault chat to the Apple silicon gallery · 29 December 2026
 
 D688 Updated Mac consent, gallery worker, bridge, bundled strings, guides, CI and tests. Aligned Unicode separator checks and simplified the offline guard after Clippy feedback. Apple silicon passed 649 workspace tests with 67 ignored, 96 Node gallery tests, 97 native chat validation trials, four AppKit dialog cases, signed runtime refusal and cache tests, scripted two-turn streaming, cancellation, replay and shutdown, bundle integrity and read-only client startup. Formatting, Clippy, dependency, schema, policy, language and diff checks passed. No approved runtime or real inference. Hardware trials and gates pending.

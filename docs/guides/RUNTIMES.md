@@ -147,7 +147,9 @@ The Mac gallery and CLI show this result when they find a signed runtime. In JSO
 | `mismatch` | The signer, commit, inventories or server differs from the approved release. Stop and verify the source of your files. |
 | `matched` | The release matches the approval. Exact version selection, a verified private cache, free space, loading and isolation checks are still required. |
 
-A previous successful run never changes this result.
+A previous successful run never changes this result. Even a matched release can have permission for diagnostics alone. The gallery and CLI show separate approvals for private chat, comparison task files, Codex and Claude Code. If only Codex is approved, for example, the client picker offers only Codex. The two-model option for that client uses its own client approval.
+
+For scripts, read `runtime.capabilities` in the run preview or drill outcome. Its four boolean fields are `chat`, `comparison`, `codex` and `claude_code`. Treat a missing field as unavailable. A true value describes release approval only. The app still checks the selected model, local resources, isolation and your consent before starting.
 
 For a text model that passes the preliminary checks, the preview and offline drill show the context in tokens, the number of verified weight files, their total size and a SHA-256 for the ordered list. This digest covers the signed file names, lengths and hashes across all shards. The individual paths stay private. The preview also hashes the primary GGUF’s embedded chat template without displaying or running it.
 

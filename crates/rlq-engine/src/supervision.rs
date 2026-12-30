@@ -119,6 +119,8 @@ mod linux_files;
 #[cfg(any(test, target_os = "linux"))]
 mod namespace;
 mod owner_release;
+#[cfg(feature = "gateway-http")]
+pub(crate) use owner_release::capabilities;
 pub(crate) use owner_release::{qualification, strict_target};
 #[cfg(feature = "gateway-http")]
 mod prepare;

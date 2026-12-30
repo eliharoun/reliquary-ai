@@ -713,6 +713,14 @@ with an 8,192-byte UTF-8 limit per prompt. Ending chat clears the window
 and requests a verified stop. If shutdown is uncertain, keep the drive
 connected and quit the app. The production chat approval list remains empty.
 
+The runtime preview recomputes each capability from the strict host selector,
+the unique approved release and an independent approval for that use. It
+never infers permissions from a signed inventory, cached report or previous
+generation. Builds without gateway support report all four uses unavailable.
+The worker repeats selection independently. The Mac client consent parser
+requires the complete boolean set and a grant for the requested protocol on
+each target, including both models of a paired request.
+
 Use the anonymous socket for one turn at a time. Match the worker proof
 before sending a prompt. Each frame carries an eight-byte turn index and
 four-byte payload length in network byte order. A zero-length response

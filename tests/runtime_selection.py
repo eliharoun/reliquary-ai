@@ -235,6 +235,7 @@ def exercise(root, vault, run, *, budget=False, generation=False):
             assert not result["execution"] and not result["history"]
             if "runtime" in result:
                 assert result["runtime"]["qualification"] == "unqualified"
+                assert result["runtime"]["capabilities"] == dict(chat=False, comparison=False, codex=False, claude_code=False)
                 assert not result["runtime"]["launch_authorized"]
         return result
 
@@ -248,6 +249,7 @@ def exercise(root, vault, run, *, budget=False, generation=False):
         assert not row["execution"] and not row["history"]
         if "runtime" in row:
             assert row["runtime"]["qualification"] == "unqualified"
+            assert row["runtime"]["capabilities"] == dict(chat=False, comparison=False, codex=False, claude_code=False)
             assert not row["runtime"]["launch_authorized"]
         return row
 

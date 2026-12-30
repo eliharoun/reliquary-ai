@@ -2128,7 +2128,8 @@ test('offline readiness only displays results for the selected model, context an
     cache_verified:true,cache_copy_bytes:0,cache_peak_bytes:0,cache_space_sufficient:true,session_peak_bytes:4096,
     local_space_sufficient:true,manifest_sha256:signer,source_manifest_sha256:signer,server_sha256:signer,
     code_bytes:100,library_count:3,required_library_count:2,generated_text:false,
-    launch_authorized:false,loader_verified:false,qualification:'unqualified'}
+    launch_authorized:false,loader_verified:false,qualification:'unqualified',
+    capabilities:{chat:false,comparison:false,codex:false,claude_code:false}}
   const match = {status:'runtime_checks_pending',inputs,runtime}
   const checked = {key:'independent',version,signer}
   assert.ok(valid(match,checked))
@@ -2146,6 +2147,21 @@ test('offline readiness only displays results for the selected model, context an
   assert.ok(drillRuntimeMatches(drill,checked))
   assert.ok(!drillRuntimeMatches(drill,{}))
   assert.ok(!drillRuntimeMatches(drill,{...checked,version:'v9.9.9'}))
+  for (const qualification of ['unqualified','mismatch','matched']) {
+    const flags = runtime.capabilities
+    const wrong = [null,undefined,{},[],{...flags,extra:false},{...flags,chat:'true'},
+      {...flags,comparison:null},{...flags,claude_code:0},{...flags,codex:undefined}]
+    if (qualification !== 'matched')
+      wrong.push(...Object.keys(flags).map(k => ({...flags,[k]:true})))
+    for (const capabilities of wrong) {
+      const changed = {...runtime,qualification,capabilities}
+      if (capabilities === undefined) delete changed.capabilities
+      assert.equal(qualificationNotes(changed),null)
+      assert.ok(!valid({...match,runtime:changed},checked))
+      assert.ok(!drillRuntimeMatches({...drill,outcomes:[{...report,...match,runtime:changed}]},checked))
+      assert.deepEqual(approvedClients(changed),[])
+    }
+  }
   for (const qualification of [null,undefined,'ready','__proto__',true,['matched']]) {
     const changed = {...runtime,qualification}
     if (qualification === undefined) delete changed.qualification
@@ -2168,7 +2184,7 @@ test('offline readiness only displays results for the selected model, context an
     assert.equal(valid({...match,drive_read:{...drive_read,...change}},checked),false)
 })
 
-import { qualificationNotes, drillRuntimeMatches } from '../desktop/run-check.mjs'
+import { qualificationNotes, drillRuntimeMatches, approvedClients } from '../desktop/run-check.mjs'
 import { diagnosticFields, diagnosticReceiptMatches, servingFields, servingReceiptMatches, servingAlternatives, vaultChatFields } from '../desktop/run-check.mjs'
 
 function clientPreview({model_id, inputs}, port = 8642) {
@@ -2215,7 +2231,8 @@ test('native diagnostic review forwards only the exact matched offline selection
     cache_verified:true,cache_copy_bytes:0,cache_peak_bytes:0,cache_space_sufficient:true,session_peak_bytes:4096,
     local_space_sufficient:true,manifest_sha256:'c'.repeat(64),source_manifest_sha256:signer,server_sha256:signer,
     code_bytes:100,library_count:3,required_library_count:2,generated_text:false,
-    launch_authorized:false,loader_verified:false,qualification:'matched'}
+    launch_authorized:false,loader_verified:false,qualification:'matched',
+    capabilities:{chat:true,comparison:true,codex:true,claude_code:true}}
   const report = {model_id:model,status:'runtime_checks_pending',execution:false,history:false,inputs,runtime}
   const check = (changes, selection = fields) =>
     diagnosticFields({vault_id:drive,report:{...report,...changes}}, selection)
@@ -2232,6 +2249,21 @@ test('native diagnostic review forwards only the exact matched offline selection
     assert.equal(vaultChatFields({...result,report:{...report,runtime:{...runtime,...change}}},fields,true),null)
   const launch = (client,prompt,review=result,selection=fields) =>
     servingFields(review,selection,client,prompt)
+  for (const chat of [false,true]) for (const comparison of [false,true])
+    for (const codex of [false,true]) for (const claude_code of [false,true]) {
+      const capabilities = {chat,comparison,codex,claude_code}
+      const candidate = {...runtime,capabilities}
+      const review = {...result,report:{...report,runtime:candidate}}
+      assert.deepEqual(diagnosticFields(review,fields),check({}))
+      assert.equal(Boolean(vaultChatFields(review,fields,true)),chat)
+      const clients = ['codex','claude-code'].filter(client => client === 'codex' ? codex : claude_code)
+      assert.deepEqual(approvedClients(candidate),clients)
+      for (const client of ['codex','claude-code']) {
+        assert.equal(Boolean(launch(client,'Hello',review)),clients.includes(client))
+        const pair = servingFields(review,fields,client,'Hello',model.replace('1234','5678'))
+        assert.equal(Boolean(pair),clients.includes(client))
+      }
+    }
   for (const client of ['codex','claude-code']) {
     const prompt = '🌲'.repeat(1024)
     const selected = {...fields,port:4321,history:true,record:true,plan_hash:'1'.repeat(64)}
