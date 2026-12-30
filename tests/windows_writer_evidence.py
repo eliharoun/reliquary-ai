@@ -19,6 +19,8 @@ PROMOTION = (
     "windows::source_replaced_after_review",
     "windows::destination_detached_after_review",
     "windows::lost_acknowledgement",
+    "windows::exit_before_promotion",
+    "windows::exit_after_promotion",
 )
 
 

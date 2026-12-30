@@ -47,15 +47,21 @@ cargo +1.100.1 test --offline --locked --manifest-path tests/windows-promotion/C
 python -B tests/windows_writer_evidence.py --promotion
 ```
 
-Record the OS and filesystem, exit codes, one portable result and five named native successes. Keep paths and account details private. Require all of the following.
+Record the OS and filesystem, exit codes, one portable result and seven named native successes. Keep paths and account details private. Require all of the following.
 
 - A successful move preserves the original directory identity and bytes and removes the original name.
 - A directory inserted at the destination after review retains its identity and contents. The source stays in place.
 - Replacing the staging name at the last instant cannot substitute another payload. Only the original open directory may move. Treat the unexpected second entry as an uncertain outcome.
 - Detaching and replacing the destination during approval stops the operation before either directory receives a payload.
 - Losing the acknowledgement after a successful move leaves the destination intact and prevents a blind retry.
+- A child exits before the move. Reopen both parents and verify the original directory and payload remain only in staging.
+- A child exits immediately after the move. Reopen both parents and verify the same directory and payload are present only under the destination name. Require the expected child exit code in both cases.
 
-The native tests exercise the rename and identity checks. They cannot establish power-loss durability or authorize production writes. Directory syncing, recovery across process death, removable media and native integration remain separate requirements.
+The native tests exercise the rename and identity checks. They cannot establish power-loss durability or authorize production writes. Directory syncing, journal recovery, removable media and native integration remain separate requirements.
+
+### Unix directory promotion • Task 1.4
+
+Run `cargo test --offline --locked -p rlq-vault --lib promotion` on macOS and Linux. Expect three passing tests. The ignored child runs twice under its controller, exiting with 81 before the rename and 82 after it, before syncing the parents. Verify exact file bytes, identities and membership from new handles. If another directory appears at the staging name after rename, require an error and preserve both directories. A successful process-exit trial does not establish power-loss durability.
 
 ### Codec and recovery
 

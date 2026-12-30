@@ -18,6 +18,8 @@ pub use diagnostic::DiagnosticSession;
 #[cfg(any(target_os = "linux", test))]
 mod exfat;
 mod ollama;
+#[cfg(test)]
+mod promotion_tests;
 #[cfg(target_os = "macos")]
 mod quantizer_output;
 #[cfg(target_os = "macos")]
@@ -330,6 +332,26 @@ impl Directory {
         final_name: &str,
         authorize: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        self.promote_observed(
+            name,
+            expected,
+            destination,
+            final_name,
+            authorize,
+            #[cfg(test)]
+            || Ok(()),
+        )
+    }
+
+    fn promote_observed(
+        &self,
+        name: &str,
+        expected: Object,
+        destination: &Directory,
+        final_name: &str,
+        authorize: impl FnOnce() -> Result<()>,
+        #[cfg(test)] after_rename: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         ensure(
             paths::component(final_name) && self.identity.device == destination.identity.device,
         )?;
@@ -350,9 +372,23 @@ impl Directory {
             final_name,
             RenameFlags::NOREPLACE,
         )?;
+        #[cfg(test)]
+        after_rename()?;
         destination.file.sync_all()?;
         self.file.sync_all()?;
-        ensure(destination.child(final_name)?.identity == expected)
+        // Arrival alone does not establish a clean move. If the old name
+        // was reused or a parent detached, leave both trees for review.
+        self.verify()?;
+        self.check_alias(name)?;
+        match fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(rustix::io::Errno::NOENT) => (),
+            Err(error) => return Err(error.into()),
+            Ok(_) => return Err(INVALID),
+        }
+        let published = destination.child(final_name)?;
+        ensure(published.identity == expected)?;
+        self.verify()?;
+        published.verify()
     }
     pub fn identity_key(&self, create: bool) -> Result<Identity> {
         self.private()?;
@@ -2454,6 +2490,33 @@ impl Directory {
         parent.file.sync_all()?;
         Ok(())
     }
+}
+
+#[test]
+fn promotion_refuses_a_reused_staging_name_after_rename() -> Result<()> {
+    let temp = std::env::temp_dir().canonicalize()?;
+    let name = super::temporary()?;
+    let root = Directory::absolute(&temp)?.mkdir(&name)?;
+    let path = temp.join(name);
+    let stage = root.mkdir("stage")?;
+    let dest = root.mkdir("models")?;
+    let result = root.promote_observed(
+        "stage",
+        stage.identity(),
+        &dest,
+        "final",
+        || Ok(()),
+        || root.mkdir("stage").map(drop),
+    );
+    let replacement = root.child("stage")?;
+    assert_ne!(replacement.identity(), stage.identity());
+    assert_eq!(dest.child("final")?.identity(), stage.identity());
+    std::fs::remove_dir(path.join("models/final"))?;
+    std::fs::remove_dir(path.join("models"))?;
+    std::fs::remove_dir(path.join("stage"))?;
+    std::fs::remove_dir(path)?;
+    assert_eq!(result, Err(INVALID));
+    Ok(())
 }
 
 #[test]

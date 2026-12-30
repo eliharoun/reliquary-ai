@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Verify both directory names after promotion and reopen after process exit · 29 December 2026
+
+D692 The new Unix regression initially returned success for an immediately reused stage name. Fixed the post-rename check and verified both directories survive. Apple silicon passed three focused promotion tests including two child exits, 654 workspace tests with 68 ignored, build, formatting, Clippy, schema, language, policy, dependency and diff checks. Linux vault and isolated Windows MSVC cross-Clippy passed. The isolated portable test, Windows graph check and seven-name evidence parser checks passed. No native Windows run. Windows directory durability, production integration, physical interruption and gates pending.
+
 ## 1.4 • Exercise Windows no-replace directory promotion through held handles · 29 December 2026
 
 D691 Added a test-only fsx Windows promotion backend, five native trials, isolated CI evidence checks and acceptance instructions. Installed Rust 1.100.1 alongside the workspace compiler. The portable test passed 27 outcome combinations. Windows MSVC cross-Clippy, isolated format, Windows dependency checks, synthetic evidence validation and production dependency separation passed. Corrected an initial cargo-deny option placement. Apple silicon passed 652 workspace tests with 67 ignored, locked build, formatting, Clippy, dependencies, policy, schema, language and diff checks. No native Windows execution. Directory durability, interruption recovery, product integration, hardware and gates pending.

@@ -240,22 +240,31 @@ mod windows {
     }
 
     fn trial(label: &str, run: impl FnOnce(&Path, &Trial) -> Result) -> Result {
+        owned_trial(label, |path, trial| run(path, &trial))
+    }
+
+    fn open_root(path: &Path) -> Result<File> {
         use std::os::windows::fs::OpenOptionsExt;
+        let root = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        id(&root)?;
+        Ok(root)
+    }
+
+    fn owned_trial(label: &str, run: impl FnOnce(&Path, Trial) -> Result) -> Result {
         let path = std::env::temp_dir().join(format!("rlq-{}-{label}", uuid::Uuid::now_v7()));
         fs::create_dir(&path)?;
         let exercise = || {
-            let root = File::options()
-                .read(true)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(&path)?;
-            id(&root)?;
+            let root = open_root(&path)?;
             let stage = directory(&root, "stage", true)?;
             let destination = directory(&root, "models", true)?;
             payload(&stage, PAYLOAD)?;
             run(
                 &path,
-                &Trial {
+                Trial {
                     root,
                     stage,
                     destination,
@@ -265,6 +274,200 @@ mod windows {
         let result = exercise();
         fs::remove_dir_all(path)?;
         result
+    }
+
+    // The controller keeps only the non-delete-sharing fixture root open.
+    // Reconciliation after the child exits must work from fresh handles alone.
+    const BEFORE: i32 = 81;
+    const AFTER: i32 = 82;
+    const ROOT_NAME: &str = "RLQ_PROMOTION_EXIT_TRIAL";
+
+    fn exact_members(parent: &File, expected: &[&str]) -> Result {
+        let mut remaining = expected.to_vec();
+        for (index, item) in fs_at::read_dir(&mut parent.try_clone()?)?.enumerate() {
+            if index >= expected.len().checked_add(2).ok_or(BAD)? {
+                return Err(BAD);
+            }
+            let item = item?;
+            let name = item.name().to_str().ok_or(BAD)?;
+            if matches!(name, "." | "..") {
+                continue;
+            }
+            let index = remaining.iter().position(|s| *s == name).ok_or(BAD)?;
+            remaining.swap_remove(index);
+        }
+        if !remaining.is_empty() {
+            return Err(BAD);
+        }
+        Ok(())
+    }
+
+    fn fingerprint(root: &File, models: &File, staged: &File) -> Result<String> {
+        exact_members(staged, &["payload"])?;
+        let payload = fs_at::OpenOptions::default()
+            .read(true)
+            .follow(false)
+            .open_at(staged, "payload")?;
+        let metadata = winapi_util::file::information(&payload)?;
+        let file_id = (metadata.volume_serial_number(), metadata.file_index());
+        if metadata.number_of_links() != 1
+            || file_id.0 != id(root)?.0
+            || file_id.1 == 0
+            || metadata.file_attributes()
+                & u64::from(
+                    FILE_ATTRIBUTE_DIRECTORY
+                        | FILE_ATTRIBUTE_DEVICE
+                        | FILE_ATTRIBUTE_REPARSE_POINT
+                        | FILE_ATTRIBUTE_OFFLINE
+                        | FILE_ATTRIBUTE_RECALL_ON_OPEN
+                        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                )
+                != 0
+            || !winapi_util::file::typ(&payload)?.is_disk()
+        {
+            return Err(BAD);
+        }
+        let mut content = Vec::new();
+        payload.take(128).read_to_end(&mut content)?;
+        if content != PAYLOAD {
+            return Err(BAD);
+        }
+        Ok(format!(
+            "{:?}",
+            (id(root)?, id(models)?, id(staged)?, file_id)
+        ))
+    }
+
+    #[test]
+    #[ignore = "invoked by the disposable promotion controller only"]
+    fn promotion_exit_worker() -> Result {
+        let Some(name) = std::env::var_os(ROOT_NAME) else {
+            return Ok(());
+        };
+        let name = name.to_str().ok_or(BAD)?;
+        let uuid = name
+            .strip_prefix("rlq-")
+            .and_then(|s| s.strip_suffix("-exit"))
+            .ok_or(BAD)?;
+        let parsed = uuid::Uuid::parse_str(uuid).map_err(|_| BAD)?;
+        if parsed.get_version_num() != 7 || parsed.to_string() != uuid {
+            return Err(BAD);
+        }
+        let root = open_root(&std::env::temp_dir().join(name))?;
+        let reopen = |leaf: &str, access: u32| {
+            fs_at::OpenOptions::default()
+                .desired_access(access)
+                .create_options(DIRECTORY_NO_FOLLOW)
+                .follow(false)
+                .open_dir_at(&root, leaf)
+        };
+        let stage = reopen("stage", DIR | DELETE)?;
+        let destination = reopen("models", CREATE)?;
+        let t = Trial {
+            root,
+            stage,
+            destination,
+        };
+        let fingerprint = fingerprint(&t.root, &t.destination, &t.stage)?;
+        exact_members(&t.root, &["stage", "models"])?;
+        exact_members(&t.destination, &[])?;
+        let mut command = String::new();
+        io::stdin().lock().take(256).read_to_string(&mut command)?;
+        let before = match command.split_once(' ') {
+            Some(("before", ids)) if ids == fingerprint => true,
+            Some(("after", ids)) if ids == fingerprint => false,
+            _ => return Err(BAD),
+        };
+        t.ready()?;
+        if before {
+            std::process::exit(BEFORE);
+        }
+        arcforge_platform_fs::publish_open_file(&t.stage, &t.destination, OsStr::new("final"))?;
+        std::process::exit(AFTER);
+    }
+
+    fn exit_trial(after: bool) -> Result {
+        use std::{
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        owned_trial("exit", |path, t| {
+            t.ready()?;
+            let expected = id(&t.stage)?;
+            let models = id(&t.destination)?;
+            let original = fingerprint(&t.root, &t.destination, &t.stage)?;
+            drop(t.stage);
+            drop(t.destination);
+            let mut child = Command::new(std::env::current_exe()?)
+                .args(["--ignored", "--exact", "windows::promotion_exit_worker"])
+                .env(ROOT_NAME, path.file_name().ok_or(BAD)?)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()?;
+            let mut wait = || -> Result {
+                let position = if after { "after" } else { "before" };
+                child
+                    .stdin
+                    .take()
+                    .ok_or(BAD)?
+                    .write_all(format!("{position} {original}").as_bytes())?;
+                let start = Instant::now();
+                loop {
+                    if let Some(status) = child.try_wait()? {
+                        return if status.code() == Some(if after { AFTER } else { BEFORE }) {
+                            Ok(())
+                        } else {
+                            Err(BAD)
+                        };
+                    }
+                    if start.elapsed() > Duration::from_secs(30) {
+                        return Err(Failure::io(io::ErrorKind::TimedOut));
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            if let Err(e) = wait() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+            let root = open_root(path)?;
+            if id(&root)? != id(&t.root)? || observed(&root, "models")? != Some(models) {
+                return Err(BAD);
+            }
+            let destination = directory(&root, "models", false)?;
+            let source = observed(&root, "stage")?;
+            let target = observed(&destination, "final")?;
+            let remaining = if after {
+                exact_members(&root, &["models"])?;
+                exact_members(&destination, &["final"])?;
+                if source.is_some() || target != Some(expected) {
+                    return Err(BAD);
+                }
+                directory(&destination, "final", false)?
+            } else {
+                exact_members(&root, &["models", "stage"])?;
+                exact_members(&destination, &[])?;
+                if source != Some(expected) || target.is_some() {
+                    return Err(BAD);
+                }
+                directory(&root, "stage", false)?
+            };
+            if fingerprint(&root, &destination, &remaining)? != original {
+                return Err(BAD);
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn exit_before_promotion() -> Result {
+        exit_trial(false)
+    }
+
+    #[test]
+    fn exit_after_promotion() -> Result {
+        exit_trial(true)
     }
 
     #[test]
