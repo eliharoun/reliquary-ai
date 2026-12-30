@@ -79,6 +79,12 @@ def trial(root,provider,port,inventory,chat):
                 assert doc["options"] == options
             assert doc.get("format") or doc["response_format"]["type"]=="json_schema"
             ctx=json.loads(doc["messages"][1]["content"])
+            if provider == "ollama":
+                choices = doc["format"]["anyOf"]
+                keys = [tuple(option["required"]) for option in choices]
+                assert ("answer",) in keys and ("question",) in keys
+                assert any("action" in key for key in keys) == bool(ctx["permitted"])
+                assert all(option.get("additionalProperties") is False for option in choices)
             assert ctx["request"]=="sentinel" and str(root) not in str(doc)
             requests.append((self.path,ctx))
             if mode=="redirect":

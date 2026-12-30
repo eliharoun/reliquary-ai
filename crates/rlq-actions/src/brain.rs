@@ -107,8 +107,28 @@ impl Provider {
         {
             return Err(Fault::Invalid);
         }
-        let messages = json!([{"role":"system","content":translate("ask-instruction").ok_or(Fault::Invalid)?},{"role":"user","content":context.to_string()}]);
-        let schema = reply_schema();
+        let mut schema = reply_schema();
+        let instruction = if matches!(self, Self::Ollama)
+            && context
+                .get("permitted")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+        {
+            // With no inspection grant the grammar must not offer an action.
+            // Host validation still applies to every response, including retries.
+            let choices = schema
+                .get_mut("anyOf")
+                .and_then(Value::as_array_mut)
+                .ok_or(Fault::Invalid)?;
+            choices.retain(|choice| choice.pointer("/properties/action").is_none());
+            if choices.len() != 2 {
+                return Err(Fault::Invalid);
+            }
+            "ask-instruction-no-tools"
+        } else {
+            "ask-instruction"
+        };
+        let messages = json!([{"role":"system","content":translate(instruction).ok_or(Fault::Invalid)?},{"role":"user","content":context.to_string()}]);
         Ok(match self {
             Self::Ollama => Request {
                 endpoint: "http://127.0.0.1:11434/api/chat",

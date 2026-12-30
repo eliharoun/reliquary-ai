@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Restrict Ollama question-only generation to answers and clarifications · 30 December 2026
+
+D725 The initial Qwen Ask stopped with SOURCE_RESTRICTED. After narrowing the grammar and correcting a duplicate language key, both local provider contracts, language checks and the real Ollama Qwen 0.5B scoped Ask passed with no inspections. The generated model also passed scoped Ask. This is not a helper evaluation or qualification.
+
 ## 1.11 • Build the HTTPS gallery fixture before Linux alternative tests · 30 December 2026
 
 D724 GitHub jobs 163030830170 and 163030830094 lacked target/fixture-gallery and reported the inventory failure addressed in D720. Both alternative tests and gallery fetch passed on macOS with local fixtures. Gallery sources stopped on the helper preview requiring 7338716396 bytes. No reserve was relaxed. Clean Linux jobs pending.
