@@ -1,4 +1,5 @@
 """Opt-in trial of two fresh chats with one pinned SmolLM2 import on Apple silicon."""
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -19,7 +20,7 @@ def exercise(root, model):
     assert fingerprint(source) == PIN
     compile_host(root, {})
     with tempfile.TemporaryDirectory(dir=root) as tmp, isolated_server(Path(tmp) / "ollama") as (models, server):
-        import_copy(root, vault, models, model, source, server, by_id=True)
+        item = import_copy(root, vault, models, model, source, server, by_id=True)
         gallery = SwitchingGallery(root, vault, models, server, own)
 
         def snapshot():
@@ -28,6 +29,14 @@ def exercise(root, model):
                     for s in [path.lstat()]}
 
         stored = snapshot()
+        check = subprocess.run(["target/debug/rlq", "--json", "--vault", vault, "add", models,
+                                "--discover", "--source", "ollama", "--for-model", model],
+                               env=dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state), RELIQUARY_OFFLINE="1"),
+                               stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60)
+        assert json.loads(check.stdout)["data"] == dict(possible_copies_for=model, partial=False,
+            unavailable=[], candidates=[dict(source="ollama", folder=str(models), item=item, verified=False)])
+        assert snapshot() == stored
+        print("Offline CLI suggestion identified the exact imported manifest without changing files", flush=True)
         assert gallery._inventory("/api/ps") == []
         own(server)
         subprocess.run([root / "preview", root, "--ollama-smollm", models, model],

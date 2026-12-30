@@ -1071,11 +1071,19 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         }
         rows.join("\n")
     } else if let Some(items) = data.get("candidates").and_then(Value::as_array) {
-        let mut rows = vec![t(if items.is_empty() {
+        let possible = data.get("possible_copies_for").is_some();
+        let mut rows = vec![t(if possible && items.is_empty() {
+            "no-possible-copies"
+        } else if possible {
+            "check-possible-copies"
+        } else if items.is_empty() {
             "no-local"
         } else {
             "choose-local"
         })];
+        if possible && data.get("partial") == Some(&Value::Bool(true)) {
+            rows.push(t("partial-possible-copies"));
+        }
         for item in items {
             for key in ["source", "folder", "item"] {
                 if let Some(value) = item.get(key).and_then(Value::as_str) {

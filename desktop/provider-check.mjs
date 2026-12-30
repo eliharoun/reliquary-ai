@@ -104,12 +104,31 @@ function providerForm(model, bound = null) {
         typeof c.folder === 'string' && c.folder && (fields.engine === 'ollama'
           ? typeof c.item === 'string' && c.item : c.item === null))) return problem('CHECK_INCOMPLETE')
     const hasModels = data.candidates.length > 0
-    sheet(w[fields.engine], el('p', '', hasModels ? w.providerSelect :
-      data.unavailable.length && !custom ? w.providerUnavailable : w.noCandidates),
-      hasModels ? localLibraryPicker(data.candidates, (candidate, index) =>
-        check({...fields, index}, candidate), 'providerCandidate') : null,
-      actions(close(), button(w.adjust, show, 'providerAdjust'),
-        button(w.customRoot, () => start('folder'), 'providerFolder')))
+    const canSuggest = fields.engine === 'ollama' && data.candidates.some(receiptTag)
+    const suggest = async () => {
+      if (busy || active !== drive) return
+      const reply = await request('ollamahints', {drive:drive.id, model:model.id}, w.scanning, failed)
+      if (!reply) return
+      const order = providerHintOrder(reply,fields,data.candidates)
+      if (active !== drive || !order) return problem('CHECK_INCOMPLETE')
+      display({order,indices:new Set(reply.indices),partial:reply.partial})
+    }
+    function display(hints = null) {
+      const suggestions = !canSuggest ? null : hints
+        ? el('div', '', el('p', '', hints.indices.size
+            ? format('providerHintCount',{count:hints.indices.size}) : w.providerHintNone),
+          hints.partial ? el('p', 'muted', w.providerHintPartial) : null)
+        : el('div', '', button(w.providerHints, suggest, 'providerHints link'),
+          el('p', 'muted', w.providerHintScope))
+      sheet(w[fields.engine], el('p', '', hasModels ? w.providerSelect :
+        data.unavailable.length && !custom ? w.providerUnavailable : w.noCandidates),
+        suggestions,
+        hasModels ? localLibraryPicker(data.candidates, (candidate, index) =>
+          check({...fields, index}, candidate), 'providerCandidate', hints) : null,
+        actions(close(), button(w.adjust, show, 'providerAdjust'),
+          button(w.customRoot, () => start('folder'), 'providerFolder')))
+    }
+    display()
   }
   async function check(fields, candidate) {
     if (active !== drive) return problem('PLAN_CHANGED')

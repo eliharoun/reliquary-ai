@@ -1002,6 +1002,10 @@ dialog .addCollection {
   min-width: 0;
   margin: 0;
 }
+.providerHint {
+  display: block;
+  margin-bottom: 5px;
+}
 .providerChoices bdi {
   display: block;
   overflow-wrap: anywhere;

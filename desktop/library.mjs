@@ -590,26 +590,43 @@ function receiptTag(candidate) {
   return receiptName.test(name) && candidate.item === prefix + name + '/latest' ? name + ':latest' : null
 }
 
-export function localLibraryPage(candidates, query, page = 0) {
+export function providerHintOrder(reply, fields, candidates) {
+  if (!reply || Object.keys(reply).length !== 5 || reply.drive !== fields.drive ||
+      reply.model !== fields.model || reply.count !== candidates.length ||
+      typeof reply.partial !== 'boolean' || !Array.isArray(reply.indices) ||
+      reply.indices.length > 256) return null
+  const suggested = new Set()
+  let previous = -1
+  for (const index of reply.indices) {
+    if (!Number.isSafeInteger(index) || index <= previous || index >= candidates.length ||
+        candidates[index]?.verified !== false || !receiptTag(candidates[index])) return null
+    suggested.add(index)
+    previous = index
+  }
+  return [...suggested, ...Array.from(candidates.keys()).filter(i => !suggested.has(i))]
+}
+
+export function localLibraryPage(candidates, query, page = 0, order = null) {
   const term = query.trim().normalize('NFC').toLowerCase()
   const name = term.replace(/:latest$/, '')
   const exact = receiptName.test(name) ? name + ':latest' : null
   const start = page * libraryPageSize
   const items = []
   let total = 0
-  candidates.forEach((candidate, index) => {
+  for (const index of order || candidates.keys()) {
+    const candidate = candidates[index]
     const tag = receiptTag(candidate)
     if (exact && candidate.source === 'ollama') {
-      if (exact !== tag) return
+      if (exact !== tag) continue
     } else if (term && ![tag, candidate.item, candidate.folder].some(value =>
-          value && safe(value).normalize('NFC').toLowerCase().includes(term))) return
+          value && safe(value).normalize('NFC').toLowerCase().includes(term))) continue
     if (total >= start && items.length < libraryPageSize) items.push({index, tag})
     total++
-  })
+  }
   return {items, total}
 }
 
-function localLibraryPicker(candidates, select, cls = '') {
+function localLibraryPicker(candidates, select, cls = '', hints = null) {
   const kind = candidates[0]?.source
   const input = el('input', 'rename providerSearch')
   input.type = 'search'
@@ -636,7 +653,7 @@ function localLibraryPicker(candidates, select, cls = '') {
     el('div', 'libraryFilter', input, reset), status, pages, rows)
   function render(current) {
     page = current
-    const {items,total} = localLibraryPage(candidates,input.value,page)
+    const {items,total} = localLibraryPage(candidates,input.value,page,hints?.order)
     reset.disabled = !input.value
     prev.disabled = page === 0
     next.disabled = (page + 1) * libraryPageSize >= total
@@ -647,7 +664,9 @@ function localLibraryPicker(candidates, select, cls = '') {
     rows.replaceChildren(...items.map(({index,tag}) => {
       const c = candidates[index]
       const title = tag || c.item || c.folder.split('/').pop()
-      const choice = button(el('span', '', el('bdi', '', safe(title)),
+      const choice = button(el('span', '',
+        hints?.indices.has(index) ? el('strong', 'providerHint', w.providerHint) : null,
+        el('bdi', '', safe(title)),
         tag ? el('bdi', 'muted', safe(c.item)) : null, el('bdi', 'muted', safe(c.folder))), () => {
         if (busy || !choice.isConnected || !dialog.open || !rows.contains(choice)) return
         select(c, String(index))

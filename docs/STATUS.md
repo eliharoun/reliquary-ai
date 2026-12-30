@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Find likely local Ollama copies without keeping receipt tags · 30 December 2026
+
+D743 Signed Ollama 0.35.1 on Apple silicon imported pinned SmolLM2 135M Q8_0. The CLI found the exact import. The Mac app suggested the copy, verified it, ran two private chats and unloaded it with unchanged files and no history. Damaged blob refusal, 257-entry limit, swapped folder, malformed and duplicate declarations, native search, inventory consent and replay passed. Workspace 718 passed and 70 ignored. Gallery 108 passed. Mac build, resources, client, diagnostics, recovery, Clippy, format, schema, dependency, policy, language and diff checks passed. No built-in approval or gate claimed.
+
 ## 1.1 • Pin the checkout action for verification and nightly parser tests · 30 December 2026
 
 D742 Confirmed the release tag by git ls-remote. YAML comparison against the previous commit verified all five job definitions change only the checkout reference. Shared D741 workspace and checks passed. Native Windows promotion job 163088290985 on 18f9a3e passed including directory, recovery and metadata flush acknowledgements. Power-loss durability and hosted verification of this workflow revision remain pending.

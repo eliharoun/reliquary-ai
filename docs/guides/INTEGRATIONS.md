@@ -44,7 +44,9 @@ Use a confirmed model with one GGUF weight file that fits this computer. If you 
 2. Choose the app and, optionally, a context length. For LM Studio, choose **Copy to this Mac** or **Use the connected drive**.
 3. Choose **Estimate space** to check storage without searching the library. To compare existing files instead, choose **Find models** for the standard library or **Choose folder** for a custom location. Search by model or folder and select the entry to compare.
 
-For a copy imported into Ollama by Reliquary AI, paste the full receipt tag with or without `:latest`. This narrows the list to the exact manifest. The tag alone cannot confirm a match. Wait for the file comparison to finish.
+**Already imported into Ollama?** Choose **Find likely copies of this model** to bring possible copies to the top. This option appears when the library contains a Reliquary AI tag. If you kept the receipt, you can also paste the full tag with or without `:latest`.
+
+The lookup compares the size and SHA-256 listed in up to 256 local Reliquary AI manifests. It skips unreadable manifests and those larger than 64 KiB. A **Possible copy** label is only a suggestion. Select an entry to check the actual files. If the search is incomplete, the other entries remain available for manual selection.
 
 For Ollama, choose the models folder containing `manifests` and `blobs`. For LM Studio, choose the library root above `publisher/model`. For example, if your file is `Models/Publisher/Model/model.gguf`, pick `Models`. If you move the library, scan it again.
 
@@ -52,8 +54,16 @@ For Ollama, choose the models folder containing `manifests` and `blobs`. For LM 
 
 ### From the command line
 
-With no folder specified,
-Reliquary AI skips the provider weight scan. To compare bytes, choose the exact
+To find likely Ollama copies of a saved GGUF, replace `MODEL` with the model ID from `rlq list`. Use one of these commands for the standard library or a custom folder.
+
+```sh
+rlq add --discover --source ollama --for-model MODEL
+rlq add /path/to/models --discover --source ollama --for-model MODEL
+```
+
+Discovery reads local manifests and leaves both copies unchanged. In JSON output, `partial: true` indicates an incomplete search and `verified: false` means the files still need checking. Use the returned folder and item in the Ollama command below.
+
+With no folder specified, `rlq run --dry-run` skips the provider weight scan. To compare bytes, choose the exact
 external model folder for LM Studio or the models root and relative
 manifest for Ollama.
 

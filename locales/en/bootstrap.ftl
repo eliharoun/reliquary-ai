@@ -21,6 +21,8 @@ help = Reliquary AI · Local model archives
                                --revision COMMIT and one exact --include PATH.
     save FOLDER                Save a local folder. Use its full path.
     add --discover             List local provider candidates without copying.
+    add --discover --source ollama --for-model MODEL
+                               Find likely local copies by manifest.
     add FOLDER [--discover]    Preview or copy a local archive.
     add FOLDER --source folder-chat --dry-run
                                Preview one GGUF model for local chat checks.
@@ -317,6 +319,10 @@ health-unconfirmed = Identity or check time is unconfirmed. Verify your evidence
 health-never_checked = No full check is on record. Run a full check.
 health-stale = Last full check was over 180 days ago. Check again.
 health-recent = File details match a recent full check. Keep a separate backup.
+possible-ollama-copies = Only manifest sizes and fingerprints were compared. The files remain unverified.
+no-possible-copies = No likely copies found in the Reliquary AI imports checked.
+check-possible-copies = Check a possible copy with rlq run MODEL --engine ollama --provider-folder FOLDER --provider-item ITEM --dry-run.
+partial-possible-copies = The library was unavailable, some manifests could not be read or the 256-entry limit was reached.
 unverified-candidates = These locations are unverified. Preview a selection before copying.
 plan-add = Copy local files into a protected archive
 plan-add-chat = Save this folder for local chat checks

@@ -65,7 +65,7 @@ def exercise(root):
             before = snapshot()
             print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
             line = worker.stdout.readline()
-            if op == "providercheck" or error:
+            if op in ("providercheck", "ollamahints") or error:
                 assert all(secret not in line for secret in (str(root), item, "private-name", "private-model"))
             reply = json.loads(line)
             assert "event" not in reply and reply.get("error") == error, (op, reply.get("error"), error)
@@ -169,6 +169,55 @@ def exercise(root):
         discover("ollama")
         send("providercheck", index="0", error="CHECK_INCOMPLETE", **dict(base, engine="ollama"))
         send("providercheck", index="0", error="PLAN_CHANGED", **dict(base, engine="ollama"))
+        # Manifest suggestions are not verification. A matching declaration
+        # with a damaged blob must still fail the full comparison.
+        tag = "manifests/registry.ollama.ai/reliquary/0193a000-1111-7000-8000-1111ccdd5678/latest"
+        canonical = ollama / tag
+        canonical.parent.mkdir(parents=True)
+        (ollama / write_ollama(ollama, data)).replace(canonical)
+        (ollama / "blobs" / ("sha256-" + sha256(data).hexdigest())).write_bytes(b"changed")
+        hints = dict(drive=drive, model=model)
+        send("ollamahints", error="PLAN_CHANGED", **hints)
+        discover()
+        send("ollamahints", error="PLAN_CHANGED", **hints)
+        send("discover", kind="ollama", folder=str(ollama))
+        send("ollamahints", error="INVALID_INPUT", folder=str(ollama), **hints)
+        send("discover", kind="ollama", folder=str(ollama))
+        assert send("ollamahints", **hints) == dict(**hints, count=1, indices=[0], partial=False)
+        query = ["add", ollama, "--discover", "--source", "ollama", "--for-model", model]
+        before = snapshot()
+        result = cli(vault, *query)
+        assert result == dict(possible_copies_for=model, partial=False, unavailable=[], candidates=[
+            dict(source="ollama", folder=str(ollama), item=tag, verified=False)])
+        for invalid in [query + ["--yes"], query + ["--item", tag],
+                        ["add", ollama, "--source", "ollama", "--for-model", model],
+                        ["add", lm, "--discover", "--source", "lmstudio", "--for-model", model]]:
+            rejected = subprocess.run(["target/debug/rlq", "--json", "--vault", vault, *invalid],
+                                      env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            assert rejected.returncode != 0
+        assert snapshot() == before
+        send("providercheck", index="0", error="CHECK_INCOMPLETE", **dict(base, engine="ollama"))
+        # A tag beyond the bounded search is still available for manual
+        # selection. Incomplete searches never report exhaustive coverage.
+        capped = root / "large-library"
+        for n in range(257):
+            leaf = capped / tag.replace("1111ccdd5678", f"{n:012x}")
+            leaf.parent.mkdir(parents=True)
+            leaf.write_bytes(canonical.read_bytes())
+        before = snapshot()
+        result = cli(vault, "add", capped, *query[2:])
+        assert result["partial"] and len(result["candidates"]) == 256
+        assert all(row["verified"] is False for row in result["candidates"])
+        assert len(send("discover", kind="ollama", folder=str(capped))["candidates"]) == 257
+        assert snapshot() == before
+        canonical.write_bytes(b"bad")
+        assert cli(vault, *query) == dict(possible_copies_for=model, partial=True, unavailable=[], candidates=[])
+        send("discover", kind="ollama", folder=str(ollama))
+        assert send("ollamahints", **hints) == dict(**hints, count=1, indices=[], partial=True)
+        send("discover", kind="ollama", folder=str(ollama))
+        ollama.rename(root / "detached-library")
+        shutil.copytree(root / "detached-library", ollama)
+        send("ollamahints", error="PLAN_CHANGED", **hints)
         vault.rename(root / "detached")
         shutil.copytree(root / "detached", vault)
         send("providercheck", error="PLAN_CHANGED", **base)

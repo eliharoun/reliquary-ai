@@ -3025,3 +3025,30 @@ test('small chat cards select only the exact file from the tested revision', () 
     assert.equal(select([similar,{...similar,path:file,size:10}]).value,file)
   }
 })
+
+import { providerHintOrder } from '../desktop/library.mjs'
+
+test('provider hints promote exact unverified receipt rows without replacing worker indices', () => {
+  const prefix = 'manifests/registry.ollama.ai/reliquary/'
+  const rows = Array.from({length:40}, (_,index) => ({
+    source:'ollama', folder:'/models', verified:false,
+    item:prefix+evidenceVault.slice(0,-2)+String(index).padStart(2,'0')+'/latest',
+  }))
+  const fields = {drive:evidenceVault,model:evidencePin.model}
+  const reply = {...fields,count:40,indices:[2,39],partial:false}
+  const order = providerHintOrder(reply,fields,rows)
+  assert.deepEqual(order.slice(0,4),[2,39,0,1])
+  assert.equal(new Set(order).size,40)
+  const page = localLibraryPage(rows,'',0,order)
+  assert.deepEqual(page.items.slice(0,2).map(i=>i.index),[2,39])
+  assert.equal(localLibraryPage(rows,'39/latest',0,order).items[0].index,39)
+  assert.equal(localLibraryPage(rows,'',1,order).items.at(-1).index,38)
+  for (const patch of [{model:'other'},{drive:'other'},{count:39},{indices:[39,2]},
+    {indices:[2,2]},{indices:['2']},{indices:[40]},{indices:null},{partial:1},{verified:true}]) {
+    assert.equal(providerHintOrder({...reply,...patch},fields,rows),null)
+  }
+  for (const patch of [{verified:true},{item:'manifests/other/latest'},{source:'lmstudio'}]) {
+    const changed = rows.with(2,{...rows[2],...patch})
+    assert.equal(providerHintOrder(reply,fields,changed),null)
+  }
+})

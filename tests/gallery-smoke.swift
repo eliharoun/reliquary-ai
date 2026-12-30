@@ -1216,6 +1216,11 @@ func smoke(_ host: Host) {
         enter('.providerTokens','512')
         click('.providerFolder')
         await wait(()=>one('.providerCandidate'),deadline)
+        if(publicModel){
+          click('.providerHints')
+          await wait(()=>one('.providerCandidate .providerHint'),deadline)
+          if(one('.providerMatch,.ollamaMemoryManage,.ollamaChat'))throw Error('unverified hint permitted action')
+        }
         if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
         click('.providerCandidate')
         await wait(()=>one('.providerResults'),deadline)
@@ -1398,9 +1403,10 @@ func smoke(_ host: Host) {
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
+        let lookup = publicModel ? ["discoverfolder", "ollamahints", "providercheck"] : ["discoverfolder", "providercheck"]
         let selection = importQwen
           ? ["providercheck", "ollamafolder", "ollamaimport", "approve", "providercheck"]
-          : ["discoverfolder", "providercheck", "cancel", "discoverfolder", "providercheck"]
+          : lookup + ["cancel"] + lookup
         let turn = ["ollamachat", "ollamaturn", "ollamaend"]
         let chats = restartTest ? turn + turn : turn
         let expected = (publicModel ? ["list", "runcheck"] : ["list"]) +
@@ -1742,6 +1748,17 @@ func smoke(_ host: Host) {
       const path='manifests/registry.ollama.ai/'+name+'/latest'
       if(candidates()[0].textContent.includes(name)||!candidates()[1].textContent.includes(name))
         throw Error('matching provider must be the second candidate')
+      if(one('.providerHint'))throw Error('provider hint shown before request')
+      click('.providerHints')
+      await wait(()=>one('.providerHint')&&candidates().length===2)
+      const checkHint=index=>{
+        const rows=candidates()
+        const hint=one('.providerHint')
+        if(document.querySelectorAll('.providerHint').length!==1||!rows[index].contains(hint)||
+          !rows[index].textContent.includes(tag)||rows.some(row=>row.disabled||!row.getClientRects().length))
+          throw Error('possible copy not promoted or other rows disabled')
+      }
+      checkHint(0)
       const search=value=>{
         const field=one('.providerSearch')
         field.value=value
@@ -1749,10 +1766,13 @@ func smoke(_ host: Host) {
       }
       search('no-such-provider-tag')
       await wait(()=>!candidates().length&&one('.providerReset'))
+      if(one('.providerHint'))throw Error('hint remained for a filtered candidate')
       click('.providerReset')
       await wait(()=>one('.providerSearch').value===''&&candidates().length===2)
+      checkHint(0)
       search(tag)
       await wait(()=>candidates().length===1)
+      checkHint(0)
       if(!one('.providerCandidate').textContent.includes(name)||!one('.providerCandidate').getClientRects().length)
         throw Error('filtered provider candidate missing')
       click('.providerCandidate')
@@ -1767,8 +1787,10 @@ func smoke(_ host: Host) {
       click('.cacheTools button:nth-child(1)')
       click('dialog .actions button:nth-child(2)')
       await wait(()=>one('.providerSearch')&&document.querySelectorAll('dialog .candidate').length===2)
+      if(one('.providerHints,.providerHint'))throw Error('provider hints available in Browse')
       search(name)
-      if(document.querySelectorAll('dialog .candidate').length!==1)throw Error('ambiguous Browse result')
+      if(document.querySelectorAll('dialog .candidate').length!==1||one('.providerHints,.providerHint'))
+        throw Error('unexpected Browse filtering or provider hints')
       click('dialog .candidate')
       await wait(()=>one('dialog details')&&one('dialog .primary'))
       click('dialog details summary')
@@ -1785,7 +1807,7 @@ func smoke(_ host: Host) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 2,
-          observedOperations == ["list", "discoverfolder", "providercheck", "discoverfolder", "import", "cancel"]
+          observedOperations == ["list", "discoverfolder", "ollamahints", "providercheck", "discoverfolder", "import", "cancel"]
         else { print(observedOperations); exit(10) }
         print("Offline provider search retained the selected manifest and original index")
         exit(0)

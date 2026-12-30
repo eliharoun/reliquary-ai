@@ -1144,6 +1144,46 @@ impl Context {
     }
 }
 
+fn provider_weight(meta: &serde_json::Value) -> Result<(&str, u64, &str)> {
+    let entry = meta
+        .pointer("/variant/entry")
+        .and_then(|v| v.as_str())
+        .ok_or(Fault::Damage)?;
+    let mut files = meta
+        .get("files")
+        .and_then(|v| v.as_array())
+        .ok_or(Fault::Damage)?
+        .iter()
+        .filter(|f| {
+            f.get("path").and_then(|p| p.as_str()).is_some_and(|p| {
+                matches!(
+                    rlq_model::role(p, None),
+                    Role::Weights
+                        | Role::Projector
+                        | Role::Helper
+                        | Role::Adapter
+                        | Role::Base
+                        | Role::Ambiguous
+                )
+            })
+        });
+    let file = files.next().ok_or(Fault::Damage)?;
+    if files.next().is_some() || file.get("path").and_then(|v| v.as_str()) != Some(entry) {
+        return Err(Fault::Unsupported);
+    }
+    let size = file
+        .get("size")
+        .and_then(|v| v.as_u64())
+        .ok_or(Fault::Damage)?;
+    let digest = file
+        .get("sha256")
+        .and_then(|v| v.as_str())
+        .ok_or(Fault::Damage)?;
+    Ok((entry, size, digest))
+}
+
+mod hints;
+
 type ProviderObservation = (
     ProviderReview,
     Option<rlq_engine::inputs::InputReview>,
@@ -1328,41 +1368,7 @@ impl Context {
         if record.pin().model.to_string() != m.id || record.pin().content != m.content_id {
             return Err(Fault::Changed);
         }
-        let meta = &record.manifest().data;
-        let entry = meta
-            .pointer("/variant/entry")
-            .and_then(|v| v.as_str())
-            .ok_or(Fault::Damage)?;
-        let mut files = meta
-            .get("files")
-            .and_then(|v| v.as_array())
-            .ok_or(Fault::Damage)?
-            .iter()
-            .filter(|f| {
-                f.get("path").and_then(|p| p.as_str()).is_some_and(|p| {
-                    matches!(
-                        rlq_model::role(p, None),
-                        Role::Weights
-                            | Role::Projector
-                            | Role::Helper
-                            | Role::Adapter
-                            | Role::Base
-                            | Role::Ambiguous
-                    )
-                })
-            });
-        let file = files.next().ok_or(Fault::Damage)?;
-        if files.next().is_some() || file.get("path").and_then(|v| v.as_str()) != Some(entry) {
-            return Err(Fault::Unsupported);
-        }
-        let size = file
-            .get("size")
-            .and_then(|v| v.as_u64())
-            .ok_or(Fault::Damage)?;
-        let digest = file
-            .get("sha256")
-            .and_then(|v| v.as_str())
-            .ok_or(Fault::Damage)?;
+        let (entry, size, digest) = provider_weight(&record.manifest().data)?;
         let path = self.vault.join("models").join(&m.location).join(entry);
         let plan = Preview::new(
             mode,

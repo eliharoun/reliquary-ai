@@ -436,6 +436,7 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
             source: Some("folder".into()),
             item: None,
             discover: false,
+            for_model: None,
         }),
         1 => Some(Cmd::List {
             model: None,
@@ -492,6 +493,7 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
             source: None,
             item: None,
             discover: true,
+            for_model: None,
         }),
         8 => return Err(Fault::Cancelled),
         11 => Some(Cmd::Check {
@@ -1025,6 +1027,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         source,
         item: None,
         discover: true,
+        for_model: None,
     }) = &o.command
         && (folder.is_none() || matches!(source.as_deref(), Some("ollama" | "hf_cache")))
     {
@@ -1119,8 +1122,16 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         vault = Some(line("choose-path")?.into());
     }
     let vault = vault.ok_or(Fault::Invalid)?;
-    let offline =
-        matches!(&o.command, Some(Cmd::Check { drill: true, .. })) || offline_mode(o.offline);
+    let offline = matches!(
+        &o.command,
+        Some(
+            Cmd::Check { drill: true, .. }
+                | Cmd::Add {
+                    for_model: Some(_),
+                    ..
+                }
+        )
+    ) || offline_mode(o.offline);
     let mut cx = Context::new(home, vault.clone(), offline)?;
     if let Some(path) = o.kit {
         cx.select_kit(path, o.kit_key.ok_or(Fault::Invalid)?)?;
@@ -2284,7 +2295,23 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             source,
             item,
             discover,
+            for_model,
         }) => {
+            if let Some(model) = for_model {
+                *action = "add.discover";
+                if !discover
+                    || source.as_deref() != Some("ollama")
+                    || name.is_some()
+                    || item.is_some()
+                    || o.yes
+                    || o.dry_run
+                    || stored.is_some()
+                {
+                    return Err(Fault::Invalid);
+                }
+                let data = cx.possible_ollama_copies(&model, folder.as_deref())?;
+                return Ok((0, success(action, data, &[t("possible-ollama-copies")])));
+            }
             let folder = folder.ok_or(Fault::Invalid)?;
             let source = source.unwrap_or_else(|| "folder".into());
             if source == "folder-chat" && item.is_some() {

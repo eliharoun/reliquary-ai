@@ -371,6 +371,8 @@ enum Cmd {
         item: Option<String>,
         #[arg(long)]
         discover: bool,
+        #[arg(long, requires = "discover", conflicts_with_all = ["name","item"])]
+        for_model: Option<String>,
     },
     Remove {
         #[arg(long)]

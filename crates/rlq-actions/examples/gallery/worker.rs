@@ -103,6 +103,10 @@ enum Request {
         #[serde(default, deserialize_with = "selected_value")]
         version: Option<String>,
     },
+    Ollamahints {
+        drive: String,
+        model: String,
+    },
     Providercheck {
         drive: String,
         model: String,
@@ -1137,6 +1141,16 @@ impl Session {
                     }
                     None => json!({"vault_id":drive,"report":report}),
                 });
+            }
+            Request::Ollamahints { drive, model } => {
+                let cx = self.active_model_context(&drive, &model)?;
+                let (indices, partial) = cx.desktop_ollama_hints(&model, &candidates)?;
+                self.active_model_context(&drive, &model)?;
+                let count = candidates.len();
+                // A hint never replaces the original discovery or its indices.
+                self.candidates = candidates;
+                return Ok(json!({ "drive":drive, "model":model, "count":count,
+                                  "indices":indices, "partial":partial }));
             }
             Request::Providercheck {
                 drive,

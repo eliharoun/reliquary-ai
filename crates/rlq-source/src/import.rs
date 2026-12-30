@@ -1,3 +1,5 @@
+mod hint;
+pub use hint::{ollama_receipt_path, ollama_weight_hint};
 use rlq_vault::{
     disk::Inventory,
     fsx::{Directory, Failure},
