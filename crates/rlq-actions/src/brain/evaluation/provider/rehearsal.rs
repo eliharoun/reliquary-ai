@@ -67,6 +67,7 @@ fn run(
             "reply_kind": reply_kind,
             "id":id, "steps":attempt.steps(), "failed":attempt.failure.is_some(),
             "inspections":attempt.inspections.len(), "rejections":attempt.rejections.len(),
+            "rejection_reasons":attempt.rejection_reasons,
             "validated_action":attempt.action
         });
         receipts.put_new(

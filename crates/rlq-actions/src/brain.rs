@@ -335,12 +335,24 @@ fn limit_guidance_uses_host_actions_and_separates_blocked_plans() -> Result<()> 
 pub mod evaluation;
 
 #[cfg(unix)]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Rejection {
+    InvalidReply,
+    UnavailableTool,
+    UnrequestedCapacity,
+    InvalidInspection,
+}
+
+#[cfg(unix)]
 #[derive(Default)]
 struct Trace<'a> {
     fixture: Option<evaluation::Binding<'a>>,
     inspections: Vec<Value>,
     steps: u8,
     rejections: Vec<Fault>,
+    #[cfg(test)]
+    rejection_reasons: Vec<Rejection>,
     interrupted: bool,
     inputs: Vec<Value>,
 }
@@ -429,13 +441,14 @@ fn run_dialogue(
             Ok(response)
         };
         let reply = exchange().inspect_err(|_| trace.interrupted = true)?;
+        let reply = reply.map_err(|e| (e, Rejection::InvalidReply));
         let result = reply.and_then(|reply| match reply {
             Reply::Action { action, input } => {
                 if !tools
                     .iter()
                     .any(|t| t.get("action").and_then(Value::as_str) == Some(&action))
                 {
-                    return Err(Fault::Restricted);
+                    return Err((Fault::Restricted, Rejection::UnavailableTool));
                 }
                 if action == "plan_set"
                     && (prompt != original
@@ -444,13 +457,14 @@ fn run_dialogue(
                             .and_then(Value::as_str)
                             .is_some_and(|size| arguments::requested_capacity(&prompt, size)))
                 {
-                    return Err(Fault::Restricted);
+                    return Err((Fault::Restricted, Rejection::UnrequestedCapacity));
                 }
                 let raw = Value::Object(input);
                 let mut value = match &trace.fixture {
-                    Some(binding) => binding.inspect(scope, &action, &raw)?,
-                    None => scope.helper_call(&action, raw.clone())?,
-                };
+                    Some(binding) => binding.inspect(scope, &action, &raw),
+                    None => scope.helper_call(&action, raw.clone()),
+                }
+                .map_err(|e| (e, Rejection::InvalidInspection))?;
                 trace.inputs.push(raw);
                 trace
                     .inspections
@@ -471,14 +485,15 @@ fn run_dialogue(
         match result {
             Ok(Some(reply)) => return Ok(Some(reply)),
             Ok(None) => (),
-            Err(e @ (Fault::Invalid | Fault::Restricted)) if !retried => {
-                trace.rejections.push(e);
+            Err((e, _reason)) => {
+                #[cfg(test)]
+                trace.rejection_reasons.push(_reason);
+                trace.rejections.push(e.clone());
+                if retried || !matches!(e, Fault::Invalid | Fault::Restricted) {
+                    return Err(e);
+                }
                 retried = true;
                 observations.push(json!({"error":"INVALID_RESPONSE"}));
-            }
-            Err(e) => {
-                trace.rejections.push(e.clone());
-                return Err(e);
             }
         }
     }

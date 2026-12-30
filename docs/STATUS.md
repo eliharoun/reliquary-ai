@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Distinguish private helper rejections before retry and after refusal · 30 December 2026
+
+D796 Verified isolated Qwen3.5 2B completed 100 unscored cases with 203 exchanges and peak runner RSS 2908487680 bytes. Matched 66 of 70 actions. Vague requests had 18 invalid replies and 6 unrequested budgets. Unrelated requests had 18 and 10 respectively. Those groups had 26 failures and four inspections. Ordinary requests had five invalid replies. No hostile case rejections. No semantic verdicts. Unloaded unchanged. After fixture updates all 22 receipt tests passed. Signed synthetic campaign, 25 signed scenario inspections, workspace 753 passed and 74 ignored, format, Clippy, policy, schema, language, deny and diff passed. Windows job 163409607531 passed the previous push. Helper selection and all gates pending.
+
 ## 3.5 • Configure scheduled gateway idle minutes in the gallery and CLI · 30 December 2026
 
 D795 Fixed the CLI parser, compact help, test indexing and Unix validator build scope after local failures. Regenerated and compared bounded schemas. Native gallery, 113 Node tests, worker, undo, both CLI aliases, interrupted writes, signed consent binding and exact expiry after overlapping replies passed. Workspace 753 passed and 74 ignored. All 31 socket checks, locked build, native Clippy, no-default CLI checks for both Linux targets and Intel Mac, no-default Windows actions and CLI cross Clippy, policy, language, format, deny and diff checks passed. Native Windows, trusted runtime qualification, hardware and gates pending.

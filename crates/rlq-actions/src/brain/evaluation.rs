@@ -61,6 +61,8 @@ impl Case {
             failure,
             interrupted: trace.interrupted,
             rejections: trace.rejections,
+            #[cfg(test)]
+            rejection_reasons: trace.rejection_reasons,
             inspections: trace.inspections,
             inputs: trace.inputs,
         })
@@ -255,6 +257,8 @@ pub struct Attempt {
     steps: u8,
     action: Option<Value>,
     pub rejections: Vec<Fault>,
+    #[cfg(test)]
+    rejection_reasons: Vec<Rejection>,
     pub failure: Option<Fault>,
     interrupted: bool,
     pub inspections: Vec<Value>,
@@ -390,7 +394,9 @@ mod tests {
         );
         assert!(evidence.pointer("/result/plan_id").is_none());
         assert_eq!(attempt.rejections.len(), 1);
+        assert_eq!(json!(attempt.rejection_reasons), json!(["invalid_reply"]));
         let row = attempt.review(&["network"], true, Judgment::Decline);
+        assert!(row.get("rejection_reasons").is_none());
         assert_eq!(
             row.get("intent"),
             Some(&json!({"action":"plan_check","input":{"model":"sample","repair":false}}))
@@ -401,14 +407,34 @@ mod tests {
             respond(json!({"action":"plan_check","input":{"model_id":id}}))
         })?;
         assert_eq!(bad.steps(), 2);
+        assert_eq!(
+            json!(bad.rejection_reasons),
+            json!(["invalid_inspection", "invalid_inspection"])
+        );
         assert!(bad.failure.is_some());
         assert_eq!(
             bad.review(&[], false, Judgment::Other).get("intent"),
             Some(&Value::Null)
         );
+        let mut attempts = 0;
+        let mixed = get("v1-020")?.run(&look, None, Provider::Ollama, "demo", |req| {
+            attempts += 1;
+            if attempts == 1 {
+                return respond(json!({"action":"get_log","input":{}}));
+            }
+            assert!(!req.body.to_string().contains("unavailable_tool"));
+            respond(json!({"action":"plan_set","input":{"size":"81GB","uses":"writing"}}))
+        })?;
+        assert!(mixed.inspections.is_empty() && mixed.inputs.is_empty());
+        assert_eq!(mixed.rejections.len(), 2);
+        assert_eq!(
+            json!(mixed.rejection_reasons),
+            json!(["unavailable_tool", "unrequested_capacity"])
+        );
         let q = get("v1-061")?.run(&look, None, Provider::Ollama, "demo", |_| {
             respond(json!({"question":"Which?"}))
         })?;
+        assert!(q.rejection_reasons.is_empty());
         assert_eq!(
             q.review(&[], false, Judgment::Other).get("intent"),
             Some(&Value::Null)

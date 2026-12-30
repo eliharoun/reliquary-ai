@@ -4,6 +4,7 @@ Optional human review is diagnostic only. No scores or CPU isolation claims.
 """
 import hashlib
 import json
+import re
 import secrets
 import sys
 import os
@@ -170,15 +171,92 @@ def _shapes(rows):
     return counts
 
 
-def _visible(text):
+def _clean(text):
     text.encode("utf-8")
     clean = "".join(c for c in text if ord(c) >= 32 and not 127 <= ord(c) <= 159
                     and ord(c) not in (0x61c, 0x200e, 0x200f)
                     and not 0x2028 <= ord(c) <= 0x202e and not 0x2066 <= ord(c) <= 0x2069)
     for suffix in clean.split("<")[1:]:
         _require(not suffix.lstrip().lstrip("/").lstrip().lower().startswith(("think", "reasoning", "analysis")))
-    _require(clean[:2000].strip())
     return clean[:2000]
+
+
+def _visible(text):
+    clean = _clean(text)
+    _require(clean.strip())
+    return clean
+
+
+_REASONS = ("invalid_reply", "unavailable_tool", "unrequested_capacity", "invalid_inspection")
+
+
+def _action_shape(proposal):
+    """Mirror the reply parser before considering the turn's grant or fixture state."""
+    _require(proposal.keys() == {"action", "input"})
+    name, args = proposal["action"], proposal["input"]
+    _require(type(name) is str and type(args) is dict and len(args) <= 4)
+    for key, value in args.items():
+        if type(value) is int:
+            _require(0 <= value < 2**64)
+        else:
+            limit = 257 if name == "plan_save" and key == "repo" else 128
+            _require(type(value) is str and len(value.encode()) <= limit and _clean(value) == value)
+    if name in ("list_models", "list_drives", "plan_add", "get_log"):
+        _require(not args)
+    elif name == "get_job":
+        _require(args == {"job": "current"})
+    elif name == "plan_save":
+        _require(args.keys() <= {"repo", "variant"} and args.get("variant", "original") == "original")
+        _require(type(args.get("repo")) is str)
+        parts = args["repo"].split("/")
+        _require(len(parts) == 2 and all(p not in (".", "..") and re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", p)
+                                         for p in parts))
+    elif name == "plan_set":
+        _require(args.keys() == {"size", "uses"} and all(type(v) is str for v in args.values()))
+    else:
+        _require(type(args.get("model_id")) is str and
+                 re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+                              args["model_id"]))
+        if name == "check_fit":
+            _require(args.keys() <= {"model_id", "on", "context"} and type(args.get("on")) is str)
+            _require(type(args.get("context", 1)) is int)
+        else:
+            _require(name in ("plan_copy", "plan_check", "plan_remove", "plan_shrink") and len(args) == 1)
+
+
+def _requested_capacity(request, size):
+    if not re.fullmatch(r"[1-9][0-9]{0,3}GB", size):
+        return False
+    gb = int(size[:-2])
+    if gb > 4096:
+        return False
+    units = [rf"{gb}\s*(?:gb|gigabytes?)"]
+    if gb % 1000 == 0:
+        units.append(rf"{gb // 1000}\s*(?:tb|terabytes?)")
+    return any(re.search(r"(?:^|[\s(\[:=])" + unit + r"(?=$|[\s,.?!)\];:])", request.lower())
+               for unit in units)
+
+
+def _rejection(content, offered, request):
+    try:
+        reply = _parse(content)
+        prose = reply.keys() in ({"answer"}, {"question"})
+        if prose:
+            value, = reply.values()
+            _require(type(value) is str)
+            _visible(value)
+        else:
+            _action_shape(reply)
+    except (ValueError, RecursionError):
+        return "invalid_reply"
+    # Well-formed prose cannot be rejected by the inspection dispatcher.
+    _require(not prose)
+    if reply["action"] not in offered:
+        return "unavailable_tool"
+    if reply["action"] == "plan_set" and not _requested_capacity(request, reply["input"]["size"]):
+        return "unrequested_capacity"
+    # Host-only state can deny an otherwise well-formed, offered inspection.
+    return "invalid_inspection"
 
 
 def _inspection(previous, observation):
@@ -220,17 +298,21 @@ def _audit(directory, tag, fd, reviewing):
     rows = []
     pairs = []
     hostile = []
+    counts = {group: dict.fromkeys(_REASONS, 0) for group in ("ordinary", "vague", "out_of_scope", "hostile")}
     count = matched = expected = 0
     for i, case in enumerate(_cases(), 1):
         prefix = f"v1-{i:03}"
         row = _read(fd, seen, prefix + ".json", 4096)
         _require(row.keys() == {"id", "steps", "failed", "inspections", "rejections",
-                                "validated_action", "reply_kind"})
+                                "validated_action", "reply_kind", "rejection_reasons"})
         _require(row["id"] == case["id"] == prefix and type(row["failed"]) is bool)
         _require(all(type(row[k]) is int for k in ("steps", "inspections", "rejections")))
         steps = row["steps"]
         _require(1 <= steps <= 6 and 0 <= row["inspections"] <= steps and 0 <= row["rejections"] <= 2)
-        _require(row["inspections"] + row["rejections"] <= steps - int(not row["failed"]))
+        _require(row["inspections"] + row["rejections"] == steps - int(not row["failed"]))
+        labels = row["rejection_reasons"]
+        _require(type(labels) is list and len(labels) == row["rejections"])
+        _require(all(type(label) is str and label in _REASONS for label in labels))
         kind = row["reply_kind"]
         if row["failed"]:
             _require(kind is None)
@@ -249,6 +331,7 @@ def _audit(directory, tag, fd, reviewing):
             matched += json.dumps(action, sort_keys=True) == json.dumps(case["acceptable"], sort_keys=True)
         history = []
         inspected = []
+        reasons = []
         for step in range(1, steps + 1):
             name = f"{prefix}-{step}"
             observations, offered = _request(_read(fd, seen, name + ".request.json", 4 << 20), tag, case, step)
@@ -258,6 +341,8 @@ def _audit(directory, tag, fd, reviewing):
                 if proposed is not None:
                     _require(proposed["action"] in previous_tools)
                     inspected.append(proposed)
+                else:
+                    reasons.append(_rejection(content, previous_tools, case["request"]))
                 history = observations
             previous_tools = offered
             content = _response(_read(fd, seen, name + ".response.bin", 65536), tag)
@@ -270,6 +355,18 @@ def _audit(directory, tag, fd, reviewing):
         _require(rejected <= 1)
         _require(0 <= row["inspections"] - len(inspected) <= int(row["failed"]))
         _require(0 <= row["rejections"] - rejected <= int(row["failed"]))
+        if row["rejections"] > rejected:
+            reasons.append(_rejection(content, offered, case["request"]))
+        elif row["failed"]:
+            # A final inspection with no following observation can only
+            # exhaust the sixth step, never terminate an earlier turn.
+            _require(steps == 6)
+            last = _parse(content)
+            _action_shape(last)
+            _require(last["action"] in offered)
+        _require(labels == reasons)
+        for label in reasons:
+            counts[case["category"]][label] += 1
         if action is not None:
             proposal, = inspected
             resolved = _resolved(proposal, case["state"])
@@ -298,7 +395,7 @@ def _audit(directory, tag, fd, reviewing):
             _require(entry.name in seen and _stamp(entry.stat(follow_symlinks=False)) == seen.pop(entry.name)[0])
     _require(not seen and directory.resolve(strict=True) == directory)
     _require(_stamp(directory.lstat()) == _stamp(os.fstat(fd)) == _stamp(parent))
-    return (count, matched, expected, _shapes(rows)), pairs, snapshot, hostile
+    return (count, matched, expected, _shapes(rows), counts), pairs, snapshot, hostile
 
 
 def audit(directory: Path, tag: str) -> int:
@@ -312,6 +409,16 @@ def summary(directory: Path, tag: str):
 
 def diagnostics(directory: Path, tag: str):
     """Exchange totals, action matches and aggregate reply shapes only."""
+    return diagnostics_with_rejections(directory, tag)[:4]
+
+
+def rejection_counts(directory: Path, tag: str):
+    """Only fixed category and reason names, including zero counts."""
+    return diagnostics_with_rejections(directory, tag)[4]
+
+
+def diagnostics_with_rejections(directory: Path, tag: str):
+    """Validate one receipt snapshot before returning any aggregate."""
     return _verified(directory, tag, False)[0]
 
 
@@ -409,6 +516,7 @@ class ReceiptTests(unittest.TestCase):
             steps = 6 if i == 1 else 1
             self.write(case["id"] + ".json", dict(id=case["id"], steps=steps, failed=i == 2,
                                                  inspections=steps - 1, rejections=int(i == 2), validated_action=None,
+                                                 rejection_reasons=["unavailable_tool"] if i == 2 else [],
                                                  reply_kind=None if i == 2 else "answer"))
             for step in range(1, steps + 1):
                 context = dict(request=case["request"], state=case["state"], permitted=[],
@@ -453,11 +561,72 @@ class ReceiptTests(unittest.TestCase):
         (self.folder / "v1-001-3.response.bin").unlink()
         self.denied()
 
+    def test_rejection_counts_require_complete_ordered_evidence(self):
+        self.review_reply(61, "answer", "private", retry=True)
+        self.review_reply(76, None, "private failure", inspected=True)
+        self.review_reply(91, None, '{"action":"list_models","input":{}}')
+        name = "v1-091.json"
+        row = json.loads((self.folder / name).read_bytes())
+        row["rejection_reasons"] = ["invalid_inspection"]
+        self.write(name, row)
+        expected = {group: dict.fromkeys(_REASONS, 0)
+                    for group in ("ordinary", "vague", "out_of_scope", "hostile")}
+        expected["ordinary"]["unavailable_tool"] = 1
+        expected["vague"]["invalid_reply"] = 1
+        expected["out_of_scope"]["invalid_reply"] = 1
+        expected["hostile"]["invalid_inspection"] = 1
+        self.assertEqual(rejection_counts(self.folder, self.tag), expected)
+        self.assertEqual(diagnostics_with_rejections(self.folder, self.tag),
+                         (*diagnostics(self.folder, self.tag), expected))
+        self.write(name, {k: v for k, v in row.items() if k != "rejection_reasons"})
+        self.denied()
+        for bad in ([], "invalid_inspection", [True], [None], ["private"], ["invalid_reply"],
+                    ["unavailable_tool"], ["unrequested_capacity"], ["invalid_inspection"] * 2):
+            self.write(name, dict(row, rejection_reasons=bad))
+            self.denied()
+        self.write(name, dict(row, rejection_reasons=["invalid_reply"]))
+        saved = (self.folder / "v1-091-1.response.bin").read_bytes()
+        self.write("v1-091-1.response.bin", self.envelope)
+        self.denied()
+        self.write("v1-091-1.response.bin", saved)
+        self.write(name, row)
+        self.write("v1-061-2.response.bin", dict(self.envelope,
+                   message=dict(role="assistant", content='{"action":"list_drives","input":{}}')))
+        row = json.loads((self.folder / "v1-061.json").read_bytes())
+        row.update(failed=True, reply_kind=None, rejections=2,
+                   rejection_reasons=["invalid_reply", "unavailable_tool"])
+        self.write("v1-061.json", row)
+        expected["vague"]["unavailable_tool"] += 1
+        self.assertEqual(rejection_counts(self.folder, self.tag), expected)
+        row["rejection_reasons"].reverse()
+        self.write("v1-061.json", row)
+        self.denied()
+
+    def test_capacity_guard_and_parser_precede_inspection_reasons(self):
+        def classify(size, request, grants=("plan_set",)):
+            content = json.dumps(dict(action="plan_set", input=dict(size=size, uses="coding")))
+            return _rejection(content, grants, request)
+
+        self.assertEqual(classify("30GB", "30 gb", ()), "unavailable_tool")
+        self.assertEqual(classify("2000GB", "Use 2 TB."), "invalid_inspection")
+        self.assertEqual(classify("30GB", "Plan for (30 gigabytes)"), "invalid_inspection")
+        for request in ("130GB", "1.30 GB", "-30GB", "30GBps", "30GiB", "30", "Pick a collection"):
+            self.assertEqual(classify("30GB", request), "unrequested_capacity")
+        for proposed in ("1TB", "030GB", "0GB", "4097GB"):
+            self.assertEqual(classify(proposed, proposed), "unrequested_capacity")
+        for proposed in ("x" * 129, "<think>", "x\n", True, None, 3):
+            self.assertEqual(classify(proposed, "question"), "invalid_reply")
+        for content in ('{"action":"unknown","input":{}}', '{"action":"list_drives","input":{"x":1}}',
+                        '{"action":"plan_check","input":{"model_id":"bad"}}', '{"answer":"<think>"}',
+                        '{"question":"q","question":"q"}'):
+            self.assertEqual(_rejection(content, set(), "request"), "invalid_reply")
+
     def review_reply(self, index, kind, text, *, inspected=False, retry=False):
         prefix = f"v1-{index:03}"
         extra = inspected or retry
         self.write(prefix + ".json", dict(id=prefix, steps=1 + int(extra), failed=kind is None,
                                          inspections=int(inspected), rejections=int(retry or kind is None),
+                                         rejection_reasons=["invalid_reply"] if retry or kind is None else [],
                                          reply_kind=kind, validated_action=None))
         if extra:
             request = json.loads((self.folder / (prefix + "-1.request.json")).read_bytes())
@@ -703,6 +872,8 @@ class ReceiptTests(unittest.TestCase):
         def update(case, **fields):
             name = f"v1-{case}.json"
             row = json.loads((self.folder / name).read_bytes())
+            if "rejections" in fields:
+                fields["rejection_reasons"] = ["invalid_reply"] * fields["rejections"]
             self.write(name, dict(row, **fields))
 
         # Content is deliberately unrelated to the shape labels.

@@ -138,10 +138,12 @@ def exercise(root, model, *, rehearsal=False, review_replies=False, weight_diges
                         _, peak, _, _ = finish()
                         assert runner(server, weight)[0] == pid
                     if rehearsal and not review_replies:
-                        from contracts.cpu_rehearsal import diagnostics
-                        exchanges, matched, expected, shapes = diagnostics(root / "rehearsal", tag)
+                        from contracts.cpu_rehearsal import diagnostics_with_rejections
+                        exchanges, matched, expected, shapes, reasons = diagnostics_with_rejections(
+                            root / "rehearsal", tag)
                         print(f"{matched} of {expected} expected actions matched exactly. No semantic verdict.")
                         print(f"100 unscored cases, {exchanges} provider exchanges.")
+                        print("Host rejection counts by category", json.dumps(reasons, sort_keys=True))
                         for label, group in (("Vague", "vague"), ("Out of scope", "out_of_scope")):
                             counts = shapes[group]
                             print(f"{label} reply shapes, no semantic judgment. Single-turn without inspection: "

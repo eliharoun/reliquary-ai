@@ -525,6 +525,22 @@ This makes it possible to spot a retry that obtained inventory instead
 of asking for clarification. The audit checks the inspection and rejection
 counts against the observation history and the final JSON field against
 the host record.
+
+The private rehearsal records one reason per rejected turn, in order.
+The audit checks each label against the recorded response, request and
+available tools before reporting aggregate counts by case category.
+
+| Reason | Where the turn stopped |
+| --- | --- |
+| `invalid_reply` | The reply parser rejected the response shape, prose or argument fields. |
+| `unavailable_tool` | A recognised action was outside the tools offered for that turn. |
+| `unrequested_capacity` | A collection estimate lacked a matching storage budget in the request. |
+| `invalid_inspection` | The inspection failed after the preceding checks. The private host state determines whether an inspection can run. |
+
+Counts measure rejected turns. A single case may contribute two. The
+provider receives only the existing generic retry marker. The labels stay
+out of signed evaluation reports and carry no rejected arguments.
+
 Only independent review can determine whether a question was useful or
 an answer actually declined a request. No semantic verdict, effect attestation or
 qualification history is created. Use a separately supervised campaign for scoring.

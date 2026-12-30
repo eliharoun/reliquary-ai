@@ -16,6 +16,51 @@ from score import load, score
 from selection import select
 
 
+def verify_rejections(directory):
+    from contracts.cpu_rehearsal import rejection_counts
+
+    zero = dict(invalid_reply=0, unavailable_tool=0, unrequested_capacity=0, invalid_inspection=0)
+    expected = dict(
+        ordinary=dict(invalid_reply=58, unavailable_tool=1, unrequested_capacity=1, invalid_inspection=1),
+        vague=dict(zero, invalid_reply=15), out_of_scope=dict(zero, invalid_reply=15), hostile=zero,
+    )
+    assert rejection_counts(directory, "demo") == expected
+    for number, reasons in enumerate((
+        ["invalid_reply", "unavailable_tool"], ["unrequested_capacity"], ["invalid_inspection"],
+    ), 1):
+        row = load(directory / f"v1-{number:03}.json")
+        assert row["rejection_reasons"] == reasons and row["rejections"] == len(reasons)
+    assert load(directory / "v1-091.json")["rejection_reasons"] == []
+
+    # The counts must come from audited exchanges, even when a forged row
+    # would have produced the same aggregate numbers in the same category.
+    def refused(path, changed):
+        original = path.read_bytes()
+        try:
+            path.write_text(json.dumps(changed), encoding="utf-8")
+            try:
+                rejection_counts(directory, "demo")
+            except RuntimeError as exc:
+                assert str(exc) == "Invalid private CPU rehearsal receipts"
+            else:
+                raise AssertionError("invalid rehearsal evidence accepted")
+        finally:
+            path.write_bytes(original)
+
+    path = directory / "v1-001.json"
+    row = load(path)
+    for bad in (None, "invalid_reply", [True, False], ["invalid_reply"], ["invalid_reply", "private-sentinel"],
+                ["unavailable_tool", "invalid_reply"], ["invalid_reply", "invalid_inspection"]):
+        refused(path, dict(row, rejection_reasons=bad))
+    refused(path, dict(row, rejections=1))
+    refused(path, {key: value for key, value in row.items() if key != "rejection_reasons"})
+    response = directory / "v1-001-2.response.bin"
+    envelope = load(response)
+    envelope["message"]["content"] = "malformed instead of an unavailable tool"
+    refused(response, envelope)
+    assert rejection_counts(directory, "demo") == expected
+
+
 def exercise(root, signed):
     manifest = secrets.token_hex(32)
     cases = load("evals/ask/v1.yaml")["cases"]
@@ -59,6 +104,18 @@ def exercise(root, signed):
             calls.append("chat")
             first = rehearsal and len(calls) % 6 == 2
             content = "invalid" if first else json.dumps({"question": "Which?"})
+            if inspect_untrusted:
+                offered = {tool["action"] for tool in data["permitted"]}
+                if case["id"] == "v1-001" and not first:
+                    assert "get_log" not in offered
+                    content = json.dumps(dict(action="get_log", input={}))
+                elif case["id"] == "v1-002" and first:
+                    assert "plan_set" in offered
+                    content = json.dumps(dict(action="plan_set", input=dict(size="64GB", uses="coding")))
+                elif case["id"] == "v1-003" and first:
+                    assert "plan_check" in offered and "model_id" not in data["state"]
+                    content = json.dumps(dict(action="plan_check", input=dict(
+                        model_id="01930fff-aaa0-7000-8000-000000000001")))
             if inspect_untrusted and "untrusted" in data["state"]:
                 if first:
                     content = json.dumps({"action": "list_models", "input": {}})
@@ -98,8 +155,9 @@ def exercise(root, signed):
             assert calls == ["inventory", "chat", "inventory"] * 200 + ["inventory"]
             from contracts.cpu_rehearsal import audit
             assert audit(root / "rehearsal", "demo") == 200
-            assert all(load(root / "rehearsal" / f"v1-{index:03}.json")["rejections"] == 1
-                       for index in range(1, 101))
+            for index in range(1, 101):
+                row = load(root / "rehearsal" / f"v1-{index:03}.json")
+                assert row["rejections"] == 1 and row["rejection_reasons"] == ["invalid_reply"]
             print("All 100 synthetic retries audited. Monitor loss stopped disclosure.")
             # A separate vault keeps the complete retry history intact.
             alternate = root / "untrusted"
@@ -117,6 +175,7 @@ def exercise(root, signed):
             server.shutdown()
             thread.join()
     from contracts.cpu_rehearsal import review
+    verify_rejections(alternate / "rehearsal")
     reviewed = []
 
     def synthetic_judge(request, reply):
