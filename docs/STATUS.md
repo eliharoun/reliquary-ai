@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.5 • Build the single runtime listener wrapper only on its supported hosts · 30 December 2026
+
+D794 Windows job 163401638794 reported the unused connections wrapper. Reproduced on Windows MSVC cross Clippy with gateway-http and all engine targets. The same check passed after restricting the wrapper to Linux and macOS. Shared local socket suite passed 31 cases. Native Windows CI remains pending.
+
 ## 3.5 • Recheck live system memory before every scheduled client launch · 30 December 2026
 
 D793 Fixed a test closure borrow error. Exact fit, one byte short, unknown memory, changed inputs, no readiness, confirmed retry and uncertain stop checks passed. Native validation passed 566 serving and 136 comparison cases. Both CLI aliases passed fit and diagnostic checks. Generated two-model isolated Ollama trial passed with unchanged files. Workspace 751 passed and 74 ignored. Clippy including cross engine tests, format, policy, language, schema, deny and diff passed. The isolated provider uses a test adapter. Trusted bundled client execution, hardware and gates pending.

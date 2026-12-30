@@ -23,6 +23,7 @@ pub enum Reply {
 }
 
 /// Bound simultaneous connections. Malformed clients must not terminate the listener.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) async fn connections<F: Future<Output = std::io::Result<()>>>(
     serve: impl Fn() -> F,
 ) -> std::io::Result<()> {
