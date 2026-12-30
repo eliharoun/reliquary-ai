@@ -81,7 +81,7 @@ func smoke(_ host: Host) {
       switch result {
       case .success: next()
       case .failure(let error):
-        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-smollm", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
+        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-public", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
           // WebKit exceptions can include the entire visible transcript.
           print("Public model window check failed", observedOperations)
         } else {
@@ -120,7 +120,16 @@ func smoke(_ host: Host) {
          weights[0].algorithm!=='sha256'||weights[0].hash!==digest)
         throw Error('starter plan differs from the tested public model')
       if(saving){
-        if(plan.remote.selected.length!==3||plan.remote.selected.some(row=>!['card','licence','weights'].includes(row.role)))
+        const companions=repo==='unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF'?[
+          ['README.md','card',24744,'739a38fd3f86b86c04444cdfce3eb8370661f109'],
+          ['config.json','config',679,'68c044b63c894bc0c3d334a44bed2856d6d6815d'],
+        ]:repo==='Qwen/Qwen2.5-0.5B-Instruct-GGUF'?[
+          ['LICENSE','licence',11343,'6634c8cc3133b3848ec74b9f275acaaa1ea618ab'],
+          ['README.md','card',4856,'6c5b52e47b307cc84626fe22508f95e1cf617488'],
+        ]:null
+        if(!companions||plan.remote.selected.length!==3||!companions.every(([path,role,size,hash])=>
+          plan.remote.selected.some(row=>row.path===path&&row.role===role&&row.size===size&&
+            row.hash===hash&&row.algorithm==='git-blob-sha1')))
           throw Error('unexpected starter companions')
         click('dialog .primary')
         await wait(()=>one('dialog .success')&&one('.openSaved'),18000)
@@ -1164,9 +1173,9 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-smollm", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-public", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
     let importQwen = CommandLine.arguments[2] == "--ollama-qwen-import"
-    let publicModel = importQwen || ["--ollama-qwen", "--ollama-smollm"].contains(CommandLine.arguments[2])
+    let publicModel = importQwen || ["--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2])
     let restartTest = CommandLine.arguments[2] == "--ollama-memory" || (publicModel && !importQwen)
     if importQwen {
       // Foundation can shorten /private/tmp to /tmp on macOS.
@@ -4417,7 +4426,7 @@ host.pick = {
     guard picks == 1 else { return nil }
     return CommandLine.arguments[3]
   }
-  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-smollm"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2]) {
     guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 4 : 2) else { return nil }
     return CommandLine.arguments[3]
   }

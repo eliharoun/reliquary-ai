@@ -11,7 +11,9 @@ import live_pair
 import live_qwen
 
 
-def exercise(root, save):
+def starter(root, spec, size, approve):
+    if not __debug__:
+        raise RuntimeError("Run without Python optimization")
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"))
 
     def cli(*args):
@@ -20,21 +22,31 @@ def exercise(root, save):
                                 capture_output=True, check=True, timeout=60)
         return json.loads(result.stdout)["data"]
 
-    cli("vault", "create", "--yes")
+    mode = "--starter-save" if approve else "--starter-review"
+    subprocess.run([root / "preview", root, mode, spec.REPO, spec.REV,
+                    spec.FILE, spec.PIN[0], str(spec.PIN[1]), str(size)],
+                   env=env, check=True, timeout=1200 if approve else 180, stdin=subprocess.DEVNULL)
+    models = cli("list")["models"]
+    if approve:
+        model, = models
+        assert model["confirmed"]
+        return model["id"]
+    assert models == []
+
+
+def prepare(root):
+    subprocess.run(["target/debug/rlq", "--json", "--vault", root / "vault", "vault", "create", "--yes"],
+                   env=dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"), RELIQUARY_OFFLINE="1"),
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True, timeout=60)
     compile_host(root, {})
-    for spec, size in [(live_pair, 144821399), (live_qwen, 491416231)]:
-        approve = save and spec is live_qwen
-        mode = "--starter-save" if approve else "--starter-review"
-        subprocess.run([root / "preview", root, mode, spec.REPO, spec.REV,
-                        spec.FILE, spec.PIN[0], str(spec.PIN[1]), str(size)],
-                       env=env, check=True, timeout=1200 if approve else 180, stdin=subprocess.DEVNULL)
-        models = cli("list")["models"]
-        if approve:
-            model, = models
-            assert model["confirmed"]
-            live_qwen.exercise(root, model["id"], native_import=True)
-        else:
-            assert models == []
+
+
+def exercise(root, save):
+    prepare(root)
+    starter(root, live_pair, 144821399, False)
+    model = starter(root, live_qwen, 491416231, save)
+    if save:
+        live_qwen.exercise(root, model, native_import=True)
 
 
 if __name__ == "__main__":

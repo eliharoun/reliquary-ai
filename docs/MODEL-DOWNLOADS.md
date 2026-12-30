@@ -4,10 +4,11 @@
 
 Use the gallery on macOS or the CLI on macOS and Linux. They share registered vaults when you use the [same profile](guides/CLI.md#find-your-profile). If you’ve already set `RLQ` and `V` in your terminal, skip to [choosing a model](#choose-one-model).
 
-**For a first download**, choose one of these cards in **Browse**. Both open a pinned revision and preselect one GGUF file.
+**For a first download**, choose one of these cards in **Browse**. All three open a pinned revision and preselect one GGUF file.
 
 - **SmolLM2 · 135M · Q8_0 · GGUF** downloads about 145 MB from bartowski, a third-party uploader. Choose the separate **Safetensors** card for the original files from HuggingFaceTB.
 - **Qwen 2.5 Instruct · 0.5B · Q4_K_M · GGUF** downloads about 491 MB from Qwen. Follow the [Mac chat walkthrough](guides/INTEGRATIONS.md#try-qwen-in-the-mac-app) to use this copy with Ollama.
+- **DeepSeek R1 Distill · 1.5B · Q4_K_M** downloads about 1.12 GB from Unsloth. Look for `DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf` in the review. The download includes a model card and configuration file.
 
 A quantized version such as Q4_K_M uses fewer bits per weight to reduce file size. For the publisher’s original files, check the repository owner as well as the format. Keep another copy of anything irreplaceable.
 
@@ -18,6 +19,7 @@ Check available space **after building** the app. These examples are the free sp
 | Selection | Free space in the preview |
 | --- | ---: |
 | SmolLM2 135M Instruct, Original Safetensors | 3.31 GB |
+| DeepSeek R1 Distill 1.5B, Q4_K_M | 4.54 GB |
 | Qwen 2.5 1.5B Instruct, Q4_K_M | 6.68 GB |
 
 Use the estimate for your own drive and file selection. If you see `NOT_ENOUGH_SPACE`, choose a larger drive, try a smaller selection, or free space outside the vault. Leave partially downloaded files in place for [resuming](guides/SOURCES.md#retry-a-download).

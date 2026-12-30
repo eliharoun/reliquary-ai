@@ -11,13 +11,13 @@ from gallery_host import compile_host
 from live_pair import FILE, PIN, second
 
 
-def exercise(root, model):
+def exercise(root, model, *, filename=FILE, pin=PIN):
     if not __debug__:
         raise RuntimeError("Run without Python optimization")
     vault = root / "vault"
-    source, = vault.glob("models/*/*/files/" + FILE)
+    source, = vault.glob("models/*/*/files/" + filename)
     before = source.stat()
-    assert fingerprint(source) == PIN
+    assert fingerprint(source) == pin
     compile_host(root, {})
     with tempfile.TemporaryDirectory(dir=root) as tmp, isolated_server(Path(tmp) / "ollama") as (models, server):
         item = import_copy(root, vault, models, model, source, server, by_id=True)
@@ -39,13 +39,13 @@ def exercise(root, model):
         print("Offline CLI suggestion identified the exact imported manifest without changing files", flush=True)
         assert gallery._inventory("/api/ps") == []
         own(server)
-        subprocess.run([root / "preview", root, "--ollama-smollm", models, model],
+        subprocess.run([root / "preview", root, "--ollama-public", models, model],
                        env=dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state)),
                        stdin=subprocess.DEVNULL, check=True, timeout=420)
         assert gallery._inventory("/api/ps") == [] and snapshot() == stored
-    assert source.stat() == before and fingerprint(source) == PIN
+    assert source.stat() == before and fingerprint(source) == pin
     assert not list((root / "state").glob("session-*"))
-    print("SmolLM2 answered in two separate native chats and unloaded without history")
+    print("Model answered in two separate native chats and unloaded without history")
 
 
 if __name__ == "__main__":

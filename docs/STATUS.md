@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Pin the DeepSeek starter and verify two fresh Mac chats · 30 December 2026
+
+D746 A pre-change exact filename test failed as expected. All 108 gallery tests passed after the change. On Apple silicon the Mac window saved and inspected 1,117,346,735 bytes from the pinned public revision. The archived GGUF and separate Ollama 0.35.1 layer matched the expected SHA-256. The CLI found the correct copy offline. Two separately approved window chats at context 512 each answered the geography question, unloaded and left no history. The save and chat phases ran separately with the same disposable vault, which was removed. The refactored starter helper also passed a live Qwen save and SmolLM2 cancellation. No general model, built-in runtime or gate qualification.
+
 ## 2.7 • Validate complete Ollama replies before display or retention · 30 December 2026
 
 D745 Two focused Rust tests, synthetic terminal, browser and worker checks and the focused native chat import, provider comparison and stalled cancellation trial passed. The first general window attempt selected an embedded action and timed out. The focused retry needed interrupt recording enabled. Both test issues were corrected and the focused run passed. The full native suite was not rerun. Live Qwen passed window, worker, terminal, private browser and scoped Ask checks with no history. Local workspace 720 passed, 70 ignored. Formatting, Clippy, policy, language, schema, dependency checks and Mac preview verification passed. Windows workspace and promotion passed remotely for d39412e. Gates remain pending.

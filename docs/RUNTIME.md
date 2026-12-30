@@ -360,6 +360,24 @@ chats and unload it. The test requires Paris in both replies. Model
 answers can vary. The separate loopback test in `tests/gallery_memory.py`
 checks the exact messages sent across a fresh chat boundary.
 
+### Check the DeepSeek starter
+
+Run `python3 -B tests/live_deepseek.py --save` with the same Mac build.
+This reviews Unsloth’s pinned DeepSeek R1 Distill Qwen 1.5B Q4_K_M
+conversion, model card and configuration (1,117,346,735 bytes total).
+The window checks the receipt and inspects the saved copy. The test
+also hashes the archived weights independently. The temporary vault
+is removed when the test exits.
+
+For two native chat sessions, use
+`python3 -B tests/live_deepseek.py --save-and-chat`. Keep port 11434
+free. The CLI imports the checked GGUF into the disposable Ollama store
+after reviewing the file and destination. The window selects that copy,
+checks its identity, loads it with a 512-token context and requests a
+separate confirmation for each chat. As in the SmolLM2 test, each
+answer must contain Paris. The test verifies unload and the absence of
+saved history. It does not evaluate general reasoning quality.
+
 ### Desktop inventory consent
 
 An offline comparison with matching weights may produce one private, five-minute inventory review when HTTPS support is present and offline mode is off. Bind it to the profile, vault generation, model selection and local trust record, library directory and verified files, provider and effective context. Any intervening worker request consumes the review. Require the exact service address as confirmation. Verify all bindings before the GET and again before returning a match. Fail closed on a changed selection or ambiguous response.

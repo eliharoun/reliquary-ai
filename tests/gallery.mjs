@@ -3013,6 +3013,8 @@ test('small chat cards select only the exact file from the tested revision', () 
       'qwen2.5-0.5b-instruct-q4_k_m.gguf'],
     ['bartowski/SmolLM2-135M-Instruct-GGUF', '09816acd5d99df7be770d85ea30822623dab342c',
       'SmolLM2-135M-Instruct-Q8_0.gguf'],
+    ['unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF', '3cb4d15544a2a5e07439592b9a0965b6445fbd34',
+      'DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf'],
   ]) {
     const matches = starterModels().filter(entry => entry.repo === repo)
     assert.equal(matches.length, 1)

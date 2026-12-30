@@ -31,6 +31,16 @@ Your prompts go to Ollama. Keep sensitive information out of the test.
 4. Choose **Manage Ollama memory**, check that the tag matches and [load the model](#load-or-unload-an-ollama-import) with a context of `512`. Then select **Chat with Ollama** and review the address before starting chat.
 5. Ask “What is the capital of France? Reply with just the city name.” The test returned Paris. When finished, choose **End chat and manage memory**, then **Unload from memory**. Unloading leaves both files on disk.
 
+You can also use **SmolLM2 · 135M · Q8_0 · GGUF** from bartowski.
+Select `SmolLM2-135M-Instruct-Q8_0.gguf` and follow steps 3–5 with
+its own tag. The separate SmolLM2 Safetensors card is for archiving.
+
+For **DeepSeek R1 Distill · 1.5B · Q4_K_M**, select Unsloth’s
+`DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf`. Steps 3–5 also work with
+that copy. Both models answered the question in two fresh Mac chats
+after a separate CLI import. The 512-token context is for this short
+test. Check memory requirements again for longer conversations.
+
 If a check stops, verify the model size, selected tag, context and service
 version. A successful file check alone does not establish compatibility.
 
