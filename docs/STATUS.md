@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.8 • Connect fresh Mac vault registration to exact model confirmation and chat readiness · 29 December 2026
+
+D711 Apple silicon native WebKit with disposable picker choices passed fresh registration, signature-only refusal of the shortcut, independent verification, exact confirmation among duplicate GGUF fixtures and missing runtime reporting. Only the selected copy became confirmed. Original profile, vault and evidence stayed unchanged. Passed 99 gallery tests, 692 workspace tests with 68 ignored, development bundle, client, diagnostic and portable checks, locked build, formatting, Clippy including Linux vault, dependencies, policy, language, schema and diff checks. No inference, independent physical host, Intel CI, production approval or gate result.
+
 ## 2.8 • Start a fresh offline gallery session from the Mac app menu · 29 December 2026
 
 D710 Apple silicon passed the native WebKit menu trial with injected confirmation choices, busy refusal, cancellation, worker replacement, stale approval refusal and inherited offline mode. Local TLS source checks passed including direct and pack requests with no added traffic offline. Large previews excluded. Mac installation, independent restore, bundled client and diagnostic checks, 97 gallery tests, 692 workspace tests with 68 ignored, locked build, formatting, Clippy including Linux vault, dependencies, policy, schema, language and diff checks passed. Production runtime approvals, real offline inference, clean-host trials, Intel CI and acceptance gates remain pending.

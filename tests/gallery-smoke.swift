@@ -1902,6 +1902,55 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--arrival" {
+    check("""
+      click('[data-page=drives]')
+      Array.from(document.querySelectorAll('main button')).find(b=>b.innerText==='Open an existing vault').click()
+      await wait(()=>one('dialog details')&&one('dialog .primary'))
+      click('dialog .primary')
+      await wait(()=>one('.registeredRecords'))
+      click('.registeredRecords')
+      await wait(()=>one('.recordReference'))
+      click('dialog .primary')
+      await wait(()=>one('dialog .success'))
+      if(one('.findRecordModel')) throw Error('missing independent reference')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      click('[data-page=drives]')
+      click('.verifyRecords')
+      one('.recordReference').value=digest
+      click('dialog .primary')
+      await wait(()=>one('.findRecordModel'))
+      click('.findRecordModel')
+      await wait(()=>one('.adoptReference'))
+      if(!one('.adoptReference').readOnly || one('.adoptReference').value!==digest ||
+        !one('dialog').textContent.includes(modelID))throw Error('wrong recovery handoff')
+      click('.chooseAdopt')
+      await wait(()=>one('.adoptConfirmation'))
+      if(!one('.approveAdopt').disabled) throw Error('implicit trust')
+      one('.adoptConfirmation').value=modelID
+      one('.adoptConfirmation').dispatchEvent(new Event('input'))
+      click('.approveAdopt')
+      await wait(()=>one('.adoptReadiness'))
+      click('.adoptReadiness')
+      await wait(()=>one('.runSubmit'))
+      if(!one('dialog').textContent.includes(modelID))throw Error('wrong readiness copy')
+      click('.runSubmit')
+      await wait(()=>one('.runStatus'))
+      if(one('.runStatus').textContent!=='No runtime has been verified for this model.' ||
+        one('.reviewVaultChat'))throw Error('unexpected readiness result')
+      """, arguments: ["modelID": CommandLine.arguments[5], "digest": CommandLine.arguments[6]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 4,
+          observedOperations.filter({ $0 != "list" && $0 != "cancel" }) ==
+            ["register", "approve", "verifyrecords", "verifyrecords", "adopt", "approve", "runcheck"]
+        else { print(observedOperations); exit(10) }
+        print("Fresh profile, matching recovery records and offline readiness passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--adopt" {
     let approving = CommandLine.arguments[3] == "approve"
     check("""
@@ -3998,6 +4047,10 @@ host.pick = {
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--kits" {
     return CommandLine.arguments[3]
+  }
+  if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--arrival" {
+    guard picks <= 4 else { exit(10) }
+    return CommandLine.arguments[picks == 1 ? 3 : 4]
   }
   if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--adopt" {
     guard picks <= 2 else { exit(10) }

@@ -193,6 +193,29 @@ export function savedModel(rows, modelID) {
   return selected
 }
 
+// An export can identify a candidate, but only a separately supplied
+// reference can carry a user from record verification to the trust review.
+export function validRecordReport(report, expected) {
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+  const pin = report?.pin
+  return savedID(pin?.vault) && savedID(pin.model) && pin.vault !== pin.model &&
+    Object.keys(pin).length === 5 && [pin.content, pin.fingerprint, pin.record, report.identity_sha256].every(digest) &&
+    report.signature_valid === true && report.identity_confirmed === false &&
+    (expected === '' ? !Object.hasOwn(report, 'reference_matches') && Object.keys(report).length === 4 :
+      digest(expected) && report.identity_sha256 === expected && report.reference_matches === true &&
+      Object.keys(report).length === 5)
+}
+
+export function recordDrive(report, expected, drives) {
+  if (!expected || !validRecordReport(report, expected) || !Array.isArray(drives)) return null
+  const matches = drives.filter(d => d?.id === report.pin.vault)
+  const drive = matches[0]
+  return matches.length === 1 && drive.trashed === false && drive.purging === false &&
+    Number.isSafeInteger(drive.free) && drive.free >= 0 && typeof drive.path === 'string' &&
+    drive.path.startsWith('/') && drive.path.length > 1 && !drive.path.includes('\0') &&
+    !drive.path.split('/').some(part => part === '.' || part === '..') ? drive : null
+}
+
 // Only a registered vault and an existing profile can confirm a single
 // missing local pin. The chosen export is a source, never a destination.
 export function adoptionMatches(plan, drive, model, folder, expected) {

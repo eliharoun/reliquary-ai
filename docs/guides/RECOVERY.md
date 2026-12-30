@@ -98,9 +98,14 @@ origin. If you lost the independent reference, leave the identity unconfirmed.
 ### In the Mac app
 
 1. Choose **Open an existing vault** and register the original vault. Registration alone leaves the models unconfirmed.
-2. Open the intact model in **My models** and choose **Confirm model identity**.
-3. Enter the SHA-256 you saved separately when you exported the records. Choose the recovery folder containing `identity.json`. Keep the drive connected while the app reads the model and checks the signed evidence.
-4. Compare the vault and model IDs, signer fingerprint and record digest with your saved records. If anything differs, cancel. Otherwise type the model ID exactly and choose **Confirm model identity**.
+2. On the registration receipt, choose **Verify recovery records**. You can also start from **Drives → Verify recovery records**. Enter the SHA-256 you kept separately when you exported the records and choose the folder containing `identity.json`.
+3. Choose **Find matching model**. This option appears only when the reference matches and the registered vault is connected. It selects the exact model on that vault even if you have duplicate copies.
+4. If the model is unconfirmed, the **Confirm model identity** form opens with the SHA-256 you entered. Select **Choose recovery folder** and pick the same folder again. Keep the drive connected while the app checks the model and signed evidence.
+5. Compare the vault and model IDs, signer fingerprint and record digest with your saved records. If anything differs, cancel. Otherwise type the model ID exactly and choose **Confirm model identity**.
+
+You can also open the intact model directly in **My models → Confirm model identity**. Enter your separately saved SHA-256, select the recovery folder and follow the same review.
+
+After confirmation, choose [**Check offline chat readiness**](RUNTIMES.md#check-the-runtime-for-a-model) on the receipt to open the form. Opening it runs no checks and starts no model.
 
 This updates the local profile for one model. It leaves the vault and recovery folder unchanged. Repeat with a separate export and reference for each additional model. If your copy is damaged, see [Recover to a separate folder](#recover-to-a-separate-folder).
 

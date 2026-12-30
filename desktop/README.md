@@ -50,6 +50,8 @@ demo="$(mktemp -d)" && demo="$(cd "$demo" && pwd -P)" &&
 
 Use **Drives → Create a vault** to choose a parent folder and name a new vault. Choose disposable folders outside the private profile. Keep originals. Opening an existing vault registers it only after review. Use **Refresh** after reconnecting a drive.
 
+On a new Mac, choose **Verify recovery records** on the registration receipt. Enter your independently saved SHA-256 and select the recovery folder. If the reference matches and the vault is connected, **Find matching model** selects the exact copy, even among duplicates. [Confirm its identity](../docs/guides/RECOVERY.md#confirm-one-model-in-a-fresh-profile) if needed. The confirmation receipt offers **Check offline chat readiness**, which opens a form without running checks or starting a model.
+
 Choose **Drives → Manage → Check offline readiness** to inspect a vault. You can [save the results](../docs/guides/RUNTIMES.md#save-an-offline-drill-report) in the vault or another folder after reviewing the destination.
 
 - **Drives → Undo a change** lets you [review and reverse an eligible action](../docs/guides/LIBRARY.md#undo-a-change) on the active vault. Undoing an import moves its vault entry to Model Trash.

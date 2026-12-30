@@ -727,7 +727,7 @@ function tile(m) {
   }
   return li
 }
-async function reload(drive, next = page, openModel, expectedContent) {
+async function reload(drive, next = page, openModel, expectedContent, onReady) {
   const data = await request('list', drive ? { drive } : {}, w.loading)
   if (!data) {
     if (!main.children.length) {
@@ -761,14 +761,28 @@ async function reload(drive, next = page, openModel, expectedContent) {
   page = next
   render()
   if (data.issue) return problem(data.issue)
+  if (onReady && (!drive || active?.id !== drive || collection?.id !== drive))
+    return problem('PLAN_CHANGED')
   if (openModel !== undefined) {
     if (active?.id !== drive || collection?.id !== drive) return problem('PLAN_CHANGED')
     const copy = savedModel(rows, openModel)
     if (!copy || (expectedContent !== undefined && copy.content_id !== expectedContent))
       return problem('PLAN_CHANGED')
-    return details(copy)
+    return onReady ? onReady(copy) : details(copy)
   }
+  if (onReady) return onReady()
   dismiss()
+}
+function receiptNext(title, style, finish, next) {
+  const open = primary(title, () => {
+    if (busy || reviewing || !open.isConnected || !dialog.open || afterReceipt !== finish) return
+    afterReceipt = null
+    query = ''
+    filters = {}
+    return next()
+  })
+  open.classList.add(style)
+  return open
 }
 function savedRuntimeOffer(d, plan, out, finish) {
   if (!savedRuntimeDrive(d, drives, plan, out)) return null
@@ -783,16 +797,7 @@ function savedRuntimeOffer(d, plan, out, finish) {
     el('p','muted',format('savedRuntimeHint',{drive:label(d)})), open)
 }
 function openSavedButton(drive, model, finish, content) {
-  const open = primary(w.openSaved, () => {
-    if (busy || !open.isConnected || !dialog.open || afterReceipt !== finish) return
-    // Replace the receipt in place. Do not queue a second reload on close.
-    afterReceipt = null
-    query = ''
-    filters = {}
-    return reload(drive, 'models', model, content)
-  })
-  open.classList.add('openSaved')
-  return open
+  return receiptNext(w.openSaved, 'openSaved', finish, () => reload(drive, 'models', model, content))
 }
 const driveInfo = (d) => [label(d), d.id, safe(d.path)].join(' · ')
 const modelInfo = (m) =>
@@ -1070,7 +1075,7 @@ function exportRecords(m) {
   )
 }
 
-function adoptRecords(model) {
+function adoptRecords(model, verified) {
   const drive = active, held = collection
   function current() {
     if (!drive || active !== drive || collection !== held || held.id !== drive.id) return false
@@ -1083,6 +1088,7 @@ function adoptRecords(model) {
     reference.autocomplete = 'off'
     reference.spellcheck = false
     reference.value = value
+    reference.readOnly = Boolean(verified)
     const error = el('p', 'error adoptError')
     error.id = 'adoptError'
     error.role = 'alert'
@@ -1104,13 +1110,15 @@ function adoptRecords(model) {
       const folder = await request('choose', {}, null)
       if (folder === undefined) return
       if (!folder) return begin(expected)
-      if (!current() || !choose.isConnected) return problem('PLAN_CHANGED')
+      if (!current() || !choose.isConnected || (verified &&
+          (expected !== verified.expected || folder !== verified.path))) return problem('PLAN_CHANGED')
       const plan = await request('adopt', {drive:drive.id,model:model.id,expected}, w.adoptChecking)
       if (plan === undefined) return
       review(plan, folder, expected)
     })
     choose.classList.add('chooseAdopt')
-    sheet(w.adoptRecords, modelInfo(model), el('p', '', w.adoptHelp), warning(w.adoptIndependent),
+    sheet(w.adoptRecords, modelInfo(model), el('p', '', verified ? w.adoptVerifiedHelp : w.adoptHelp),
+      verified ? fact(w.evidenceFolder, verified.path) : null, warning(w.adoptIndependent),
       el('label', '', w.identityDigest, reference), error,
       actions(button(w.back, () => details(model)), choose))
     reference.focus()
@@ -1121,7 +1129,11 @@ function adoptRecords(model) {
     problem('PLAN_CHANGED')
   }
   function review(plan, folder, expected) {
-    const matches = () => current() && adoptionMatches(plan, drive, model, folder, expected)
+    const matches = () => current() && adoptionMatches(plan, drive, model, folder, expected) &&
+      (!verified || (recordDrive(verified.report, expected, drives) === drive &&
+        verified.report.pin.model === model.id && verified.report.pin.content === model.content_id &&
+        verified.report.pin.record === plan.adoption.record &&
+        verified.report.pin.fingerprint === plan.adoption.fingerprint))
     if (!matches()) return reject()
     reviewing = true
     const cancel = button(w.cancel, async () => {
@@ -1143,9 +1155,14 @@ function adoptRecords(model) {
       if (!current() || !adoptionReceiptMatches(out, plan)) return problem('CHECK_INCOMPLETE')
       const receipt = success(w.adoptDone)
       receipt.classList.add('adopted')
+      const finish = () => reload(drive.id, 'models')
+      const ready = receiptNext(w.runCheck, 'adoptReadiness', finish, () =>
+        reload(drive.id, 'models', model.id, model.content_id, copy =>
+          copy.confirmed === true && copy.location === model.location
+            ? runCheckForm(copy) : problem('PLAN_CHANGED')))
       sheet(w.adoptApprove, receipt, fact(w.identity, out.model_id), fact(w.id, out.vault_id),
-        fact(w.content, model.content_id), fact(w.receipt, out.operation_id), actions(button(w.done, dismiss)))
-      afterReceipt = () => reload(drive.id, 'models')
+        fact(w.content, model.content_id), fact(w.receipt, out.operation_id), actions(button(w.done, dismiss), ready))
+      afterReceipt = finish
     })
     approve.classList.add('approveAdopt')
     approve.disabled = true
@@ -1160,7 +1177,7 @@ function adoptRecords(model) {
     expireReview(approve, plan.expires_at)
     cancel.focus({preventScroll:true})
   }
-  begin()
+  begin(verified?.expected ?? '')
 }
 
 function verifyRecords() {
@@ -1174,6 +1191,7 @@ function verifyRecords() {
     reference.removeAttribute('aria-invalid')
   }
   const check = primary(w.chooseRecords, async () => {
+    if (busy || !dialog.open || !check.isConnected) return
     const expected = reference.value.trim().toLowerCase()
     if (expected && !/^[a-f0-9]{64}$/.test(expected)) {
       reference.setAttribute('aria-invalid', 'true')
@@ -1185,6 +1203,21 @@ function verifyRecords() {
     if (!path) return
     const report = await request('verifyrecords', expected ? { expected } : {})
     if (!report) return
+    if (!validRecordReport(report, expected)) return problem('CHECK_INCOMPLETE')
+    const drive = recordDrive(report, expected, drives)
+    const find = drive && primary(w.findRecordModel, () => {
+      if (busy || !dialog.open || !find.isConnected) return
+      if (recordDrive(report, expected, drives) !== drive) return problem('PLAN_CHANGED')
+      query = ''
+      filters = {}
+      return reload(drive.id, 'models', report.pin.model, report.pin.content, copy => {
+        if (recordDrive(report, expected, drives) !== active || active.path !== drive.path)
+          return problem('PLAN_CHANGED')
+        if (copy.confirmed === true) return details(copy)
+        return adoptRecords(copy, {expected, path, report})
+      })
+    })
+    if (find) find.classList.add('findRecordModel')
     sheet(
       w.verifyRecords,
       success(report.reference_matches ? w.recordMatch : w.recordSignature),
@@ -1192,9 +1225,10 @@ function verifyRecords() {
       fact(w.identity, report.pin.model),
       fact(w.id, report.pin.vault),
       fact(w.identityDigest, report.identity_sha256),
+      drive ? fact(w.drive, driveInfo(drive)) : null,
       el('p', 'muted', w.noTrust),
       raw(w.technical, report),
-      actions(close()),
+      actions(close(), find),
     )
   })
   sheet(
@@ -1365,8 +1399,11 @@ async function plan(op, fields, m, d, donors, edit, folder, helper, listedFiles)
       donors ? rescueStats(out) : null,
       b || batch ? el('p', '', donors ? w.checkRecovered : w.copyDone) : null,
       raw(w.technical, out),
+      op === 'register' ? el('p', 'muted', w.registerRecordsHint) : null,
       saving ? savedRuntimeOffer(saveDrive, p, out, finish) : null,
       actions(button(w.done, dismiss), saving ? openSavedButton(target, out.model_id, finish) : null,
+        op === 'register' ? receiptNext(w.verifyRecords, 'registeredRecords', finish, () =>
+          reload(target, 'models', undefined, undefined, verifyRecords)) : null,
         op === 'create' ? receiptKits(out.vault_id, p.destination)
           : b || batch ? receiptKits(d.id, d.path) : null,
         b || batch ? primary(batch ? w.verifyAll : w.verify, () => verifyReview(m, d)) : null),

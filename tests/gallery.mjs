@@ -4,10 +4,84 @@ import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches
   savedRuntimeDrive, packReviewMatches, packReceiptMatches } from '../desktop/library.mjs'
 import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
 import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
+import { validRecordReport, recordDrive } from '../desktop/library.mjs'
 import { approvalPageMatches, clientInstallMatches, clientInstallPhrase, clientInstallReceipt } from '../desktop/jobs.mjs'
 import { clientChangeMatches, clientChangePhrase, clientChangeReceipt, transferUsageMatches } from '../desktop/jobs.mjs'
 import { sourceAlertState, alertPlanMatches, alertReceiptMatches } from '../desktop/sources.mjs'
 import { drillExportMatches, drillSavedMatches } from '../desktop/readiness.mjs'
+
+const evidenceVault = '0193a000-1111-7000-8000-1111ccdd1234'
+const evidenceDigest = 'a'.repeat(64)
+const evidencePin = {vault:evidenceVault,model:evidenceVault.replace('1234','5678'),
+  fingerprint:'b'.repeat(64),record:'c'.repeat(64),content:'d'.repeat(64)}
+const evidenceReport = {pin:evidencePin,identity_sha256:evidenceDigest,signature_valid:true,
+  identity_confirmed:false}
+const matchedEvidence = {...evidenceReport,reference_matches:true}
+
+test('exported evidence distinguishes a valid signature from an independent reference match', () => {
+  assert.equal(validRecordReport(evidenceReport,''),true)
+  assert.equal(validRecordReport(matchedEvidence,evidenceDigest),true)
+  assert.ok(!validRecordReport(evidenceReport,evidenceDigest))
+  assert.ok(!validRecordReport(matchedEvidence,''))
+  for (const expected of [null,undefined,0,false,[evidenceDigest],evidenceDigest.toUpperCase(),
+    'f'.repeat(64),evidenceDigest.slice(1),evidenceDigest+' ',evidenceDigest+'\n'])
+    assert.ok(!validRecordReport(matchedEvidence,expected))
+  for (const reference_matches of [null,undefined,false,0,1,'true']) {
+    const report = {...evidenceReport,reference_matches}
+    assert.ok(!validRecordReport(report,''))
+    assert.ok(!validRecordReport(report,evidenceDigest))
+  }
+  for (const [report,expected] of [[evidenceReport,''],[matchedEvidence,evidenceDigest]]) {
+    for (const bad of [null,undefined,false,[],{}]) assert.ok(!validRecordReport(bad,expected))
+    for (const field of Object.keys(report)) {
+      const missing = {...report}
+      delete missing[field]
+      assert.ok(!validRecordReport(missing,expected))
+    }
+    for (const patch of [{pin:null},{pin:[]},{identity_confirmed:true},{identity_confirmed:0},
+      {signature_valid:false},{signature_valid:1},{path:'/private'},{vault_id:evidenceVault}])
+      assert.ok(!validRecordReport({...report,...patch},expected))
+    const checkPin = pin => validRecordReport({...report,pin},expected)
+    assert.ok(!checkPin({...evidencePin,model:evidenceVault}))
+    assert.ok(!checkPin({...evidencePin,source:'/private'}))
+    for (const field of Object.keys(evidencePin)) {
+      const missing = {...evidencePin}
+      delete missing[field]
+      assert.ok(!checkPin(missing))
+    }
+    for (const bad of [null,0,[evidenceVault],evidenceVault.toUpperCase(),evidenceVault+' ',
+      evidenceVault.replace('-7000','-4000'),evidenceVault.replace('-8000','-c000')]) {
+      for (const field of ['model','vault']) assert.ok(!checkPin({...evidencePin,[field]:bad}))
+    }
+    for (const bad of [null,0,[evidenceDigest],'0'.repeat(63),'0'.repeat(65),'g'.repeat(64),
+      evidenceDigest.toUpperCase(),evidenceDigest+'\n']) {
+      assert.ok(!validRecordReport({...report,identity_sha256:bad},expected))
+      for (const field of ['fingerprint','record','content'])
+        assert.ok(!checkPin({...evidencePin,[field]:bad}))
+    }
+  }
+})
+
+test('only a matched reference selects one connected registered evidence vault', () => {
+  const d = {id:evidenceVault,path:'/Volumes/Library A',free:0,trashed:false,purging:false}
+  const other = {...d,id:evidencePin.model,path:'/Volumes/Other'}
+  const select = drives => recordDrive(matchedEvidence,evidenceDigest,drives)
+  assert.equal(select([other,d]),d)
+  const full = {...d,free:Number.MAX_SAFE_INTEGER}
+  assert.equal(select([full]),full)
+  for (const drives of [null,{},[],[other],[d,d],[d,{...d,path:'/another'}],
+    [{...d,free:null},d],[d,{...d,trashed:true}]]) assert.ok(!select(drives))
+  for (const patch of [{id:other.id},{path:null},{path:''},{path:'relative'},{trashed:true},
+    {trashed:undefined},{trashed:0},{purging:true},{purging:undefined},{purging:'false'},
+    {free:null},{free:'10'},{free:-1},{free:1.5},{free:NaN},{free:Number.MAX_SAFE_INTEGER+1}])
+    assert.ok(!select([{...d,...patch}]))
+  for (const report of [null,evidenceReport,{...matchedEvidence,signature_valid:false},
+    {...matchedEvidence,identity_confirmed:true},{...matchedEvidence,path:d.path}])
+    assert.ok(!recordDrive(report,evidenceDigest,[d]))
+  assert.ok(!recordDrive(evidenceReport,'',[d]))
+  assert.ok(!recordDrive(matchedEvidence,'',[d]))
+  assert.ok(!recordDrive(matchedEvidence,'d'.repeat(64),[d]))
+})
 
 test('drill export binds the displayed result and a fresh folder in the selected destination', () => {
   const drive = {id:'0193a000-1111-7000-8000-1111ccdd1234',path:'/vault'}
