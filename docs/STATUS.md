@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.2 • Recheck earlier model files before returning portable fit estimates · 30 December 2026
+
+D799 The two-model Unix regression reproduced stale results on an identical weight replacement during the second visit. It passed after the fix including a selected-only check with a hard link in the other model. Workspace 754 passed and 74 ignored. Standalone portable verification, two-shard fit checks for both aliases, format, policy, language, schema, native and Windows cross Clippy, build, deny and diff passed. Native Windows execution, physical media and acceptance gates remain pending.
+
 ## 2.7 • Preserve the reviewed context through Ollama import · 30 December 2026
 
 D798 After fixing a duplicate temporary fixture name, the signed isolated provider passed both CLI and gallery imports and refusal cases. The 8192 token fixture exceeded physical memory while 512 fit and both CLI aliases displayed 512. Native picker and receipt tests passed. A fresh Qwen2.5 0.5B starter passed gallery download, vault inspection, independent pin, separate provider import at 512, scoped Ask, native and terminal answers, unload, no history and original preservation. Workspace 753 passed and 74 ignored. All 113 Node tests, Swift typecheck, cross and native Clippy, build, format, policy, language, deny, regenerated schema and diff passed. D797 isolated Qwen3.5 2B diagnostic completed 100 cases in 203 exchanges with 66 of 70 exact actions and peak RSS 2883485696 bytes. Vague and unrelated failures fell from 26 to 18 with eight retry answers, zero retry questions and four inspections. Unloaded unchanged. No semantic verdict or qualification. Bundled execution, hardware and gates pending.

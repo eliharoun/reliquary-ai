@@ -248,12 +248,11 @@ impl Connected {
         ) -> std::result::Result<(), E>,
     ) -> std::result::Result<(), E> {
         self.verify()?;
-        let mut found = false;
+        let mut snapshots = Vec::new();
         for entry in &self.records {
             if selected.is_some_and(|id| id != entry.pin.model.to_string()) {
                 continue;
             }
-            found = true;
             let (slug, leaf) = entry.location.split_once('/').ok_or(BAD)?;
             let group = self.models.child(slug)?;
             let dir = group.child(leaf)?;
@@ -267,11 +266,18 @@ impl Connected {
                     && observations(&dir)? == entry.metadata,
             )?;
             let tree = Tree::open(&dir)?;
+            snapshots.push((entry, tree.fingerprint(&entry.metadata)?));
             visit(entry, reference.manifest(), HeaderView(&tree))?;
             tree.stable()?;
             ensure(observations(&dir)? == entry.metadata)?;
         }
-        ensure(selected.is_none() || found)?;
+        ensure(selected.is_none() || !snapshots.is_empty())?;
+        // Inventory verification alone covers the records and directories.
+        // Recheck payload stamps too, including models visited before the
+        // last callback. No weight contents are read by this pass.
+        for (entry, expected) in snapshots {
+            ensure(self.fingerprint(entry)? == expected)?;
+        }
         self.verify()?;
         Ok(())
     }

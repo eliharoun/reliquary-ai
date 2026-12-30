@@ -28,6 +28,68 @@ fn fixture() -> (Temp, Directory) {
     (Temp(path), root)
 }
 type Test = Result<(), Failure>;
+
+#[test]
+fn fit_rechecks_earlier_weights_after_later_headers() -> Result<(), Box<dyn std::error::Error>> {
+    use rlq_vault::{disk::*, layout::Vault};
+    let (temp, root) = fixture();
+    let local = root.mkdir("local")?;
+    let host = local.local_id(true)?;
+    let vault = Vault::create(
+        &root,
+        "drive",
+        "drive",
+        &local.identity_key(true)?,
+        b"fixture",
+    )?;
+    let sample: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/contracts/fit-v1.json"))?;
+    let hex = sample
+        .pointer("/files/model-00002-of-00002.gguf")
+        .and_then(|v| v.as_str())
+        .ok_or("missing shard")?;
+    let data = hex
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
+        .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+    for name in ["first", "second"] {
+        let src = root.mkdir(name)?;
+        src.put_new("weight.gguf", &data)?;
+        src.put_new("label", name.as_bytes())?;
+        archive(&vault, &local, host, &src, &Inventory::scan(&src)?, name)?;
+    }
+    let path = temp.0.canonicalize()?.join("drive");
+    let drive = rlq_vault::inventory_unconfirmed(&path)?;
+    let [first, second] = drive.records() else {
+        return Err("expected two records".into());
+    };
+    let earlier = path
+        .join("models")
+        .join(&first.location)
+        .join("files/weight.gguf");
+    let mut visits = 0;
+    let result = drive.visit_headers::<Failure>(None, |_, _, headers| {
+        headers.gguf("files/weight.gguf", data.len() as u64)?;
+        visits += 1;
+        if visits == 2 {
+            fs::rename(&earlier, temp.0.join("original"))?;
+            fs::write(&earlier, &data)?;
+        }
+        Ok(())
+    });
+    assert_eq!(visits, 2);
+    assert!(result.is_err());
+    // A scoped estimate must not open another model's payload.
+    fs::hard_link(&earlier, temp.0.join("alias"))?;
+    drive.visit_headers::<Failure>(Some(&second.pin.model.to_string()), |entry, _, headers| {
+        assert_eq!(entry.pin, second.pin);
+        headers.gguf("files/weight.gguf", data.len() as u64)?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
 fn event(id: Uuid, host: Uuid, phase: Phase) -> Event {
     Event {
         time: "2026-12-24T00:00:00Z".into(),
