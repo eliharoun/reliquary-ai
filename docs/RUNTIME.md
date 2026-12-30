@@ -412,6 +412,13 @@ With the tested CLI present and port 11434 unused, run `python3 -B tests/gallery
 
 The live generated model trial tests a question without inventory access. The gallery memory test uses a scripted provider for both scopes, invalid requests, stale pins, service changes, denied operations and the six-step limit. Its native smoke test also checks a model listing and literal display of markup in the answer.
 
+Ask checks complete decoded answers and questions after removing display
+controls and before truncating to 2,000 characters. Recognized reasoning
+markers invalidate the reply, including markers beyond the display limit or
+inside action arguments. The existing single retry receives only a generic
+rejection for that step. Untagged reasoning remains indistinguishable from
+ordinary prose.
+
 ### Terminal and browser chat with a loaded Ollama tag
 
 On Apple Silicon with HTTPS enabled and the tested CLI installed, use an interactive terminal. Replace MODEL, STORE and ID with the confirmed model selector, absolute private Ollama models directory and import operation UUID. Check that the service already has this exact local tag loaded with the requested context. Verify the service and store independently.
@@ -812,8 +819,13 @@ with at most 15 earlier pairs and one new user question. The watcher fixes
 the route, alias, usage accounting and 512-token output limit. It checks
 token bytes against the streamed text and withholds possible credential
 prefixes across fragments. Only provisional display text goes to the bounded
-sink. Wait for successful completion before using the reply in another turn
-or offering to save it. Missing usage, an incomplete stop, a failed sink or
+sink inside the private channel. The receiving application holds these
+fragments until the end marker and renewed trust checks. While waiting,
+it checks cancellation and worker health and rechecks the selection at
+250 ms intervals. It rejects recognized inline reasoning markers even
+across frames, as does the comparison transcript before returning text
+or measurements. Only a verified reply may reach the display, a later
+turn or a save offer. Missing usage, an incomplete stop, a failed sink or
 cancellation retires the worker. Check `stop` before reporting cleanup.
 The engine does not save chat history. The CLI binds the history preference,
 browser choice, selection, caller and private profile to a fresh approval

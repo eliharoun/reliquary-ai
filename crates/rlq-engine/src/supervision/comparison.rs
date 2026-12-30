@@ -195,7 +195,12 @@ impl Transcript {
         Ok(())
     }
     fn finish(self, elapsed: Duration, key: &str) -> Result<Turn, Denied> {
-        if !self.done || !self.pending.is_empty() || self.text.contains(key) || elapsed.is_zero() {
+        if !self.done
+            || !self.pending.is_empty()
+            || self.text.contains(key)
+            || crate::chat::has_reasoning_marker(&self.text)
+            || elapsed.is_zero()
+        {
             return Err(Bad);
         }
         Ok(Turn {

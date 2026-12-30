@@ -182,6 +182,32 @@ impl ResponseBudget {
         Ok(text)
     }
 }
+/// Check only complete, decoded model text. A closing marker can identify
+/// private output even when a template supplied the opener.
+pub fn has_reasoning_marker(reply: &str) -> bool {
+    reply.split('<').skip(1).any(|suffix| {
+        let name = suffix.trim_start().trim_start_matches('/').trim_start();
+        ["think", "reasoning", "analysis"].iter().any(|marker| {
+            name.get(..marker.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(marker))
+        })
+    })
+}
+
+// Preserve the downstream per-frame limit even if control-character
+// replacement expanded the original text. Split only between code points.
+pub fn reply_chunks(reply: &str) -> impl Iterator<Item = &str> {
+    let mut remaining = reply;
+    std::iter::from_fn(move || {
+        if remaining.is_empty() {
+            return None;
+        }
+        let (text, rest) = remaining.split_at(remaining.floor_char_boundary(65536));
+        remaining = rest;
+        Some(text)
+    })
+}
+
 pub fn visible_delta(event: &serde_json::Value) -> Option<String> {
     let text = event.pointer("/choices/0/delta/content")?.as_str()?;
     Some(display_text(text))

@@ -161,7 +161,14 @@ fn chat_stream_holds_the_worker_until_verified_eof()
             socket.write_all(&index.to_be_bytes())?;
             socket.write_all(&2u32.to_be_bytes())?;
             socket.write_all(b"ok")?;
-            if mode != "success" {
+            if mode == "inline" {
+                for part in ["private</th", "ink>answer"] {
+                    socket.write_all(&index.to_be_bytes())?;
+                    socket.write_all(&u32::try_from(part.len())?.to_be_bytes())?;
+                    socket.write_all(part.as_bytes())?;
+                }
+            }
+            if matches!(mode.as_str(), "stall" | "revoke") {
                 assert_eq!(socket.read(&mut [0u8])?, 0);
                 std::process::exit(0);
             }
@@ -187,14 +194,32 @@ fn chat_stream_holds_the_worker_until_verified_eof()
         let mut worker = relay::Handle::chat_fixture(child);
         let wire = Wire::new(a)?;
         wire.ready(&"a".repeat(64), &mut || worker.live())?;
-        let session = Conversation::new("demo".into(), wire, worker, || true);
+        let trusted = std::cell::Cell::new(true);
+        let session = Conversation::new("demo".into(), wire, worker, || trusted.get());
         let body =
             || json!({"model":"demo","stream":true,"messages":[{"role":"user","content":"hello"}]});
         for _ in 0..2 {
             let disconnected = std::rc::Rc::new(std::cell::Cell::new(false));
             let closed = disconnected.clone();
-            let mut events = session.begin(body(), Box::new(move || closed.get()))?;
+            let deadline = (mode == "stall").then(|| Instant::now() + Duration::from_millis(250));
+            let mut events = session.begin(
+                body(),
+                Box::new(move || closed.get() || deadline.is_some_and(|end| Instant::now() >= end)),
+            )?;
             assert!(session.begin(body(), Box::new(|| false)).is_err());
+            if mode == "revoke" {
+                trusted.set(false);
+            }
+            if matches!(mode, "inline" | "stall" | "revoke") {
+                let start = Instant::now();
+                assert_eq!(events.next(), Some(Err(Denied::Unavailable)));
+                // The stalled peer holds the socket for five seconds. A
+                // protocol failure on its later EOF cannot count as cancellation.
+                assert!(start.elapsed() < Duration::from_secs(3));
+                trusted.set(true);
+                assert!(session.begin(body(), Box::new(|| false)).is_err());
+                return Ok(());
+            }
             let first = events
                 .next()
                 .ok_or(Fault::Invalid)?
@@ -225,7 +250,7 @@ fn chat_stream_holds_the_worker_until_verified_eof()
         }
         session.finish()
     };
-    for mode in ["success", "drop", "disconnect"] {
+    for mode in ["inline", "stall", "revoke", "success", "drop", "disconnect"] {
         exercise(mode).map_err(|e| format!("{mode} {e:?}"))?;
     }
     Ok(())

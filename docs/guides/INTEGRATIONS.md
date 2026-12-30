@@ -240,6 +240,11 @@ clears the displayed conversation.
 
 ## Ask a local provider
 
+If a model includes recognized reasoning tags in its answer, Reliquary AI
+discards the reply. Ask can retry once without passing the rejected text
+back to the model. If this keeps happening, try a model that returns a
+plain answer separately from its reasoning.
+
 ### Ask one question in the Mac gallery
 
 #### Ask LM Studio on Apple silicon

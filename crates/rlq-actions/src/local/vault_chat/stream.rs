@@ -44,6 +44,7 @@ impl<'a> Conversation<'a> {
             state: self.0.clone(),
             active: Some(active),
             closed,
+            pending: None,
             stopped: false,
         })
     }
@@ -57,13 +58,26 @@ pub(super) struct Events<'a> {
     state: Rc<State<'a>>,
     active: Option<Active>,
     closed: Box<dyn Fn() -> bool>,
+    pending: Option<std::vec::IntoIter<String>>,
     stopped: bool,
 }
 impl Iterator for Events<'_> {
     type Item = std::result::Result<Value, Denied>;
     fn next(&mut self) -> Option<Self::Item> {
         let mut active = self.active.take()?;
-        let live = &mut || !(self.closed)() && active.worker.live();
+        // Keep checking the original selection even if the peer stalls
+        // between frames. A failed observation permanently consumes Active.
+        let mut checked = Instant::now();
+        let live = &mut || {
+            if (self.closed)() || !active.worker.live() {
+                return false;
+            }
+            if checked.elapsed() >= Duration::from_millis(250) {
+                checked = Instant::now();
+                return (self.state.live)();
+            }
+            true
+        };
         if self.stopped {
             if !live() || !(self.state.live)() {
                 return Some(Err(Denied::Unavailable));
@@ -71,14 +85,41 @@ impl Iterator for Events<'_> {
             self.state.idle.set(Some(active));
             return None;
         }
-        let event = match active.wire.next(active.index, live) {
-            Ok(Some(text)) => json!({"choices":[{"delta":{"content":text},"finish_reason":null}]}),
-            Ok(None) if (self.state.live)() => {
+        // Wire::next enforces the cumulative byte, time and frame limits.
+        // Fragments are provisional until the watcher commits this turn.
+        // Keep ownership until the consumer also accepts stop and EOF.
+        if self.pending.is_none() {
+            let mut reply = String::new();
+            loop {
+                match active.wire.next(active.index, live) {
+                    Ok(Some(text)) => reply.push_str(&text),
+                    Ok(None) => break,
+                    Err(_) => return Some(Err(Denied::Unavailable)),
+                }
+            }
+            if rlq_engine::chat::has_reasoning_marker(&reply) || reply.trim().is_empty() {
+                return Some(Err(Denied::Unavailable));
+            }
+            self.pending = Some(
+                rlq_engine::chat::reply_chunks(&reply)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+                    .into_iter(),
+            );
+        }
+        if !live() || !(self.state.live)() {
+            return Some(Err(Denied::Unavailable));
+        }
+        let event = match self.pending.as_mut().and_then(Iterator::next) {
+            Some(text) => json!({"choices":[{"delta":{"content":text},"finish_reason":null}]}),
+            None => {
                 self.stopped = true;
-                active.index = active.index.checked_add(1)?;
+                let Some(next) = active.index.checked_add(1) else {
+                    return Some(Err(Denied::Unavailable));
+                };
+                active.index = next;
                 json!({"choices":[{"delta":{},"finish_reason":"stop"}]})
             }
-            _ => return Some(Err(Denied::Unavailable)),
         };
         self.active = Some(active);
         Some(Ok(event))

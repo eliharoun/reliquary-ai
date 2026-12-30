@@ -187,7 +187,7 @@ impl DesktopConversation {
             self.check_time()
         })?;
         self.verify(cx)?;
-        for text in ollama::chat::chunks(&reply) {
+        for text in rlq_engine::chat::reply_chunks(&reply) {
             self.check_time()?;
             self.proof.verify_current(cx)?;
             self.proof.root.require_local_write()?;

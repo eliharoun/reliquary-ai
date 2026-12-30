@@ -1,5 +1,6 @@
 //! Model text can request a permitted inspection, never authorise an effect.
 use crate::{Fault, Result};
+use rlq_engine::chat::has_reasoning_marker;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -32,10 +33,12 @@ pub fn is_display_control(c: char) -> bool {
         '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+const FIELD_LIMIT: usize = 2000;
+
 pub fn clean_field(s: &str) -> String {
     s.chars()
         .filter(|&c| !is_display_control(c))
-        .take(2000)
+        .take(FIELD_LIMIT)
         .collect()
 }
 /// Keep the helper capability set independent of future MCP additions.
@@ -56,6 +59,22 @@ pub fn helper_tool(action: &str) -> bool {
             | "plan_save"
     )
 }
+fn reply_prose(mut text: String) -> Result<String> {
+    // The decoded string is bounded by strict_object. Removing controls can
+    // join a split marker, and truncation can hide a closing marker entirely.
+    text.retain(|c| !is_display_control(c));
+    if has_reasoning_marker(&text) {
+        return Err(Fault::Invalid);
+    }
+    if let Some((end, _)) = text.char_indices().nth(FIELD_LIMIT) {
+        text.truncate(end);
+    }
+    if text.trim().is_empty() {
+        return Err(Fault::Invalid);
+    }
+    Ok(text)
+}
+
 pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
     let reply: Reply = serde_json::from_value(strict_object(raw)?).map_err(|_| Fault::Invalid)?;
     match reply {
@@ -71,7 +90,8 @@ pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
                                 } else {
                                     128
                                 })
-                                && clean_field(s) == s
+                                && !s.chars().any(is_display_control)
+                                && !has_reasoning_marker(s)
                         }))
                 })
             {
@@ -127,15 +147,12 @@ pub fn parse_reply(raw: &[u8]) -> Result<Reply> {
             }
             Ok(Reply::Action { action, input })
         }
-        Reply::Answer { answer } if !clean_field(&answer).trim().is_empty() => Ok(Reply::Answer {
-            answer: clean_field(&answer),
+        Reply::Answer { answer } => Ok(Reply::Answer {
+            answer: reply_prose(answer)?,
         }),
-        Reply::Question { question } if !clean_field(&question).trim().is_empty() => {
-            Ok(Reply::Question {
-                question: clean_field(&question),
-            })
-        }
-        _ => Err(Fault::Invalid),
+        Reply::Question { question } => Ok(Reply::Question {
+            question: reply_prose(question)?,
+        }),
     }
 }
 pub fn reply_schema() -> Value {
@@ -178,6 +195,30 @@ fn f30_strict_output() {
         assert!(parse_reply(raw.as_bytes()).is_err());
     }
     assert_eq!(clean_field(&"x".repeat(2500)).len(), 2000);
+}
+
+#[test]
+fn helper_rejects_reasoning_before_display_or_inspection() -> Result<()> {
+    for raw in [
+        r#"{"answer":"hidden\u003c\/ThInK\u003evisible"}"#,
+        r#"{"question":"visible <rea\u202esoning>hidden"}"#,
+        r#"{"answer":"hidden</ana\nlysis>visible"}"#,
+    ] {
+        assert!(matches!(parse_reply(raw.as_bytes()), Err(Fault::Invalid)));
+    }
+    let visible = "é".repeat(2000);
+    let hidden = format!("{visible}hidden</think>");
+    for raw in [json!({"answer":hidden}), json!({"question":hidden})] {
+        assert!(matches!(
+            parse_reply(raw.to_string().as_bytes()),
+            Err(Fault::Invalid)
+        ));
+    }
+    let action = br#"{"action":"plan_set","input":{"size":"4GB","uses":"\u003cthink>hidden"}}"#;
+    assert!(matches!(parse_reply(action), Err(Fault::Restricted)));
+    let raw = json!({"answer":format!("\n{visible}extra")}).to_string();
+    assert!(matches!(parse_reply(raw.as_bytes())?, Reply::Answer { answer } if answer == visible));
+    Ok(())
 }
 
 #[test]

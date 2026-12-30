@@ -56,31 +56,13 @@ pub(in crate::local) fn answer(
     }
     budget.finish().map_err(|_| Fault::Invalid)?;
     check()?;
-    for suffix in reply.split('<').skip(1) {
-        let name = suffix.trim_start().trim_start_matches('/').trim_start();
-        if ["think", "reasoning", "analysis"].iter().any(|marker| {
-            name.get(..marker.len())
-                .is_some_and(|start| start.eq_ignore_ascii_case(marker))
-        }) {
-            return Err(Fault::Invalid);
-        }
+    if rlq_engine::chat::has_reasoning_marker(&reply) {
+        return Err(Fault::Invalid);
     }
     Ok(reply)
 }
 
-// Preserve the downstream per-frame limit even if control-character
-// replacement expanded the original text. Split only between code points.
-pub(in crate::local) fn chunks(reply: &str) -> impl Iterator<Item = &str> {
-    let mut remaining = reply;
-    std::iter::from_fn(move || {
-        if remaining.is_empty() {
-            return None;
-        }
-        let (text, rest) = remaining.split_at(remaining.floor_char_boundary(65536));
-        remaining = rest;
-        Some(text)
-    })
-}
+use rlq_engine::chat::reply_chunks as chunks;
 
 pub(in crate::local) fn running(id: Uuid, tag: &str, digest: &str, context: u32) -> Result<()> {
     if native::service(id, true)?.as_deref() != Some(digest) {

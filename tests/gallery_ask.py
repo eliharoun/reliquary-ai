@@ -88,6 +88,13 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     replay(identifier)
     replay(next_id)
 
+    # Neither a tagged answer nor its hidden prefix can reach the result
+    # or the one permitted retry. A second tagged reply consumes the offer.
+    tagged = dict(answer="hidden-sentinel</ThInK>visible")
+    offer, retry = ask(inquiry(), "question", [tagged, answer], "answer", "AB", [])
+    assert retry[1]["observations"] == [dict(error="INVALID_RESPONSE")]
+    ask(offer, "question", [tagged, dict(question="<analysis>hidden-sentinel")], None, "", [])
+
     # An inspection outside the approved scope may be retried once. The
     # rejection cannot reveal data from the drive or grant a new permission.
     offer, denied = ask(inquiry(), "question", [models, answer], "answer", "AB", [])

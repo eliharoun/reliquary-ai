@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Hold provisional vault replies and reject tagged reasoning across chat, Ask and comparisons · 30 December 2026
+
+D747 Reproduced provisional delivery and split comparison markers before correction. Workspace 722 passed and 70 ignored. After the additional periodic trust check, all seven focused vault-chat tests including stalled revocation passed along with helper, Ollama, comparison and supervised socket tests. Corrected test indexing and a String pattern caught by Clippy. Mac build, 108 JS tests, gallery Ask retry, memory, chat, diagnostic, clients, portable checks, fmt, Clippy, policy, schema, language, dependency and diff checks passed. Synthetic watcher only. No production release, chat approval or gate granted.
+
 ## 2.7 • Pin the DeepSeek starter and verify two fresh Mac chats · 30 December 2026
 
 D746 A pre-change exact filename test failed as expected. All 108 gallery tests passed after the change. On Apple silicon the Mac window saved and inspected 1,117,346,735 bytes from the pinned public revision. The archived GGUF and separate Ollama 0.35.1 layer matched the expected SHA-256. The CLI found the correct copy offline. Two separately approved window chats at context 512 each answered the geography question, unloaded and left no history. The save and chat phases ran separately with the same disposable vault, which was removed. The refactored starter helper also passed a live Qwen save and SmolLM2 cancellation. No general model, built-in runtime or gate qualification.

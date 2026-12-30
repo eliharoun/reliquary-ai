@@ -135,3 +135,22 @@ fn split_private_key_and_incomplete_usage_are_rejected() -> Result<(), Denied> {
     assert!(parse(&wire(&events), 2).is_err());
     Ok(())
 }
+
+#[test]
+fn comparison_rejects_reasoning_split_across_valid_tokens() -> Result<(), Denied> {
+    for (first, second) in [("private</th", "ink>visible"), ("<ANAL", "YSIS>private")] {
+        let mut rows = frames();
+        for (row, text) in rows.iter_mut().skip(1).zip([first, second]) {
+            let choice = row.pointer_mut("/choices/0").ok_or(Denied::BadRequest)?;
+            *choice
+                .pointer_mut("/delta/content")
+                .ok_or(Denied::BadRequest)? = json!(text);
+            *choice
+                .pointer_mut("/logprobs/content")
+                .ok_or(Denied::BadRequest)? =
+                json!([{"token":text,"bytes":text.as_bytes(),"logprob":-0.2}]);
+        }
+        assert!(parse(&wire(&rows), 2).is_err());
+    }
+    Ok(())
+}
