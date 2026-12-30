@@ -209,15 +209,20 @@ pub(super) fn spawn_namespace(
     })
 }
 
+pub(super) enum Target<'a> {
+    Probe(&'a std::os::unix::net::UnixStream),
+    Server(&'a Method),
+}
+
 pub(super) fn spawn(
     mut cmd: Command,
     directory: Object,
     policy: &linux_files::Policy,
-    expected: Option<&Method>,
+    target: Target<'_>,
 ) -> io::Result<(Child, Method)> {
     namespace::native::require_user()?;
     let work = workplace(&mut cmd, directory)?;
-    if expected.is_some() {
+    if matches!(target, Target::Server(_)) {
         let source = std::fs::File::open("/dev/null")?;
         use std::os::unix::fs::MetadataExt;
         let m = source.metadata()?;
@@ -238,12 +243,23 @@ pub(super) fn spawn(
                 #[cfg(test)]
                 super::tests::landlock_phase("network-rules");
                 let method = restrict()?;
-                if expected.is_some_and(|m| m != &method) {
+                if matches!(target, Target::Server(m) if m != &method) {
                     return Err(DENY.into());
                 }
                 #[cfg(test)]
                 super::tests::landlock_phase("child-exec");
-                Ok((cmd.spawn()?, method))
+                let mut child = cmd.spawn()?;
+                drop(cmd);
+                if let Target::Probe(stream) = target {
+                    #[cfg(test)]
+                    super::tests::landlock_phase("worker-peer");
+                    if let Err(error) = probe::identify_spawner(stream, rustix::thread::gettid()) {
+                        let _ = child.kill();
+                        child.wait()?;
+                        return Err(error);
+                    }
+                }
+                Ok((child, method))
             })?
             .join()
             .map_err(|_| DENY)?

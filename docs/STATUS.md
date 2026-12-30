@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Verify the live Landlock spawning thread before exchanging probe ports · 30 December 2026
+
+D755 Both ABI 8 jobs on 13946bd failed at worker-peer. The prior lookup targeted a process leader outside the confined domain. The new handshake uses the restricted thread while it is still alive. After the initial missing-function failure, short and invalid IDs, wrong acknowledgements, trailing bytes and the preserved request channel passed. Workspace 728 passed and 70 ignored, 30 Mac socket tests passed, both Linux cross-Clippy targets and all local static, schema, language and dependency checks passed. Native Linux parent membership and supervised launch pending hosted verification.
+
 ## 2.3 • Isolate native Landlock CI and identify failed launch checks · 30 December 2026
 
 D754 Run 52704887953 passed Windows and both Ubuntu filesystem fixtures. Both Ubuntu ABI 8 watchers rejected launch with permission denied. The redaction test first failed without labels. Direct diagnostics violated output policy and were replaced by test-only failure context. Four portable tests, label round trips, YAML comparison by step name, both Linux cross-Clippy targets, 30 Mac socket cases, policy, schema, language, formatting and diff checks passed. Workspace 726 passed and 70 ignored. Dependency checks shared with D753. Native launch remains pending.

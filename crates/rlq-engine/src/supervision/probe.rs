@@ -159,6 +159,38 @@ fn worker_requires_exactly_four_high_ports() -> io::Result<()> {
 #[cfg(all(test, target_os = "linux"))]
 static FAILED_CHECK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(111);
 
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn identify_spawner(mut stream: &UnixStream, tid: Pid) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.write_all(&tid.as_raw_pid().to_be_bytes())?;
+    let mut ack = [0];
+    stream.read_exact(&mut ack)?;
+    if ack != [1] || stream.read(&mut ack)? != 0 {
+        return refuse();
+    }
+    Ok(())
+}
+
+#[test]
+fn spawner_requires_one_ack_and_preserves_request_direction() -> io::Result<()> {
+    for reply in [&[][..], &[0], &[1, 1], &[1]] {
+        let (mut parent, mut worker) = UnixStream::pair()?;
+        worker.write_all(reply)?;
+        worker.shutdown(std::net::Shutdown::Write)?;
+        let id = process::getpid();
+        assert_eq!(identify_spawner(&parent, id).is_ok(), reply == [1]);
+        parent.write_all(b"request")?;
+        parent.shutdown(std::net::Shutdown::Write)?;
+        let mut message = vec![];
+        worker.read_to_end(&mut message)?;
+        assert_eq!(
+            message,
+            [id.as_raw_pid().to_be_bytes().as_slice(), b"request"].concat()
+        );
+    }
+    Ok(())
+}
+
 fn restricted() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {

@@ -251,27 +251,80 @@ pub(super) fn acknowledge(
 
 // Unlike the namespace trial, TCP-only Landlock allows outbound datagrams.
 // Only a live watcher running our own image may provide control ports.
+fn parent_task_id(mut reader: impl Read) -> io::Result<i32> {
+    let mut bytes = [0; 4];
+    reader.read_exact(&mut bytes)?;
+    let tid = i32::from_be_bytes(bytes);
+    if tid <= 0 {
+        return refuse();
+    }
+    Ok(tid)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_parent_task(parent: Pid, tid: i32) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    // The process leader is outside our Landlock domain. The spawning
+    // thread is in the same domain and shares the parent's executable.
+    // Looking it up under the kernel peer PID also proves membership.
+    let path = format!("/proc/{}/task/{tid}/exe", parent.as_raw_pid());
+    let image = std::fs::metadata(path)?;
+    let ours = std::fs::metadata("/proc/self/exe")?;
+    if !image.is_file() || (image.dev(), image.ino()) != (ours.dev(), ours.ino()) {
+        return refuse();
+    }
+    Ok(())
+}
+
+#[test]
+fn parent_task_id_is_exact_and_positive() -> io::Result<()> {
+    for invalid in [
+        &[][..],
+        &[0, 0, 1],
+        &[0, 0, 0, 0],
+        &[255; 4],
+        &[128, 0, 0, 0],
+    ] {
+        assert!(parent_task_id(invalid).is_err());
+    }
+    assert_eq!(parent_task_id(&1234_i32.to_be_bytes()[..])?, 1234);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parent_task_must_belong_to_the_peer_process() -> io::Result<()> {
+    let tid = rustix::thread::gettid().as_raw_pid();
+    let pid = process::getpid();
+    verify_parent_task(pid, tid)?;
+    assert!(verify_parent_task(pid, i32::MAX).is_err());
+    if let Some(parent) = process::getppid() {
+        assert!(verify_parent_task(parent, tid).is_err());
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 pub(super) fn landlock_worker() -> io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
     let input = io::stdin();
     let peer = rustix::net::sockopt::socket_peercred(&input)?;
-    let identity = |meta: std::fs::Metadata| (meta.dev(), meta.ino());
     if !rustix::thread::no_new_privs()?
         || Some(peer.pid) != process::getppid()
         || peer.uid != process::geteuid()
         || peer.gid != process::getegid()
-        || identity(std::fs::metadata(format!(
-            "/proc/{}/exe",
-            peer.pid.as_raw_pid()
-        ))?) != identity(std::fs::metadata("/proc/self/exe")?)
     {
         return refuse();
     }
     namespace::native::require_user()?;
+    let mut pipe = input.lock();
+    let tid = parent_task_id(&mut pipe)?;
+    verify_parent_task(peer.pid, tid)?;
+    if Some(peer.pid) != process::getppid() || rustix::io::write(&input, &[1])? != 1 {
+        return refuse();
+    }
+    rustix::net::shutdown(&input, rustix::net::Shutdown::Write)?;
     #[cfg(test)]
     FAILED_CHECK.store(115, std::sync::atomic::Ordering::Relaxed);
-    let mut pipe = input.lock();
     let mut mode = [0u8; 1];
     pipe.read_exact(&mut mode)?;
     let udp_blocked = match mode {
@@ -321,7 +374,7 @@ pub(super) fn start_worker(
     let (output, input) = UnixStream::pair()?;
     output.set_write_timeout(Some(LIMIT))?;
     cmd.stdin(Stdio::from(OwnedFd::from(input)));
-    let (child, method) = landlock::spawn(cmd, expected, policy, None)?;
+    let (child, method) = landlock::spawn(cmd, expected, policy, landlock::Target::Probe(&output))?;
     Ok((child, method, Some(output)))
 }
 

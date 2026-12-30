@@ -630,7 +630,13 @@ impl Watcher {
         let child = command.spawn()?;
         #[cfg(target_os = "linux")]
         let child = if spec.accepted_landlock {
-            landlock::spawn(command, spec.expected, &policy, Some(&evidence.method))?.0
+            landlock::spawn(
+                command,
+                spec.expected,
+                &policy,
+                landlock::Target::Server(&evidence.method),
+            )?
+            .0
         } else if boundary.is_some() {
             landlock::spawn_namespace(command, spec.expected, &policy)?
         } else {
