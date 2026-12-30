@@ -1,6 +1,6 @@
 //! Evidence for one session only. A disconnected control is inconclusive.
-use serde::Serialize;
-#[derive(schemars::JsonSchema, Serialize, PartialEq, Eq, Debug, Clone, Copy)]
+use serde::{Deserialize, Serialize};
+#[derive(schemars::JsonSchema, Serialize, Deserialize, PartialEq, Eq, Debug, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub enum Coverage {
     Untested,
@@ -23,7 +23,7 @@ pub enum Protection {
     Partial,
     Enforced,
 }
-#[derive(schemars::JsonSchema, Serialize, PartialEq, Eq, Debug)]
+#[derive(schemars::JsonSchema, Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     None,
@@ -32,7 +32,11 @@ pub enum Method {
     Namespace,
     MacSandbox,
 }
-#[derive(schemars::JsonSchema, Serialize)]
+#[derive(schemars::JsonSchema, Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+// Only the private watcher channel consumes this type. Preserve the
+// existing public schema for reports that serialize observations.
+#[schemars(!deny_unknown_fields)]
 pub struct Evidence {
     pub application_offline: bool,
     pub method: Method,

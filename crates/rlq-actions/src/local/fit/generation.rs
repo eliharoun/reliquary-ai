@@ -136,11 +136,11 @@ impl Reviews {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use rlq_engine::release::{PreviousGeneration, Qualification};
 
-    fn runtime() -> Runtime {
+    pub(in crate::local::fit) fn runtime() -> Runtime {
         Runtime {
             qualification: Qualification::Unqualified,
             capabilities: Default::default(),

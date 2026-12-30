@@ -221,6 +221,7 @@ print(key,cache)
         set(&mut reply, "", "model", json!("sample"));
         let measured = assess(&reply, "sample", Duration::from_secs(2)).ok_or("measurement")?;
         Ok(PendingChat {
+            isolation: crate::isolation::Evidence::untested(true),
             trust,
             owner: Box::new(|| Ok(())),
             recording,

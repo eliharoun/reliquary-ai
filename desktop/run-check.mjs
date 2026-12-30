@@ -54,10 +54,64 @@ function validRunCandidate(r, version) {
 export function drillRuntimeMatches(report, fields) {
   return report?.offline === true && report.isolation_verified === false && report.capability_passes === 0 &&
     Array.isArray(report.outcomes) && report.outcomes.every(row => {
-      if (row?.execution !== false || row.history !== false) return false
+      if (row?.execution !== false || row.history !== false ||
+          ['chat_passed','chat_failed'].includes(row.status)) return false
       if (row.status !== 'runtime_checks_pending') return !('runtime' in row)
       return !!fields.key && validRunCandidate(row.runtime, fields.version)
     })
+}
+
+// A diagnostic tests a fixed question. Interactive chat and its capability
+// grant are separate. Automatic selection is pinned by each native review.
+function drillCandidate(row, fields) {
+  const runtime = row?.runtime
+  return isInquiryId(row?.model_id) && row.model_id !== fields.drive &&
+    runtime?.target === 'macos-arm64-metal' && runtime.qualification === 'matched' &&
+    runtime.cache_verified && runtime.local_space_sufficient &&
+    runMatches({vault_id:fields.drive,report:row},
+      {...fields,model:row.model_id,signer:runtime.signer})
+}
+
+export function drillChatFields(scan, fields, collection) {
+  if (collection?.native_drill !== true || !isInquiryId(collection.id) ||
+      typeof fields?.key !== 'string' || !/^ed25519:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(fields.key) ||
+      !drillRuntimeMatches(scan,fields)) return null
+  const selected = {drive:collection.id,key:fields.key}
+  if (fields.version != null) selected.version = fields.version
+  return scan.outcomes.some(row => drillCandidate(row,selected)) ? selected : null
+}
+
+export function drillChatMatches(result, fields, scan) {
+  const report = result?.report
+  if (!isInquiryId(fields?.drive) || result?.vault_id !== fields.drive ||
+      !drillRuntimeMatches(scan,fields) || report?.offline !== true ||
+      !Array.isArray(report.outcomes) || report.outcomes.length !== scan.outcomes.length) return false
+  const seen = new Set()
+  let passed = 0
+  for (const [index,row] of report.outcomes.entries()) {
+    const prior = scan.outcomes[index]
+    if (!row || row.model_id !== prior.model_id || row.history !== false) return false
+    if (!['chat_passed','chat_failed'].includes(row.status)) {
+      if (row.execution !== false || (row.status === 'runtime_checks_pending'
+        ? !validRunCandidate(row.runtime,fields.version) : 'runtime' in row)) return false
+      continue
+    }
+    if (row.execution !== true || seen.has(row.model_id) || !drillCandidate(prior,fields) ||
+        !drillCandidate({...row,status:'runtime_checks_pending',execution:false},fields) ||
+        !['context','inputs_sha256','template_sha256','weight_files','weight_bytes']
+          .every(k => row.inputs[k] === prior.inputs[k]) ||
+        !['version','signer','manifest_sha256','server_sha256','source_manifest_sha256','commit']
+          .every(k => row.runtime[k] === prior.runtime[k])) return false
+    seen.add(row.model_id)
+    if (row.status === 'chat_passed') passed++
+  }
+  if (report.capability_passes !== passed || report.isolation_verified !== (seen.size > 0)) return false
+  const evidence = report.isolation
+  if (!seen.size) return report.protection === 'missing' && evidence?.method === 'none'
+  return report.protection === 'enforced' && evidence?.application_offline === true &&
+    evidence.method === 'mac_sandbox' && evidence.private_ipc === true &&
+    ['tcp4','tcp6','udp4','udp6','inherited','dns','resolver_socket','unrelated_ipc']
+      .every(channel => evidence[channel] === 'blocked')
 }
 
 function validClientPreview(preview, model, inputs) {

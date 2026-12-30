@@ -193,6 +193,10 @@ async function request(op, fields = {}, text = w.working, edit) {
         sheet(w.reviewServing, el('p', '', w.servingStopped), actions(close()))
         return
       }
+      if (op === 'drillchat' && reply.error === 'CANCELLED') {
+        sheet(w.drillChatTitle, el('p', '', w.drillChatStopped), actions(close()))
+        return
+      }
       if (op === 'comparerun' && reply.error === 'CANCELLED') {
         sheet(w.compareTitle, el('p', '', w.compareStopped), actions(close()))
         return

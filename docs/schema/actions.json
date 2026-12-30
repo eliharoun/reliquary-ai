@@ -2033,7 +2033,9 @@
           "unsupported",
           "missing_runtime",
           "runtime_checks_pending",
-          "runtime_verification_failed"
+          "runtime_verification_failed",
+          "chat_passed",
+          "chat_failed"
         ],
         "type": "string"
       }
@@ -8375,7 +8377,9 @@
           "unsupported",
           "missing_runtime",
           "runtime_checks_pending",
-          "runtime_verification_failed"
+          "runtime_verification_failed",
+          "chat_passed",
+          "chat_failed"
         ],
         "type": "string"
       }
@@ -8974,7 +8978,9 @@
           "unsupported",
           "missing_runtime",
           "runtime_checks_pending",
-          "runtime_verification_failed"
+          "runtime_verification_failed",
+          "chat_passed",
+          "chat_failed"
         ],
         "type": "string"
       }

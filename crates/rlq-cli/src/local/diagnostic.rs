@@ -36,6 +36,60 @@ pub(super) fn registered(
         .ok_or(Fault::Missing)
 }
 
+fn confirm_plan(plan: &DiagnosticPlan, vault: &std::path::Path, details: bool) -> Result<String> {
+    emit(
+        true,
+        &format!(
+            "{}  {}",
+            t("destination"),
+            safe(vault.to_str().ok_or(Fault::Invalid)?)
+        ),
+    )?;
+    emit(true, &presentation::render(&json!(plan), details))?;
+    consent(&plan.plan_hash, exact_line)
+}
+
+pub(super) fn drill_chat(o: Options, terminal: bool) -> Result<(u8, Value)> {
+    let Some(Cmd::Check {
+        drill: true,
+        test_chat: true,
+        save_report: false,
+        report_to: None,
+        verify_key: Some(key),
+        engine_version,
+        ..
+    }) = o.command
+    else {
+        return Err(Fault::Invalid);
+    };
+    if o.json || o.dry_run || o.yes || o.permanently || o.apply_plan.is_some() || o.kit.is_some() {
+        return Err(Fault::Invalid);
+    }
+    if !terminal {
+        return Err(Fault::Restricted);
+    }
+    let vault = o.vault.ok_or(Fault::Invalid)?;
+    let home = home_path()?;
+    let cx = Context::new(home.clone(), vault.clone(), true)?;
+    let selected = registered(&cx, &home, &vault)?;
+    let report = cx.drill_chat(
+        &selected.id,
+        &key,
+        engine_version.as_deref(),
+        |plan: &DiagnosticPlan| {
+            if plan.vault_id != selected.id || selected.confirm(&home)? != vault {
+                return Err(Fault::Changed);
+            }
+            let answer = confirm_plan(plan, &vault, o.details)?;
+            if selected.confirm(&home)? != vault {
+                return Err(Fault::Changed);
+            }
+            Ok(answer)
+        },
+    )?;
+    Ok(drill_result(report, "rlq engines list"))
+}
+
 pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
     let Some(Cmd::Run {
         model,
@@ -76,25 +130,61 @@ pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
     let selected = registered(&cx, &home, &vault)?;
     let review = cx.review_diagnostic(&selected.id, &model, context, &version, &key)?;
     let plan = review.plan();
-    let data = json!(plan);
     if o.dry_run {
-        return Ok((0, success("diagnostic.chat-v1", data, &[])));
+        return Ok((0, success("diagnostic.chat-v1", json!(plan), &[])));
     }
-    emit(
-        true,
-        &format!(
-            "{}  {}",
-            t("destination"),
-            safe(vault.to_str().ok_or(Fault::Invalid)?)
-        ),
-    )?;
-    emit(true, &presentation::render(&data, o.details))?;
-    let displayed = consent(&plan.plan_hash, exact_line)?;
+    let displayed = confirm_plan(plan, &vault, o.details)?;
     if selected.confirm(&home)? != vault {
         return Err(Fault::Changed);
     }
     let receipt = review.approve(&displayed, true)?;
     Ok((0, success("diagnostic.chat-v1", json!(receipt), &[])))
+}
+
+#[test]
+fn drill_chat_requires_live_terminal_and_independent_key_without_export() -> Result<()> {
+    for args in [
+        vec!["check", "--drill", "--test-chat"],
+        vec!["check", "sample", "--test-chat", "--verify-key", "key"],
+        vec!["run", "sample", "--test-chat"],
+    ] {
+        assert!(Options::try_parse_from(std::iter::once("rlq").chain(args)).is_err());
+    }
+    let parse = |extra: Vec<&str>| {
+        Options::try_parse_from(
+            [
+                "rlq",
+                "--vault",
+                "/vault",
+                "check",
+                "--drill",
+                "--verify-key",
+                "key",
+                "--test-chat",
+                "--engine-version",
+                "v1.2.3",
+            ]
+            .into_iter()
+            .chain(extra),
+        )
+        .map_err(|_| Fault::Invalid)
+    };
+    assert!(parse(vec!["--save-report"]).is_err());
+    assert!(parse(vec!["--report-to", "/tmp"]).is_err());
+    for flag in ["--json", "--dry-run", "--yes", "--permanently"] {
+        assert!(matches!(
+            drill_chat(parse(vec![flag])?, true),
+            Err(Fault::Invalid)
+        ));
+    }
+    let mut saved = parse(vec![])?;
+    saved.apply_plan = Some("-".into());
+    assert!(matches!(drill_chat(saved, true), Err(Fault::Invalid)));
+    assert!(matches!(
+        drill_chat(parse(vec![])?, false),
+        Err(Fault::Restricted)
+    ));
+    Ok(())
 }
 
 #[test]

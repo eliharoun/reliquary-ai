@@ -265,6 +265,12 @@ fn sheet(
 
 impl DiagnosticReview {
     pub fn approve_native(self) -> Result<Option<DiagnosticReceipt>> {
+        Ok(self.approve_native_measured()?.map(|(receipt, _)| receipt))
+    }
+
+    pub(in crate::local) fn approve_native_measured(
+        self,
+    ) -> Result<Option<(DiagnosticReceipt, rlq_engine::isolation::Evidence)>> {
         if self.cx.caller != "desktop" || self.plan().runtime.target != "macos-arm64-metal" {
             return Err(Fault::Restricted);
         }
@@ -275,7 +281,7 @@ impl DiagnosticReview {
             return Ok(None);
         }
         let hash = self.plan().plan_hash.clone();
-        self.approve_while(&hash, true, &live).map(Some)
+        self.approve_measured_while(&hash, true, &live).map(Some)
     }
 }
 

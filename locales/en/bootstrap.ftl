@@ -86,6 +86,10 @@ help = Reliquary AI · Local model archives
     save --later OWNER/MODEL   Remember a repository locally.
     check --sources            Review public source changes with approval.
     check --drill              Verify every model offline and report gaps.
+    check --drill --vault PATH --test-chat --verify-key KEY
+                               Optional --engine-version VERSION
+                               Review each offline chat test and signed
+                               measurement in a terminal. No report export.
     check --drill --vault PATH --save-report
                                Review saving both reports in the vault.
     check --drill --vault PATH --report-to FOLDER
@@ -551,6 +555,9 @@ drill-kit-unverified = Recovery kit not verified. Run vault kits with an indepen
 drill-kit-unreadable = Cannot inspect recovery kits. Check the recovery folder and keep separate media.
 drill-identity = Files match the signed record. The model identity is unconfirmed.
 drill-incomplete = Offline drill incomplete. The app stayed offline. No runtime was launched. Network access, DNS, inherited handles and local sockets remain untested.
+drill-chat-incomplete = Offline drill incomplete. Check the results below before relying on this vault for offline chat.
+drill-chat-passed = Offline chat test passed.
+drill-chat-failed = Offline chat test failed.
 drill-export-title = Review saving report.txt and report.json in a new folder
 drill-export-count = Models checked
 drill-export-bytes = Combined size in bytes

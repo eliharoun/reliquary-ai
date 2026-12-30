@@ -205,6 +205,7 @@ impl Recording {
 /// One-shot proof handoff, issued only after stopping the measured child.
 /// No prompt, generated text, credential or caller-supplied reply is retained.
 pub struct PendingChat {
+    isolation: crate::isolation::Evidence,
     trust: rlq_vault::disk::ModelTrust,
     owner: Box<dyn Fn() -> io::Result<()> + Send + Sync>,
     recording: Recording,
@@ -243,6 +244,7 @@ impl Job {
             .map_err(|_| Denied::Unavailable)?;
         let watch = self.watch.clone();
         Ok(PendingChat {
+            isolation: self.isolation().clone(),
             trust,
             owner: Box::new(move || watch.check()),
             recording,
@@ -253,6 +255,12 @@ impl Job {
 }
 
 impl PendingChat {
+    /// Observations from this stopped job only. These are never reconstructed
+    /// from a saved generation record or from the requested isolation method.
+    pub fn isolation(&self) -> &crate::isolation::Evidence {
+        &self.isolation
+    }
+
     /// Blocking finalization for a previously approved run. Repeat the
     /// signed runtime and private cache review under the vault writer.
     #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]

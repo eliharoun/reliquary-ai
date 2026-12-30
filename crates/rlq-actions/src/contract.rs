@@ -2164,6 +2164,8 @@ pub enum RunStatus {
     MissingRuntime,
     RuntimeChecksPending,
     RuntimeVerificationFailed,
+    ChatPassed,
+    ChatFailed,
 }
 
 #[derive(Serialize, JsonSchema)]

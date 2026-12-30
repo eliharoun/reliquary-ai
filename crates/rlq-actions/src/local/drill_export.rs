@@ -76,6 +76,15 @@ impl Context {
 }
 
 impl DrillSnapshot {
+    #[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+    pub fn test_chat_native(self, drive: &str, key: &str, pin: Option<&str>) -> Result<Drill> {
+        self.verify()?;
+        if self.vault.id.to_string() != drive {
+            return Err(Fault::Changed);
+        }
+        self.cx.drill_chat_native(drive, key, pin, self.report)
+    }
+
     pub fn report(&self) -> &Drill {
         &self.report
     }

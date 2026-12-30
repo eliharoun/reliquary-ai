@@ -203,7 +203,7 @@ rlq check --drill --verify-key KEY
 rlq --json check --drill --verify-key KEY --engine-version v1.2.3
 ```
 
-Use the same independently verified public key as for a single model. The drill always stays offline. It checks the stored runtime once for eligible models and keeps each model’s verification outcome separate. A wrong signer or damaged runtime produces `runtime_verification_failed` on affected rows. Without a key the drill skips runtime verification. The current drill exits 6 because generation and isolation tests are pending. JSON results are under `error.inspection.outcomes`.
+Use the same independently verified public key as for a single model. The drill always stays offline. It checks the stored runtime once for eligible models and keeps each model’s verification outcome separate. A wrong signer or damaged runtime produces `runtime_verification_failed` on affected rows. Without a key the drill skips runtime verification. The inspection exits 6 because it does not run a chat or test isolation. JSON results are under `error.inspection.outcomes`.
 
 The drill also checks recovery kit folder names before and after the scan.
 `error.inspection.recovery_kit` shows `missing`, `unverified` or `unreadable`.
@@ -211,6 +211,22 @@ An unreadable inventory may have changed during the scan. The drill never
 uses the runtime key to check recovery media. Use `vault kits --verify-key KEY`
 with an independently obtained kit key to check an archive. Keep separate
 offline recovery media even when every model passes verification.
+
+### Test offline chat separately
+
+This preview has no production runtime approved for the test yet. A verified download or a previously successful chat cannot unlock it.
+
+When an approved runtime is available, check the whole collection with its independently verified public key. On Apple silicon, **Review tests on this Mac** appears when an eligible model has a matching release, a verified local cache and enough space. Save your inspection first if you need a copy. Starting a test closes that inspection.
+
+In an interactive terminal on macOS or Linux, replace the vault path and public key below. Add `--engine-version VERSION` to select one exact release.
+
+```sh
+rlq --vault /Volumes/Travel/Models check --drill --test-chat --verify-key KEY
+```
+
+Review each model separately. The test asks a fixed arithmetic question and saves a signed measurement to the vault. It does not save chat history. In Terminal, type the displayed plan hash and confirm recording. In the gallery, use the Mac confirmation dialog. Cancelling stops the remaining tests. Earlier approved measurements can remain in the vault.
+
+Only a correct answer under verified isolation with confirmed shutdown counts as a pass. An incorrect answer fails that model. A skipped row stays untested. Terminal returns 6 for an incomplete report, including an empty vault. A changed selection or failed safety check can stop the operation before a report is available. The test results appear on screen. Report export below applies to the separate inspection.
 
 ### Save an offline drill report
 

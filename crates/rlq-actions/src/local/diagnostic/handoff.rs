@@ -305,18 +305,27 @@ impl DiagnosticReview {
     /// The trusted owner calls this only after presenting the exact review
     /// and obtaining separate consent to record the result.
     pub fn approve(self, displayed: &str, record: bool) -> Result<DiagnosticReceipt> {
+        self.approve_measured(displayed, record)
+            .map(|(receipt, _)| receipt)
+    }
+
+    pub(crate) fn approve_measured(
+        self,
+        displayed: &str,
+        record: bool,
+    ) -> Result<(DiagnosticReceipt, Evidence)> {
         if self.cx.caller != "cli" {
             return Err(Fault::Restricted);
         }
-        self.approve_while(displayed, record, &|| true)
+        self.approve_measured_while(displayed, record, &|| true)
     }
 
-    pub(super) fn approve_while(
+    pub(super) fn approve_measured_while(
         self,
         displayed: &str,
         record: bool,
         live: &(dyn Fn() -> bool + Sync),
-    ) -> Result<DiagnosticReceipt> {
+    ) -> Result<(DiagnosticReceipt, Evidence)> {
         let confirm = || {
             if !live() {
                 return Err(Fault::Cancelled);
@@ -352,18 +361,30 @@ impl DiagnosticReview {
             &request,
             live,
             confirm,
-            |receipt: DiagnosticReceipt, _| {
-                if receipt.plan_id != plan.plan_id
-                    || receipt.plan_hash != displayed
-                    || receipt.vault_id != plan.vault_id
-                    || receipt.model_id != plan.model_id
-                    || receipt.visible_tokens > plan.max_tokens
-                {
-                    return Err(Fault::Changed);
-                }
-                Ok(receipt)
-            },
+            |measured, _| request.validate(measured, &plan.isolation, plan.max_tokens),
         )
+    }
+}
+
+impl Request {
+    fn validate(
+        &self,
+        measured: (DiagnosticReceipt, Evidence),
+        isolation: &str,
+        max_tokens: u32,
+    ) -> Result<(DiagnosticReceipt, Evidence)> {
+        let (receipt, evidence) = &measured;
+        if receipt.plan_id != self.plan_id
+            || receipt.plan_hash != self.hash
+            || receipt.vault_id != self.vault_id
+            || receipt.model_id != self.model_id
+            || !(8..=max_tokens).contains(&receipt.visible_tokens)
+            || receipt.measured_millitokens_per_second == 0
+        {
+            return Err(Fault::Changed);
+        }
+        check_isolation(isolation, evidence)?;
+        Ok(measured)
     }
 }
 
@@ -802,6 +823,94 @@ pub(super) fn exercise(local: &Directory, original: &Consent, mut second: Consen
         second.match_original(&p.plan_id, p.created_at, hash),
         Err(Fault::Changed)
     );
+    Ok(())
+}
+
+#[test]
+fn diagnostic_measured_receipt_requires_bound_offline_evidence() -> Result<()> {
+    use serde_json::json;
+    let request = Request {
+        parent: process::id(),
+        home: PathBuf::new(),
+        vault: PathBuf::new(),
+        vault_id: Uuid::now_v7().to_string(),
+        model_id: Uuid::now_v7().to_string(),
+        context: 512,
+        version: "v1.0.0".into(),
+        key: String::new(),
+        plan_id: Uuid::now_v7().to_string(),
+        created_at: 0,
+        hash: "a".repeat(64),
+    };
+    let (method, other) = if cfg!(target_os = "macos") {
+        ("mac_sandbox", "namespace")
+    } else {
+        ("namespace", "mac_sandbox")
+    };
+    let receipt = json!({
+        "plan_id": request.plan_id, "plan_hash": request.hash,
+        "vault_id": request.vault_id, "model_id": request.model_id,
+        "visible_tokens": 10, "measured_millitokens_per_second": 9000,
+        "chat_passed": false
+    });
+    let evidence = json!({
+        "application_offline": true, "private_ipc": true, "method": method,
+        "tcp4": "blocked", "tcp6": "blocked", "udp4": "blocked", "udp6": "blocked",
+        "dns": "blocked", "resolver_socket": "blocked", "inherited": "blocked",
+        "unrelated_ipc": "blocked"
+    });
+    let validate = |message: &serde_json::Value| {
+        let mut frame = vec![];
+        send(&mut frame, message)?;
+        request.validate(receive(&mut frame.as_slice())?, method, 64)
+    };
+    let (saved, observed) = validate(&json!([receipt, evidence]))?;
+    assert!(!saved.chat_passed);
+    assert_eq!(json!(saved), receipt);
+    assert_eq!(json!(observed), evidence);
+    for missing in [receipt.clone(), json!([receipt]), json!([receipt, null])] {
+        assert!(validate(&missing).is_err());
+    }
+    for (field, value) in [
+        ("plan_id", json!(request.vault_id)),
+        ("plan_hash", json!("b".repeat(64))),
+        ("model_id", json!(request.plan_id)),
+        ("vault_id", json!(request.model_id)),
+        ("visible_tokens", json!(7)),
+        ("visible_tokens", json!(65)),
+        ("measured_millitokens_per_second", json!(0)),
+    ] {
+        let mut changed = receipt.clone();
+        *changed.get_mut(field).ok_or(Fault::Invalid)? = value;
+        assert!(matches!(
+            validate(&json!([changed, evidence])),
+            Err(Fault::Changed)
+        ));
+    }
+    for (field, value) in [
+        ("method", json!(other)),
+        ("private_ipc", json!(false)),
+        ("application_offline", json!(false)),
+        ("resolver_socket", json!("untested")),
+        ("udp6", json!("reachable")),
+    ] {
+        let mut changed = evidence.clone();
+        *changed.get_mut(field).ok_or(Fault::Invalid)? = value;
+        assert!(matches!(
+            validate(&json!([receipt, changed])),
+            Err(Fault::Restricted)
+        ));
+    }
+    let mut malformed = evidence.clone();
+    let object = malformed.as_object_mut().ok_or(Fault::Invalid)?;
+    object.insert("unreviewed".into(), json!(true));
+    assert!(validate(&json!([receipt, malformed])).is_err());
+    let mut malformed = evidence;
+    malformed
+        .as_object_mut()
+        .ok_or(Fault::Invalid)?
+        .remove("dns");
+    assert!(validate(&json!([receipt, malformed])).is_err());
     Ok(())
 }
 

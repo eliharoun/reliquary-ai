@@ -1619,6 +1619,19 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
     }
+    if op == "drillchat" {
+      var fields: Set<String> = ["op", "drive", "key"]
+      if request["version"] != nil { fields.insert("version") }
+      guard Set(request.keys) == fields, valid("drive", id),
+        request["version"].map(ServingConsent.validVersion) ?? true,
+        let key = request["key"], key.hasPrefix("ed25519:"),
+        let bytes = Data(base64Encoded: String(key.dropFirst(8))), bytes.count == 32,
+        "ed25519:" + bytes.base64EncodedString() == key
+      else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     if op == "diagnostic" || op == "servetext" || op == "vaultchat" {
       if op == "vaultchat" {
         guard valid("drive", id), valid("model", id), request["drive"] != request["model"],
@@ -2090,7 +2103,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     data.append(10)
     busy = true
-    diagnosticActive = ["vaultchat", "vaultturn", "vaultend", "diagnostic", "convertapprove", "servetext", "comparerun"].contains(op)
+    diagnosticActive = ["vaultchat", "vaultturn", "vaultend", "diagnostic", "drillchat", "convertapprove", "servetext", "comparerun"].contains(op)
     // The local page can lack WebCrypto. Bind the exact submitted URL without
     // persisting it or accepting a digest supplied by the renderer or worker.
     let sourceDigest: String? = (op == "direct" || op == "alternative")

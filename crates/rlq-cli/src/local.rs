@@ -444,6 +444,7 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
         2 => Some(Cmd::Check {
             model: Some(line("choose-model")?),
             drill: false,
+            test_chat: false,
             save_report: false,
             report_to: None,
             verify_key: None,
@@ -496,6 +497,7 @@ fn menu_command(o: &Options, index: usize) -> Result<Option<Cmd>> {
         11 => Some(Cmd::Check {
             model: Some(menu_required("choose-model")?),
             drill: false,
+            test_chat: false,
             save_report: false,
             report_to: None,
             verify_key: None,
@@ -632,6 +634,19 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return reports::run(o, interactive && io::stdout().is_terminal(), action);
     }
     // Reject saved plans and piped input before loading any approval.
+    if matches!(
+        o.command,
+        Some(Cmd::Check {
+            test_chat: true,
+            ..
+        })
+    ) {
+        *action = "check.drill";
+        #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+        return diagnostic::drill_chat(o, interactive && io::stdout().is_terminal());
+        #[cfg(not(all(feature = "https", any(target_os = "macos", target_os = "linux"))))]
+        return Err(Fault::Unsupported);
+    }
     if let Some(Cmd::Check {
         save_report,
         report_to,
@@ -2021,6 +2036,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Some(Cmd::Check {
             model,
             drill,
+            test_chat,
             save_report,
             report_to,
             verify_key,
@@ -2031,7 +2047,8 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             from,
             restore_to,
         }) => {
-            if save_report
+            if test_chat
+                || save_report
                 || report_to.is_some()
                 || (!drill && (verify_key.is_some() || engine_version.is_some()))
                 || (engine_version.is_some() && verify_key.is_none())

@@ -102,14 +102,16 @@ def exercise(root, binary):
     # Terminal presence cannot turn an ineligible selection into a review.
     # Each invocation gets a fresh terminal. Accumulated error text on an
     # unread pseudo-terminal can otherwise block later writers on macOS.
-    for request in [run, chat, browser, *turns]:
+    drill = ["check", "--drill", "--test-chat", "--verify-key", KEY]
+    call(*drill, status=2)
+    for request in [drill, run, chat, browser, *turns]:
         master, slave = pty.openpty()
         try:
             result = subprocess.run(
                 [binary, "--plain", "--offline", "--vault", vault, *request],
                 env=env, stdin=slave, stdout=slave, stderr=slave, timeout=30,
             )
-            assert result.returncode == 10
+            assert result.returncode == (6 if request == drill else 10), (request[0], result.returncode)
         finally:
             os.close(master)
             os.close(slave)

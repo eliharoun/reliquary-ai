@@ -337,6 +337,13 @@ enum Request {
         key: Option<String>,
         version: Option<String>,
     },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Drillchat {
+        drive: String,
+        key: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        version: Option<String>,
+    },
     Helpers {
         drive: String,
     },
@@ -696,7 +703,7 @@ struct Session {
     client_change: Option<(String, ClientChange)>,
     decline: Option<(String, DeclineReview)>,
     report_change: Option<ReportChange>,
-    drill: Option<DrillSnapshot>,
+    drill: Option<(DrillSnapshot, Option<String>, Option<String>)>,
     export: Option<DrillExport>,
     sizing: Option<SizingReview>,
     conversion: Option<ConversionReview>,
@@ -873,6 +880,7 @@ impl Session {
                 self.path(id)?;
                 Ok(
                     json!({"id":id,"capacity_saved":catalogue.capacity_saved(id),
+                    "native_drill":cfg!(all(target_os = "macos", target_arch = "aarch64", feature = "https")),
                     "interrupted_deletions":interrupted_deletions,
                     "wishes":catalogue.wishes,"trash":catalogue.trash.iter().filter(|x|x.vault==*id).map(|x|&x.original).collect::<Vec<_>>(),"organizer":cx.organizer().ok(),"evidence":evidence,"models":models,"groups":groups,"unfinished":unfinished}),
                 )
@@ -1664,12 +1672,45 @@ impl Session {
                     .current()?
                     .drill_snapshot(key.as_deref(), version.as_deref())?;
                 let report = json!(snapshot.report());
-                self.drill = Some(snapshot);
+                self.drill = Some((snapshot, key, version));
                 return Ok(report);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Drillchat {
+                drive,
+                key,
+                version,
+            } => {
+                if self.selected.as_deref() != Some(&drive) {
+                    return Err(Fault::Changed);
+                }
+                let (snapshot, original, pin) = drill.ok_or(Fault::Changed)?;
+                if original.as_ref() != Some(&key) || version != pin {
+                    return Err(Fault::Changed);
+                }
+                if !snapshot.report().outcomes.iter().any(|row| {
+                    matches!(row.status, RunStatus::RuntimeChecksPending)
+                        && row.inputs.is_some()
+                        && row.runtime.as_ref().is_some_and(|runtime| {
+                            runtime.target == "macos-arm64-metal"
+                                && runtime.cache_verified
+                                && runtime.local_space_sufficient
+                                && json!(runtime.qualification) == "matched"
+                        })
+                }) {
+                    return Err(Fault::Restricted);
+                }
+                // Retire the export snapshot. Every launch and measurement still
+                // needs a fresh check and its own native owner decision.
+                self.connected_context(&drive)?;
+                let report = snapshot.test_chat_native(&drive, &key, pin.as_deref())?;
+                self.connected_context(&drive)?;
+                return Ok(json!({"vault_id":drive,"report":report}));
             }
             Request::Drillexport { folder } => {
                 self.current()?;
-                let review = drill.ok_or(Fault::Changed)?.review(folder)?;
+                let (snapshot, _, _) = drill.ok_or(Fault::Changed)?;
+                let review = snapshot.review(folder)?;
                 let mut value = review.preview().clone();
                 value
                     .as_object_mut()

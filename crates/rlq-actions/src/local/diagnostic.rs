@@ -14,6 +14,7 @@ pub(super) use native::{
 };
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use native::{validate_gallery_prompt, verify_consent_helper};
+use rlq_engine::isolation::{Evidence, Method, Protection as IsolationProtection};
 use rlq_engine::supervision::{ReviewedDiagnostic, Watcher};
 use rlq_vault::fsx::{DiagnosticSession, Stamp};
 use std::time::{Duration, Instant};
@@ -326,6 +327,22 @@ impl Context {
     }
 }
 
+fn check_isolation(expected: &str, evidence: &Evidence) -> Result<()> {
+    let method = if cfg!(target_os = "macos") {
+        ("mac_sandbox", Method::MacSandbox)
+    } else {
+        ("namespace", Method::Namespace)
+    };
+    if !evidence.application_offline
+        || evidence.protection() != IsolationProtection::Enforced
+        || expected != method.0
+        || evidence.method != method.1
+    {
+        return Err(Fault::Restricted);
+    }
+    Ok(())
+}
+
 impl DiagnosticReview {
     pub fn plan(&self) -> &DiagnosticPlan {
         &self.consent.plan
@@ -333,7 +350,12 @@ impl DiagnosticReview {
 
     /// Called only inside a dedicated watcher after the trusted caller has
     /// obtained separate consent for executing and saving the measurement.
-    fn execute(self, displayed: &str, record: bool, watcher: Watcher) -> Result<DiagnosticReceipt> {
+    fn execute(
+        self,
+        displayed: &str,
+        record: bool,
+        watcher: Watcher,
+    ) -> Result<(DiagnosticReceipt, Evidence)> {
         let Self {
             cx,
             consent,
@@ -358,6 +380,8 @@ impl DiagnosticReview {
         session.remove()?;
         let pending = attempt?;
         let plan = &consent.plan;
+        let evidence = pending.isolation().clone();
+        check_isolation(&plan.isolation, &evidence)?;
         let local = cx.local(false)?.ok_or(Fault::Changed)?;
         let v = cx.open()?;
         let memory = rlq_fit::Hardware::detect()
@@ -380,15 +404,18 @@ impl DiagnosticReview {
                 || require(baseline(&v, &local, &plan.model_id), &consent.baseline),
             )
             .map_err(|_| Fault::Changed)?;
-        Ok(DiagnosticReceipt {
-            plan_id: plan.plan_id.clone(),
-            plan_hash: plan.plan_hash.clone(),
-            vault_id: plan.vault_id.clone(),
-            model_id: plan.model_id.clone(),
-            visible_tokens: result.visible_tokens(),
-            measured_millitokens_per_second: result.millitokens_per_second(),
-            chat_passed: result.passed(),
-        })
+        Ok((
+            DiagnosticReceipt {
+                plan_id: plan.plan_id.clone(),
+                plan_hash: plan.plan_hash.clone(),
+                vault_id: plan.vault_id.clone(),
+                model_id: plan.model_id.clone(),
+                visible_tokens: result.visible_tokens(),
+                measured_millitokens_per_second: result.millitokens_per_second(),
+                chat_passed: result.passed(),
+            },
+            evidence,
+        ))
     }
 }
 

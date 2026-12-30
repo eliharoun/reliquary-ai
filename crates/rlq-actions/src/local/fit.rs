@@ -1,3 +1,5 @@
+#[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+mod chat_drill;
 #[cfg(test)]
 mod drill_tests;
 mod generation;

@@ -335,6 +335,9 @@ enum Cmd {
         #[arg(long,conflicts_with_all=["model","no_repair","quick","from","restore_to"])]
         drill: bool,
         #[cfg(unix)]
+        #[arg(long, requires_all = ["drill", "verify_key"], conflicts_with_all = ["save_report", "report_to"])]
+        test_chat: bool,
+        #[cfg(unix)]
         #[arg(long, requires = "drill", conflicts_with_all=["model","no_repair","quick","from","restore_to","sources","report_to"])]
         save_report: bool,
         #[cfg(unix)]
@@ -2259,6 +2262,13 @@ fn text(data: &Value) -> String {
         ));
         return rows.join("\n");
     }
+    if data.get("execution") == Some(&Value::Bool(true)) {
+        match data.get("status").and_then(Value::as_str) {
+            Some("chat_passed") => return t("drill-chat-passed"),
+            Some("chat_failed") => return t("drill-chat-failed"),
+            _ => {}
+        }
+    }
     if data.get("execution") == Some(&Value::Bool(false)) {
         let message = t(match data.get("status").and_then(Value::as_str) {
             Some("failed_verification") => "damaged",
@@ -2845,11 +2855,58 @@ fn success(action: &str, data: Value, warnings: &[String]) -> Value {
     json!({"schema":1,"action":action,"ok":true,"data":data,"warnings":warnings})
 }
 #[cfg(any(unix, windows))]
+fn drill_passed(isolated: bool, passes: u64, rows: &[RunCheck]) -> bool {
+    isolated
+        && !rows.is_empty()
+        && usize::try_from(passes) == Ok(rows.len())
+        && rows
+            .iter()
+            .all(|r| r.execution && matches!(r.status, RunStatus::ChatPassed))
+}
+
+#[cfg(any(unix, windows))]
 fn drill_result(report: Drill, next: &str) -> (u8, Value) {
+    let isolated = report.offline
+        && report.isolation.application_offline
+        && report.isolation_verified
+        && report.protection == report.isolation.protection()
+        && json!(report.protection) == "enforced";
+    if drill_passed(isolated, report.capability_passes, &report.outcomes) {
+        return (0, success("check.drill", json!(report), &[]));
+    }
+    let message = if report.outcomes.iter().any(|r| r.execution) {
+        t("drill-chat-incomplete")
+    } else {
+        t("drill-incomplete")
+    };
     (
         6,
-        json!({"schema":1,"action":"check.drill","ok":false,"error":{"code":"DRILL_INCOMPLETE","message":t("drill-incomplete"),"safe":t("safe"),"next":[next],"inspection":report},"warnings":[]}),
+        json!({"schema":1,"action":"check.drill","ok":false,"error":{"code":"DRILL_INCOMPLETE","message":message,"safe":t("safe"),"next":[next],"inspection":report},"warnings":[]}),
     )
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn drill_chat_requires_enforced_isolation_and_every_model_tested() {
+    let row = |status, execution| RunCheck {
+        model_id: "model".into(),
+        inputs: None,
+        drive_read: None,
+        runtime: None,
+        history: false,
+        status,
+        execution,
+    };
+    let passed = row(RunStatus::ChatPassed, true);
+    assert!(!drill_passed(true, 0, &[]));
+    assert!(!drill_passed(false, 1, std::slice::from_ref(&passed)));
+    assert!(!drill_passed(true, 0, std::slice::from_ref(&passed)));
+    assert!(!drill_passed(true, 1, &[row(RunStatus::ChatPassed, false)]));
+    assert!(drill_passed(true, 1, std::slice::from_ref(&passed)));
+    let failed = row(RunStatus::ChatFailed, true);
+    assert_eq!(text(&json!(passed)), t("drill-chat-passed"));
+    assert_eq!(text(&json!(failed)), t("drill-chat-failed"));
+    assert!(!drill_passed(true, 2, &[passed, failed]));
 }
 #[cfg(any(unix, windows))]
 fn quick_result(q: QuickInspection) -> (u8, Value) {

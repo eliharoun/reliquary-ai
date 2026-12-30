@@ -2286,6 +2286,7 @@ test('offline readiness only displays results for the selected model, context an
 })
 
 import { qualificationNotes, drillRuntimeMatches, approvedClients } from '../desktop/run-check.mjs'
+import { drillChatFields, drillChatMatches } from '../desktop/run-check.mjs'
 import { diagnosticFields, diagnosticReceiptMatches, servingFields, servingReceiptMatches, servingAlternatives, vaultChatFields } from '../desktop/run-check.mjs'
 
 function clientPreview({model_id, inputs}, port = 8642) {
@@ -2320,6 +2321,51 @@ test('client preview binds both loopback routes to one offline check and port', 
     const archive = {model_id:model,status:'archive_only',execution:false,history:false}
     assert.equal(runMatches({vault_id:drive,report:archive,client_preview:preview},{drive,model}),false)
   }
+})
+
+test('chat drills require a separate native review and isolate measured rows from inspection', () => {
+  const drive = evidenceVault, model_id = evidencePin.model, key = 'ed25519:' + 'A'.repeat(43) + '='
+  const version = 'v1.10.0', signer = evidenceDigest
+  const runtime = {version,target:'macos-arm64-metal',signer,commit:'e'.repeat(40),pinned:true,
+    cache_verified:true,cache_copy_bytes:0,cache_peak_bytes:0,cache_space_sufficient:true,session_peak_bytes:4096,
+    local_space_sufficient:true,manifest_sha256:'c'.repeat(64),source_manifest_sha256:signer,server_sha256:signer,
+    code_bytes:100,library_count:3,required_library_count:2,generated_text:false,
+    launch_authorized:false,loader_verified:false,qualification:'matched',
+    capabilities:{chat:false,comparison:false,codex:false,claude_code:false}}
+  const inputs = {context:512,weight_files:2,weight_bytes:800,inputs_sha256:'b'.repeat(64),template_sha256:signer}
+  const row = {model_id,status:'runtime_checks_pending',execution:false,history:false,inputs,runtime}
+  const other = {model_id:model_id.replace('5678','9876'),status:'archive_only',execution:false,history:false}
+  const scan = {offline:true,capability_passes:0,isolation_verified:false,outcomes:[row,other],
+    isolation:{method:'none'},protection:'missing'}
+  const collection = {id:drive,native_drill:true}, fields = {drive,key,version}
+  const patched = change => ({...scan,outcomes:[{...row,runtime:{...runtime,...change}},other]})
+  assert.deepEqual(drillChatFields(scan,{key,version,record:true,hash:signer,approval:true},collection),fields)
+  assert.deepEqual(drillChatFields(patched({pinned:false}),{key},collection),{drive,key})
+  for (const selected of [{}, {key:'bad'}, {key,version:'v1.0.0'}])
+    assert.equal(drillChatFields(scan,selected,collection),null)
+  for (const native_drill of [false,undefined,1,'true'])
+    assert.equal(drillChatFields(scan,fields,{...collection,native_drill}),null)
+  for (const bad of [{target:'linux-arm64-cpu'},{qualification:'unqualified'},{qualification:'mismatch'},
+    {cache_verified:false,cache_copy_bytes:100,cache_peak_bytes:150},{local_space_sufficient:false}])
+    assert.equal(drillChatFields(patched(bad),fields,collection),null)
+  const isolation = {method:'mac_sandbox',private_ipc:true,application_offline:true,tcp4:'blocked',tcp6:'blocked',
+    udp4:'blocked',udp6:'blocked',inherited:'blocked',dns:'blocked',resolver_socket:'blocked',unrelated_ipc:'blocked'}
+  const hit = {...row,status:'chat_passed',execution:true,runtime:{...runtime,generated_text:true,
+    previous_generation:{date:'2026-12-10',visible_tokens:11,measured_millitokens_per_second:1200,chat_passed:true}}}
+  const report = {...scan,capability_passes:1,isolation_verified:true,protection:'enforced',isolation,outcomes:[hit,other]}
+  const matches = changes => drillChatMatches({vault_id:drive,report:{...report,...changes}},fields,scan)
+  assert.ok(matches({}))
+  assert.ok(matches(scan))
+  assert.ok(matches({outcomes:[{...hit,status:'chat_failed'},other],capability_passes:0}))
+  assert.ok(!drillRuntimeMatches(report,fields))
+  assert.ok(!drillRuntimeMatches({...scan,outcomes:[{...hit,execution:false}]},fields))
+  assert.ok(!drillChatMatches({vault_id:model_id,report},fields,scan))
+  for (const bad of [{capability_passes:0},{protection:'partial'},{isolation_verified:false},{offline:false},
+    {outcomes:[hit]},{outcomes:[other,hit]},{isolation:{...isolation,method:'none'}},
+    {isolation:{...isolation,dns:'untested'}},{isolation:{...isolation,private_ipc:false}}]) assert.ok(!matches(bad))
+  for (const bad of [{execution:false},{history:true},{model_id:drive},{status:'runtime_checks_pending'},
+    {inputs:{...inputs,context:256}},{runtime:{...runtime,manifest_sha256:signer}},
+    {runtime:{...runtime,qualification:'unqualified'}}]) assert.ok(!matches({outcomes:[{...hit,...bad},other]}))
 })
 
 test('native diagnostic review forwards only the exact matched offline selection', () => {

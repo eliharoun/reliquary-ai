@@ -271,6 +271,13 @@ def exercise(root, runtime=False):
             for candidate in candidates.values():
                 assert candidate["qualification"] == "unqualified"
                 assert candidate["pinned"] and not candidate["launch_authorized"]
+            trial = dict(drive=drive, key=key, version="v1.10.0")
+            send("drillchat", **trial, error="SOURCE_RESTRICTED")
+            send("drillchat", **trial, error="PLAN_CHANGED")
+            for change in (dict(drive=other), dict(key=OTHER), dict(version="v1.9.0")):
+                send("drill", key=key, version="v1.10.0")
+                send("drillchat", **(trial | change), error="PLAN_CHANGED")
+                send("drillchat", **trial, error="PLAN_CHANGED")
             assert review(key=key, version="v0.0.1")["status"] == "missing_runtime"
             send("runcheck", **fields, context=4097, error="INVALID_INPUT")
             send("runcheck", **fields, key=OTHER, error="IDENTITY_UNCONFIRMED")

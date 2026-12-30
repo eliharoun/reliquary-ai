@@ -263,14 +263,37 @@ function drillReview() {
     if (!report) return
     if (drive !== active || held !== collection || !drillRuntimeMatches(report, fields))
       return problem('CHECK_INCOMPLETE')
+    present(report, fields, false)
+  }
+  function present(report, fields, tested) {
+    const selection = tested ? null : drillChatFields(report, fields, held)
+    const review = selection && button(w.drillChatReview, async () => {
+      if (busy || reviewing || !dialog.open || !review.isConnected) return
+      if (drive !== active || held !== collection || selection.drive !== drive.id)
+        return problem('PLAN_CHANGED')
+      const stop = interruptButton(true)
+      stop.textContent = w.drillChatStop
+      const status = el('div', 'progress', w.drillChatWorking, el('progress', ''))
+      status.role = 'status'
+      sheet(w.drillChatTitle, fact(w.drive, driveInfo(drive)), status, actions(stop))
+      const reply = await request('drillchat', selection, null)
+      if (drive !== active || held !== collection || !drillChatMatches(reply, selection, report)) {
+        if (reply !== undefined) problem('CHECK_INCOMPLETE')
+        const note = warning(w.drillChatUncertain)
+        dialog.querySelector('.actions')?.before(note)
+        return
+      }
+      present(reply.report,fields,true)
+    }, 'reviewDrillChat', 'arrow')
     const links = drillFollowups(report.outcomes, held.models)
+    const names = new Map(held.models.map(m => [m.id,m.name]))
     const rows = report.outcomes.map((row) => {
       const link = links.get(row.model_id)
       const status = w['drill_' + row.status] || w.unknown
-      const failed = ['failed_verification', 'runtime_verification_failed', 'identity_unconfirmed'].includes(row.status)
+      const failed = ['failed_verification', 'runtime_verification_failed', 'identity_unconfirmed','chat_failed'].includes(row.status)
       const item = el(
         'section', 'workItem drillRow',
-        el('h3', '', safe(link?.model.name || row.model_id || w.unknown)),
+        el('h3', '', safe(link?.model.name || (row.execution && names.get(row.model_id)) || row.model_id || w.unknown)),
         row.model_id ? fact(w.identity, row.model_id) : null,
         failed ? warning(status) : el('p', '', status),
         row.inputs ? fact(w.fitContext, row.inputs.context) : null,
@@ -290,14 +313,19 @@ function drillReview() {
     })
     // Returning from the receipt reuses the displayed snapshot only. The
     // worker has consumed the export review and cannot save it a second time.
-    const results = (saved = false) => sheet(w.drillResults, fact(w.drive, driveInfo(drive)),
-      warning(w.drillPending),
+    const results = (saved = false) => sheet(tested ? w.drillChatResults : w.drillResults, fact(w.drive, driveInfo(drive)),
+      tested ? el('section', 'workItem drillChatResults',
+        report.isolation_verified ? fact(w.drillChatPassed, report.capability_passes) : null,
+        el('p', '', report.isolation_verified ? w.drillChatMeasured : w.drillChatNone),
+        el('p', 'muted', w.drillChatNoExport)) : warning(w.drillPending),
       fields.key ? null : el('p', 'muted', w.drillSkipped),
       fact(w.drillKit, w['kit_' + report.recovery_kit] || w.unknown),
-      saved ? el('p', 'muted', w.drillSnapshot) :
+      tested ? null : saved ? el('p', 'muted', w.drillSnapshot) :
         links.size ? el('p', 'muted', w.drillLeave) : null,
+      !saved && review ? el('section', 'workItem', el('h3', '', w.drillChatTitle),
+        el('p', '', w.drillChatScope), el('p', 'muted', w.drillChatLeave), actions(review)) : null,
       ...rows, raw(w.technical, report),
-      saved ? null : el('section', 'workItem',
+      saved || tested ? null : el('section', 'workItem',
         el('h3', '', w.drillSave), el('p', 'muted', w.drillOptionalSave),
         el('div', 'driveChoices',
           button(w.drillSaveVault, () => exportDrill(drive, report, false, results), 'drillSaveVault'),

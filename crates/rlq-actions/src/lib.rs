@@ -506,6 +506,7 @@ fn drill_steps_cover_each_status_once_without_copying_unknown_text() {
         MissingRuntime,
         RuntimeChecksPending,
         RuntimeVerificationFailed,
+        ChatFailed,
     ] {
         let row = json!({"status":status,"model_id":"/private/path"});
         let one = drill_next_steps(std::slice::from_ref(&row));
@@ -516,7 +517,7 @@ fn drill_steps_cover_each_status_once_without_copying_unknown_text() {
     let all = drill_next_steps(&rows);
     assert_eq!(
         all.lines().collect::<std::collections::BTreeSet<_>>().len(),
-        10
+        11
     );
     assert!(!all.contains("/private/path"));
     rows.reverse();

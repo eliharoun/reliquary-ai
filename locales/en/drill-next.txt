@@ -8,3 +8,4 @@ unsupported=Check the model format and platform requirements before trying anoth
 missing_runtime=Review installed runtimes for this computer. Repeat the drill with an independently verified public key.
 runtime_verification_failed=Check the runtime files, private cache and signer against independent records before retrying.
 runtime_checks_pending=Review runtime approval and isolation for this computer. Matching files alone do not prove offline operation.
+chat_failed=The model answered the offline test incorrectly. Try a different model or approved runtime before relying on chat.

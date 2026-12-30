@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Require live isolation and individual consent for offline chat drills · 29 December 2026
+
+D715 Apple silicon passed 699 workspace tests with 68 ignored after correcting the help width and Fluent continuation. Passed 30 socket-policy tests, signed generation handoff, diagnostic consent and measured evidence checks, 163 native consent trials, 101 gallery tests, native fresh-profile readiness, CLI terminal checks, unqualified runtime and replay refusals, inspection export, app bundle and standalone verification. Locked build, formatting, Clippy including Linux vault, schema, language, policy, dependencies and diff checks passed. Positive measured results tested with synthetic evidence only. Production runtime approval, live inference, export of measured reports, Intel CI, hardware and gates remain pending.
+
 ## 1.12 • Record the offline Cargo installation rehearsal · 29 December 2026
 
 D714 Apple silicon passed tests/cargo_package.py for all eight archives, internal pins, dependency checksums, both default commands, vault creation and checksum guide, conflict refusal, single-command installs and standalone rlq-recover installation, version and help. Reclaimed temporary debug output after archive verification to preserve free space. No registry upload, clean-host test or gate result.
