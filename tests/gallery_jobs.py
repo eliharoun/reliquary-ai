@@ -79,11 +79,32 @@ def exercise(root):
             assert send("approvals") == empty
             call("apply_plan", args, True)
             assert not (home / f"agent-{args['plan_id']}.claimed").exists()
+            # Stop as soon as the worker has published a reviewable claim.
+            # Sealing and stopping compete for one exclusive transfer gate.
+            # Never spend that window exercising unrelated rejection cases.
             pid, job = launch(call)
             send("stopjob", confirmation=job, error="PLAN_CHANGED")
             row = send("job", plan=pid)
             assert row["caller"].startswith("mcp.save.") and row["job_id"] == job
             assert row["action"] == "add" and row["plan_id"] == pid
+            assert row["state"] == "preflight" or (
+                row["state"] == "applying" and row["phase"] == "copying"
+            ), row
+            stopped = send("stopjob", confirmation=job)
+            assert stopped["job_id"] == job and stopped["state"] in ("cancelling", "cancelled")
+            send("stopjob", confirmation=job, error="PLAN_CHANGED")
+            wait_for_worker_exit(home, pid)
+            assert send("job", plan=pid)["state"] == "cancelled"
+            send("stopjob", confirmation=job, error="SOURCE_RESTRICTED")
+            assert not send("jobs", offset="32")["jobs"]
+        # A separate vault keeps completion independent of the cancelled write.
+        # Its job must succeed despite all the invalid stop requests below.
+        second = root / "second"
+        subprocess.run([BIN, "--vault", second, "vault", "create", "--yes"],
+                       env=env, capture_output=True, check=True)
+        with client(env, second, "--level", "save", "--add-from", source) as (call, _):
+            pid, job = launch(call)
+            assert send("job", plan=pid)["job_id"] == job
             assert send("approvals") == empty
             send("stopjob", confirmation=job, error="PLAN_CHANGED")
             send("job", plan=pid)
@@ -95,20 +116,6 @@ def exercise(root):
             send("job", plan=pid)
             send("stopjob", confirmation=job, plan=pid, error="INVALID_INPUT")
             send("stopjob", confirmation=job, error="PLAN_CHANGED")
-            send("job", plan=pid)
-            stopped = send("stopjob", confirmation=job)
-            assert stopped["state"] in ("cancelling", "cancelled")
-            send("stopjob", confirmation=job, error="PLAN_CHANGED")
-            wait_for_worker_exit(home, pid)
-            assert send("job", plan=pid)["state"] == "cancelled"
-            send("stopjob", confirmation=job, error="SOURCE_RESTRICTED")
-            assert not send("jobs", offset="32")["jobs"]
-        # Keep completion independent of how far the cancelled write got.
-        second = root / "second"
-        subprocess.run([BIN, "--vault", second, "vault", "create", "--yes"],
-                       env=env, capture_output=True, check=True)
-        with client(env, second, "--level", "save", "--add-from", source) as (call, _):
-            pid, job = launch(call)
         deadline = time.monotonic() + 40
         while time.monotonic() < deadline:
             row = send("job", plan=pid)

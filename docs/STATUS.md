@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Review cancellable gallery jobs before testing rejected stop requests · 30 December 2026
+
+D730 GitHub Apple silicon job 163030830207 saw PLAN_CHANGED at the valid stop after several intervening reviews. Five consecutive local runs passed with the revised order. Gallery and transfer usage passed. Shared D729 workspace, lint, dependency, policy, schema, language and diff checks exited 0. A worker could still seal before the first review. Hosted rerun pending.
+
 ## 2.7 • Open local provider checks from chat readiness · 30 December 2026
 
 D729 On Apple silicon the pinned Qwen 0.5B GGUF trial passed after a CLI import with signed Ollama 0.35.1. The native window carried context 512 from readiness, answered, cleared and unloaded. CLI, gallery worker, scoped Ask and original file checks passed. Archive-only, offline memory fit, duplicate names, damaged copy, provider and run previews passed. Workspace 715 passed with 69 ignored, gallery 103 passed. Mac build and resources, diagnostic, clients, standalone recovery, format, Clippy, dependency, policy, schema, language and diff checks exited 0. Gates pending.
