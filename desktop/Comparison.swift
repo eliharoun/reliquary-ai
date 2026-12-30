@@ -186,9 +186,7 @@ struct ComparisonConsent {
           guard let response = run["response"] as? String, response.utf8.count <= 65536,
             let flags = run["checks"] as? [Any], flags.count == checks.count,
             flags.allSatisfy({ bool($0) != nil }), run.count == (blind ? 2 : 5),
-            blind
-              || (run["first_visible_ms"] != nil && run["tokens_per_second"] != nil
-                && run["peak_bytes"] != nil)
+            blind || validMeasurements(run)
           else { return nil }
           total += response.utf8.count
           if total > 4_194_304 { return nil }
@@ -196,6 +194,15 @@ struct ComparisonConsent {
       }
     }
     return models.count
+  }
+
+  private static func validMeasurements(_ run: Fields) -> Bool {
+    guard integer(run["first_visible_ms"]) != nil,
+      let rate = run["tokens_per_second"] as? NSNumber,
+      CFGetTypeID(rate) != CFBooleanGetTypeID(), rate.doubleValue.isFinite,
+      rate.doubleValue >= 0, let peak = run["peak_bytes"]
+    else { return false }
+    return peak is NSNull || (integer(peak) ?? 0) > 0
   }
 
   static func validate(_ data: Data, mode: Mode, now: Int64) -> ComparisonConsent? {
@@ -305,6 +312,7 @@ struct ComparisonConsent {
         let models = report["models"] as? [Fields]
       else { return nil }
       lines.append(w[blind ? "blind" : "identified"] ?? "")
+      if !blind { lines.append(w["peak_scope"] ?? "") }
       let verdict = report["ai_judging"] as? Fields
       if let verdict {
         lines.append(w["advisory"] ?? "")

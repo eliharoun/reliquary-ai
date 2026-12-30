@@ -163,6 +163,63 @@ fn executable_map_contract() {
     assert!(review(&vec![0; MAX + 1], app, ld, &allowed, &required, true).is_none());
 }
 
+// VmHWM is the kernel-reported resident high-water mark for this
+// process, not a sample of current RSS, a delta or a process-tree total.
+fn resident_peak(bytes: &[u8], pid: u32, parent: u32) -> Option<u64> {
+    if bytes.len() > 65536 || !bytes.ends_with(b"\n") || bytes.contains(&0) {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let field = |name: &str| {
+        let mut matches = text
+            .split_terminator('\n')
+            .filter_map(|line| line.strip_prefix(name));
+        let value = matches.next()?.strip_prefix('\t')?;
+        matches.next().is_none().then_some(value)
+    };
+    if field("Pid:")? != pid.to_string()
+        || field("Tgid:")? != pid.to_string()
+        || field("PPid:")? != parent.to_string()
+    {
+        return None;
+    }
+    let kib = field("VmHWM:")?
+        .trim_start_matches(' ')
+        .strip_suffix(" kB")?;
+    if kib.is_empty() || !kib.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    kib.parse::<u64>()
+        .ok()?
+        .checked_mul(1024)
+        .filter(|n| *n > 0)
+}
+
+#[test]
+fn comparison_peak_requires_one_complete_owned_process_measurement() {
+    let status =
+        "Name:\tserver\nTgid:\t51\nPid:\t51\nPPid:\t42\nVmHWM:\t   23456 kB\nVmRSS:\t 123 kB\n";
+    let peak = |s: &str| resident_peak(s.as_bytes(), 51, 42);
+    assert_eq!(peak(status), Some(23456 * 1024));
+    for bad in [
+        status.replace("Pid:\t51", "Pid:\t52"),
+        status.replace("Tgid:\t51", "Tgid:\t52"),
+        status.replace("PPid:\t42", "PPid:\t41"),
+        status.replace("VmHWM", "VmPeak"),
+        status.replace("23456", "0"),
+        status.replace("23456", "+23456"),
+        status.replace("23456", "18014398509481984"),
+        status.replace(" kB", " MB"),
+        format!("{status}VmHWM:\t23456 kB\n"),
+        format!("{status}Pid:\t51\n"),
+        format!("{status}VmHWM: 23456 kB\n"),
+        status.trim_end().into(),
+        format!("{status}{}\n", "x".repeat(65536)),
+    ] {
+        assert_eq!(peak(&bad), None);
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod native {
     use super::super::{Job, Reason};
@@ -200,6 +257,34 @@ mod native {
                 }
             }
 
+            self.read_child("maps", |maps| {
+                review(
+                    &snapshot(maps)?,
+                    program.path.to_str()?,
+                    loader,
+                    &allowed,
+                    &self.assets.required,
+                    cfg!(target_arch = "x86_64"),
+                )
+            })
+        }
+
+        pub(in crate::supervision) fn comparison_peak(&self) -> Option<u64> {
+            use std::io::Read;
+            self.read_child("status", |file| {
+                let mut bytes = Vec::new();
+                file.take(65537).read_to_end(&mut bytes).ok()?;
+                resident_peak(&bytes, self.pid(), std::process::id())
+            })
+        }
+
+        // The unreaped leader reserves its PID. Require the reviewed executable
+        // itself on both sides of the read, never an intervening launcher.
+        fn read_child<T>(&self, name: &str, read: impl FnOnce(File) -> Option<T>) -> Option<T> {
+            if self.child.as_ref()?.id() != self.pid() {
+                return None;
+            }
+            let program = self.assets.files.first()?;
             let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
             let proc = fs::open("/proc", flags | OFlags::DIRECTORY, Mode::empty()).ok()?;
             if fs::fstatfs(&proc).ok()?.f_type != fs::PROC_SUPER_MAGIC {
@@ -224,19 +309,13 @@ mod native {
                     .then_some(())
             };
             executable()?;
-            let maps = File::from(fs::openat(&child, "maps", flags, Mode::empty()).ok()?);
-            if fs::fstatfs(&maps).ok()?.f_type != fs::PROC_SUPER_MAGIC {
+            let file = File::from(fs::openat(&child, name, flags, Mode::empty()).ok()?);
+            if fs::fstatfs(&file).ok()?.f_type != fs::PROC_SUPER_MAGIC {
                 return None;
             }
-            review(
-                &snapshot(maps)?,
-                program.path.to_str()?,
-                loader,
-                &allowed,
-                &self.assets.required,
-                cfg!(target_arch = "x86_64"),
-            )?;
-            executable()
+            let value = read(file)?;
+            executable()?;
+            Some(value)
         }
     }
 }

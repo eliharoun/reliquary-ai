@@ -51,6 +51,7 @@ fn comparison_visible_measurements() -> Result<(), Denied> {
     let result = parse(&good, 2)?;
     assert_eq!(result.text, "hello world");
     assert_eq!(result.tokens_per_second, 1.0);
+    assert!(result.peak_bytes.is_none());
     assert_eq!(
         result.first_visible_ms,
         good.split_inclusive("\r\n\r\n")
@@ -112,6 +113,10 @@ pub(in crate::supervision) async fn exchange(job: &mut Job) -> Result<(), Denied
     let turn = job.timed_exchange("fixture prompt", 0.25, 42, 8).await?;
     assert_eq!(turn.text, "hello world");
     assert!(turn.tokens_per_second > 0.0);
+    #[cfg(target_os = "linux")]
+    assert!(turn.peak_bytes.is_some_and(|n| n > 0 && n % 1024 == 0));
+    #[cfg(not(target_os = "linux"))]
+    assert!(turn.peak_bytes.is_none());
     Ok(())
 }
 

@@ -1,5 +1,5 @@
-//! One outstanding request. Only bounded UTF-8 text and two fixed-width metrics
-//! cross this channel after the signed worker handshake.
+//! One outstanding request. Only bounded UTF-8 text, timing and an optional
+//! memory observation cross this channel after the signed worker handshake.
 use super::*;
 use std::io::{ErrorKind, Read, Write};
 
@@ -87,11 +87,23 @@ impl Wire {
         if !tokens_per_second.is_finite() || tokens_per_second < 0.0 {
             return Err(Fault::Restricted);
         }
+        // Both tags differ from the leading zero of a legacy response length.
+        let peak_bytes = match self.read::<1>(live)? {
+            [b'-'] => None,
+            [b'+'] => {
+                let peak = u64::from_be_bytes(self.read(live)?);
+                if peak == 0 {
+                    return Err(Fault::Restricted);
+                }
+                Some(peak)
+            }
+            _ => return Err(Fault::Restricted),
+        };
         Ok(Measurement {
             text: self.text(Comparison::RESPONSE_BYTES, live)?,
             first_visible_ms,
             tokens_per_second,
-            peak_bytes: None,
+            peak_bytes,
         })
     }
     pub(super) fn prompt(
@@ -118,12 +130,19 @@ impl Wire {
         if !(1..=Comparison::RESPONSE_BYTES).contains(&m.text.len())
             || !m.tokens_per_second.is_finite()
             || m.tokens_per_second < 0.0
+            || m.peak_bytes == Some(0)
         {
             return Err(Fault::Restricted);
         }
         self.send(&index.to_be_bytes(), live)?;
         self.send(&m.first_visible_ms.to_be_bytes(), live)?;
         self.send(&m.tokens_per_second.to_be_bytes(), live)?;
+        if let Some(peak) = m.peak_bytes {
+            self.send(b"+", live)?;
+            self.send(&peak.to_be_bytes(), live)?;
+        } else {
+            self.send(b"-", live)?;
+        }
         self.send(&(m.text.len() as u32).to_be_bytes(), live)?;
         self.send(m.text.as_bytes(), live)
     }
@@ -154,7 +173,7 @@ mod tests {
                             text,
                             first_visible_ms: 42,
                             tokens_per_second: 2.5,
-                            peak_bytes: None,
+                            peak_bytes: (i % 2 == 1).then_some(6_442_450_944),
                         },
                         &mut || true,
                     )?;
@@ -166,10 +185,39 @@ mod tests {
                 assert_eq!(m.text, *p);
                 assert_eq!(m.first_visible_ms, 42);
                 assert_eq!(m.tokens_per_second, 2.5);
-                assert_eq!(m.peak_bytes, None);
+                assert_eq!(m.peak_bytes, (i % 2 == 1).then_some(6_442_450_944));
             }
             child.join().map_err(|_| Fault::Restricted)?
         })
+    }
+    #[test]
+    fn rejects_legacy_and_invalid_peak_frames() -> Result<()> {
+        let (_, writer) = pair()?;
+        let invalid = Measurement {
+            text: "fixture".into(),
+            first_visible_ms: 1,
+            tokens_per_second: 1.0,
+            peak_bytes: Some(0),
+        };
+        assert!(matches!(
+            writer.reply(0, invalid, &mut || false),
+            Err(Fault::Restricted)
+        ));
+        for bytes in [&b""[..], b"?", b"+", b"+\0\0\0\0\0\0\0\0"] {
+            let (parent, worker) = pair()?;
+            worker.send(&[0; 20], &mut || true)?;
+            worker.send(bytes, &mut || true)?;
+            worker.send(b"\0\0\0\x01x", &mut || true)?;
+            worker
+                .0
+                .shutdown(std::net::Shutdown::Write)
+                .map_err(|_| Fault::Storage)?;
+            assert!(matches!(
+                parent.turn(0, "test", &mut || true),
+                Err(Fault::Restricted)
+            ));
+        }
+        Ok(())
     }
     #[test]
     fn rejects_unapproved_turns_and_partial_replies() -> Result<()> {

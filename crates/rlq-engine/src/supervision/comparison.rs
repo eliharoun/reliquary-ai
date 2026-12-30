@@ -19,6 +19,9 @@ pub struct Turn {
     pub text: String,
     pub first_visible_ms: u64,
     pub tokens_per_second: f64,
+    /// Kernel-reported lifetime peak resident bytes through this turn for
+    /// the supervised runtime alone. Unavailable on hosts offering only RSS.
+    pub peak_bytes: Option<u64>,
 }
 
 #[derive(Default)]
@@ -197,6 +200,7 @@ impl Transcript {
         }
         Ok(Turn {
             text: self.text,
+            peak_bytes: None,
             first_visible_ms: self
                 .first
                 .ok_or(Bad)?
@@ -272,8 +276,15 @@ impl Job {
         let request = json!({"model":self.scope.model,"messages":[{"role":"user","content":prompt}],
             "temperature":temperature,"seed":seed,"max_tokens":limit,"stream":true,
             "stream_options":{"include_usage":true},"logprobs":true});
-        self.private_exchange(request, limit, || false, |_| Ok(()))
-            .await
+        let turn = self
+            .private_exchange(request, limit, || false, |_| Ok(()))
+            .await?;
+        #[cfg(target_os = "linux")]
+        let turn = Turn {
+            peak_bytes: self.comparison_peak(),
+            ..turn
+        };
+        Ok(turn)
     }
 
     /// Both private protocols require authenticated SSE, per-token byte

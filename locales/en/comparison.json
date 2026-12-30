@@ -27,6 +27,7 @@
   "blind": "Random slots hide model identities. Writing style may still give clues.",
   "ordered": "The digests below are sorted independently of the slot order.",
   "identified": "The report includes model and runtime identities and available measurements.",
+  "peak_scope": "peak_bytes shows the model server’s highest resident memory in bytes through this turn, including startup and earlier turns. A null value means unavailable.",
   "anonymous": "The report keeps slot numbers and omits identities and measurements.",
   "vault_id": "Vault ID",
   "operation_id": "Comparison ID",

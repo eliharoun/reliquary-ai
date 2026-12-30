@@ -552,6 +552,7 @@ impl Comparison {
                                     || used > Self::TOTAL_BYTES
                                     || !m.tokens_per_second.is_finite()
                                     || m.tokens_per_second < 0.0
+                                    || m.peak_bytes == Some(0)
                                 {
                                     return Err(Fault::Invalid);
                                 }
@@ -707,6 +708,9 @@ fn render(report: &Value) -> Result<String> {
         .get("models")
         .and_then(Value::as_array)
         .ok_or(Fault::Invalid)?;
+    if models.iter().any(|m| m.get("model_digest").is_some()) {
+        html.push_str(&format!("<p>{}</p>", label("comparison-peak")?));
+    }
     for (i, task) in report
         .get("tasks")
         .and_then(Value::as_array)
@@ -859,7 +863,7 @@ tasks:
                 .into(),
                 first_visible_ms: 10,
                 tokens_per_second: 4.0,
-                peak_bytes: None,
+                peak_bytes: (prompt == "budget").then_some(8388608),
             })
         }
         fn stop(&mut self) -> Result<()> {
@@ -938,7 +942,21 @@ tasks:
                 .pointer("/models/0/tasks/0/runs/0/peak_bytes")
                 .is_none()
         );
+        let memory_label = escape(&crate::translate("comparison-peak").ok_or(Fault::Invalid)?);
+        assert!(!reports.html.contains(&memory_label) && !reports.html.contains("8388608"));
         let locked = reports.lock_choices(&[2, 1])?;
+        let full = locked.get("report").ok_or(Fault::Invalid)?;
+        let html = render(full)?;
+        assert!(html.contains("8388608") && html.contains("peak_bytes"));
+        assert!(html.contains(&memory_label));
+        assert_eq!(
+            full.pointer("/models/0/tasks/0/runs/0/peak_bytes"),
+            Some(&json!(8388608))
+        );
+        assert_eq!(
+            full.pointer("/models/0/tasks/1/runs/0/peak_bytes"),
+            Some(&Value::Null)
+        );
         assert_eq!(
             locked.pointer("/report/models/0/tasks/0/runs/0/first_visible_ms"),
             Some(&json!(10))

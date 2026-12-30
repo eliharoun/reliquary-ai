@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.7 • Report verified Linux server peak memory in identified comparisons · 29 December 2026
+
+D718 Apple silicon passed 705 workspace tests with 68 ignored, 23 focused comparison tests, 30 socket policy tests, 136 native validation trials, AppKit dialogs, CLI previews, refusal of unqualified execution, report management, 102 gallery tests, bundle and standalone verification. Fixed an incorrect expected value between two synthetic fixtures and reran signed handoff successfully. Locked build, Clippy including Linux x64 engine and vault, format, schema, policy, language, dependencies and diff checks passed. Native Linux peak assertion, real inference and acceptance pending. GitHub run 52679788440 on the preceding revision failed the Windows promotion trial.
+
 ## 2.9 • Open exact newly fitting copies for offline readiness checks · 29 December 2026
 
 D717 Apple silicon passed 702 workspace tests with 68 ignored, 102 gallery tests, native Mac duplicate-copy, second-session and damaged-copy trials, provider review after rebuilding the stale fixture, CLI dry run, fit and gallery integration, bundle and standalone checks. Locked build, format, Clippy including Linux vault, schema, policy, language, dependency and diff checks passed. Cross-platform CI, live inference, hardware and gates remain pending.

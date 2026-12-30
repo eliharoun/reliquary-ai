@@ -806,6 +806,7 @@ comparison-title = Model comparison
 comparison-slot = Model
 comparison-trial = Run
 comparison-distinct = Distinct responses
+comparison-peak = peak_bytes shows the model server’s highest resident memory in bytes through this turn, including startup and earlier turns. A null value means unavailable.
 plan-settings-default_vault = Change the default vault on this computer
 undo-default = Restore the previous default vault on this computer.
 clear-default = Clear the default vault. Registered vaults remain available.

@@ -40,6 +40,8 @@ impl Runner for Probe {
                 "runtime_digest",
                 "first_visible_ms",
                 "peak_bytes",
+                "6442450944",
+                "8388608",
                 "tokens_per_second",
             ] {
                 assert!(!prompt.contains(hidden));
@@ -59,7 +61,7 @@ impl Runner for Probe {
             text: self.verdict.clone().unwrap_or_else(|| "fixture".into()),
             first_visible_ms: 2,
             tokens_per_second: 1.0,
-            peak_bytes: None,
+            peak_bytes: Some(6_442_450_944),
         })
     }
     fn stop(&mut self) -> Result<()> {
@@ -294,6 +296,12 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
     let mut probe = matching();
     let mut original = run.evaluate(&mut probe, |_| Ok(()))?;
     assert_eq!(
+        original
+            .judging()
+            .pointer("/models/0/tasks/0/runs/0/peak_bytes"),
+        Some(&json!(6_442_450_944_u64))
+    );
+    assert_eq!(
         original.judge_locally(&cx, "sample", (key, "v1.10.0"), &mut probe, |_| Ok(())),
         Err(Fault::Restricted)
     );
@@ -394,12 +402,18 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
     );
     assert!(!reports.html().contains(&digest));
     assert!(reports.html().contains("AI judge"));
+    assert!(!reports.html().contains("6442450944"));
+    assert!(!reports.html().contains("8388608"));
     assert_eq!(
         reports.judge_locally(&cx, "sample", engine, &mut judge, |_| Ok(())),
         Err(Fault::Replay)
     );
     let locked = reports.lock_choices(&[1, 2])?;
     assert_eq!(locked.get("ranking"), Some(&json!([1, 2])));
+    assert_eq!(
+        locked.pointer("/report/models/0/tasks/0/runs/0/peak_bytes"),
+        Some(&json!(8388608))
+    );
     assert_eq!(
         locked.pointer("/report/ai_judging/runtime_digest"),
         Some(&json!(digest))

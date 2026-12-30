@@ -165,6 +165,20 @@ Check the location and type the requested confirmation within five minutes. Pres
 | `rlq ask "What fits?" --dry-run` | Show unqualified helper candidates without transmitting the request. |
 | `rlq compare tasks.yaml --model first --model second --repeat 2 --blind --dry-run` | Validate the local task file and count models passing preliminary chat and memory checks. Add `--runtime-key ed25519:PUBLIC_KEY --engine-version v1.2.3` to check an exact signed inventory. Neither check authorises inference or writes reports. |
 
+## Read memory measurements in a comparison
+
+In an identified comparison, `peak_bytes` is the highest resident memory the
+operating system recorded for the model server through the end of that run.
+It includes loading and earlier prompts served by the same process. Compare
+models using the same task order. A repeated value can mean that an earlier
+prompt used more memory.
+
+Linux can provide this figure for a verified server process. A `null` value
+means the measurement was unavailable. The figure excludes separate child
+processes and does not measure dedicated GPU memory. Blind results hide
+measurements until you lock your ranking. The optional AI judge never receives
+the measurements.
+
 ## Estimate memory without starting a model
 
 On macOS, open a saved model and choose **Estimate memory**. For the whole vault, open **Drives → Manage → Estimate memory for all models**. Leave the computer field blank for this Mac or enter a description from the examples below. Choose a context length in tokens or leave it blank for the automatic limit. **Calculate estimate** reads the saved metadata and supported GGUF headers offline. A lower bound means the context cache could require more memory. The check never runs a model.

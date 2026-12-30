@@ -55,6 +55,17 @@ def fixture(kind="consent", blind=True, judged=False):
 
 
 def trials():
+    for key, value, valid in [
+        ("peak_bytes", 8388608, True), ("peak_bytes", 0, False),
+        ("peak_bytes", -1, False), ("peak_bytes", True, False),
+        ("peak_bytes", 1.5, False), ("peak_bytes", "unknown", False),
+        ("first_visible_ms", False, False), ("first_visible_ms", -1, False),
+        ("tokens_per_second", False, False), ("tokens_per_second", -1, False),
+        ("tokens_per_second", None, False),
+    ]:
+        data = fixture("results", False)
+        data["plan"]["report"]["models"][0]["tasks"][0]["runs"][0][key] = value
+        yield "results", data, valid
     for kind in ["consent", "results", "save", "judge"]:
         for blind in [True,False]:
             yield kind, fixture(kind,blind), True
@@ -158,6 +169,7 @@ while let row = readLine() {
     precondition(got == expected)
   }
   if mode == .results {
+    precondition(details.contains(words["peak_scope"]!) != review.blind)
     precondition(approve(hash) == nil && details.contains("private task") && details.contains("\\u202e"))
     if parts[2].contains("ai_judging") {
       precondition(details.contains(words["suggestion"]!) && details.contains(words["advisory"]!))

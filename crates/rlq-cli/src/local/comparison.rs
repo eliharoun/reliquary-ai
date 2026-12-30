@@ -117,6 +117,9 @@ fn judging_text(view: &Value) -> Result<String> {
         .get("models")
         .and_then(Value::as_array)
         .ok_or(Fault::Invalid)?;
+    if models.iter().any(|m| m.get("model_digest").is_some()) {
+        lines.push(t("comparison-peak"));
+    }
     for model in models {
         if let Some(digest) = model.get("model_digest") {
             lines.push(format!(
@@ -480,6 +483,14 @@ mod tests {
             "ai_judging":{"rankings":[[2,1],[1,2]],"model_digest":"private-judge"}});
         let result = judging_text(&view)?;
         assert!(!result.contains("private-judge"));
+        assert!(!result.contains(&t("comparison-peak")));
+        let mut identified = view.clone();
+        identified
+            .pointer_mut("/models/0")
+            .and_then(Value::as_object_mut)
+            .ok_or(Fault::Invalid)?
+            .insert("model_digest".into(), json!("known"));
+        assert!(judging_text(&identified)?.contains(&t("comparison-peak")));
         let label = t("compare-judge-order");
         assert!(result.contains(&t("comparison-ai-judge")));
         assert_eq!(result.matches(&label).count(), 2);

@@ -1,7 +1,7 @@
 //! The watcher host supplies the approved launcher on a blocking thread.
 //! No endpoint, key or measurement can be supplied by a task document.
 use super::*;
-use rlq_engine::supervision::Job;
+use rlq_engine::supervision::{ComparisonTurn, Job};
 use tokio::runtime::{Handle, Runtime};
 
 impl Comparison {
@@ -33,6 +33,17 @@ impl Reports {
             &mut SupervisedRunner::new(launch)?,
             approve,
         )
+    }
+}
+
+impl From<ComparisonTurn> for Measurement {
+    fn from(turn: ComparisonTurn) -> Self {
+        Self {
+            text: turn.text,
+            first_visible_ms: turn.first_visible_ms,
+            tokens_per_second: turn.tokens_per_second,
+            peak_bytes: turn.peak_bytes,
+        }
     }
 }
 
@@ -84,12 +95,7 @@ impl<F: FnMut(&str) -> Result<Job>> Runner for SupervisedRunner<F> {
                 settings.max_tokens,
             ))
             .map_err(|_| Fault::Restricted)?;
-        Ok(Measurement {
-            text: turn.text,
-            first_visible_ms: turn.first_visible_ms,
-            tokens_per_second: turn.tokens_per_second,
-            peak_bytes: None,
-        })
+        Ok(turn.into())
     }
     fn stop(&mut self) -> Result<()> {
         if let Some((_, job)) = &mut self.active {
@@ -97,6 +103,19 @@ impl<F: FnMut(&str) -> Result<Job>> Runner for SupervisedRunner<F> {
         }
         self.active = None;
         Ok(())
+    }
+}
+
+#[test]
+fn comparison_preserves_optional_peak_memory() {
+    for peak_bytes in [None, Some(6_442_450_944)] {
+        let result = Measurement::from(ComparisonTurn {
+            text: "fixture".into(),
+            first_visible_ms: 7,
+            tokens_per_second: 3.5,
+            peak_bytes,
+        });
+        assert_eq!(result.peak_bytes, peak_bytes);
     }
 }
 

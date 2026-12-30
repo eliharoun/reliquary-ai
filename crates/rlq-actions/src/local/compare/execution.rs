@@ -176,7 +176,9 @@ impl Request {
                 return Err(Fault::Invalid);
             }
         }
-        digest(&("comparison-task-worker-v1", self))
+        // The private v2 stream adds a tagged memory observation. A v1
+        // peer cannot authenticate this request or receive prompt bytes.
+        digest(&("comparison-task-worker-v2", self))
     }
     fn check(&self, cx: &Context) -> Result<ReviewedComparison> {
         let Selection { pin, review, .. } = select(cx, &self.pin.id, &self.version, &self.key)?;
@@ -598,16 +600,7 @@ fn serve(r: &Request, proof: &str, job: &mut rlq_engine::supervision::Job) -> Re
                     r.max_tokens,
                 ))
                 .map_err(|_| Fault::Restricted)?;
-            wire.reply(
-                index,
-                Measurement {
-                    text: turn.text,
-                    first_visible_ms: turn.first_visible_ms,
-                    tokens_per_second: turn.tokens_per_second,
-                    peak_bytes: None,
-                },
-                &mut || matches!(job.tick(), Ok(None)),
-            )?;
+            wire.reply(index, turn.into(), &mut || matches!(job.tick(), Ok(None)))?;
             index += 1;
         }
     }
@@ -644,6 +637,7 @@ fn signed_request_binds_the_exact_order_settings_selection_and_start_window() ->
     r.check_start(1899)?;
     assert!(r.check_start(1900).is_err());
     let mut proofs = BTreeSet::new();
+    assert_ne!(r.proof()?, digest(&("comparison-task-worker-v1", &r))?);
     assert!(proofs.insert(r.proof()?));
     r.prompts.reverse();
     assert!(proofs.insert(r.proof()?));
