@@ -167,3 +167,96 @@ fn windows_metadata_writes_remain_unavailable() -> Result<()> {
 }
 
 mod rollback;
+
+fn not_vacant(parent: &Directory, name: &str) {
+    // Neither call may open the alternate spelling or report a vacant slot.
+    for error in [parent.read(name).err(), parent.child(name).err()] {
+        assert!(error.is_some_and(|e| e.0 != io::ErrorKind::NotFound));
+    }
+}
+
+#[test]
+fn windows_absence_requires_an_unresolved_name() -> Result<()> {
+    fixture(|path, dir| {
+        let absent = Some(Failure::io(io::ErrorKind::NotFound));
+        fs::write(path.join("Sample.bin"), b"fixture")?;
+        fs::create_dir(path.join("Collection"))?;
+        assert_eq!(dir.read("missing").err(), absent);
+        assert_eq!(dir.child("missing").err(), absent);
+        assert!(!dir.present("missing")?);
+        fs::write(path.join("missing"), b"other")?;
+        assert!(dir.present("missing")?);
+        assert!(exclusive(&dir, "missing").is_err());
+        readback(&mut dir.read("missing")?, b"other")?;
+        for alias in [
+            "sample.BIN",
+            "COLLECTION",
+            "Ｓample.bin",
+            "Collection.",
+            "Sample.bin:extra",
+        ] {
+            not_vacant(&dir, alias);
+        }
+        for error in [dir.child("Sample.bin").err(), dir.read("Collection").err()] {
+            assert!(error.is_some_and(|e| e.0 != io::ErrorKind::NotFound));
+        }
+        readback(&mut dir.read("Sample.bin")?, b"fixture")?;
+        assert!(dir.child("Collection")?.entries()?.is_empty());
+        Ok(())
+    })
+}
+
+#[test]
+fn windows_resolvable_dos_aliases_are_not_absent() -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    fixture(|path, dir| {
+        let document = "ReliquaryDocument.txt";
+        let folder = "ReliquaryDirectory";
+        fs::write(path.join(document), b"fixture")?;
+        fs::create_dir(path.join(folder))?;
+
+        // Query actual 8.3 spellings without changing the volume's short-name
+        // policy. Only fixed ASCII names enter cmd. The disposable path travels
+        // through the working directory, never through the command string.
+        let root = std::env::var_os("SystemRoot").ok_or(BAD)?;
+        let shell = Path::new(&root).join("System32").join("cmd.exe");
+        assert!(shell.is_absolute());
+        let output = Command::new(shell)
+            .env_clear()
+            .env("SystemRoot", root)
+            .current_dir(path)
+            .args(["/d", "/e:on", "/v:off", "/q", "/c"])
+            .raw_arg("for %I in (ReliquaryDocument.txt ReliquaryDirectory) do @echo %~snxI")
+            .output()?;
+        assert!(output.status.success());
+        let text = std::str::from_utf8(&output.stdout).map_err(|_| BAD)?;
+        let mut names = text.lines();
+        for (name, directory) in [(document, false), (folder, true)] {
+            let short = names.next().ok_or(BAD)?.trim();
+            assert!(paths::component(short));
+            if short.eq_ignore_ascii_case(name) {
+                // No short name assigned on this volume.
+                continue;
+            }
+            // A genuine short alias does not appear as a separate long entry
+            // but resolves to the same object through a relative native open.
+            assert!(!Directory::exact(&dir.file, short)?);
+            let direct = |leaf| {
+                fs_at::OpenOptions::default()
+                    .read(true)
+                    .follow(false)
+                    .open_at(&dir.file, leaf)
+            };
+            assert_eq!(
+                info(&direct(name)?, directory)?.0,
+                info(&direct(short)?, directory)?.0
+            );
+            assert!(dir.present(short).is_err());
+            not_vacant(&dir, short);
+        }
+        assert!(names.next().is_none());
+        readback(&mut dir.read(document)?, b"fixture")?;
+        assert!(dir.child(folder)?.entries()?.is_empty());
+        Ok(())
+    })
+}

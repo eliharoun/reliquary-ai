@@ -125,3 +125,53 @@ fn exact_windows_directory_membership() -> Result<(), super::Failure> {
     assert!(!short.found());
     Ok(())
 }
+
+/// Called only after exact enumeration did not see the component. A DOS
+/// alias can still resolve through the parent handle. Only Win32 error 2
+/// (ERROR_FILE_NOT_FOUND) denotes an absent final name. In particular,
+/// ERROR_PATH_NOT_FOUND is also ErrorKind::NotFound on Windows.
+pub(super) fn confirm_missing(
+    probe: std::io::Result<()>,
+    still_absent: impl FnOnce() -> Result<bool, super::Failure>,
+) -> Result<(), super::Failure> {
+    use std::io::ErrorKind;
+    let bad = super::Failure::io(ErrorKind::InvalidData);
+    match probe {
+        Err(error) if error.raw_os_error() == Some(2) => match still_absent() {
+            Ok(true) => Ok(()),
+            Err(e) if e.0 != ErrorKind::NotFound => Err(e),
+            _ => Err(bad),
+        },
+        Err(error) => {
+            let failure = super::Failure::from(error);
+            if failure.0 == ErrorKind::NotFound {
+                Err(bad)
+            } else {
+                Err(failure)
+            }
+        }
+        _ => Err(bad),
+    }
+}
+
+#[test]
+fn only_a_missing_leaf_under_the_original_parent_counts_as_absent() {
+    use std::io::{Error, ErrorKind};
+    let missing = || Err(Error::from_raw_os_error(2));
+    assert_eq!(confirm_missing(missing(), || Ok(true)), Ok(()));
+    for probe in [
+        Ok(()),
+        Err(ErrorKind::NotFound.into()),
+        Err(Error::from_raw_os_error(3)),
+        Err(Error::from_raw_os_error(5)),
+        Err(Error::from_raw_os_error(1921)),
+        Err(ErrorKind::PermissionDenied.into()),
+    ] {
+        assert!(confirm_missing(probe, || Ok(true)).is_err_and(|e| e.0 != ErrorKind::NotFound));
+    }
+    assert!(confirm_missing(missing(), || Ok(false)).is_err());
+    let stale = super::Failure::io(ErrorKind::InvalidData);
+    assert_eq!(confirm_missing(missing(), || Err(stale)), Err(stale));
+    let vanished = super::Failure::io(ErrorKind::NotFound);
+    assert_eq!(confirm_missing(missing(), || Err(vanished)), Err(stale));
+}

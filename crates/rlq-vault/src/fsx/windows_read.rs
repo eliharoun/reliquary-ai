@@ -248,13 +248,33 @@ impl Directory {
         Ok(())
     }
 
-    fn open(&self, name: &str, directory: bool) -> Result<(File, Id)> {
+    // An observation only. A later create must still be exclusive.
+    fn present(&self, name: &str) -> Result<bool> {
         if !paths::component(name) {
             return Err(BAD);
         }
         self.check_chain()?;
         if !Self::exact(&self.file, name)? {
-            self.check_chain()?;
+            use fs_at::os::windows::OpenOptionsExt as _;
+            use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
+            // open_path_at opens the reparse point itself. Reject every
+            // success, including short aliases, without reading file data.
+            let probe = fs_at::OpenOptions::default()
+                .desired_access(FILE_READ_ATTRIBUTES)
+                .open_path_at(&self.file, name)
+                .map(drop);
+            windows_path::confirm_missing(probe, || {
+                let absent = !Self::exact(&self.file, name)?;
+                self.check_chain()?;
+                Ok(absent)
+            })?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn open(&self, name: &str, directory: bool) -> Result<(File, Id)> {
+        if !self.present(name)? {
             return Err(Failure::io(io::ErrorKind::NotFound));
         }
         let (handle, id) = Self::open_seen(&self.file, name, directory)?;

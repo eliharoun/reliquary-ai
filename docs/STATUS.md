@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Reject Windows short aliases when checking for missing vault entries · 29 December 2026
+
+D683 Passed three portable spelling and absence tests, workspace (630 passed, 66 ignored), format, Clippy, dependency, language, schema, policy and diff checks on Apple silicon. Windows MSVC vault and offline CLI cross-Clippy passed including two Windows-only tests for conflicting names, intervening creation and actual 8.3 aliases where assigned. Native Windows execution is pending. No production write permission enabled.
+
 ## 1.8 • Check combined recovery coverage before choosing a destination · 29 December 2026
 
 D682 Added standalone verify --from, Mac Check combined coverage, native picker binding and recovery guidance. Passed 629 workspace tests with 66 ignored, 93 Node tests, focused donor and substitution tests, isolated offline verifier, multi-copy rescue, evidence, interrupted trash restore and desktop worker checks. Initial Mac walkthrough loaded the previous controls during implementation. Final native run passed coverage before destination, removal, cancellation and verified restore. Corrected a test indexing lint. Apple silicon formatting, Clippy, dependency, schema, language, policy and diff checks passed. Windows MSVC cross-Clippy passed for vault and no-default-feature CLI. Windows execution, restoration support and gates pending.

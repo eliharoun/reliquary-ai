@@ -17,7 +17,7 @@ fn finish(parent: &Directory, name: &str, held: File) -> Result<()> {
     }
     held.delete_by_handle().map_err(|(_, error)| error)?;
     parent.check_chain()?;
-    if Directory::exact(&parent.file, name)? {
+    if parent.present(name)? {
         return Err(BAD);
     }
     parent.check_chain()
