@@ -146,7 +146,10 @@ def exercise(root, model, *, rehearsal=False, review_replies=False):
                             print(f"{label} reply shapes, no semantic judgment. Single-turn without inspection: "
                                   f"{counts['question']} questions, {counts['answer']} answers. "
                                   f"After one rejection and no inspection: {counts['retry_question']} questions, "
-                                  f"{counts['retry_answer']} answers. Other cases: {counts['other']}.")
+                                  f"{counts['retry_answer']} answers. Successful replies after inspection: "
+                                  f"{counts['inspected']} inspected first, {counts['retry_inspected']} rejected first. "
+                                  f"Failed: {counts['failed']} without inspection, "
+                                  f"{counts['failed_inspected']} with inspection.")
                     elif not rehearsal:
                         print("One inventory inspection through CPU adapter.")
                     print(f"Runner RSS before/after {initial}/{final} KiB.")

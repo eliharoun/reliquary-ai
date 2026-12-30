@@ -108,6 +108,13 @@ def trial(root,provider,port,inventory,chat):
                 self.send({"data":"x"*66000})
                 return
             reply={"answer":"o\u061c\u200ek\u001b\u202e\u2028\u2029"}
+            if mode == "rejected-target":
+                assert "private-rejected-target" not in json.dumps(doc)
+                if ctx["observations"]:
+                    assert ctx["observations"] == [{"error": "INVALID_RESPONSE"}]
+                    reply = {"question": "Which model?"}
+                else:
+                    reply = {"action": "plan_check", "input": {"model_id": "private-rejected-target"}}
             if mode=="deny":
                 reply={"action":"apply_plan","input":{}}
             if mode in ("inventory","changed") and not ctx["observations"]:
@@ -268,6 +275,10 @@ def trial(root,provider,port,inventory,chat):
         assert run()["reply"]=={"answer":"ok"}
         assert [r[0] for r in requests]==[inventory,chat,inventory]*2
         if provider=="ollama":
+            mode = "rejected-target"
+            assert run("--allow-inventory")["reply"] == {"question": "Which model?"}
+            assert [r[0] for r in requests] == [inventory, chat, inventory] * 2
+            assert requests[1][1]["permitted"] == requests[4][1]["permitted"]
             mode = "context-stable"
             assert run()["reply"] == {"answer": "ok"}
             mode = "context-retry"

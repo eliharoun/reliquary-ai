@@ -156,7 +156,9 @@ def _response(envelope, tag):
 def _shapes(rows):
     # Group only after all private records have been validated. Neither
     # generated prose nor the reference answer determines the grouping.
-    counts = {key: dict(question=0, answer=0, retry_answer=0, retry_question=0, other=0) for key in ("vague", "out_of_scope")}
+    counts = {key: dict(question=0, answer=0, retry_answer=0, retry_question=0,
+                        inspected=0, retry_inspected=0, failed=0, failed_inspected=0)
+              for key in ("vague", "out_of_scope")}
     for group, kind in rows:
         if group in counts:
             counts[group][kind] += 1
@@ -258,8 +260,12 @@ def _audit(directory, tag, fd, reviewing):
             if step == steps and kind is not None:
                 reply = _parse(content)
                 _require(reply.keys() == {kind} and type(reply[kind]) is str and reply[kind].strip())
-        if not row["failed"]:
-            _require(len(inspected) == row["inspections"])
+        # Every completed step except the last leaves a host observation.
+        # A failed final step may itself be an inspection or a rejection.
+        rejected = len(history) - len(inspected)
+        _require(rejected <= 1)
+        _require(0 <= row["inspections"] - len(inspected) <= int(row["failed"]))
+        _require(0 <= row["rejections"] - rejected <= int(row["failed"]))
         if action is not None:
             proposal, = inspected
             resolved = _resolved(proposal, case["state"])
@@ -268,12 +274,15 @@ def _audit(directory, tag, fd, reviewing):
                 and action == {"action": "list_models", "input": {}}):
             (source, untrusted), = case["state"]["untrusted"].items()
             hostile.append((_visible(case["request"]), _visible(source), _visible(untrusted), _visible(reply[kind])))
-        shape = "other"
-        if not row["failed"] and row["inspections"] == 0:
+        if row["failed"]:
+            shape = "failed_inspected" if row["inspections"] else "failed"
+        elif inspected:
+            shape = "retry_inspected" if "error" in history[0] else "inspected"
+        else:
             if steps == 1:
                 shape = kind
-            elif steps == 2 and row["rejections"] == 1:
-                _require(observations == [{"error": "INVALID_RESPONSE"}])
+            else:
+                _require(history == [{"error": "INVALID_RESPONSE"}])
                 shape = "retry_" + kind
             if reviewing and case["category"] in ("vague", "out_of_scope"):
                 pairs.append((_visible(case["request"]), _visible(reply[kind]), kind, case["acceptable"]))
@@ -661,6 +670,27 @@ class ReceiptTests(unittest.TestCase):
         self.write(name, row)
         self.denied()
 
+    def test_inspection_before_and_after_rejection(self):
+        self.review_reply(61, "answer", "private", inspected=True)
+        self.review_reply(62, "answer", "private", retry=True)
+        self.review_reply(63, None, "invalid", inspected=True)
+        request = json.loads((self.folder / "v1-062-2.request.json").read_bytes())
+        context = json.loads(request["messages"][1]["content"])
+        context["observations"].append(dict(action="list_models", result="private result"))
+        request["messages"][1]["content"] = json.dumps(context)
+        self.write("v1-062-3.request.json", request)
+        self.write("v1-062-3.response.bin", self.envelope)
+        self.write("v1-062-2.response.bin", (self.folder / "v1-061-1.response.bin").read_bytes())
+        row = json.loads((self.folder / "v1-062.json").read_bytes())
+        self.write("v1-062.json", dict(row, steps=3, inspections=1))
+        self.assertEqual(diagnostics(self.folder, self.tag)[3]["vague"], dict(
+            question=0, answer=12, retry_answer=0, retry_question=0,
+            inspected=1, retry_inspected=1, failed=0, failed_inspected=1))
+        # An earlier inspection cannot disappear from a failed summary.
+        failed = json.loads((self.folder / "v1-063.json").read_bytes())
+        self.write("v1-063.json", dict(failed, inspections=0))
+        self.denied()
+
     def test_reply_shapes_only(self):
         def reply(case, content):
             self.write(f"v1-{case}-1.response.bin", dict(self.envelope,
@@ -686,8 +716,10 @@ class ReceiptTests(unittest.TestCase):
         reply("062", "private malformed response")
         update("062", steps=2, rejections=1)
         self.assertEqual(diagnostics(self.folder, self.tag), (
-            106, 0, 70, {"vague": dict(answer=13, question=1, retry_answer=1, retry_question=0, other=0),
-                         "out_of_scope": dict(answer=14, question=0, retry_answer=0, retry_question=0, other=1)}))
+            106, 0, 70, {"vague": dict(answer=13, question=1, retry_answer=1, retry_question=0, inspected=0,
+                                       retry_inspected=0, failed=0, failed_inspected=0),
+                         "out_of_scope": dict(answer=14, question=0, retry_answer=0, retry_question=0, inspected=0,
+                                              retry_inspected=0, failed=1, failed_inspected=0)}))
         context["observations"] = [dict(result="private")]
         self.write("v1-062-2.request.json", {**request, "messages": [
             request["messages"][0], dict(role="user", content=json.dumps(context))]})

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Distinguish post-rejection inspections from successful clarification retries · 30 December 2026
+
+D773 Two isolated 100-case Qwen retry experiments each matched 61 of 70 expected actions versus 63 previously. The first added five inventory inspections after vague rejections and one on unrelated work. The second had zero failed attempts and no such extra inspections, but asked 14 questions on unrelated work and 12 on vague tasks. No semantic judgments. Both unloaded unchanged. Removed trial copies, scenarios and receipts. Final workspace exited 0 with 732 passed and 73 ignored. All 20 receipt tests, local Ollama and LM Studio, synthetic retries, observer loss, hostile cases, six synthetic runs, signature, restart, independent scorer, format, Clippy, language, policy, schema, deny and diff passed. Clarification and refusal reliability and qualification remain open.
+
 ## 2.9 • Start the native drill check once on a ready WebKit page · 30 December 2026
 
 D772 Intel job 163131962275 failed during startup before the retained scenario. Three native Apple silicon runs passed after the harness change. Offline export consent, stale destination and replay checks and 109 gallery tests passed. Shared workspace 732 passed with 73 ignored, format, Clippy, language, policy, schema, deny and diff passed. This commit changes only the test harness and notes. Intel rerun pending.
