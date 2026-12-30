@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Enable terminal LM Studio questions on Linux x64 and ARM64 · 30 December 2026
+
+D789 Apple silicon passed the expanded LM Studio listener fixture including nested remote markers, mismatched context and identical file replacement during reply, plus the Ollama terminal fixture. Host matrix and locked workspace 744 passed and 73 ignored. Native build and Clippy, format, language, policy, schemas, dependency, diff and workflow parsing passed. CLI no-default checks including both Linux architectures and Intel Mac passed. Linux HTTPS requires native CI as the local Linux C cross-toolchains are absent. Installed LM Studio, hardware and gates pending.
+
 ## 4.6 • Ask LM Studio about a matched vault model from the terminal · 30 December 2026
 
 D788 Disposable LM Studio and Ollama terminal tests passed with all four disclosure choices, cross-provider and wrong scope refusal, stale files, missing or replaced LM Studio instance and no retained history. Eight loaded review tests, offline provider fixtures, gallery inventory, 111 gallery tests and signed isolated Ollama deterministic GGUF inference through terminal, Chrome and native gallery passed. Workspace 743 passed with 73 ignored. Native Clippy, no-default CLI check and cross-Clippy for both Linux architectures and Intel Mac, language, format, schemas, dependency, policy and diff checks passed. LM Studio is absent on this Mac. Real LM Studio, hardware and gates remain pending.

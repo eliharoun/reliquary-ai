@@ -662,7 +662,7 @@ Recheck both tested executables, the vault and provider files, tag, manifest dig
 
 ### Ask LM Studio from the terminal
 
-The [LM Studio terminal command](guides/INTEGRATIONS.md#ask-lm-studio-from-the-terminal) uses the same one-question review as the Mac gallery on Apple silicon with HTTPS support. Live LM Studio qualification remains pending.
+The HTTPS build includes the [LM Studio terminal command](guides/INTEGRATIONS.md#ask-lm-studio-from-the-terminal) on Apple silicon Macs and on Linux x64 and ARM64. All three targets use the Mac gallery’s single-question review rules. The test fixture uses a synthetic loopback listener. Qualification with an installed LM Studio build remains pending.
 
 ```text
 rlq lmstudio-ask MODEL PROMPT --provider-folder DIR --context N [--allow-models | --allow-drives | --allow-inventory]

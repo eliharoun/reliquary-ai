@@ -229,7 +229,7 @@ impl Context {
     ) -> Result<Value> {
         let load = loading(action)?;
         let review =
-            self.terminal_provider_review(model, context, folder, TerminalProvider::Ollama(item))?;
+            self.terminal_provider_review(model, context, TerminalProvider::Ollama(folder, item))?;
         let key = import_key(item)?;
         let Target::Ollama { tag, manifest } = &review.target else {
             return Err(Fault::Restricted);

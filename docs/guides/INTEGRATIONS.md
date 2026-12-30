@@ -412,9 +412,10 @@ or forward what it receives. Each live request needs fresh terminal approval.
 
 ### Ask LM Studio from the terminal
 
-On Apple silicon with the HTTPS build, `rlq lmstudio-ask` compares a local
-GGUF with your vault copy before sending one question. **Live LM Studio
-qualification is still pending.** Test with a non-sensitive question.
+The HTTPS build includes `rlq lmstudio-ask` on Apple silicon Macs and on
+Linux x64 and ARM64. It compares a local GGUF with your vault copy before
+sending one question. **Live LM Studio qualification is still pending.**
+The automated test uses a simulated service. Try a non-sensitive question.
 Shell history and process listings can expose command arguments.
 
 Use the confirmed model ID from `rlq list` for `MODEL`. Set `DIR` to the

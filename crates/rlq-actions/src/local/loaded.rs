@@ -6,7 +6,13 @@ use rlq_vault::fsx::Stamp;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
 mod ask;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod conversation;
@@ -93,7 +99,13 @@ impl Target {
 // constructor can issue a ticket that crosses the actions boundary.
 enum ReviewOrigin {
     Gallery,
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    ))]
     Terminal(Box<Vault>),
 }
 
@@ -232,7 +244,13 @@ impl DesktopLoaded {
     fn verify_current(&self, cx: &Context) -> Result<()> {
         let authorized = match &self.origin {
             ReviewOrigin::Gallery => cx.offline_desktop(),
-            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            #[cfg(any(
+                all(target_os = "macos", target_arch = "aarch64"),
+                all(
+                    target_os = "linux",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                )
+            ))]
             ReviewOrigin::Terminal(_) => cx.caller == "cli" && !cx.offline && cx.kit.is_none(),
         };
         if disabled() || !authorized {
@@ -244,10 +262,17 @@ impl DesktopLoaded {
             .verify_vault(&vault, &cx.vault)
             .map_err(|_| Fault::Changed)?;
         cx.verify_input(&vault, &self.input)?;
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        #[cfg(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
+        ))]
         if let ReviewOrigin::Terminal(original) = &self.origin {
             cx.verify_input(original, &self.input)?;
             self.root.require_local_write()?;
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             if matches!(self.target, Target::Ollama { .. }) {
                 self.verify_installation()?;
             }
@@ -344,19 +369,31 @@ impl DesktopLoaded {
     }
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
 enum TerminalProvider<'a> {
-    Ollama(&'a str),
-    LmStudio,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    Ollama(&'a Path, &'a str),
+    LmStudio(&'a Path),
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
+))]
 impl Context {
     fn terminal_provider_review(
         &self,
         model: &str,
         context: u64,
-        folder: &Path,
         choice: TerminalProvider<'_>,
     ) -> Result<DesktopLoaded> {
         if self.offline || disabled() {
@@ -366,17 +403,22 @@ impl Context {
             return Err(Fault::Restricted);
         }
         records::id(model).map_err(|_| Fault::Invalid)?;
-        let (engine, item, installation) = match choice {
-            TerminalProvider::Ollama(item) => {
+        let (engine, folder, item) = match choice {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            TerminalProvider::Ollama(folder, item) => {
                 if ollama::port() != 11434 {
                     return Err(Fault::Restricted);
                 }
                 import_key(item)?;
-                let build = rlq_engine::provider::OllamaInstallation::capture()
-                    .ok_or(Fault::Unsupported)?;
-                ("ollama", Some(item), Some(build))
+                ("ollama", folder, Some(item))
             }
-            TerminalProvider::LmStudio => ("lmstudio", None, None),
+            TerminalProvider::LmStudio(folder) => ("lmstudio", folder, None),
+        };
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let installation = if engine == "ollama" {
+            Some(rlq_engine::provider::OllamaInstallation::capture().ok_or(Fault::Unsupported)?)
+        } else {
+            None
         };
         let profile = Profile::capture(self)?;
         let binding = profile.binding(self)?;
@@ -403,7 +445,7 @@ impl Context {
         if report.run.model_id != model
             || provider.weight_match != Some(true)
             || provider.engine != engine
-            || (installation.is_some() && provider.tested_cli_version.as_deref() != Some("0.35.1"))
+            || (engine == "ollama" && provider.tested_cli_version.as_deref() != Some("0.35.1"))
         {
             return Err(Fault::Unsupported);
         }
@@ -431,6 +473,7 @@ impl Context {
             weights,
             target,
             inventory_used: false,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             installation,
             origin: ReviewOrigin::Terminal(Box::new(vault)),
         };

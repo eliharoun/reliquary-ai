@@ -68,7 +68,7 @@ def exercise(root):
             assert result.returncode == code, (result.returncode, code)
         assert not studio.calls and snapshot() == before
 
-        def session(scope, replies=(), *, response=None, code=0, change=None, inspections=(), unloaded=False):
+        def session(scope, replies=(), *, response=None, code=0, change=None, inspections=(), calls=None):
             assert not studio.answers
             studio.answers.extend(replies)
             start, sent = len(studio.calls), len(studio.asks)
@@ -84,7 +84,7 @@ def exercise(root):
                             prompt, confirm, phrase, scope, "AB", response, code, inspections,
                             forbidden=(instance["id"], "replacement-instance"))
             assert not studio.answers and len(studio.asks) == sent + len(replies)
-            expected = [endpoint] if unloaded else [endpoint, LM_CHAT, endpoint] * len(replies)
+            expected = [endpoint, LM_CHAT, endpoint] * len(replies) if calls is None else calls
             assert studio.calls[start:] == expected
             turns = []
             for body in studio.asks[sent:]:
@@ -106,8 +106,15 @@ def exercise(root):
                              ("models", "DRIVES " + ADDRESS), ("drives", "INVENTORY " + ADDRESS),
                              ("inventory", "ASK " + ADDRESS)):
             session(scope, response=wrong, code=130)
-        studio.rows = [dict(row, loaded_instances=[])]
-        session("question", code=None, unloaded=True)
+        # Each mismatch stops before the first disclosure, even after typed consent.
+        for rejected in (
+            dict(row, loaded_instances=[]),
+            dict(row, remote_host="hidden-sentinel"),
+            dict(row, extra=[{"remoteHost": "hidden-sentinel"}]),
+            dict(row, loaded_instances=[dict(instance, config=dict(context_length=1024))]),
+        ):
+            studio.rows = [rejected]
+            session("question", code=None, calls=[endpoint])
         studio.rows = [row]
         answer = dict(answer="A\u202e\x1b\nB")
         models = dict(action="list_models", input={})
@@ -131,6 +138,12 @@ def exercise(root):
         replacement = root / "replacement"
         replacement.write_bytes(data)
         session("question", code=None, change=lambda: replacement.replace(weight))
+        # A fresh comparison can review the new file. A second substitution
+        # while the response is pending must suppress it before another GET.
+        replacement.write_bytes(data)
+        studio.after_post = lambda: replacement.replace(weight)
+        session("question", [answer], code=None, calls=[endpoint, LM_CHAT])
+        assert not replacement.exists() and not (state / "chat-history").exists()
 
 
 if __name__ == "__main__":

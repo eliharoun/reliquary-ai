@@ -48,9 +48,13 @@ jobs:
       - run: cargo clippy --offline --workspace --locked --all-targets -- -D warnings
       - id: workspace_build
         run: cargo build --workspace --offline --locked
+      - name: Verify terminal LM Studio consent with a disposable loopback service
+        if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' && (runner.os == 'Linux' || (runner.os == 'macOS' && runner.arch == 'ARM64')) }}
+        run: python3 -B tests/cli_lmstudio_ask.py
       # The watcher refuses inherited handles. Start Cargo with only standard
       # streams and keep the extra-descriptor refusal case in the suite.
       - name: Run locked workspace tests with runner descriptors closed
+        if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -c "import subprocess; subprocess.run(['cargo', 'test', '--no-fail-fast', '--workspace', '--offline', '--locked'], close_fds=True, check=True)"
       - name: Verify fifteen Windows private file, profile, metadata, lock and journal tests including the journal flush probe
         if: runner.os == 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success'

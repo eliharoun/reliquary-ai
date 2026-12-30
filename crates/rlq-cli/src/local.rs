@@ -658,6 +658,18 @@ fn ollama_details(model: &str, tag: &str, digest: &str, context: u64, address: &
     Ok(())
 }
 
+fn terminal_provider_supported(command: &str, os: &str, arch: &str, https: bool) -> bool {
+    https
+        && matches!(
+            (command, os, arch),
+            (
+                "ollama-memory" | "ollama-ask" | "lmstudio-ask",
+                "macos",
+                "aarch64"
+            ) | ("lmstudio-ask", "linux", "x86_64" | "aarch64")
+        )
+}
+
 impl ProviderQuestion {
     fn run(self, cx: &Context, ollama_item: Option<&str>, dry_run: bool) -> Result<(u8, Value)> {
         let Self {
@@ -692,12 +704,30 @@ impl ProviderQuestion {
             )?;
             return Ok((0, success(action, json!(review), &[t(preview), t(notice)])));
         }
-        #[cfg(not(all(target_os = "macos", target_arch = "aarch64", feature = "https")))]
+        #[cfg(not(all(
+            feature = "https",
+            any(
+                all(target_os = "macos", target_arch = "aarch64"),
+                all(
+                    target_os = "linux",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                )
+            )
+        )))]
         {
             let _ = (scope, keyword, prompt);
             Err(Fault::Unsupported)
         }
-        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        #[cfg(all(
+            feature = "https",
+            any(
+                all(target_os = "macos", target_arch = "aarch64"),
+                all(
+                    target_os = "linux",
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                )
+            )
+        ))]
         {
             let confirm = |address: &str, disclosure: &str| {
                 emit(true, &t(disclosure))?;
@@ -711,8 +741,11 @@ impl ProviderQuestion {
                 install_interrupt()?;
                 Ok(typed)
             };
-            let reply = if let Some(item) = ollama_item {
-                cx.ollama_ask(
+            let reply = match ollama_item {
+                #[cfg(target_os = "linux")]
+                Some(_) => return Err(Fault::Unsupported),
+                #[cfg(target_os = "macos")]
+                Some(item) => cx.ollama_ask(
                     &model,
                     context,
                     (&provider_folder, item),
@@ -722,9 +755,8 @@ impl ProviderQuestion {
                         ollama_details(&model, tag, digest, context, address)?;
                         confirm(address, "ollama-ask-disclosure")
                     },
-                )?
-            } else {
-                cx.lmstudio_ask(
+                )?,
+                None => cx.lmstudio_ask(
                     &model,
                     context,
                     &provider_folder,
@@ -741,7 +773,7 @@ impl ProviderQuestion {
                         }
                         confirm(address, "lmstudio-ask-disclosure")
                     },
-                )?
+                )?,
             };
             Ok((0, success(action, reply, &[])))
         }
@@ -799,8 +831,14 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if !interactive || !io::stdout().is_terminal() {
                 return Err(Fault::Restricted);
             }
-            #[cfg(not(all(target_os = "macos", target_arch = "aarch64", feature = "https")))]
-            return Err(Fault::Unsupported);
+            if !terminal_provider_supported(
+                name,
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                cfg!(feature = "https"),
+            ) {
+                return Err(Fault::Unsupported);
+            }
         }
     }
     if matches!(o.command, Some(Cmd::Reports { .. })) {
@@ -3050,6 +3088,34 @@ fn install_interrupt() -> Result<()> {
 
 #[cfg(test)]
 mod confirmation {
+    #[test]
+    fn live_provider_support_is_specific_to_the_command_and_host() {
+        for (os, arch, lm, ollama) in [
+            ("macos", "aarch64", true, true),
+            ("macos", "x86_64", false, false),
+            ("linux", "aarch64", true, false),
+            ("linux", "x86_64", true, false),
+            ("linux", "x86", false, false),
+            ("linux", "riscv64", false, false),
+            ("freebsd", "x86_64", false, false),
+        ] {
+            for (command, supported) in [
+                ("lmstudio-ask", lm),
+                ("ollama-ask", ollama),
+                ("ollama-memory", ollama),
+                ("unknown", false),
+            ] {
+                assert_eq!(
+                    super::terminal_provider_supported(command, os, arch, true),
+                    supported
+                );
+                assert!(!super::terminal_provider_supported(
+                    command, os, arch, false
+                ));
+            }
+        }
+    }
+
     #[test]
     fn provider_ask_requires_a_live_owner_before_opening_the_vault() -> super::Result<()> {
         use super::{Fault, Options, Parser, dispatch};

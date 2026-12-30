@@ -64,6 +64,7 @@ fn terminal_prompt(prompt: &str, scope: &str) -> Result<()> {
 
 impl Context {
     /// A single terminal question, with no reusable ticket or transcript.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub fn ollama_ask(
         &self,
         model: &str,
@@ -75,7 +76,7 @@ impl Context {
     ) -> Result<Value> {
         terminal_prompt(prompt, scope)?;
         let review =
-            self.terminal_provider_review(model, context, folder, TerminalProvider::Ollama(item))?;
+            self.terminal_provider_review(model, context, TerminalProvider::Ollama(folder, item))?;
         let Target::Ollama { tag, manifest } = &review.target else {
             return Err(Fault::Restricted);
         };
@@ -96,7 +97,7 @@ impl Context {
     ) -> Result<Value> {
         terminal_prompt(prompt, scope)?;
         let review =
-            self.terminal_provider_review(model, context, folder, TerminalProvider::LmStudio)?;
+            self.terminal_provider_review(model, context, TerminalProvider::LmStudio(folder))?;
         let Target::Lm { key, .. } = &review.target else {
             return Err(Fault::Restricted);
         };
@@ -139,6 +140,7 @@ impl DesktopLoaded {
 }
 
 impl DesktopLoaded {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub fn ask(
         mut self,
         cx: &Context,
@@ -168,6 +170,7 @@ impl DesktopLoaded {
 
     /// Consume the original local comparison. No LM Studio routing identity
     /// or authority survives the question, even on a successful exchange.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub fn ask_lm(
         self,
         cx: &Context,
@@ -236,7 +239,10 @@ impl DesktopLoaded {
         // The first inventory read supplies the exact request model. Check it
         // again after the reply, and on both sides of every subsequent turn.
         let (provider, recipient, proof) = match &self.target {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             Target::Ollama { tag, .. } => (Provider::Ollama, tag.clone(), None),
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+            Target::Ollama { .. } => return Err(Fault::Restricted),
             Target::Lm { .. } => {
                 let (instance, proof) = loaded()?;
                 (Provider::LmStudio, instance, Some(proof))
@@ -249,12 +255,17 @@ impl DesktopLoaded {
                     return Err(Fault::Changed);
                 }
             } else {
-                rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
-                self.verify_deadline()?;
-                self.verified_tag(cx)?;
-                self.verify_deadline()?;
-                look.verify_scope()?;
-                rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+                #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+                return Err(Fault::Restricted);
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                {
+                    rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+                    self.verify_deadline()?;
+                    self.verified_tag(cx)?;
+                    self.verify_deadline()?;
+                    look.verify_scope()?;
+                    rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+                }
             }
             Ok(())
         };

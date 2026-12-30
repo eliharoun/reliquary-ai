@@ -133,6 +133,10 @@ help = Reliquary AI · Local model archives
         Optional scope for either command
         --allow-models | --allow-drives | --allow-inventory
                                Compare a copy and ask one question.
+                               Live support requires an HTTPS build.
+                               Both commands support Apple silicon.
+                               lmstudio-ask also supports Linux x86-64
+                               and ARM64.
                                Use --dry-run to compare without sending.
                                Live requests need typed terminal approval.
                                Your shell may save the prompt in history.
