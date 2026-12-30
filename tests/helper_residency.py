@@ -1,0 +1,98 @@
+"""Apple silicon preflight only. No scores, signatures or qualification."""
+from hashlib import sha256
+from http.client import HTTPConnection
+import json
+import os
+from uuid import uuid4
+import subprocess
+import time
+
+from contracts.live_ollama import RUNNER, fingerprint, import_copy, isolated_server, own
+from contracts.switch_gallery import LIMIT, SwitchingGallery, identifier
+from gallery_helper_live import DIGEST, FILE
+
+
+def runner(server):
+    own(server)
+    pid, = subprocess.check_output(["/usr/bin/pgrep", "-P", str(server.pid)], timeout=5).split()
+    pid = int(pid)
+    attrs = subprocess.check_output(
+        ["/bin/ps", "-p", str(pid), "-o", "pid=,ppid=,pgid=,rss=,comm="], timeout=5, text=True)
+    child, parent, group, rss, command = attrs.strip().split(None, 4)
+    assert (int(child), int(parent), int(group)) == (pid, server.pid, server.pid)
+    assert command == RUNNER and int(rss) > 0
+    args = subprocess.check_output(
+        ["/bin/ps", "-ww", "-p", str(pid), "-o", "command="], timeout=5, text=True).split()
+    assert args.count("-ngl") == 1 and args[args.index("-ngl") + 1:][:1] == ["0"]
+    return pid, int(rss)
+
+
+def load(server, tag, active):
+    own(server)
+    body = dict(model=tag, stream=False, keep_alive="5m" if active else 0)
+    if active:
+        body["options"] = dict(num_ctx=4096, num_gpu=0, use_mmap=True)
+    connection = HTTPConnection("127.0.0.1", 11434, timeout=120)
+    try:
+        connection.request("POST", "/api/generate", json.dumps(body), {"Content-Type": "application/json"})
+        reply = connection.getresponse()
+        assert reply.status == 200
+        raw = reply.read(LIMIT + 1)
+        assert 0 < len(raw) <= LIMIT
+        record = json.loads(raw)
+        assert "error" not in record and record["model"] == tag and record["done"] is True
+        assert record["done_reason"] == ("load" if active else "unload")
+    finally:
+        connection.close()
+    own(server)
+
+
+def exercise(root, model):
+    if not __debug__ or root.resolve(strict=True) != root or root.stat().st_mode & 0o077:
+        raise RuntimeError("A private disposable trial root and assertions are required")
+    vault = root / "vault"
+    source, = vault.glob("models/*/*/files/" + FILE)
+    pin = (DIGEST, 1280835840)
+    assert fingerprint(source) == pin
+    with isolated_server(root / f"cpu-provider-{uuid4()}", cpu_trial=True) as (models, server):
+        item = import_copy(root, vault, models, model, source, server, by_id=True)
+        op = identifier(item.split("/")[-2])
+        assert item == f"manifests/registry.ollama.ai/reliquary/{op}/latest"
+        tag = f"reliquary/{op}:latest"
+        digest = sha256((models / item).read_bytes()).hexdigest()
+        gallery = SwitchingGallery(root, vault, models, server, own)
+
+        def snapshot():
+            return {p: (s.st_ino, s.st_size, s.st_mtime_ns, s.st_mode)
+                    for base in (vault, gallery.state, models) for p in base.rglob("*") for s in [p.lstat()]}
+
+        before = snapshot()
+        assert gallery._inventory("/api/ps") == []
+        load(server, tag, True)
+        try:
+            row, = gallery._inventory("/api/ps")
+            assert row["name"] == row["model"] == tag and row["digest"] == digest
+            assert row["context_length"] == 4096 and type(row["size_vram"]) is int and row["size_vram"] == 0
+            pid, initial = runner(server)
+            print("Sole pinned manifest loaded at 4096 tokens with zero reported VRAM", flush=True)
+            env = dict(os.environ, RLQ_RESIDENCY_HOME=str(root), RLQ_RESIDENCY_PID=str(server.pid),
+                       RLQ_RESIDENCY_RUNNER=str(pid), RLQ_RESIDENCY_WEIGHT=str(models / "blobs" / ("sha256-" + DIGEST)),
+                       RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
+            result = subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "rlq-actions",
+                "--features", "https", "--lib", "brain::evaluation::provider::live_cpu_preflight",
+                "--", "--exact", "--ignored"], env=env, text=True, capture_output=True, timeout=240)
+            if result.returncode or "1 passed" not in result.stdout:
+                raise RuntimeError("CPU preflight failed. Check service identity, mapped weights and case outcome.")
+            current, final = runner(server)
+            assert pid == current and snapshot() == before
+            print(f"One inventory inspection through CPU adapter. Runner RSS before/after {initial}/{final} KiB.")
+        finally:
+            load(server, tag, False)
+        deadline = time.monotonic() + 15
+        while gallery._inventory("/api/ps"):
+            assert time.monotonic() < deadline
+            time.sleep(.1)
+        own(server)
+        assert snapshot() == before and fingerprint(models / "blobs" / ("sha256-" + DIGEST)) == pin
+    assert fingerprint(source) == pin
+    print("Unloaded. Files unchanged. No CPU qualification or peak measurement.")

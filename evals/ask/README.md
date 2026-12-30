@@ -63,7 +63,11 @@ directory described below.
    size and hardware class. Return the exact resident tag, context and
    **provider manifest digest** in `CpuTarget`. This digest differs from
    the weight SHA-256. Each candidate must be the sole resident in a
-   dedicated local Ollama service. The service must have no external network
+   dedicated local Ollama service. Preload the verified read-only weight
+   with `num_gpu: 0`, `use_mmap: true` and the exact evaluation context.
+   The adapter repeats these options on every chat request. Changing the
+   mapping policy can replace the monitored runner. See the [Mac preflight](../../docs/RUNTIME.md#check-the-cpu-adapter-with-a-real-qwen35-model)
+   for a one-case check. The service must have no external network
    access. The collector never loads, unloads or downloads a model.
 2. In `reserve`, journal the new attempt durably before any question.
    The three sequence numbers start at one for each candidate. Reject a

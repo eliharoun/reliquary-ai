@@ -45,7 +45,7 @@ def exercise(root, signed):
             assert 0 < size <= 4 << 20 and not self.headers.get("Authorization")
             request = json.loads(self.rfile.read(size))
             assert request["think"] is False
-            assert request["options"] == dict(num_gpu=0, num_ctx=4096, temperature=0)
+            assert request["options"] == dict(num_gpu=0, num_ctx=4096, temperature=0, use_mmap=True)
             assert request["model"] == "demo" and request["stream"] is False
             data = json.loads(request["messages"][1]["content"])
             case = cases[len(calls) // 3 % 100]

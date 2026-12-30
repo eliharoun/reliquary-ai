@@ -22,7 +22,7 @@ impl Observer for Host {
     fn request(&mut self, request: &Request) -> Result<()> {
         assert_eq!(
             request.body.get("options"),
-            Some(&json!({"num_gpu":0,"temperature":0,"num_ctx":4096}))
+            Some(&json!({"num_gpu":0,"temperature":0,"num_ctx":4096,"use_mmap":true}))
         );
         assert!(!request.body.to_string().contains("acceptable"));
         Ok(())

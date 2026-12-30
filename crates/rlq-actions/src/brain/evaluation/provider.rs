@@ -51,7 +51,9 @@ impl CpuOllama {
     }
 
     fn options(&self) -> Value {
-        json!({"temperature":0, "num_gpu":0, "num_ctx":self.context})
+        // Match the independently observed mmap preload. An implicit default
+        // can replace the runner and discard the verified weight mapping.
+        json!({"temperature":0, "num_gpu":0, "num_ctx":self.context, "use_mmap":true})
     }
 
     // Reconstruct the exact allowed envelope. No arbitrary provider options,
@@ -182,7 +184,7 @@ mod tests {
         let observed = request.body.clone();
         assert_eq!(
             observed.get("options"),
-            Some(&json!({"temperature":0,"num_ctx":4096,"num_gpu":0}))
+            Some(&json!({"temperature":0,"num_ctx":4096,"num_gpu":0,"use_mmap":true}))
         );
         let mut calls = Vec::new();
         let checks = Cell::new(0);
@@ -245,6 +247,7 @@ mod tests {
             ("/options/temperature", json!(1)),
             ("/options/num_ctx", json!(512)),
             ("/options/num_gpu", json!(-1)),
+            ("/options/use_mmap", json!(false)),
             ("/model", json!("other")),
             ("/stream", json!(true)),
             ("/messages/0/content", json!("another instruction")),
@@ -358,4 +361,76 @@ mod tests {
         }
         Ok(())
     }
+}
+
+/// Opt-in, unscored transport preflight. The parent owns the pinned service,
+/// the disposable one-model vault and its sandbox, never the user's daemon.
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "tests/helper_residency.py must first own the loopback listener and loaded GGUF"]
+fn live_cpu_preflight() -> Result<()> {
+    use super::suite;
+    use std::{env, path::PathBuf, process::Command};
+    let field = |name| env::var(name).map_err(|_| Fault::Missing);
+    let root = PathBuf::from(field("RLQ_RESIDENCY_HOME")?);
+    let pid = field("RLQ_RESIDENCY_PID")?
+        .parse::<u32>()
+        .map_err(|_| Fault::Invalid)?;
+    let runner = field("RLQ_RESIDENCY_RUNNER")?
+        .parse::<u32>()
+        .map_err(|_| Fault::Invalid)?;
+    let weight = field("RLQ_RESIDENCY_WEIGHT")?;
+    let model = field("RLQ_RESIDENCY_TAG")?;
+    let digest = field("RLQ_RESIDENCY_DIGEST")?;
+    let mut cpu = CpuOllama::new(&model, &digest, 4096)?;
+    let verify = || {
+        let output = Command::new("/usr/sbin/lsof")
+            .args(["-nP", "-iTCP:11434", "-sTCP:LISTEN", "-Fpn"])
+            .env_clear()
+            .output()
+            .map_err(|_| Fault::Storage)?;
+        let text = std::str::from_utf8(&output.stdout).map_err(|_| Fault::Invalid)?;
+        let mut lines = text.lines();
+        if !output.status.success()
+            || lines.next() != Some(format!("p{pid}").as_str())
+            || !lines.next().is_some_and(|line| line.starts_with('f'))
+            || lines.next() != Some("n127.0.0.1:11434")
+            || lines.next().is_some()
+        {
+            return Err(Fault::Changed);
+        }
+        // The listener and the model runner are distinct processes. Require
+        // the same executable and imported weight mapping at each boundary.
+        let mapped = Command::new("/usr/sbin/lsof")
+            .args(["-a", "-p", &runner.to_string(), "-d", "txt", "-Fn"])
+            .env_clear()
+            .output()
+            .map_err(|_| Fault::Storage)?;
+        let files = std::str::from_utf8(&mapped.stdout).map_err(|_| Fault::Invalid)?;
+        if !mapped.status.success()
+            || !files
+                .lines()
+                .any(|row| row.strip_prefix('n') == Some(&weight))
+            || !files
+                .lines()
+                .any(|row| row == "n/Applications/Ollama.app/Contents/Resources/llama-server")
+        {
+            return Err(Fault::Changed);
+        }
+        Ok(())
+    };
+    let scope = crate::Look::new(root.join("state"), root.join("vault"), true)?;
+    let case = suite()?.into_iter().next().ok_or(Fault::Missing)?;
+    assert_eq!(case.id(), "v1-001");
+    let attempt = case.run(&scope, None, Provider::Ollama, &model, |mut request| {
+        cpu.prepare(&mut request)?;
+        cpu.exchange_guarded(request, &verify)
+    })?;
+    if let Some(error) = attempt.failure {
+        return Err(error);
+    }
+    assert!(attempt.action == Some(json!({"action":"list_models","input":{}})));
+    assert_eq!(attempt.inspections.len(), 1);
+    assert!(matches!(attempt.reply, Some(crate::Reply::Answer { .. })));
+    verify()
 }

@@ -1,4 +1,4 @@
-"""Disposable Mac helper trial. Only --save-and-chat opts into isolated local inference."""
+"""Disposable Mac helper trial. Only --download omits isolated local inference."""
 import hashlib
 import json
 import os
@@ -50,15 +50,16 @@ def verify_saved(root, vault, env, drive):
 
 def main():
     if sys.platform != "darwin" or not __debug__ or sys.argv[1:] not in (
-        ["--download", DIGEST], ["--save-and-chat", DIGEST]
+        ["--download", DIGEST], ["--save-and-chat", DIGEST], ["--cpu-preflight", DIGEST]
     ):
-        raise SystemExit("Requires --download or --save-and-chat followed by the pinned Qwen SHA-256")
+        raise SystemExit("Requires --download, --save-and-chat or --cpu-preflight followed by the pinned Qwen SHA-256")
     if os.environ.get("RELIQUARY_OFFLINE") == "1":
         raise SystemExit("Online review requires offline mode off.")
     if b"RLQ_FIXTURE_PORT" in Path("target/debug/examples/gallery").read_bytes():
         raise SystemExit("Build the ordinary HTTPS gallery first")
     chat = sys.argv[1] == "--save-and-chat"
-    if chat:
+    cpu = sys.argv[1] == "--cpu-preflight"
+    if chat or cpu:
         from contracts.live_ollama import verify
         import live_smollm
         verify()
@@ -72,7 +73,10 @@ def main():
         subprocess.run([root / "preview", root, "--download-qwen", drive],
                        env=env, check=True, timeout=1500)
         model = verify_saved(root, vault, env, drive)
-        if chat:
+        if cpu:
+            import helper_residency
+            helper_residency.exercise(root, model)
+        elif chat:
             live_smollm.exercise(root, model, filename=FILE, pin=(DIGEST, 1280835840), native_import="qwen35")
 
 

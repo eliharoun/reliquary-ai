@@ -370,6 +370,30 @@ scope clears the confirmation and submitting clears the old form. The
 test checks for an empty provider memory list,
 unchanged files and no saved history. This does not qualify a default helper.
 
+### Check the CPU adapter with a real Qwen3.5 model
+
+On Apple silicon, use the same prerequisites and pinned Ollama installation
+as the chat trial. Leave port 11434 free. The following command downloads
+a fresh 1,280,835,840-byte GGUF through the Mac gallery into a disposable
+vault and creates a second copy in the private service.
+
+```sh
+python3 -B tests/gallery_helper_live.py --cpu-preflight aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223
+```
+
+This opt-in test uses the CPU evaluation adapter for case `v1-001`.
+It blocks IOKit opens, sets `GGML_METAL_DEVICES=0` and denies the provider
+read access to the trial vault. It requires one local model with a
+4,096-token context, zero GPU layers and zero provider-reported VRAM.
+It checks the listener, runner executable and mapped weight around each
+exchange. The runner must answer after a single model listing. The test
+unloads the model and checks the original files and private store.
+
+The reported resident memory samples cover the runner before and after the
+case. They cannot establish a peak across a run. This test produces no
+scores, signature or approval. Follow the [CPU campaign instructions](../evals/ask/README.md#automate-a-cpu-trial-on-a-trusted-unix-host)
+for independent monitoring and the full two-candidate evaluation.
+
 ### Check fresh chats with SmolLM2
 
 With the same Mac setup and HTTPS binaries as the Qwen trial, run

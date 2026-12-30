@@ -101,7 +101,7 @@ def second_archive(root, vault, model):
 
 
 @contextmanager
-def isolated_server(home):
+def isolated_server(home, *, cpu_trial=False):
     if not __debug__:
         raise RuntimeError("Smoke checks require assertions")
     verify()
@@ -126,8 +126,14 @@ def isolated_server(home):
 (deny process-exec)
 (allow process-exec (literal (param "BIN")) (literal (param "RUNNER")))
 """
+    if cpu_trial:
+        env["GGML_METAL_DEVICES"] = "0"
+        policy += """(deny iokit-open)
+(deny file-read-data (subpath (param "TRIAL")))
+(allow file-read-data (subpath (param "HOME")))
+"""
     cmd = ["/usr/bin/sandbox-exec", "-D", "BIN=" + BIN, "-D", "RUNNER=" + RUNNER, "-D", "HOME=" + str(home),
-           "-p", policy, BIN, "serve"]
+           "-D", "TRIAL=" + str(home.parent), "-p", policy, BIN, "serve"]
     with subprocess.Popen(cmd, cwd=home, env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True) as server:
         try:
