@@ -8,6 +8,7 @@ import plistlib
 import stat
 import subprocess
 import tempfile
+import threading
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -66,6 +67,80 @@ def check_bundle(app, work):
     assert offline("rlq", "--version").decode().strip() == f"Reliquary AI {info['CFBundleShortVersionString']}"
 
 
+def vault_trial(app, work, saved=None):
+    """Use the installed worker across launches with no checkout or shell environment."""
+    profile = work / "profile"
+    source = work / "Local model"
+    vault = work / "Offline library"
+    payload = b"disposable model" * 1024
+    env = dict(HOME=str(work), RELIQUARY_HOME=str(profile), RELIQUARY_OFFLINE="1",
+               RELIQUARY_LANGUAGE="en", PATH="/usr/bin:/bin")
+    with subprocess.Popen(
+        [app / "Contents/MacOS/gallery"], cwd="/", env=env,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    ) as worker:
+        def send(op, **fields):
+            print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
+            while True:
+                reply = json.loads(worker.stdout.readline())
+                if "event" not in reply:
+                    assert "result" in reply, (op, reply.get("error"))
+                    return reply["result"]
+
+        def apply(op, **fields):
+            plan = send(op, **fields)
+            assert plan["caller"] == "desktop" and plan["offline"] and not plan["network"]
+            send("approve", hash=plan["plan_hash"])
+
+        timer = threading.Timer(60, worker.kill)
+        timer.start()
+        try:
+            if saved is None:
+                assert not send("list")["drives"] and not profile.exists()
+                apply("create", folder=str(work), name=vault.name)
+                # The gallery refreshes its active drive after creation.
+                assert send("list")["collection"]["id"]
+                source.mkdir()
+                original = source / "weights.bin"
+                original.write_bytes(payload)
+                apply("save", folder=str(source), name="cedar")
+                assert original.read_bytes() == payload
+                original.unlink()
+                source.rmdir()
+            collection = send("list")["collection"]
+            drive = collection["id"]
+            model, = collection["models"]
+            identity = (drive, model["id"], model["content_id"])
+            assert saved is None or identity == saved
+
+            def verify(status):
+                assert send("inspectall", drive=drive) == dict(vault_id=drive, checks=[
+                    dict(model_id=model["id"], content_id=model["content_id"], status=status)
+                ])
+                check = subprocess.run(
+                    ["/usr/bin/shasum", "-a", "256", "-c", "SHA256SUMS"],
+                    cwd=copy.parent.parent, env=env, stdin=subprocess.DEVNULL,
+                    capture_output=True, timeout=20,
+                )
+                assert check.returncode == int(status == "damaged")
+                expected = b"OK" if status == "verified" else b"FAILED"
+                assert b"weights.bin: " + expected in check.stdout
+
+            copy, = vault.rglob("weights.bin")
+            assert copy.read_bytes() == payload
+            verify("verified")
+            if saved is not None:
+                copy.write_bytes(b"X" + payload[1:])
+                verify("damaged")
+            worker.stdin.close()
+            assert worker.wait() == 0
+            return identity
+        finally:
+            timer.cancel()
+            if worker.poll() is None:
+                worker.kill()
+
+
 def trial(home):
     apps = home / "Applications"
     apps.mkdir(mode=0o700)
@@ -100,6 +175,7 @@ def trial(home):
     assert list(apps.iterdir()) == [app]
     before = snapshot(app)
     check_bundle(app, work)
+    saved = vault_trial(app, work)
     install(refuse=True)
     assert snapshot(app) == before and list(apps.iterdir()) == [app]
 
@@ -107,6 +183,7 @@ def trial(home):
     moved.parent.mkdir(mode=0o700)
     app.rename(moved)
     check_bundle(moved, work)
+    vault_trial(moved, work, saved)
     app.symlink_to(moved, target_is_directory=True)
     install(refuse=True)
     assert app.is_symlink() and app.readlink() == moved
