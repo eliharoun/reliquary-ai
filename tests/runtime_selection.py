@@ -1,13 +1,15 @@
-"""Signed Mach-O fixtures for selection only. Never execute the programs."""
+"""Signed Mach-O and ELF fixtures for selection only. Never execute the programs."""
 from base64 import b64encode, b64decode
 from engine_add import FIX
 from runtime_inventory import sha, OTHER
 import io
 import json
 import os
+from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 from uuid import UUID
 
@@ -163,7 +165,7 @@ def sizing_reviews(root, vault, public, proof, parent_id, folder, sanitized, can
         assert all(s not in errors for s in forbidden)
 
 
-def signed_tools(root, run, public, signature):
+def mac_tools(root):
     def build(name, source, *imports):
         output=root/name
         flags=["-dynamiclib",f"-Wl,-install_name,@loader_path/{name}"] if name.endswith(".dylib") else []
@@ -183,6 +185,55 @@ def signed_tools(root, run, public, signature):
     }
     roles={"llama-quantize":"quantizer","llama-server":"server","llama-cli":"cli","leaf.dylib":"library",
            "middle.dylib":"library","tool.dylib":"library","LICENSE":"notice"}
+    return data, roles, "macos-arm64-metal", "macos-arm64"
+
+
+def linux_tools(root, machine):
+    # Same freestanding ELF layout as cross_inventory. Only the compiler
+    # and linker run. No ldd, host loader or foreign sysroot is needed.
+    libdir = subprocess.check_output(["rustc", "--print", "target-libdir"], text=True, timeout=15)
+    lld = Path(libdir.strip()).parent / "bin/rust-lld"
+    cpu, loader = {
+        "x86_64": ("x64", "/lib64/ld-linux-x86-64.so.2"),
+        "aarch64": ("arm64", "/lib/ld-linux-aarch64.so.1"),
+    }[machine]
+
+    def build(name, source, dependency=None):
+        obj = root / (name + ".o")
+        subprocess.run(["clang", f"--target={machine}-unknown-linux-gnu", "-x", "c", "-c", "-",
+                        "-ffreestanding", "-fno-stack-protector", "-fPIC", "-o", obj],
+                       input=source, check=True, timeout=25)
+        command = [lld, "-flavor", "gnu", obj, "-o", name, "-rpath", "$ORIGIN"]
+        if name.endswith(".so"):
+            command.extend(["-shared", "-soname", name])
+        else:
+            command.extend(["-pie", "--dynamic-linker", loader, "-e", "start"])
+        if dependency:
+            command.append(dependency)
+        subprocess.run(command, cwd=root, check=True, timeout=25)
+        image = root / name
+        image.chmod(0o600)
+        return image.read_bytes()
+
+    data = {
+        "leaf.so": build("leaf.so", b"int leaf(void){return 1;}"),
+        "middle.so": build("middle.so", b"int leaf(void); int middle(void){return leaf();}", "leaf.so"),
+        "tool.so": build("tool.so", b"int leaf(void); int tool(void){return leaf()+1;}", "leaf.so"),
+        "llama-server": build("llama-server", b"int middle(void); int start(void){return middle();}", "middle.so"),
+        "llama-cli": build("llama-cli", b"int tool(void); int start(void){return tool();}", "tool.so"),
+        "llama-quantize": build("llama-quantize", b"int tool(void); int start(void){return tool()+1;}", "tool.so"),
+        "LICENSE": b"fixture",
+    }
+    roles = {"llama-server": "server", "llama-cli": "cli", "llama-quantize": "quantizer",
+             "leaf.so": "library", "middle.so": "library", "tool.so": "library", "LICENSE": "notice"}
+    return data, roles, f"linux-{cpu}-cpu", f"ubuntu-{cpu}"
+
+
+def signed_tools(root, run, public, signature, *, linux_machine=None):
+    data, roles, target, asset_platform = (
+        linux_tools(root, linux_machine) if linux_machine else mac_tools(root)
+    )
+
     def bundle(files):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.USTAR_FORMAT) as archive:
@@ -193,7 +244,6 @@ def signed_tools(root, run, public, signature):
                 archive.addfile(entry, io.BytesIO(value))
         return buf.getvalue()
     original = bundle(data)
-    target = "macos-arm64-metal"
 
     def sign(path, record):
         raw = json.dumps(record, sort_keys=True).encode()
@@ -209,9 +259,9 @@ def signed_tools(root, run, public, signature):
         sign(source/"source.json", dict(metadata, release=version))
         (source/"source.tar.gz").write_bytes((FIX/"source/source.tar.gz").read_bytes())
         record = json.loads((FIX/"stage/tar.json").read_bytes())
-        asset = f"llama-{version}-bin-macos-arm64.tar.gz"
+        asset = f"llama-{version}-bin-{asset_platform}.tar.gz"
         (folder/asset).write_bytes(body)
-        record.update(release=version, asset=asset, minimum_os=minimum, asset_bytes=len(body),
+        record.update(release=version, asset=asset, target=target, minimum_os=minimum, asset_bytes=len(body),
                       publisher_sha256=sha(body), asset_sha256=sha(body),
                       files=[dict(path=k, role=roles[k], size=len(v),
                                   sha256=sha(v)) for k,v in files.items()])
@@ -222,10 +272,16 @@ def signed_tools(root, run, public, signature):
 
 
 def exercise(root, vault, run, *, budget=False, generation=False):
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    key = Ed25519PrivateKey.generate()
-    public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
-    install, target, (data, roles) = signed_tools(root, run, public, key.sign)
+    machine = os.uname().machine if generation and sys.platform == "linux" else None
+    if machine:
+        from gallery_output import fixture_key
+        _, sign, public = fixture_key()
+    else:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = Ed25519PrivateKey.generate()
+        public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
+        sign = key.sign
+    install, target, (data, roles) = signed_tools(root, run, public, sign, linux_machine=machine)
 
     def check(*opts, code=0, signer=public, where=vault):
         before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
@@ -254,8 +310,9 @@ def exercise(root, vault, run, *, budget=False, generation=False):
         return row
 
     if generation:
-        install("v1.9.0","13.3")
-        install("v1.10.0","13.3")
+        minimum = "22.04" if machine else "13.3"
+        install("v1.9.0", minimum)
+        install("v1.10.0", minimum)
         args=["engines","cache","v1.10.0",target,"--verify-key",public]
         cache=run(*args,"--dry-run")["destination"].split("/")[-1]
         run(*args,"--yes")

@@ -1158,9 +1158,9 @@ removes only the matching empty directories before saving any result. A changed
 directory or unexpected leftover stops cleanup and requires review. Identity
 checks and removal are separate system calls, so this assumes exclusive use of
 the private directories.
-The Apple Silicon `signed_generation_handoff` test uses disposable signed
+The `signed_generation_handoff` test on Apple silicon and Linux x64 and arm64 uses disposable signed
 fixtures to exercise this path with a test-only approval. It never executes
-the fixture server.
+the fixture server. Linux uses freestanding ELF files with separate server and tool dependencies. CI requires an explicit pass for the named test.
 
 The selected code retains a private observation of the verified duplicate. It binds the profile directory, derived cache name, cache and payload directory identities, complete signed file inventory and observed file stamps. Missing cache data permits a space preview only. The watcher verifies that the canonical payload path resolves to that duplicate when binding code paths and checks the cache tree again around spawn. The explicit cache action also binds reuse to the observed files. A byte-identical file replacement requires fresh review.
 

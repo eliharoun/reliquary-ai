@@ -254,8 +254,13 @@ jobs:
           python3 -B tests/window.py
           python3 -B tests/alternative.py
           python3 -B tests/alternative.py --gallery
+          if [[ "$RUNNER_OS" == Linux || ( "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ) ]]; then
+            handoff=supervision::generation::tests::signed_generation_handoff
+            cargo test --offline --locked -p rlq-engine --features gateway-http --lib -- --ignored --exact "$handoff" --color=never > target/handoff.log || { cat target/handoff.log; exit 1; }
+            cat target/handoff.log
+            grep -Fxq "test $handoff ... ok" target/handoff.log
+          fi
           if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]; then
-            cargo test --offline --locked -p rlq-engine --features gateway-http --lib signed_generation_handoff -- --ignored
             cargo test --offline --locked -p rlq-actions --features https --lib diagnostic_consent_binding -- --ignored
             python3 -B tests/gallery_run.py --runtime
             CARGO_NET_OFFLINE=true sh desktop/run --build-only

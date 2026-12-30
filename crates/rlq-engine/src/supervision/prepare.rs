@@ -74,7 +74,13 @@ impl SessionDirs {
 pub struct OfflineDiagnostic(Launch);
 
 impl OfflineDiagnostic {
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(all(
+        test,
+        any(
+            target_arch = "aarch64",
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    ))]
     pub(super) fn into_launch(self) -> Launch {
         self.0
     }
@@ -257,14 +263,26 @@ impl ReviewedChat {
         self.0.prepare(session, comparison::ROUTE).map(ChatLaunch)
     }
 
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(all(
+        test,
+        any(
+            target_arch = "aarch64",
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    ))]
     pub(in crate::supervision) fn fixture(verified: ReviewedDiagnostic) -> Self {
         Self(verified)
     }
 }
 
 impl ChatLaunch {
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(all(
+        test,
+        any(
+            target_arch = "aarch64",
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    ))]
     pub(in crate::supervision) fn into_launch(self) -> Launch {
         self.0
     }
@@ -312,14 +330,26 @@ impl ReviewedComparison {
             .map(ComparisonLaunch)
     }
 
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(all(
+        test,
+        any(
+            target_arch = "aarch64",
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    ))]
     pub(in crate::supervision) fn fixture(verified: ReviewedDiagnostic) -> Self {
         Self(verified)
     }
 }
 
 impl ComparisonLaunch {
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(all(
+        test,
+        any(
+            target_arch = "aarch64",
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    ))]
     pub(in crate::supervision) fn into_launch(self) -> Launch {
         self.0
     }

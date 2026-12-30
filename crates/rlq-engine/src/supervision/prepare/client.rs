@@ -79,7 +79,13 @@ impl ReviewedClient {
         })
     }
 
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(all(
+        test,
+        any(
+            target_arch = "aarch64",
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    ))]
     pub(in crate::supervision) fn fixture(
         inputs: SelectedInputs,
         profile: &Path,
@@ -94,7 +100,9 @@ impl ReviewedClient {
             profile,
             version,
             key,
-            "macos-arm64-metal",
+            owner_release::strict_target((std::env::consts::OS, std::env::consts::ARCH))
+                .ok_or(DENY)?
+                .0,
             release,
         )?;
         Self::checked(verified, profile, client, port)
@@ -102,7 +110,13 @@ impl ReviewedClient {
 }
 
 impl ClientLaunch {
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(all(
+        test,
+        any(
+            target_arch = "aarch64",
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    ))]
     pub(in crate::supervision) fn into_launch(self) -> Launch {
         self.launch
     }

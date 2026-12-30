@@ -123,14 +123,26 @@ fn no_credit_for_ambiguous_or_incomplete_tokens() {
     }
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(
+    target_arch = "aarch64",
+    all(target_os = "linux", target_arch = "x86_64")
+))]
 #[test]
-#[ignore = "requires disposable TLS Hub, fixture CLI, Python cryptography and clang"]
+#[ignore = "requires disposable TLS Hub, fixture CLI, clang and either Node on Linux or cryptography on Mac"]
 fn signed_generation_handoff() -> Result<(), Box<dyn std::error::Error>> {
     use crate::gateway::TextClient;
     use rlq_vault::{disk, layout::Vault};
     use std::{fs, path::Path};
-    let tmp = std::env::temp_dir().canonicalize()?;
+    let (target, _) = owner_release::strict_target((std::env::consts::OS, std::env::consts::ARCH))
+        .ok_or("unsupported handoff target")?;
+    let host = sysinfo::System::os_version().map_err(|_| "missing host OS")?;
+    let library = if cfg!(target_os = "linux") {
+        "leaf.so"
+    } else {
+        "leaf.dylib"
+    };
+    // Session replacement uses rename, so both disposable trees must share a volume.
+    let tmp = Path::new("/tmp").canonicalize()?;
     let name = format!(
         "rlq-generation-{}",
         crate::gateway::secret().map_err(|_| "nonce")?
@@ -203,12 +215,7 @@ print(key,cache)
             &path,
         )?;
         let (candidate, mut code) = crate::archive::stored::selection::select_files(
-            &versions,
-            &home,
-            "macos-arm64-metal",
-            "14.0",
-            key,
-            None,
+            &versions, &home, target, &host, key, None,
         )
         .map_err(|_| "review")?
         .ok_or("runtime")?;
@@ -258,18 +265,16 @@ print(key,cache)
     let release = path.join("engines/llama.cpp/v1.10.0");
     let public = rlq_vault::records::public(key).map_err(|_| "fixture public key")?;
     let signer = rlq_vault::records::digest(public.as_bytes());
-    let manifest =
-        rlq_vault::records::digest(&fs::read(release.join("macos-arm64-metal/engine.json"))?);
+    let manifest = rlq_vault::records::digest(&fs::read(release.join(target).join("engine.json"))?);
     let source = rlq_vault::records::digest(&fs::read(release.join("source.json"))?);
     // Only the test supplies independent pins for the inert build. Production
     // must still refuse it even though the supplied signature verifies.
-    let short = Path::new("/tmp").canonicalize()?;
     let session_name = crate::gateway::secret().map_err(|_| "session")?;
-    let session = short.join(&session_name);
+    let session = tmp.join(&session_name);
     let version = "v1.10.0";
     assert!(ReviewedDiagnostic::review(select()?.0, &state, version, key).is_err());
     let approve = |digest: String| {
-        owner_release::Approved::fixture_metal(
+        owner_release::Approved::fixture_native(
             signer.clone(),
             manifest.clone(),
             source.clone(),
@@ -284,7 +289,7 @@ print(key,cache)
             &state,
             version,
             key,
-            "macos-arm64-metal",
+            target,
             release,
         )?)
     };
@@ -295,7 +300,7 @@ print(key,cache)
     assert!(candidate.cache_verified && candidate.local_space_sufficient && candidate.pinned);
     assert_eq!(candidate.version, version);
     assert!(!session.try_exists()?);
-    let session_dir = Directory::absolute(&short)?.mkdir(&session_name)?;
+    let session_dir = Directory::absolute(&tmp)?.mkdir(&session_name)?;
     session_dir.mkdir("work")?;
     session_dir.mkdir("keys")?;
     // Binding a client prepares one text route. It does not start a
@@ -354,7 +359,7 @@ print(key,cache)
         };
         assert!(client(select()?.0, 0, approve(server.clone())).is_err());
         assert!(client(select()?.0, port, approve("0".repeat(64))).is_err());
-        let wrong_manifest = owner_release::Approved::fixture_metal(
+        let wrong_manifest = owner_release::Approved::fixture_native(
             signer.clone(),
             "0".repeat(64),
             source.clone(),
@@ -392,6 +397,8 @@ print(key,cache)
     }
     let mut spec = decision.bind(&session)?.into_launch();
     assert!(spec.application_offline && spec.routes == [ROUTE]);
+    #[cfg(target_os = "linux")]
+    assert!(!spec.accepted_landlock && !spec.lifecycle_only);
     assert_eq!(spec.payload, payload);
     assert!(spec.code.program().path.is_relative());
     spec.code.bind(&spec.payload)?;
@@ -416,7 +423,7 @@ print(key,cache)
             assert!(current.pinned && current.cache_verified);
             assert!(!current.launch_authorized && !current.loader_verified);
             assert_eq!(current.version, "v1.10.0");
-            assert_eq!(current.target, "macos-arm64-metal");
+            assert_eq!(current.target, target);
             assert_eq!(current.signer, signer);
             assert_eq!(current.manifest_sha256, manifest);
             assert_eq!(current.source_manifest_sha256, source);
@@ -468,11 +475,11 @@ print(key,cache)
     assert_eq!(home.entries()?, before);
     code.verify_cache(&payload)?;
     for item in [
-        "source.json.sig",
-        "macos-arm64-metal/engine.json.sig",
-        "macos-arm64-metal/payload/leaf.dylib",
+        "source.json.sig".to_owned(),
+        format!("{target}/engine.json.sig"),
+        format!("{target}/payload/{library}"),
     ] {
-        let file = release.join(item);
+        let file = release.join(&item);
         let original = fs::read(&file)?;
         let mut changed = original.clone();
         *changed.first_mut().ok_or("empty file")? ^= 1;
@@ -543,7 +550,7 @@ print(key,cache)
     let cache_change = prepare()?;
     let stale_cache = request(approve(server.clone()))?;
     stale_cache.verify()?;
-    let lib = payload.join("leaf.dylib");
+    let lib = payload.join(library);
     let bytes = fs::read(&lib)?;
     fs::write(&lib, &bytes)?;
     assert!(stale_cache.verify().is_err());

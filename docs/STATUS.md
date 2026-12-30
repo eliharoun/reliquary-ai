@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.5 • Exercise signed runtime handoff on Linux x64 and arm64 · 30 December 2026
+
+D781 Both ELF architectures passed static inventory, install and cache checks on Mac. No fixture execution. Apple silicon handoff passed twice including the workflow command. Provider fixtures, YAML and cross-Clippy for Linux x64, Linux arm64 and Intel Mac passed. Shared D780 workspace and static checks passed. Native Linux validation, approved releases and isolation qualification remain pending.
+
 ## 2.5 • Label failed Linux namespace preflights without printing helper output · 30 December 2026
 
 D780 Both Ubuntu 26.04 jobs on 290edcb failed during namespace preflight after refusing the pipe and foreign controller. Redaction test failed before implementation. Eight namespace tests and four Landlock tests passed locally. Workspace 738 passed, 73 ignored. Policy, language, formatting, Clippy, schemas, deny and diff passed. Native diagnosis pending.

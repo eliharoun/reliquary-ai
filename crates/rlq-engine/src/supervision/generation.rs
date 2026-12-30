@@ -263,7 +263,13 @@ impl PendingChat {
 
     /// Blocking finalization for a previously approved run. Repeat the
     /// signed runtime and private cache review under the vault writer.
-    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(all(
+        test,
+        any(
+            target_arch = "aarch64",
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    ))]
     fn save(
         self,
         v: &rlq_vault::layout::Vault,

@@ -325,6 +325,37 @@ impl Approved {
 
 #[cfg(test)]
 impl Approved {
+    #[cfg(all(
+        feature = "gateway-http",
+        any(
+            target_arch = "aarch64",
+            all(target_os = "linux", target_arch = "x86_64")
+        )
+    ))]
+    pub(in crate::supervision) fn fixture_native(
+        signer: String,
+        manifest: String,
+        source: String,
+        server: String,
+        commit: String,
+    ) -> Self {
+        let Some((target, method)) = strict_target((std::env::consts::OS, std::env::consts::ARCH))
+        else {
+            panic!("unsupported test platform")
+        };
+        Self {
+            version: "v1.10.0".into(),
+            commit,
+            developer_team: cfg!(target_os = "macos").then(|| "A1B2C3D4E5".into()),
+            target: target.into(),
+            signer,
+            manifest,
+            source,
+            server,
+            method,
+        }
+    }
+
     pub(in crate::supervision) fn fixture_metal(
         signer: String,
         manifest: String,
