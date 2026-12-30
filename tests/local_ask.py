@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 from delegation import client,approve
+from contracts.cpu_rehearsal import check_format
 
 
 def trial(root,provider,port,inventory,chat):
@@ -82,18 +83,19 @@ def trial(root,provider,port,inventory,chat):
             assert doc.get("format") or doc["response_format"]["type"]=="json_schema"
             ctx=json.loads(doc["messages"][1]["content"])
             if provider == "ollama":
+                check_format(doc["format"], ctx["permitted"])
                 choices = doc["format"]["anyOf"]
                 keys = [tuple(option["required"]) for option in choices]
                 assert ("answer",) in keys and ("question",) in keys
                 assert any("action" in key for key in keys) == bool(ctx["permitted"])
                 if ctx["permitted"]:
-                    action, = [c["properties"]["action"] for c in choices if "action" in c["properties"]]
-                    assert action["enum"] == [tool["action"] for tool in ctx["permitted"]]
+                    actions = [c["properties"]["action"]["const"] for c in choices if "action" in c["properties"]]
+                    assert actions == [tool["action"] for tool in ctx["permitted"]]
                     instruction = doc["messages"][0]["content"]
                     observed = any("result" in row for row in ctx["observations"])
                     assert ("Do not repeat completed checks" in instruction) == observed
                     example = '{"action":"list_models","input":{}}'
-                    assert (example in instruction) == ("list_models" in action["enum"] and not observed)
+                    assert (example in instruction) == ("list_models" in actions and not observed)
                 assert all(option.get("additionalProperties") is False for option in choices)
             assert ctx["request"]=="sentinel" and str(root) not in str(doc)
             requests.append((self.path,ctx))

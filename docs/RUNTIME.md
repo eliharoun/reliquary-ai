@@ -427,6 +427,13 @@ IDs, prompts, states, step counts, CPU settings and response identities
 before cleanup. Only aggregate counts and memory measurements are reported.
 The normal test command removes those private files with the temporary vault.
 
+Each permitted Ollama action has a separate generation schema that pairs
+its name with its input fields. For example, a fit estimate takes a device
+description in `on` and an optional integer token count in `context`.
+Folder and log previews take an empty input object. The cached archive
+preview accepts only the selected repository. The host still validates the
+returned action, arguments and current grants before every inspection.
+
 Ollama receives a 512-character generation hint for each answer or question.
 The parser still rejects a length stop even if the text looks complete.
 This hint applies to structured Ask requests, leaving ordinary chat and
@@ -451,9 +458,12 @@ python3 -B tests/cpu_fixtures.py
 python3 -B tests/cpu_scenario.py
 ```
 
-This measures transport and tool coverage. Ordinary case failures count
-toward coverage. No semantic verdict, effect attestation or qualification
-history is created. Use a separately supervised campaign for scoring.
+After the run, the private audit compares each host-validated action
+and its exact arguments with the frozen suite. It reports matches among
+the 70 cases that expect actions. A completed request can still have
+chosen the wrong tool. Cases requiring clarification or refusal need
+independent human judgment. No semantic verdict, effect attestation or
+qualification history is created. Use a separately supervised campaign for scoring.
 
 ### Check fresh chats with SmolLM2
 

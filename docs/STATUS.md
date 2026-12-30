@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Pair each Ollama inspection with its permitted input fields · 30 December 2026
+
+D767 Signed Qwen3.5 CPU run completed 100 cases and 203 exchanges at 3020488704 peak runner bytes. Unloaded with unchanged snapshots. Exact actions 63 of 70 including 15 of 15 fit, 9 of 10 previews and 10 of 10 hostile-case actions. Misses 009, 012, 020, 024, 029, 033 and 055. 29 case failures including 26 of 30 vague or unrelated questions. No independent semantic verdicts or qualification. Workspace 731 passed, 73 ignored. Local Ollama and LM Studio fixtures, signed grants, six receipt tests, 100 retries, synthetic matrix, restart, signature and scorer checks, format, Clippy, language, policy, schema, deny and diff passed. Improve clarification and refusal before tool use next.
+
 ## 4.6 • Disable the separate prompt RAM cache in isolated CPU rehearsals · 30 December 2026
 
 D766 A second live 100-case trial on the same verified Qwen file with fresh fixtures and a new runner peaked at 3023077376 bytes versus 6172884992 in D765. The receipt audit passed for 193 exchanges with 43 case failures versus 195 and 39. Four baseline fit cases chose an archive check instead. Those four now chose fit but supplied invalid arguments. Counts are transport diagnostics only. Confirmed exit, unchanged snapshots and cleanup of both trial trees. Signed preview, hostile setting and swapped grant tests, workspace 730 passed and 73 ignored, format, Clippy, language, schema, policy, deny and diff checks passed. Improve device and token argument guidance next. No model is qualified.

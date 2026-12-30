@@ -126,8 +126,9 @@ def exercise(root, model, *, rehearsal=False):
                     _, peak, _, _ = finish()
                     assert runner(server, weight)[0] == pid
                 if rehearsal:
-                    from contracts.cpu_rehearsal import audit
-                    exchanges = audit(root / "rehearsal", tag)
+                    from contracts.cpu_rehearsal import summary
+                    exchanges, matched, expected = summary(root / "rehearsal", tag)
+                    print(f"{matched} of {expected} expected actions matched exactly. No semantic verdict.")
                     print(f"100 unscored cases, {exchanges} provider exchanges.")
                 else:
                     print("One inventory inspection through CPU adapter.")

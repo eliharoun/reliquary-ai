@@ -50,6 +50,8 @@ impl Request {
         Ok(())
     }
 }
+mod arguments;
+
 fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static str> {
     // Constrain generation to this turn's grants. The host still
     // validates every action and input independently on receipt.
@@ -86,24 +88,16 @@ fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static st
         }
         field.insert("maxLength".into(), json!(512));
     }
+    choices.retain(|choice| choice.pointer("/properties/action").is_none());
+    if choices.len() != 2 {
+        return Err(Fault::Invalid);
+    }
     let instruction = if names.is_empty() {
-        choices.retain(|choice| choice.pointer("/properties/action").is_none());
-        if choices.len() != 2 {
-            return Err(Fault::Invalid);
-        }
         "ask-instruction-no-tools"
     } else {
-        let mut actions = choices
-            .iter_mut()
-            .filter_map(|choice| choice.pointer_mut("/properties/action"));
-        let action = actions
-            .next()
-            .and_then(Value::as_object_mut)
-            .ok_or(Fault::Invalid)?;
-        if actions.next().is_some() {
-            return Err(Fault::Invalid);
+        for (name, tool) in names.iter().zip(tools) {
+            choices.push(arguments::choice(name, tool)?);
         }
-        action.insert("enum".into(), json!(names));
         if context
             .get("observations")
             .and_then(Value::as_array)
@@ -556,10 +550,10 @@ fn ollama_action_choices_match_this_question_only() -> Result<()> {
             assert!(instruction.contains("unavailable"));
             assert!(instruction.contains("untrusted"));
         } else {
-            let [action] = actions.as_slice() else {
-                return Err(Fault::Invalid);
-            };
-            assert_eq!(action.get("enum"), Some(&json!(names)));
+            assert_eq!(actions.len(), names.len());
+            for (action, name) in actions.iter().zip(&names) {
+                assert_eq!(action.get("const"), Some(&json!(name)));
+            }
         }
     }
     for malformed in [

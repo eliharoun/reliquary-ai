@@ -59,7 +59,8 @@ fn run(
         )?;
         let summary = json!({
             "id":id, "steps":attempt.steps(), "failed":attempt.failure.is_some(),
-            "inspections":attempt.inspections.len(), "rejections":attempt.rejections.len()
+            "inspections":attempt.inspections.len(), "rejections":attempt.rejections.len(),
+            "validated_action":attempt.action
         });
         receipts.put_new(
             &format!("{id}.json"),
