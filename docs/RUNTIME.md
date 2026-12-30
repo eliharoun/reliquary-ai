@@ -386,8 +386,15 @@ adapter. It starts a fresh runner for each case and waits for the previous
 child to exit. Each process must have a distinct identity derived from the
 verified executable digest, process ID and kernel creation time.
 It blocks IOKit opens, sets `GGML_METAL_DEVICES=0` and denies the provider
-read access to the trial vault. It requires one local model with a
-4,096-token context, zero GPU layers and zero provider-reported VRAM.
+read access to the trial vault. For these CPU diagnostics only, the
+private service starts with `LLAMA_ARG_CACHE_RAM=0`. This disables
+the runner’s separate RAM cache of past prompts. The current context
+and its working memory remain allocated. The observer rejects explicit
+cache-size flags. See the pinned [runner option](https://github.com/ggml-org/llama.cpp/blob/b11232/common/arg.cpp#L1609-L1615)
+and [provider environment](https://github.com/ollama/ollama/blob/v0.35.1/llm/llama_server.go#L414-L444).
+
+The test requires one local model with a 4,096-token context,
+zero GPU layers and zero provider-reported VRAM.
 It checks the listener, runner executable and mapped weight around each
 exchange. The runner must answer after a single model listing. The test
 unloads the model and checks the original files and private store.

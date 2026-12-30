@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Disable the separate prompt RAM cache in isolated CPU rehearsals · 30 December 2026
+
+D766 A second live 100-case trial on the same verified Qwen file with fresh fixtures and a new runner peaked at 3023077376 bytes versus 6172884992 in D765. The receipt audit passed for 193 exchanges with 43 case failures versus 195 and 39. Four baseline fit cases chose an archive check instead. Those four now chose fit but supplied invalid arguments. Counts are transport diagnostics only. Confirmed exit, unchanged snapshots and cleanup of both trial trees. Signed preview, hostile setting and swapped grant tests, workspace 730 passed and 73 ignored, format, Clippy, language, schema, policy, deny and diff checks passed. Improve device and token argument guidance next. No model is qualified.
+
 ## 4.6 • Bind live CPU previews to a separate signed fixture vault · 30 December 2026
 
 D765 All 25 scripted fit and preview checks passed offline. Swapped grants were refused. A fresh 100-case Qwen3.5 2B CPU run completed 195 exchanges with a peak of 6172884992 bytes. The runner unloaded and snapshots stayed unchanged. 39 case failures included 11 fit requests conflating device and token count and two failed folder and log previews. No qualification score. Workspace 730 passed, 73 ignored. Format, Clippy, language, schema, policy, deny, diff, fixture setup, scripted grants, synthetic retry audit, six synthetic CPU runs, independent scoring, signature and restart checks passed. Next investigate RAM growth and tool inputs.

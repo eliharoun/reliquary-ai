@@ -13,6 +13,11 @@ from contracts.switch_gallery import LIMIT, SwitchingGallery, identifier
 from gallery_helper_live import DIGEST, FILE
 
 
+def check_cpu_options(args):
+    assert not any(arg.split("=", 1)[0] in ("-cram", "--cache-ram") for arg in args)
+    assert args.count("-ngl") == 1 and args[args.index("-ngl") + 1:][:1] == ["0"]
+
+
 def runner(server, weight):
     own(server)
     pid, = subprocess.check_output(["/usr/bin/pgrep", "-P", str(server.pid)], timeout=5).split()
@@ -24,7 +29,7 @@ def runner(server, weight):
     assert command == RUNNER and int(rss) > 0
     args = subprocess.check_output(
         ["/bin/ps", "-ww", "-p", str(pid), "-o", "command="], timeout=5, text=True).split()
-    assert args.count("-ngl") == 1 and args[args.index("-ngl") + 1:][:1] == ["0"]
+    check_cpu_options(args)
     mapped = subprocess.check_output(
         ["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"], timeout=5, text=True).splitlines()
     assert "n" + RUNNER in mapped and "n" + str(weight) in mapped

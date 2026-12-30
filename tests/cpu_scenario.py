@@ -5,10 +5,25 @@ import subprocess
 import tempfile
 
 from cpu_fixtures import prepare
-from helper_residency import test_binary
+from unittest.mock import patch
+
+from contracts.live_ollama import server_environment
+from helper_residency import check_cpu_options, test_binary
 
 
 def exercise():
+    with patch.dict(os.environ, LLAMA_ARG_CACHE_RAM="8192", GGML_METAL_DEVICES="1"):
+        ordinary = server_environment("home", "models", cpu_trial=False)
+        cpu = server_environment("home", "models", cpu_trial=True)
+    assert "GGML_METAL_DEVICES" not in ordinary and "LLAMA_ARG_CACHE_RAM" not in ordinary
+    assert cpu == dict(ordinary, GGML_METAL_DEVICES="0", LLAMA_ARG_CACHE_RAM="0")
+    check_cpu_options(["-ngl", "0"])
+    for extra in (["--cache-ram", "100"], ["-cram", "1"], ["--cache-ram=64"], ["-ngl", "1"]):
+        try:
+            check_cpu_options(["-ngl", "0", *extra])
+        except AssertionError:
+            continue
+        raise AssertionError("Accepted an overridden CPU trial setting")
     harness = test_binary()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()

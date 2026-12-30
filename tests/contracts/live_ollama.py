@@ -100,6 +100,18 @@ def second_archive(root, vault, model):
     return second, data, archived
 
 
+def server_environment(home, models, *, cpu_trial):
+    env = dict(HOME=str(home), TMPDIR=str(home), PATH="/usr/bin:/bin",
+               OLLAMA_NO_CLOUD="1", OLLAMA_NOPRUNE="1", OLLAMA_MODELS=str(models),
+               OLLAMA_HOST=ADDRESS, OLLAMA_NUM_PARALLEL="1", OLLAMA_MAX_LOADED_MODELS="1")
+    if cpu_trial:
+        env["GGML_METAL_DEVICES"] = "0"
+        # The runner can otherwise retain copies of prior prompt states
+        # independently of the current 4096-token context.
+        env["LLAMA_ARG_CACHE_RAM"] = "0"
+    return env
+
+
 @contextmanager
 def isolated_server(home, *, cpu_trial=False):
     if not __debug__:
@@ -110,9 +122,7 @@ def isolated_server(home, *, cpu_trial=False):
     home.mkdir(mode=0o700)
     models = home / "models"
     models.mkdir(mode=0o700)
-    env = dict(HOME=str(home), TMPDIR=str(home), PATH="/usr/bin:/bin",
-               OLLAMA_NO_CLOUD="1", OLLAMA_NOPRUNE="1", OLLAMA_MODELS=str(models),
-               OLLAMA_HOST=ADDRESS, OLLAMA_NUM_PARALLEL="1", OLLAMA_MAX_LOADED_MODELS="1")
+    env = server_environment(home, models, cpu_trial=cpu_trial)
     # The provider selects an ephemeral loopback port for its child runner.
     policy = """(version 1)
 (allow default)
@@ -127,7 +137,6 @@ def isolated_server(home, *, cpu_trial=False):
 (allow process-exec (literal (param "BIN")) (literal (param "RUNNER")))
 """
     if cpu_trial:
-        env["GGML_METAL_DEVICES"] = "0"
         policy += """(deny iokit-open)
 (deny file-read-data (subpath (param "TRIAL")))
 (allow file-read-data (subpath (param "HOME")))
