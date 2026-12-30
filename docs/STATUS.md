@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Persist CPU trial reservations and reject interrupted campaign reuse · 30 December 2026
+
+D760 Workspace 730 passed, 70 ignored, zero failures. The synthetic CPU service completed 1800 exchanges with all 600 observations and six failing scores retained. A second process refused completed and simulated interrupted histories at reservation, 50 rows and 100 rows without provider traffic. Same-byte replacement, order, interruption, observer failure and independent signature checks passed. Format, Clippy, policy, language, schema and deny passed. Real CPU measurements, hardware and acceptance gates remain pending.
+
 ## 4.6 • Clear spent inventory controls and verify native Qwen follow-up isolation · 30 December 2026
 
 D759 Reproduced a retained checkbox on the detached form. New questions already defaulted to no inventory. Fixed the stale structured Ask fixture and required thinking off for CPU and cached requests. Real Apple silicon Ollama 0.35.1 passed fresh pinned download and verification, 8192-token native inventory lookup, exact ID, Ask again without inspections, native chat, CLI and browser checks, separate unload and unchanged history. Disposable data removed. Native synthetic chat and memory, standalone worker suites, 109 Node tests, bundle, portable, language, policy, rebuilt cached fixture and six signed synthetic CPU runs passed. Synthetic evidence does not qualify a helper.

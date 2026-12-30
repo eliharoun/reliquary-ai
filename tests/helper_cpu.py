@@ -63,12 +63,17 @@ def exercise(root, signed):
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            output = subprocess.check_output([
+            collector = [
                 "cargo", "test", "--offline", "--locked", "-p", "rlq-actions", "--features",
                 "https", "--lib", "brain::evaluation::campaign::tests::loopback_campaign",
-                "--", "--exact", "--ignored"], timeout=600, text=True,
-                env=dict(os.environ, RLQ_CPU_FIXTURE=str(root), RLQ_CPU_MANIFEST=manifest))
-            assert "1 passed" in output
+                "--", "--exact", "--ignored"]
+            fixture = dict(os.environ, RLQ_CPU_FIXTURE=str(root), RLQ_CPU_MANIFEST=manifest)
+            fixture.pop("RLQ_CPU_RESTART_CHECK", None)
+            output = subprocess.check_output(collector, timeout=600, text=True, env=fixture)
+            assert "1 passed" in output and len(calls) == 1800
+            restarted = subprocess.check_output(collector, timeout=120, text=True,
+                env=dict(fixture, RLQ_CPU_RESTART_CHECK="1"))
+            assert "1 passed" in restarted and len(calls) == 1800
         finally:
             server.shutdown()
             thread.join()
@@ -81,6 +86,15 @@ def exercise(root, signed):
     assert len(runs) == 6 and len({r["run_id"] for r in runs}) == 6
     assert all(score(run["trace"])["acceptable"] == 15 for run in runs)
     raw = path.read_bytes()
+    journal = root / "cpu-campaign"
+    assert len(list(journal.iterdir())) == 613
+    assert load(journal / "complete.json") == {"evidence_sha256": sha256(raw).hexdigest()}
+    for slot, run in enumerate(runs, 1):
+        assert load(journal / f"{slot}-committed.json") == run
+        reservation = load(journal / f"{slot}-reserved.json")
+        assert all(reservation[key] == run[key] for key in
+                   ("run_id", "sequence", "content_sha256", "environment"))
+    print("Fresh observer refused completed and interrupted histories without contacting the provider.")
     assert b"Which?" not in raw and b'"acceptable"' not in raw
     print("Six synthetic runs and 1,800 loopback exchanges verified. Neither candidate qualified.")
     if signed:

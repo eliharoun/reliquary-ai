@@ -2,7 +2,9 @@
 //! No vault keys, installation, publication or execution grants live here.
 use super::{collector::collect_with, provider::CpuOllama, *};
 use crate::local::helper_evidence::{score_observed, validate_unsigned};
-use rlq_vault::records;
+mod journal;
+use journal::Journal;
+use rlq_vault::{fsx::Directory, records};
 use std::time::Instant;
 
 /// A catalog pin supplied to the host, never to a candidate.
@@ -59,13 +61,16 @@ impl UnsignedEvaluation {
 }
 
 /// Six complete attempts in catalog order. An interrupted session has no
-/// submit-ready draft. The host retains the original journal independently.
+/// submit-ready draft. Supply the same exclusive, private, host-controlled
+/// parent on restart. The journal never resumes or overwrites an attempt.
+/// The independent observer remains responsible for retention and signing.
 pub fn collect_cpu_trials(
     scope: &Look,
     selected: Option<&str>,
     host: &mut impl CpuHost,
+    parent: &Directory,
 ) -> Result<UnsignedEvaluation> {
-    collect_matrix(scope, selected, host, CpuOllama::exchange_guarded)
+    collect_matrix(scope, selected, host, parent, CpuOllama::exchange_guarded)
 }
 
 fn pins() -> Result<Vec<CpuTrial>> {
@@ -108,10 +113,12 @@ fn collect_matrix(
     scope: &Look,
     selected: Option<&str>,
     host: &mut impl CpuHost,
+    parent: &Directory,
     mut exchange: impl FnMut(&mut CpuOllama, Request, &dyn Fn() -> Result<()>) -> Result<Vec<u8>>,
 ) -> Result<UnsignedEvaluation> {
     scope.require_local_look()?;
     let guard = scope.dialogue_guard()?;
+    let mut journal = Journal::create(parent)?;
     let mut candidates = Vec::new();
     for pin in pins()? {
         guard()?;
@@ -145,6 +152,14 @@ fn collect_matrix(
                 guard()?;
                 host.verify(&target)?;
                 let run_id = uuid::Uuid::now_v7().to_string();
+                let slot = candidates.len() * 3 + history.len() + 1;
+                let reservation = journal.reserve(
+                    slot,
+                    &json!({
+                        "run_id":run_id,"sequence":sequence,"content_sha256":pin.content_sha256,
+                        "installed_bytes":target.installed_bytes,"environment":environment,
+                    }),
+                )?;
                 host.reserve(&target, sequence, &run_id)?;
                 let attempt = (|| {
                     let start = Instant::now();
@@ -155,12 +170,14 @@ fn collect_matrix(
                         Provider::Ollama,
                         &model,
                         host,
+                        |row| journal.observe(slot, row),
                         |mut request, host, scope_check| {
                             provider.prepare(&mut request)?;
                             host.request(&request)?;
                             let verify = || {
                                 guard()?;
                                 scope_check()?;
+                                reservation.verify()?;
                                 host.verify(&target)
                             };
                             verify()?;
@@ -182,13 +199,21 @@ fn collect_matrix(
                     let passed = score_observed(&run)?;
                     guard()?;
                     host.verify(&target)?;
+                    journal.verify()?;
+                    guard()?;
+                    host.verify(&target)?;
                     host.commit(&run, passed)?;
                     Ok(run)
                 })();
                 match attempt {
-                    Ok(run) => history.push(run),
+                    Ok(run) => {
+                        journal.commit(slot, &run)?;
+                        history.push(run);
+                    }
                     Err(error) => {
-                        host.interrupt(&run_id)?;
+                        let interrupted = host.interrupt(&run_id);
+                        journal.interrupt(slot, &run_id)?;
+                        interrupted?;
                         return Err(error);
                     }
                 }
@@ -206,6 +231,8 @@ fn collect_matrix(
     let bytes = serde_json::to_vec(&json!({"version":1,"candidates":candidates}))
         .map_err(|_| Fault::Invalid)?;
     validate_unsigned(&bytes)?;
+    guard()?;
+    journal.finish(&bytes)?;
     guard()?;
     Ok(UnsignedEvaluation(bytes))
 }

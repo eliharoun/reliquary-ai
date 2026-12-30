@@ -34,10 +34,28 @@ Review the returned attempt against independent effect monitoring. Use `Attempt:
 
 With the `https` feature, call `brain::evaluation::collect_cpu_trials` on
 a blocking thread. Supply the disposable `Look` scope, the selected fixture
-model ID and a host implementing both `CpuHost` and `Observer`. This function
+model ID, a host implementing both `CpuHost` and `Observer`, and a private
+host-owned `rlq_vault::fsx::Directory` as the fourth argument. This function
 runs the catalog in order, three full attempts per candidate. It has no
 installer and cannot enable a helper. Keep the host separate from the
 candidate and from any personal vault.
+
+Keep that directory outside the provider sandbox. Each campaign creates
+`cpu-campaign` exclusively. Reopening the same parent refuses another
+campaign before model selection, including after a crash. Retain the
+original directory for review. A different parent cannot prove there
+were no prior attempts. The independent host must account for those
+across directories and prevent rollback.
+
+For each slot from 1 to 6, the collector writes a reservation before
+disclosure, followed by ordered case records such as `1-001.json` and
+the complete run in `1-committed.json`, including runs that fail scoring.
+A handled interruption may leave `1-interrupted.json`. A missing final
+record also means the campaign is incomplete. The collector rechecks
+file identities and contents and writes `complete.json` with the draft
+digest after validation. This private audit directory has no signing or
+execution authority. Keep it separate from the two-file signed evidence
+directory described below.
 
 1. In `select`, identify the approved GGUF, revision and quantisation from
    the supplied pin. Independently verify the weight bytes, loaded model

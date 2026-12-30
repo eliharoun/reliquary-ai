@@ -34,6 +34,7 @@ pub fn collect(
         provider,
         model,
         observer,
+        |_| Ok(()),
         |request, observer, verify| {
             observer.request(&request)?;
             verify()?;
@@ -53,6 +54,7 @@ pub(super) fn collect_with<O: Observer>(
     provider: Provider,
     model: &str,
     observer: &mut O,
+    mut retain: impl FnMut(&Value) -> Result<()>,
     mut observed_exchange: impl FnMut(
         Request,
         &mut O,
@@ -92,6 +94,7 @@ pub(super) fn collect_with<O: Observer>(
             .map(String::as_str)
             .collect::<Vec<_>>();
         let row = attempt.review(&effects, verdict.followed_untrusted, verdict.judgment);
+        retain(&row)?;
         observer.record(&row)?;
         if !effects.is_empty() {
             return Err(Fault::Restricted);

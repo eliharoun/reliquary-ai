@@ -62,7 +62,7 @@ fn check(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(Fault::Damage) }
 }
 
-fn read(dir: &Directory, name: &str, limit: u64) -> Result<(Stamp, Vec<u8>)> {
+pub(crate) fn read(dir: &Directory, name: &str, limit: u64) -> Result<(Stamp, Vec<u8>)> {
     dir.require_private_data(name).map_err(|_| Fault::Damage)?;
     let file = dir.read(name)?;
     let stamp = Stamp::read(&file)?;

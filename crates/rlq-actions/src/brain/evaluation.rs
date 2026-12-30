@@ -331,7 +331,7 @@ mod tests {
         }
         collector::exercise(&look)?;
         #[cfg(feature = "https")]
-        campaign::exercise(&look)?;
+        campaign::exercise(&look, &root)?;
         let cases = suite()?;
         assert_eq!(cases.len(), 100);
         for case in &cases {

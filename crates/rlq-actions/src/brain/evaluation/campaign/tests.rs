@@ -1,7 +1,9 @@
 use super::*;
+use rlq_vault::fsx::Directory;
 
 #[derive(Default)]
 struct Host {
+    selections: usize,
     fixture_manifest: Option<String>,
     reserved: Vec<String>,
     rows: usize,
@@ -46,6 +48,7 @@ impl Observer for Host {
 }
 impl CpuHost for Host {
     fn select(&mut self, pin: &CpuTrial) -> Result<CpuTarget> {
+        self.selections += 1;
         Ok(CpuTarget {
             model: "demo".into(),
             provider_manifest: self
@@ -100,26 +103,98 @@ impl CpuHost for Host {
     }
 }
 
-fn exercise_mode(scope: &Look, host: &mut Host) -> Result<UnsignedEvaluation> {
+fn exercise_mode(
+    scope: &Look,
+    host: &mut Host,
+    directory: &Directory,
+) -> Result<UnsignedEvaluation> {
     let mode = host.failure;
-    let mut inventories = 0;
-    collect_matrix(scope, None, host, |provider, request, verify| {
-        provider.exchange_with(request,verify,|url,body|{
+    let mut inventories = 0_usize;
+    collect_matrix(scope, None, host, directory, |provider, request, verify| {
+        provider.exchange_with(request, verify, |url, body| {
             if url.ends_with("/api/ps") {
                 assert!(body.is_none());
-                inventories+=1;
-                let gpu=u64::from(mode==Some("gpu") && inventories==2);
-                return Ok(json!({"models":[{"name":"demo","model":"demo","digest":"b".repeat(64),
-                    "size":4096,"size_vram":gpu,"context_length":4096,"expires_at":inventories}]}).to_string().into_bytes());
+                inventories += 1;
+                let gpu = u64::from(mode == Some("gpu") && inventories == 2);
+                let inventory = json!({"models":[{
+                    "name":"demo", "model":"demo", "digest":"b".repeat(64),
+                    "size":4096, "size_vram":gpu, "context_length":4096, "expires_at":inventories
+                }]});
+                return Ok(inventory.to_string().into_bytes());
             }
             assert!(url.ends_with("/api/chat") && body.is_some());
-            if mode==Some("cancel"){return Err(Fault::Cancelled);}
-            Ok(json!({"model":"demo","done":true,"message":{"role":"assistant","content":"{\"question\":\"Which?\"}"}}).to_string().into_bytes())
+            // One inventory check on each side of a single prompt per case.
+            let sent = inventories.checked_sub(1).ok_or(Fault::Invalid)? / 2;
+            let attempt = sent / 100 + 1;
+            let journal = directory.child("cpu-campaign")?;
+            journal.read(&format!("{attempt}-reserved.json"))?;
+            let previous = sent % 100;
+            if previous > 0 {
+                journal.read(&format!("{attempt}-{previous:03}.json"))?;
+            }
+            if mode == Some("cancel") {
+                return Err(Fault::Cancelled);
+            }
+            let reply = json!({"model":"demo","done":true,
+                "message":{"role":"assistant","content":r#"{"question":"Which?"}"#}});
+            Ok(reply.to_string().into_bytes())
         })
     })
 }
 
-pub(crate) fn exercise(scope: &Look) -> Result<()> {
+fn persisted(journal: &Directory, name: &str) -> Result<Value> {
+    serde_json::from_reader(std::io::BufReader::new(journal.read(name)?)).map_err(|_| Fault::Damage)
+}
+
+fn refuses_restart(scope: &Look, directory: &Directory) -> Result<()> {
+    let journal = directory.child("cpu-campaign")?;
+    let original = journal.identity();
+    let mut before = journal.entries()?;
+    let mut restart = Host::default();
+    assert!(exercise_mode(scope, &mut restart, directory).is_err());
+    assert_eq!((restart.selections, restart.replies), (0, 0));
+    assert!(restart.reserved.is_empty());
+    let reopened = directory.child("cpu-campaign")?;
+    assert_eq!(original, reopened.identity());
+    let mut after = reopened.entries()?;
+    before.sort();
+    after.sort();
+    assert_eq!(before, after);
+    Ok(())
+}
+
+fn completed(directory: &Directory, host: &Host) -> Result<()> {
+    let journal = directory.child("cpu-campaign")?;
+    assert!(persisted(&journal, "complete.json")?.is_object());
+    for (index, run) in host.attempts.iter().enumerate() {
+        let attempt = index + 1;
+        journal.read(&format!("{attempt}-reserved.json"))?;
+        assert_eq!(
+            &persisted(&journal, &format!("{attempt}-committed.json"))?,
+            run
+        );
+        assert!(
+            journal
+                .read(&format!("{attempt}-interrupted.json"))
+                .is_err()
+        );
+        let rows = run
+            .get("trace")
+            .and_then(Value::as_array)
+            .ok_or(Fault::Damage)?;
+        assert_eq!(rows.len(), 100);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(
+                &persisted(&journal, &format!("{attempt}-{:03}.json", i + 1))?,
+                row
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn exercise(scope: &Look, root: &std::path::Path) -> Result<()> {
+    let root = Directory::absolute(root)?;
     for (failure, expected) in [
         ("weight", Fault::Changed),
         ("gpu", Fault::Restricted),
@@ -131,19 +206,42 @@ pub(crate) fn exercise(scope: &Look) -> Result<()> {
             failure: Some(failure),
             ..Host::default()
         };
-        assert_eq!(exercise_mode(scope, &mut host).err(), Some(expected));
+        let directory = root.mkdir(failure)?;
+        assert_eq!(
+            exercise_mode(scope, &mut host, &directory).err(),
+            Some(expected)
+        );
+        assert_eq!(host.selections, 1);
         assert_eq!(host.releases, 1);
         assert!(host.attempts.is_empty());
         assert_eq!(host.interrupted, failure != "weight");
         assert_eq!(host.replies, usize::from(failure != "weight"));
+        refuses_restart(scope, &directory)?;
+        let journal = directory.child("cpu-campaign")?;
+        assert!(journal.read("complete.json").is_err());
+        assert!(journal.read("1-committed.json").is_err());
+        if failure != "weight" {
+            journal.read("1-reserved.json")?;
+            journal.read("1-interrupted.json")?;
+        }
+        if failure == "storage" {
+            assert_eq!(
+                persisted(&journal, "1-001.json")?.get("id"),
+                Some(&json!("v1-001"))
+            );
+            assert!(journal.read("1-002.json").is_err());
+        }
     }
     let mut host = Host::default();
-    let draft = exercise_mode(scope, &mut host)?;
+    let directory = root.mkdir("completed")?;
+    let draft = exercise_mode(scope, &mut host, &directory)?;
     assert_eq!(
         (host.attempts.len(), host.rows, host.replies, host.releases),
         (6, 600, 600, 2)
     );
     assert!(!host.interrupted);
+    refuses_restart(scope, &directory)?;
+    completed(&directory, &host)?;
     let summary = validate_unsigned(draft.bytes())?;
     assert_eq!(summary.get("ranked_first"), Some(&Value::Null));
     assert_eq!(summary.get("evidence_sha256"), Some(&json!(draft.sha256())));
@@ -186,20 +284,45 @@ for c in doc['candidates']:
 #[test]
 #[ignore = "tests/helper_cpu.py binds the disposable provider and creates a private vault"]
 fn loopback_campaign() -> Result<()> {
-    use rlq_vault::fsx::Directory;
     let root = std::path::PathBuf::from(std::env::var_os("RLQ_CPU_FIXTURE").ok_or(Fault::Missing)?);
     let scope = Look::new(root.join("home"), root.join("drive"), true)?;
     let mut host = Host {
         fixture_manifest: Some(std::env::var("RLQ_CPU_MANIFEST").map_err(|_| Fault::Missing)?),
         ..Host::default()
     };
-    let draft = collect_cpu_trials(&scope, None, &mut host)?;
+    let directory = Directory::absolute(&root)?;
+    if std::env::var_os("RLQ_CPU_RESTART_CHECK").is_some() {
+        refuses_restart(&scope, &directory)?;
+        for count in [0, 50, 100] {
+            refuses_restart(&scope, &directory.child(&format!("partial-{count}"))?)?;
+        }
+        return Ok(());
+    }
+    let draft = collect_cpu_trials(&scope, None, &mut host, &directory)?;
+    // Recreate the three durable prefixes a stopped collector can leave.
+    let source = directory.child("cpu-campaign")?;
+    for count in [0, 50, 100] {
+        let prefix = directory
+            .mkdir(&format!("partial-{count}"))?
+            .mkdir("cpu-campaign")?;
+        for i in 0..=count {
+            let name = if i == 0 {
+                "1-reserved.json".into()
+            } else {
+                format!("1-{i:03}.json")
+            };
+            let (_, bytes) = crate::local::helper_evidence::read(&source, &name, 4 << 20)?;
+            prefix.put_new(&name, &bytes)?;
+        }
+    }
     assert_eq!(
         (host.attempts.len(), host.rows, host.replies, host.releases),
         (6, 600, 600, 2)
     );
     assert!(!host.interrupted);
-    let evidence = Directory::absolute(&root)?.mkdir("evidence")?;
+    completed(&directory, &host)?;
+    refuses_restart(&scope, &directory)?;
+    let evidence = directory.mkdir("evidence")?;
     evidence.put_new("evaluation.json", draft.bytes())?;
     Ok(())
 }
