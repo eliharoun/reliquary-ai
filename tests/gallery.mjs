@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel } from '../desktop/library.mjs'
+import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel,
+  savedRuntimeDrive, packReviewMatches, packReceiptMatches } from '../desktop/library.mjs'
 import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
 import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
 import { approvalPageMatches, clientInstallMatches, clientInstallPhrase, clientInstallReceipt } from '../desktop/jobs.mjs'
@@ -530,6 +531,49 @@ test('a vault check covers every saved copy, grouping problems first without mer
   assert.ok(!inspectAllCurrent(scope, {id:drive, models}))
   assert.equal(inspectAllResults(inspectAllScope(drive, models), reply), null)
   assert.deepEqual(inspectAllResults(scope, reply), report)
+})
+
+test('the runtime offer uses only the reviewed save drive and a full, ordered pack receipt', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const d = {id,path:'/target',free:10000000,trashed:false,purging:false}
+  const active = {...d,id:id.replace('1234','4444'),path:'/active'}
+  const file = {path:'m.bin',size:10,sha256:'3'.repeat(64)}
+  const models = ['org/a','org/b'].map(repo => ({repo,variant:'archive',source:'huggingface',
+    revision:'a'.repeat(40),files:[file]}))
+  const ids = ['aaaa','bbbb'].map(suffix => id.replace('1234',suffix))
+  const items = models.map(({repo,revision,variant}) => ({revision,variant,bytes:10,
+    source_url:'https://huggingface.co/'+repo+'/tree/'+revision, missing:[],licence_review:{summary:'ok'},
+    selected:[{path:file.path,size:file.size,algorithm:'sha256',hash:file.sha256}]}))
+  items[0].reuse = {model_id:ids[0]}
+  const p = {version:1,plan_id:id.replace('1234','cccc'),plan_hash:'1'.repeat(64),caller:'desktop',
+    effect:'costly',destination:d.path,vault_id:id,input:{action:'pack_save',pack:{models}},
+    network:true,offline:false,execution:false,disclosure:false,trust_change:false,permanent:false,
+    pack_items:items,copy_bytes:10,download_bytes:10}
+  const out = {operation_id:p.plan_id,vault_id:id,model_id:null,model_ids:ids,reused_bytes:10}
+  assert.ok(savedRuntimeDrive(d,[active,d],p,out))
+  assert.ok(!savedRuntimeDrive(active,[active,d],p,out))
+  assert.ok(!savedRuntimeDrive(d,[active],p,out))
+  assert.ok(!savedRuntimeDrive(d,[d,{...d}],p,out))
+  for (const patch of [{path:'/moved'},{id:active.id},{free:null},{trashed:true},{purging:true}]) {
+    const changed = {...d,...patch}
+    assert.ok(!savedRuntimeDrive(changed,[changed],p,out))
+  }
+  assert.ok(packReviewMatches(p,d,models))
+  assert.ok(packReceiptMatches(out,p,d,models))
+  for (const change of [{destination:active.path},{vault_id:active.id},{plan_hash:null},{execution:true},
+    {pack_items:items.slice(1)},{pack_items:[...items].reverse()},{copy_bytes:20},{network:false}])
+    assert.ok(!packReviewMatches({...p,...change},d,models))
+  for (const change of [{model_ids:[ids[1]]},{model_ids:[...ids].reverse()},{model_ids:[ids[0],ids[0]]},
+    {operation_id:active.id},{vault_id:active.id},{model_id:ids[0]},{reused_bytes:9},{reused_bytes:21}])
+    assert.ok(!packReceiptMatches({...out,...change},p,d,models))
+  const single = {...p,remote:items[0],input:{action:'hub',repo:models[0].repo,revision:models[0].revision,
+    variant:'archive',expected:[file]},copy_bytes:0,download_bytes:0}
+  delete single.pack_items
+  const receipt = {operation_id:out.operation_id,vault_id:id,model_id:ids[0],reused_bytes:10}
+  assert.ok(packReceiptMatches(receipt,single,d,[models[0]]))
+  assert.ok(!packReceiptMatches(receipt,single,d,[models[1]]))
+  assert.ok(!packReceiptMatches({...receipt,model_id:ids[1]},single,d,[models[0]]))
+  assert.ok(!packReceiptMatches(receipt,single,d,[{...models[0],files:[{...file,sha256:'f'.repeat(64)}]}]))
 })
 
 test('single-model receipts bind the reviewed operation and drive, including resumes and existing seals', () => {
@@ -1485,8 +1529,8 @@ test('runtime selection includes required companions and excludes standalone CUD
   assert.deepEqual(installTargets('other'),[])
 })
 
-test('offline installation ties review to signer, selection, version, archive set and vault', () => {
-  const version = 'v1.2.3', signer = 'a'.repeat(64), drive = 'vault', selection = 'macos-arm64-metal'
+test('offline installation ties review to signer, selection, version, archive set, incremental cost and vault', () => {
+  const version = 'v1.2.3', signer = 'a'.repeat(64), drive = '0193a000-1111-7000-8000-1111ccdd1234', selection = 'macos-arm64-metal'
   const selected = {version, signer, drive, selection}
   const file = (path) => ({path, size:321, sha256:'c'.repeat(64)})
   const source = file('source.tar.gz'), archive = file('macos-arm64-metal/llama-v1.2.3-bin-macos-arm64.tar.gz')
@@ -1494,17 +1538,21 @@ test('offline installation ties review to signer, selection, version, archive se
     staging:'.version-'+'b'.repeat(64)+'.ready', reuse_staged:false, missing_digests:['source.tar.gz']}
   const plan = {input,vault_id:drive,offline:true,caller:'desktop',network:false,execution:false,permanent:false,
     trust_change:true,disclosure:false,effect:'costly',destination:'VAULT/engines/llama.cpp/'+version,
-    copy_bytes:1200,download_bytes:0,files:[source,archive]}
+    version:1,plan_id:drive.replace('1234','abcd'),plan_hash:'f'.repeat(64),created_at:1000,expires_at:2800,
+    copy_bytes:1200,peak_bytes:8192,free_bytes:2**31+8192,download_bytes:0,files:[source,archive]}
   assert.ok(installMatches(plan,selected))
   assert.ok(installMatches({...plan,copy_bytes:0,input:{...input,reuse_staged:true}},selected))
   for (const changes of [{offline:false},{network:true},{execution:true},{permanent:true},{trust_change:false},
     {disclosure:true},{effect:'change'},{vault_id:'other'},{caller:'cli'},{destination:'elsewhere'},
+    {plan_id:drive},{plan_hash:'bad'},{expires_at:3000},{peak_bytes:100},{free_bytes:2**31+8191},
+    {peak_bytes:Number.MAX_SAFE_INTEGER+1},{free_bytes:null},{copy_bytes:1},{deletions:[]},
     {download_bytes:1},{copy_bytes:0},{files:[source]},{files:[source,source]},{files:[source,archive,archive]},
     {files:[source,{...archive,sha256:''}]},{files:[source,file('macos-arm64-metal/../other')]}])
     assert.ok(!installMatches({...plan,...changes},selected))
   for (const changes of [{action:'copy'},{version:'v1.2.4'},{target:'linux-x64-cpu'},{signer:'e'.repeat(64)},
     {all:true},{staging:'other'},{commit:'main'},{missing_digests:['unrelated']},{reuse_staged:true}])
     assert.ok(!installMatches({...plan,input:{...input,...changes}},selected))
+  assert.ok(!installMatches({...plan,copy_bytes:0,peak_bytes:0,input:{...input,reuse_staged:true}},selected))
 })
 
 import { engineRepairState, engineExportMatches } from '../desktop/engine-repair.mjs'

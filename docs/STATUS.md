@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Offer optional offline runtime review after saving models · 29 December 2026
+
+D685 Updated CLI, Mac receipts, pack and installer checks, English copy, runtime guide and fixtures. The native cost test failed before implementation and then matched CLI estimates. Signed offline installation, cancellation, verification, repair, removal, fetch and resume passed. Both focused native source runs passed, including pack reuse and optional offline inventory. The second also tested renderer checks on worker pack receipts. Passed CLI engine_add, 94 Node tests, locked workspace (631 passed, 66 ignored), formatting, Clippy, dependency checks, policy, schema, language and diff checks on Apple silicon. Large previews excluded for space. No production engine launched. Hardware and gates pending.
+
 ## 1.4 • Exercise owner-only Windows inheritance before the first file write · 29 December 2026
 
 D684 Added a portable descriptor test, three Windows-only trials and native commands in ACCEPTANCE.md. Fixed an initial SID type error. Apple silicon workspace passed 631 tests with 66 ignored. Formatting, Clippy, policy, schema, language, diff, workspace and Windows dependency checks passed. Windows MSVC cross-Clippy passed for vault and offline CLI. Verified the library is absent from the production dependency tree. Native Windows permissions, secure profile creation, no-replace promotion and durability remain unproven. Gates remain open.

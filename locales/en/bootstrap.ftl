@@ -998,6 +998,13 @@ conversion-unchecked = Unchecked files. Supply an independent key with --verify-
 conversion-missing = The matching source folder is missing. Verification is unavailable.
 conversion-risk = Confirm the signer independently. This stores private Python, wheel, script and licence files with recovery data. Package compatibility and offline operation remain unverified. No code will run.
 engine-add-risk = Confirm the signing key independently. This stores non-executable data and recovery files. This computer signs and keeps local recovery records, creating a private key if needed. No launch is authorised.
+engine-save-offer =
+    Optional next step. Store a signed runtime on this vault for offline use.
+    Replace VAULT_PATH with the same vault’s absolute path and use a signed runtime folder, its version and an independently verified public key.
+    rlq --offline --vault VAULT_PATH engines add VERSION --from FOLDER --verify-key KEY --dry-run
+    Check the vault ID and additional bytes before giving separate approval. This preview downloads and runs nothing.
+engine-copy-bytes = Additional bytes to copy
+engine-peak-bytes = Estimated additional peak bytes
 engine-commit = Source commit
 engine-archive = Reviewed archive
 engine-missing = No publisher checksum

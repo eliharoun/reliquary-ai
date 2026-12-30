@@ -127,12 +127,43 @@ def exercise(root):
                    env=env,capture_output=True,timeout=45,check=True)
     base = ["engines", "add", version, "--from", source, "--verify-key", KEY]
     args = [*base, "--target", target]
+    vault_id = json.loads((vault/".reliquary/vault.json").read_bytes())["vault_id"]
+    model = root/"sample-model"
+    model.mkdir()
+    (model/"weights.bin").write_bytes(b"archive only")
+    offer = "rlq --offline --vault VAULT_PATH engines add VERSION --from FOLDER --verify-key KEY --dry-run"
+    for mode, approval in [("--plain", "--dry-run"), ("--json", "--yes"), ("--plain", "--yes")]:
+        result = subprocess.run(["target/debug/rlq", "--vault", vault, mode, "add", model, approval],
+                                env=env, capture_output=True, timeout=45, check=True)
+        if mode == "--json":
+            body = json.loads(result.stdout)
+            assert body["data"]["vault_id"] == vault_id
+            message = "\n".join(body["warnings"])
+        else:
+            message = result.stdout.decode()
+        assert message.count(offer) == int(approval == "--yes")
+        if approval == "--yes":
+            assert vault_id in message and "separate approval" in message
+            assert str(root) not in message
+        assert not (vault/"engines").exists()
+
+    def review_bytes(plan):
+        result = subprocess.run(["target/debug/rlq", "--offline", "--vault", vault, "--plain",
+                                 *args, "--dry-run"], env=env, capture_output=True,
+                                timeout=45, check=True)
+        text = result.stdout.decode()
+        assert vault_id in text and offer not in text
+        assert f"Additional bytes to copy  {plan['copy_bytes']}\n" in text
+        assert f"Estimated additional peak bytes  {plan['peak_bytes']}\n" in text
+        assert KEY not in text and str(source) not in text
+
     change_source_during_staging(env, vault, source, args)
     before = snapshot()
     call(*args, status=4)
     call(*base[:-1], OTHER, "--target", target, "--dry-run", status=4)
     call(*base, "--dry-run", status=6)
     plan = call(*args, "--dry-run")
+    review_bytes(plan)
     budget=["save","--plan","250GB","--for","coding","--engine-version",version,
             "--engine-target",target,"--verify-key",KEY]
     external=[*budget,"--engine-from",source]
@@ -188,7 +219,6 @@ def exercise(root):
     assert not entry["verified"] and entry["source"]["recovery_verified"]
     assert entry["inventories"][0]["recovery_verified"]
     catalogue = json.loads((root/"state/drives.json").read_bytes())
-    vault_id = json.loads((vault/".reliquary/vault.json").read_bytes())["vault_id"]
     receipts = catalogue["engine_recovery"][vault_id][version]
     assert set(receipts) == {"source", target}
     assert all(len(value) == 172 for value in receipts.values())
@@ -212,6 +242,7 @@ def exercise(root):
     installed.rename(stage)
     before = snapshot()
     retry = call(*args, "--dry-run")
+    review_bytes(retry)
     staged=call(*external)
     assert staged["engine_bytes"]==retry["peak_bytes"] and staged["engine"]["reuse_staged"]
     assert retry["input"]["reuse_staged"] and retry["copy_bytes"] == 0

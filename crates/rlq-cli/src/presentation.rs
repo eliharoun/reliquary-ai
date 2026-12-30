@@ -256,6 +256,11 @@ fn summary(p: &Plan) -> String {
             staging,
             ..
         } => {
+            if let Some(id) = &p.vault_id {
+                field(&mut rows, "vault-id", id);
+            }
+            field(&mut rows, "engine-copy-bytes", &p.copy_bytes.to_string());
+            field(&mut rows, "engine-peak-bytes", &p.peak_bytes.to_string());
             field(&mut rows, "engine-release", version);
             field(&mut rows, "engine-commit", commit);
             if *reuse_staged {
@@ -687,7 +692,9 @@ fn summary(p: &Plan) -> String {
         omissions(&mut rows, &remote.excluded);
         rows.push(t("archive-only"));
     }
-    if p.remote.is_none() && p.pack_items.is_empty() && p.copy_bytes > 0 {
+    if matches!(p.input, Input::AddEngine { .. }) {
+        field(&mut rows, "selected-files", &p.files.len().to_string());
+    } else if p.remote.is_none() && p.pack_items.is_empty() && p.copy_bytes > 0 {
         field(&mut rows, "copy-size", &size(p.copy_bytes));
         if !p.files.is_empty() {
             field(&mut rows, "selected-files", &p.files.len().to_string());
@@ -755,7 +762,9 @@ fn summary(p: &Plan) -> String {
             rows.push(t("kit-present"));
         }
     }
-    field(&mut rows, "peak-size", &size(p.peak_bytes));
+    if !matches!(p.input, Input::AddEngine { .. }) {
+        field(&mut rows, "peak-size", &size(p.peak_bytes));
+    }
     field(
         &mut rows,
         "remaining-size",

@@ -39,6 +39,7 @@ func smoke(_ host: Host) {
       }
       const inspectReceipt=async(count,name)=>{
         await wait(()=>one('dialog .success')&&one('.openSaved'))
+        if(!one('.savedRuntimeOffer .savedRuntimes'))throw Error('missing optional runtime review')
         click('dialog details summary')
         await wait(()=>one('dialog details pre'))
         const receipt=JSON.parse(one('dialog details pre').textContent)
@@ -884,7 +885,7 @@ func smoke(_ host: Host) {
       await wait(()=>one('.approvePack'))
       if(!one('dialog').innerText.includes('custom')||!one('dialog').innerText.includes('Reuse on Travel'))throw Error('pack reuse')
       click('.approvePack')
-      await wait(()=>one('dialog .success'))
+      await wait(()=>one('dialog .success')&&one('.savedRuntimes'))
       click('dialog .actions button')
       await wait(()=>one('.tile')&&!one('dialog[open]'))
       if(document.querySelectorAll('.tile').length!==5)throw Error('duplicated model')
@@ -914,6 +915,9 @@ func smoke(_ host: Host) {
       if(!one('dialog').textContent.includes('native-sample'))throw Error('library selection')
       click('dialog .primary')
       await wait(()=>one('dialog .success') && one('.openSaved'))
+      click('.savedRuntimes')
+      await wait(()=>one('.installRuntime'))
+      if(one('.runtimeRelease')||one('.approveRuntime'))throw Error('unexpected runtime lookup or approval')
       click('dialog .actions button')
       await wait(()=>document.querySelectorAll('.tile').length===7)
       Array.from(document.querySelectorAll('.model')).find(b=>b.innerText.includes('native-sample')).click()
@@ -953,6 +957,11 @@ func smoke(_ host: Host) {
           Array(observedOperations[start...].prefix(5)) == [op, "approve", "list", "inspect", "runcheck"]
         else { print(observedOperations); exit(10) }
       }
+      guard let saved = observedOperations.lastIndex(of: "import"),
+        observedOperations.filter({ $0 == "engines" }).count == 1,
+        !observedOperations.contains("checkengines"),
+        observedOperations[saved...].filter({ $0 == "approve" }).count == 1
+      else { print(observedOperations); exit(10) }
       print("Native online gallery checks passed")
       exit(0)
     }
@@ -2163,7 +2172,7 @@ func smoke(_ host: Host) {
     } catch { exit(10) }
     check(openRuntimes + """
 
-      const {key,version,target,commit,signer,assets,manifests}=JSON.parse(installation)
+      const {key,version,target,commit,signer,assets,manifests,copy,peak}=JSON.parse(installation)
       if(!one('.runtimeOnline').disabled||!one('.fetchRuntime')?.disabled)
         throw Error('online runtime actions enabled during offline install')
       // This valid but absent drive stops the one authorized submission before
@@ -2222,6 +2231,9 @@ func smoke(_ host: Host) {
         click('.chooseRuntime')
         await wait(()=>one('.approveRuntime'))
         const details=one('dialog').innerText
+        for(const [selector,cost] of [['.runtimeCopyBytes',copy],['.runtimePeakBytes',peak]]){
+          if(!one(selector)?.innerText.includes(String(cost)))throw Error('missing exact runtime cost '+selector)
+        }
         for(const item of [key,version,target,commit,signer,...assets]){
           if(!details.includes(item))throw Error('missing runtime review detail '+item)
         }

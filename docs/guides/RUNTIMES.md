@@ -20,6 +20,10 @@ These advanced commands are for people with independently verified runtime mater
 
 ## Inspect an engine inventory
 
+After saving a model, choose **Review local runtimes** to see what’s already on that drive. This works offline. You can also open the saved model or finish now and come back later. Closing the runtime review leaves the model in place.
+
+If you have signed runtime files, choose **Add signed runtime**. Check the bytes to copy and the peak space needed before approving. A resumed installation may have nothing left to copy and still need space to finish. The peak already includes the copy, so don’t add the two figures together.
+
 **In the Mac app**
 
 1. Connect a vault and choose **Drives → Manage → Local runtimes**. This reads the selected drive offline, including when another vault is open. Folder names are unverified.

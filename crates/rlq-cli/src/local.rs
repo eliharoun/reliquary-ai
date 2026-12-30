@@ -2671,6 +2671,12 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             | Input::PackSave { .. }
     ) {
         warnings.push(t("evidence-offer"));
+        warnings.push(format!(
+            "{}  {}\n{}",
+            t("vault-id"),
+            safe(&result.vault_id),
+            t("engine-save-offer")
+        ));
     }
     Ok((0, success(action, json!(result), &warnings)))
 }

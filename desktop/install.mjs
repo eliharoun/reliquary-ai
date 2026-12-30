@@ -61,11 +61,15 @@ function runtimeInstall(d, download = false, defaults = {}) {
       show()
     })
     if (!plan) return
-    if (!installMatches(plan, {...requestFields, signer: pick.signer})) {
+    const valid = () => drives.includes(d) && d.id === requestFields.drive && !d.trashed && d.free != null &&
+      typeof pick.folder === 'string' && pick.folder.startsWith('/') &&
+      plan.created_at <= Date.now()/1000 && Date.now()/1000 < plan.expires_at &&
+      installMatches(plan, {...requestFields, signer: pick.signer})
+    if (!valid()) {
       await request('cancel', {}, null)
       return problem('PLAN_CHANGED')
     }
-    runtimeInstallReview(d, plan, pick.folder, publicKey, show)
+    runtimeInstallReview(d, plan, pick.folder, publicKey, show, valid)
   })
   choose.classList.add(download ? 'chooseFetch' : 'chooseRuntime')
   show()
@@ -150,18 +154,23 @@ function runtimeFetchReview(d, p, fields, folder, cancel, edit) {
   expireReview(approve, p.expires_at)
 }
 
-function runtimeInstallReview(d, p, folder, key, edit) {
+function runtimeInstallReview(d, p, folder, key, edit, valid) {
   reviewing = true
   const i = p.input
   const approve = primary(i.reuse_staged ? w.finishRuntime : w.storeRuntime, async () => {
-    if (busy || !approve.isConnected) return
+    if (busy || !reviewing || !approve.isConnected || approve.disabled) return
     reviewing = false
+    if (!valid()) {
+      await request('cancel', {}, null)
+      return problem('PLAN_CHANGED')
+    }
     sequence = -1
     operation = { id: p.plan_id, online: false, summary: fact(w.drive, driveInfo(d)) }
     const out = await request('approve', { hash: p.plan_hash, confirmation: i.signer }, w.installingRuntime)
     operation = null
     if (!out) return
-    if (out.operation_id !== p.plan_id || out.vault_id !== d.id) return problem('CHECK_INCOMPLETE')
+    if (out.operation_id !== p.plan_id || out.vault_id !== d.id || out.model_id !== null ||
+      Object.keys(out).length !== 3) return problem('CHECK_INCOMPLETE')
     const verify = primary(w.verifyInstalled, () => runtimeInventory(d, key))
     verify.classList.add('verifyInstalled')
     sheet(w.runtimeInventory, el('div', 'runtimeStored', success(w.runtimeStored)),
@@ -170,12 +179,17 @@ function runtimeInstallReview(d, p, folder, key, edit) {
   })
   approve.classList.add('approveRuntime')
   const missing = new Set(i.missing_digests)
+  const cost = (cls, title, n) => el('div',cls,
+    fact(title,format('spaceRuntimeBytes',{size:bytes(n),exact:n})))
   sheet(w.installReview,
-    fact(w.drive, driveInfo(d)), fact(w.source, folder), fact(w.destination, p.destination),
+    fact(w.drive, driveInfo(d)),
+    cost('runtimeCopyBytes',w.installCopy,p.copy_bytes),
+    cost('runtimePeakBytes',w.installPeak,p.peak_bytes),
+    i.reuse_staged ? el('p','muted',w.installReuseCost) : null,
+    fact(w.available, bytes(p.free_bytes)), el('p', 'muted', w.reserve),
+    fact(w.source, folder), fact(w.destination, p.destination),
     fact(w.runtimeChecked, i.version), fact(w.runtimeCommit, i.commit),
     fact(w.runtimeKey, key), fact(w.installSigner, i.signer),
-    fact(w.installCopy, bytes(p.copy_bytes)), fact(w.peak, bytes(p.peak_bytes)),
-    fact(w.available, bytes(p.free_bytes)), el('p', 'muted', w.reserve),
     i.reuse_staged ? warning(w.installResume) : null,
     i.reuse_staged ? fact(w.installStage, i.staging) : null,
     missing.size ? warning(w.installDigestWarning) : null,

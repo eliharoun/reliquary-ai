@@ -690,6 +690,10 @@ tasks:
             assert originals_snapshot(fixture / "vault", fixture / "local", media) == before
 
         preview_runtime_space("folder")
+        cost = cli(fixture, "engines", "add", version, "--from", media, "--target", target,
+                   "--verify-key", install_key, "--dry-run")
+        assert cost["peak_bytes"] > cost["copy_bytes"] > 0
+        info.update(copy=cost["copy_bytes"], peak=cost["peak_bytes"])
         before_install = originals_snapshot(media)
         subprocess.run(
             [str(root / "preview"), str(output), "--install-runtime", str(media), json.dumps(info)],

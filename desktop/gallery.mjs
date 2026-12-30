@@ -770,6 +770,18 @@ async function reload(drive, next = page, openModel, expectedContent) {
   }
   dismiss()
 }
+function savedRuntimeOffer(d, plan, out, finish) {
+  if (!savedRuntimeDrive(d, drives, plan, out)) return null
+  const open = button(w.savedRuntimes, () => {
+    if (busy || reviewing || !open.isConnected || !dialog.open || afterReceipt !== finish) return
+    if (!savedRuntimeDrive(d, drives, plan, out)) return problem('PLAN_CHANGED')
+    // Keep the receipt's single library refresh when the inventory closes.
+    return runtimeInventory(d)
+  }, 'link savedRuntimes', 'arrow')
+  return el('section','workItem savedRuntimeOffer',
+    el('strong','',w.savedRuntimeTitle),
+    el('p','muted',format('savedRuntimeHint',{drive:label(d)})), open)
+}
 function openSavedButton(drive, model, finish, content) {
   const open = primary(w.openSaved, () => {
     if (busy || !open.isConnected || !dialog.open || afterReceipt !== finish) return
@@ -1353,6 +1365,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper, listedFiles)
       donors ? rescueStats(out) : null,
       b || batch ? el('p', '', donors ? w.checkRecovered : w.copyDone) : null,
       raw(w.technical, out),
+      saving ? savedRuntimeOffer(saveDrive, p, out, finish) : null,
       actions(button(w.done, dismiss), saving ? openSavedButton(target, out.model_id, finish) : null,
         op === 'create' ? receiptKits(out.vault_id, p.destination)
           : b || batch ? receiptKits(d.id, d.path) : null,

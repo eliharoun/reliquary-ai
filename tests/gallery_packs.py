@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+import subprocess
 import tomllib
 
 
@@ -23,6 +24,21 @@ def exercise(send, approve, requests, payloads, server, repo, revision):
 
     def metadata(name):
         return (f"/api/models/{name}/revision/{revision}?blobs=true", None)
+
+    def check_receipt(pack, plan, receipt, drives, target):
+        subprocess.run(["node", "--input-type=module", "-e", """
+            import { packReviewMatches, packReceiptMatches, savedRuntimeDrive } from './desktop/library.mjs'
+            import { readFileSync } from 'node:fs'
+            import assert from 'node:assert/strict'
+            const [models, plan, receipt, drives, target] = JSON.parse(readFileSync(0))
+            const d = drives.find(row => row.id === target)
+            assert.ok(packReviewMatches(plan, d, models))
+            assert.ok(packReceiptMatches(receipt, plan, d, models))
+            assert.ok(savedRuntimeDrive(d, drives, plan, receipt))
+            assert.ok(!savedRuntimeDrive(drives.find(row => row.id !== target), drives, plan, receipt))
+            assert.ok(!packReceiptMatches({...receipt,operation_id:target}, plan, d, models))
+        """], input=json.dumps([pack["models"], plan, receipt, drives, target]),
+                       text=True, check=True, timeout=10)
 
     def export():
         plan = send("packexport", folder=str(folder))
@@ -132,6 +148,7 @@ def exercise(send, approve, requests, payloads, server, repo, revision):
     # Use a different empty vault for the batch. Entry one must survive a
     # changed second source and be independently verified on a fresh review.
     drives = send("list", drive=travel)["drives"]
+    check_receipt(pack, retry, result, drives, travel)
     archive = next(d["id"] for d in drives if d["id"] != travel)
     assert not send("list", drive=archive)["collection"]["models"]
     batch = folder / "two.toml"
@@ -177,6 +194,7 @@ files = [{{ path = "other.bin", size = {len(body)}, sha256 = "{digest}" }}]
     approve(recovery, error="PLAN_USED")
     assert receipt["reused_bytes"] == len(body)
     assert len(set(receipt["model_ids"])) == 2 and receipt["model_ids"][0] == preserved["id"]
+    check_receipt(both, recovery, receipt, drives, archive)
     assert payloads == original + [first, last]
     assert len(send("list", drive=archive)["collection"]["models"]) == 2
     (unchanged,) = send("list", drive=travel)["collection"]["models"]

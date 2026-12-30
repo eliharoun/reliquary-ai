@@ -288,15 +288,24 @@ export function fetchMatches(p, {drive, version, selection, signer, output, resu
 }
 
 export function installMatches(p, {drive, version, selection, signer}) {
-  const i = p.input
+  const i = p?.input
   const targets = installTargets(selection)
   const single = selection !== 'standard' && selection !== 'extended'
+  const id = value => typeof value === 'string' &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)
   if (!targets.length || !stableRuntime(version) || !runtimeDigest(signer) ||
+    !id(drive) || !id(p?.plan_id) || p.plan_id === drive || p.version !== 1 ||
+    !runtimeDigest(p.plan_hash) || !Number.isSafeInteger(p.created_at) || p.created_at <= 0 ||
+    !Number.isSafeInteger(p.expires_at) || p.expires_at !== p.created_at + 1800 ||
+    !Number.isSafeInteger(p.peak_bytes) || p.peak_bytes <= p.copy_bytes ||
+    !Number.isSafeInteger(p.free_bytes) || p.free_bytes < p.peak_bytes + 2 ** 31 ||
+    ['remote','deletions','pack_items','batch','kit','kit_removal','inverse','backup','removal','engine_damage',
+      'adoption','vault_contents','removal_history','evidence_storage','web_retry_bytes'].some(k => k in p) ||
     p.caller !== 'desktop' || p.effect !== 'costly' || p.offline !== true ||
     p.execution !== false || p.network !== false || p.permanent !== false ||
     p.trust_change !== true || p.disclosure !== false || p.download_bytes !== 0 ||
     p.vault_id !== drive || p.destination !== 'VAULT/engines/llama.cpp/' + version ||
-    i?.action !== 'add_engine' || i.version !== version || i.signer !== signer ||
+    i?.action !== 'add_engine' || Object.keys(i).length !== 9 || i.version !== version || i.signer !== signer ||
     !runtimeCommit(i.commit) || i.target !== (single ? selection : null) ||
     i.all !== (selection === 'extended') || !/^\.version-[0-9a-f]{64}\.ready$/.test(i.staging) ||
     !Number.isSafeInteger(p.copy_bytes) || p.copy_bytes < 0 || i.reuse_staged !== (p.copy_bytes === 0) ||
@@ -307,7 +316,10 @@ export function installMatches(p, {drive, version, selection, signer}) {
   for (const file of p.files) {
     if (!runtimeDigest(file?.sha256) || !Number.isSafeInteger(file.size) || file.size <= 0) return false
     const path = file.path
-    if (path === 'source.tar.gz') names.add(path)
+    if (path === 'source.tar.gz') {
+      if (!i.reuse_staged && p.copy_bytes <= file.size) return false
+      names.add(path)
+    }
     else {
       if (typeof path !== 'string') return false
       const [target, name, extra] = path.split('/')

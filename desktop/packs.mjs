@@ -18,8 +18,8 @@ async function openPack() {
   reviewing = true
   const check = (index) => {
     const b = index
-      ? button(w.reviewEntry, () => reviewPack(index), 'link')
-      : primary(w.reviewAllPack, () => reviewPack())
+      ? button(w.reviewEntry, () => reviewPack([pack.models[Number(index)-1]], index), 'link')
+      : primary(w.reviewAllPack, () => reviewPack(pack.models))
     if (!index) b.classList.add('reviewPack')
     b.disabled = offline
     return b
@@ -65,28 +65,40 @@ async function exportPack() {
   expireReview(approve, p.expires_at)
 }
 
-async function reviewPack(index) {
+async function reviewPack(models, index) {
+  if (busy || !reviewing || offline) return
+  const drive = active
   reviewing = false
   const p = await request('reviewpack', index ? { index } : {}, w.pending)
   if (!p) return
+  const valid = () => !offline && drive === active && drives.includes(drive) &&
+    p.created_at <= Date.now()/1000 && Date.now()/1000 < p.expires_at && packReviewMatches(p,drive,models)
+  const changed = async () => {
+    await request('cancel', {}, null)
+    problem('PLAN_CHANGED')
+  }
+  if (!valid()) return changed()
   reviewing = true
   const entries = p.remote ? [p.remote] : p.pack_items
   const approve = primary(format(entries.every((e) => e.reuse) ? 'reuseOn' : 'downloadTo',
     { drive: label(active) }), async () => {
-    if (busy || !approve.isConnected) return
+    if (busy || !reviewing || !approve.isConnected || approve.disabled) return
     reviewing = false
+    if (!valid()) return changed()
     sequence = -1
     operation = { id: p.plan_id, online: true, packCount: entries.length }
     const out = await request('approve', { hash: p.plan_hash }, w.downloading)
     const retained = operation.retained
     operation = null
     if (!out) return
-    sheet(w.starterPacks, success(format('savedOk', { drive: label(active) })),
+    if (!packReceiptMatches(out,p,drive,models)) return problem('CHECK_INCOMPLETE')
+    const finish = () => reload(drive.id, 'models')
+    sheet(w.starterPacks, success(format('savedOk', { drive: label(drive) })),
       fact(w.receipt, out.operation_id),
       ...entries.map((entry) => el('p', 'workItem', safe(entry.source_url))),
       retained ? warning(retained) : null,
-      raw(w.technical, out), actions(button(w.done, dismiss)))
-    afterReceipt = () => reload(active.id, 'models')
+      raw(w.technical, out), savedRuntimeOffer(drive,p,out,finish), actions(button(w.done, dismiss)))
+    afterReceipt = finish
   })
   approve.classList.add('approvePack')
   sheet(w.reviewDownload,

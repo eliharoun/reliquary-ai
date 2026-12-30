@@ -103,6 +103,74 @@ export function savedReceiptMatches(out, plan, driveID, alternativeReview) {
     (!('reuse' in remote) || remote.reuse?.model_id === out.model_id && out.reused_bytes === remote.bytes)
 }
 
+// Use the reviewed destination, which can differ from the open library.
+export function savedRuntimeDrive(d, drives, plan, out) {
+  return savedID(d?.id) && drives.includes(d) && drives.filter(row => row.id === d.id).length === 1 &&
+    d.trashed === false && d.purging === false && Number.isSafeInteger(d.free) && d.free >= 0 &&
+    typeof d.path === 'string' && d.path.startsWith('/') && plan?.destination === d.path &&
+    plan.vault_id === d.id && out?.vault_id === d.id && savedID(plan.plan_id) &&
+    out.operation_id === plan.plan_id
+}
+
+export function packReviewMatches(p,d,models) {
+  const single = models?.length === 1
+  const input = p?.input
+  if (!Array.isArray(models) || !models.length || models.length > 128 || !savedID(d?.id) ||
+    p?.vault_id !== d.id || p.destination !== d.path || p.version !== 1 || !savedID(p.plan_id) ||
+    typeof p.plan_hash !== 'string' || !/^[a-f0-9]{64}$/.test(p.plan_hash) ||
+    p.caller !== 'desktop' || p.effect !== 'costly' || p.network !== true || p.offline !== false ||
+    p.execution !== false || p.permanent !== false || p.disclosure !== false || p.trust_change !== false ||
+    ['deletions','batch','kit','inverse','backup','removal','engine_damage','adoption','web_retry_bytes']
+      .some(key => key in p) || input?.action !== (single ? 'hub' : 'pack_save') ||
+    (single ? ('pack_items' in p || 'use_hf_token' in input || 'cached_token' in input)
+      : ('remote' in p || !Array.isArray(input.pack?.models) || input.pack.models.length !== models.length)))
+    return false
+  const entries = single ? [p.remote] : p.pack_items
+  if (!Array.isArray(entries) || entries.length !== models.length) return false
+  let download = 0
+  for (const [index,m] of models.entries()) {
+    const r = entries[index], source = single ? input : input.pack.models[index]
+    const expected = single ? input.expected : source?.files
+    if (m?.source !== 'huggingface' || source?.repo !== m.repo || source.revision !== m.revision ||
+      source.variant !== m.variant || r?.variant !== m.variant || r.revision !== m.revision ||
+      r.source_url !== 'https://huggingface.co/'+m.repo+'/tree/'+m.revision ||
+      !Array.isArray(r.missing) || typeof r.licence_review?.summary !== 'string' ||
+      !Array.isArray(m.files) || !m.files.length || !Array.isArray(expected) ||
+      expected.length !== m.files.length || !Array.isArray(r.selected) || r.selected.length !== m.files.length ||
+      ('reuse' in r && !savedID(r.reuse?.model_id))) return false
+    let total = 0
+    const selected = new Map(r.selected.map(file => [file?.path,file]))
+    for (const [n,file] of m.files.entries()) {
+      const item = selected.get(file?.path), pinned = expected[n]
+      if (!item || !pinned || !selected.delete(file.path) || pinned.path !== file.path ||
+        !Number.isSafeInteger(file.size) || file.size < 0 || file.size !== item.size ||
+        pinned.size !== file.size || pinned.sha256 !== file.sha256 ||
+        !['sha256','git-blob-sha1','git-blob-sha256'].includes(item.algorithm) ||
+        (item.algorithm === 'sha256' && item.hash !== file.sha256)) return false
+      total += file.size
+    }
+    if (!Number.isSafeInteger(total) || total !== r.bytes) return false
+    if (!r.reuse) download += total
+  }
+  return Number.isSafeInteger(download) && download === p.copy_bytes && download === p.download_bytes
+}
+
+export function packReceiptMatches(out,p,d,models) {
+  if (!packReviewMatches(p,d,models)) return false
+  if (models.length === 1) return savedReceiptMatches(out,p,d.id)
+  if (out?.operation_id !== p.plan_id || out.vault_id !== d.id || out.model_id !== null ||
+    !Array.isArray(out.model_ids) || out.model_ids.length !== models.length ||
+    !out.model_ids.every(savedID) || new Set(out.model_ids).size !== models.length ||
+    Object.keys(out).length !== 5 || !Number.isSafeInteger(out.reused_bytes)) return false
+  let reused = 0
+  for (const [index,item] of p.pack_items.entries()) {
+    if (!item.reuse) continue
+    if (item.reuse.model_id !== out.model_ids[index]) return false
+    reused += item.bytes
+  }
+  return out.reused_bytes >= reused && out.reused_bytes <= reused + p.download_bytes
+}
+
 export function savedModel(rows, modelID) {
   if (!savedID(modelID) || !Array.isArray(rows)) return null
   let selected = null
