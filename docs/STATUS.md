@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.5 • Require a matching private worker refusal on hosts denying UID mapping · 30 December 2026
+
+D783 Run 52770169614 reported uid_map EPERM on both Ubuntu 26.04 architectures. Both 24.04 baseline jobs passed without namespace coverage. Two new tests failed before implementation. Ten portable namespace tests and four Landlock tests passed. Shared D782 workspace and static checks passed. Native denial confirmation and successful namespace qualification are separate pending results.
+
 ## 2.5 • Verify signed diagnostic and comparison consent on both Ubuntu architectures · 30 December 2026
 
 D782 Apple silicon passed all three signed handoffs and refused the unqualified comparison before consent with no writes or prompts. Offline cross-Clippy passed for Intel Mac and both Linux targets. Linux HTTPS cross-check stopped at missing aarch64-linux-gnu-gcc in aws-lc-sys. Workspace 738 passed and 73 ignored. Workflow parsing, formatting, Clippy, policy, language, schemas, dependency checks and diff passed. Native Linux HTTPS and approved live runtime trials remain pending.

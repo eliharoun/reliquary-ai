@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import isolation_linux as checks
 
@@ -15,6 +15,7 @@ ACCESS = b"  --landlock-access <access>\n"
 RULE = b"  --landlock-rule <rule>\n"
 HELP = BASE + ACCESS + RULE
 DENIED = b"unshare: unshare failed: Operation not permitted\n"
+MAP_DENIED = b"unshare: write failed /proc/self/uid_map: Operation not permitted\n"
 COMMANDS = [
     ["/usr/bin/setpriv", "--help"],
     ["/usr/bin/unshare", "--user", "--map-current-user", "--net", "--", "/usr/bin/setpriv", "--help"],
@@ -53,19 +54,21 @@ class NamespaceTests(unittest.TestCase):
               patch("linux_landlock.run_cases") as run,
               patch.object(checks, "namespace_blocker") as probe,
               redirect_stdout(io.StringIO()) as output):
+            confirm = Mock()
             probe.return_value = "fixture unsupported"
-            self.assertFalse(checks.ci_namespace_ready())
+            self.assertFalse(checks.ci_namespace_ready(confirm))
             self.assertIn("::warning::SKIPPED", output.getvalue())
             run.assert_not_called()
             probe.return_value = None
-            self.assertTrue(checks.ci_namespace_ready())
+            self.assertTrue(checks.ci_namespace_ready(confirm))
             run.assert_called_once_with(4, (("supervision::tests::linux_namespace_launch", 3),))
             run.side_effect = SystemExit("watcher failed")
             with self.assertRaises(SystemExit):
-                checks.ci_namespace_ready()
+                checks.ci_namespace_ready(confirm)
             probe.side_effect = RuntimeError("unknown")
             with self.assertRaises(RuntimeError):
-                checks.ci_namespace_ready()
+                checks.ci_namespace_ready(confirm)
+            confirm.assert_not_called()
 
     def test_controller_requires_silent_refusal(self):
         with tempfile.TemporaryDirectory() as cwd:
@@ -120,11 +123,62 @@ class NamespaceTests(unittest.TestCase):
             self.assertEqual(str(failure.exception),
                              f"Namespace preflight failed (exit 1, stdout changed, {label})")
 
+    def test_mapping_denial_needs_an_identical_private_worker_refusal(self):
+        refusal = result(b"", 1, MAP_DENIED)
+        self.assertEqual(self.probe(8, result(), refusal), checks.MAPPING_DENIED)
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            program = ["/worker", "--runtime-network-probe"]
+            control = cwd.parent / "control"
+            with (patch.object(checks, "namespace_tool", return_value=["/helper"]) as tool,
+                  patch.object(checks.subprocess, "run", return_value=refusal) as run,
+                  patch.object(checks.select, "select", return_value=([], [], [])) as observed):
+                def verify():
+                    checks.confirm_mapping_denial(program, control, cwd, [], b"ports")
+                verify()
+                tool.assert_called_once_with(program[0], control)
+                self.assertEqual(run.call_args.args[0], ["/helper", *program])
+                self.assertEqual(run.call_args.kwargs["input"], b"ports")
+                self.assertEqual(run.call_args.kwargs["env"], {"LC_ALL": "C"})
+                self.assertTrue(run.call_args.kwargs["close_fds"])
+                for mismatch in (result(b""), result(b"", 1), result(b"", 1, DENIED),
+                                 result(b"x", 1, MAP_DENIED), result(b"", 2, MAP_DENIED)):
+                    run.return_value = mismatch
+                    with self.assertRaises(RuntimeError):
+                        verify()
+                run.return_value = refusal
+                observed.return_value = ([1], [], [])
+                with self.assertRaises(RuntimeError):
+                    verify()
+                observed.return_value = ([], [], [])
+                (cwd / "unexpected").touch()
+                with self.assertRaises(RuntimeError):
+                    verify()
+
+    def test_ci_mapping_denial_requires_confirmation_before_warning(self):
+        confirm = Mock(side_effect=RuntimeError("inconsistent"))
+        with (patch("linux_landlock.kernel_abi", return_value=8),
+              patch("linux_landlock.run_cases") as run,
+              patch.object(checks, "namespace_blocker", return_value=checks.MAPPING_DENIED),
+              redirect_stdout(io.StringIO()) as output):
+            with self.assertRaises(RuntimeError):
+                checks.ci_namespace_ready(confirm)
+            self.assertEqual(output.getvalue(), "")
+            confirm.side_effect = None
+            self.assertFalse(checks.ci_namespace_ready(confirm))
+            self.assertIn("::warning::SKIPPED", output.getvalue())
+            self.assertEqual(confirm.call_count, 2)
+            run.assert_not_called()
+
     def test_only_exact_policy_denial_can_skip(self):
         for second in (
             result(b""), result(HELP.rstrip()), result(BASE), result(stderr=b"warning\n"),
             result(b"", 1), result(b"", 2, DENIED), result(b"", 0, DENIED), result(HELP, 1, DENIED),
             result(b"", 1, DENIED.rstrip()), result(b"", 1, DENIED + b"another error\n"),
+            result(b"", 2, MAP_DENIED), result(HELP, 1, MAP_DENIED),
+            result(b"", 1, MAP_DENIED + b"warning\n"),
+            result(b"", 1, MAP_DENIED.replace(b"uid_map", b"gid_map")),
             result(b"", 1, b"unshare: unshare failed: Permission denied\n"),
         ):
             with self.subTest(second=second), self.assertRaises(RuntimeError):

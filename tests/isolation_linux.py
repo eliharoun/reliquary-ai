@@ -39,6 +39,14 @@ def namespace_diagnostic(stderr):
     return "unknown"
 
 
+MAPPING_DENIED = "current user ID mapping denied"
+
+
+def uid_map_refused(result):
+    return (result.returncode == 1 and not result.stdout
+            and result.stderr == b"unshare: write failed /proc/self/uid_map: Operation not permitted\n")
+
+
 def namespace_blocker(abi):
     """CI capability selection only. A failed worker is never an unsupported host."""
     if abi < 3:
@@ -64,6 +72,8 @@ def namespace_blocker(abi):
     if (trial.returncode == 1 and not trial.stdout
             and trial.stderr == b"unshare: unshare failed: Operation not permitted\n"):
         return "user and network namespace creation denied"
+    if uid_map_refused(trial):
+        return MAPPING_DENIED
     if trial.returncode or trial.stderr or trial.stdout != result.stdout:
         output = "empty" if not trial.stdout else "matched" if trial.stdout == result.stdout else "changed"
         label = namespace_diagnostic(trial.stderr)
@@ -187,10 +197,22 @@ def foreign_landlock_controller(program, cwd, listeners, request):
         assert not select.select(listeners, [], [], 0.1)[0]
 
 
-def ci_namespace_ready():
+def confirm_mapping_denial(program, control, cwd, listeners, ports):
+    # Exercise the full restricted invocation. An ordinary worker refusal
+    # (exit 1 without the exact mapping diagnostic) is not sufficient.
+    command = namespace_tool(program[0], control) + program
+    result = subprocess.run(command, cwd=cwd, env={"LC_ALL": "C"}, input=ports,
+                            capture_output=True, timeout=4, close_fds=True)
+    if not uid_map_refused(result) or any(cwd.iterdir()) or select.select(listeners, [], [], 0.1)[0]:
+        raise RuntimeError("Private worker did not confirm the namespace mapping denial")
+
+
+def ci_namespace_ready(confirm):
     from linux_landlock import kernel_abi, run_cases
     abi = kernel_abi()
     blocker = namespace_blocker(abi)
+    if blocker == MAPPING_DENIED:
+        confirm()
     if blocker:
         print(f"::warning::SKIPPED Linux namespace worker and watcher. {blocker}. "
               "Qualification remains blocked.", flush=True)
@@ -233,7 +255,8 @@ def main(*, ci=False):
         foreign_landlock_controller(program, cwd, listeners, bytes([0]) + ports)
         trial([], ports, 1)
         print("Unrestricted pipe and foreign controller refused. Loopback controls quiet.", flush=True)
-        if ci and not ci_namespace_ready():
+        if ci and not ci_namespace_ready(
+                lambda: confirm_mapping_denial(program, control, cwd, listeners, ports)):
             return
         tool = namespace_tool(program[0], control)
         trial(tool, ports, 1)
