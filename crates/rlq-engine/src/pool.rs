@@ -401,6 +401,38 @@ impl Decision {
 /// Emit only on an already accepted SSE response, never for a JSON request.
 pub const EVENT_STREAM_HEARTBEAT: &[u8] = b": keep-alive\n\n";
 #[test]
+fn gateway_idle_clock_starts_after_the_last_active_reply() {
+    for minutes in [1, 10, 1440] {
+        let mut pool = Pool::new(8, 2);
+        let idle = Duration::from_secs(minutes * 60);
+        if minutes != 10 {
+            pool.set_timeout(idle);
+        }
+        let now = Instant::now();
+        let request = |id| Request {
+            id,
+            content: "a".into(),
+            runtime: "cpu".into(),
+            context: 512,
+            bytes: 8,
+            parallelism: 2,
+        };
+        assert_eq!(pool.submit(request(1), now), Decision::Start);
+        assert!(pool.ready("a", 1));
+        assert_eq!(pool.submit(request(2), now), Decision::Serve);
+        pool.finish(1, now);
+        let end = now + idle + Duration::from_secs(1);
+        assert_eq!(pool.expire(end), Decision::Queued);
+        pool.finish(2, end);
+        assert_eq!(
+            pool.expire(end + idle - Duration::from_nanos(1)),
+            Decision::Queued
+        );
+        assert_eq!(pool.expire(end + idle), Decision::Stop("a".into()));
+    }
+}
+
+#[test]
 fn f27_idle_order_and_backend_change() {
     use Decision::*;
     let mut p = Pool::new(20, 4);

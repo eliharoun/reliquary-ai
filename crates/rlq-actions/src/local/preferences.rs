@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 struct Preferences {
     default_vault: Option<String>,
     port: Option<u16>,
+    idle_minutes: Option<u16>,
     history: Option<bool>,
 }
 
@@ -15,7 +16,7 @@ fn parse(text: &str) -> Result<Preferences> {
     if let Some(id) = &pref.default_vault {
         records::id(id).map_err(|_| Fault::Invalid)?;
     }
-    if pref.port == Some(0) {
+    if pref.port == Some(0) || !valid_idle(pref.idle_minutes) {
         return Err(Fault::Invalid);
     }
     Ok(pref)
@@ -25,6 +26,9 @@ pub(super) fn read(local: &Directory) -> Result<Option<String>> {
 }
 fn config(local: &Directory) -> Result<Preferences> {
     parse(local.local_config()?.as_deref().unwrap_or_default())
+}
+pub(super) fn idle_minutes(local: &Directory) -> Result<Option<u16>> {
+    Ok(config(local)?.idle_minutes)
 }
 pub(super) fn port(local: &Directory) -> Result<Option<u16>> {
     Ok(config(local)?.port)
@@ -40,7 +44,7 @@ pub fn settings(home: &Path) -> Result<Value> {
     Ok(view(read_catalogue(&local)?, config(&local)?))
 }
 fn view(c: Catalogue, pref: Preferences) -> Value {
-    json!({"history":pref.history.unwrap_or(false),"port":pref.port.unwrap_or(DEFAULT_PORT),"default_vault":pref.default_vault,"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices,"source_alerts":c.source_alerts.keys().collect::<Vec<_>>()})
+    json!({"idle_minutes":pref.idle_minutes.unwrap_or(DEFAULT_IDLE_MINUTES),"idle_custom":pref.idle_minutes.is_some(),"history":pref.history.unwrap_or(false),"port":pref.port.unwrap_or(DEFAULT_PORT),"default_vault":pref.default_vault,"high":c.high,"goals":c.goals,"wishes":c.wishes,"notices":c.notices,"source_alerts":c.source_alerts.keys().collect::<Vec<_>>()})
 }
 
 // Preserve comments and blank lines. Unknown fields and multi-line assignments
@@ -56,6 +60,7 @@ fn edit(old: &str, desired: &Preferences, input: &Input) -> Result<String> {
         let parsed = parse(line)?;
         let replacing = match input {
             Input::ChatHistory { .. } => parsed.history.is_some(),
+            Input::GatewayIdle { .. } => parsed.idle_minutes.is_some(),
             Input::GatewayPort { .. } => parsed.port.is_some(),
             Input::DefaultVault { .. } => parsed.default_vault.is_some(),
             _ => return Err(Fault::Invalid),
@@ -71,6 +76,10 @@ fn edit(old: &str, desired: &Preferences, input: &Input) -> Result<String> {
         desired
             .history
             .map(|enabled| format!("history = {enabled}\n"))
+    } else if matches!(input, Input::GatewayIdle { .. }) {
+        desired
+            .idle_minutes
+            .map(|n| format!("idle_minutes = {n}\n"))
     } else if matches!(input, Input::GatewayPort { .. }) {
         desired.port.map(|p| format!("port = {p}\n"))
     } else {
@@ -98,6 +107,7 @@ pub(super) struct Change {
     before: Option<String>,
     after: String,
     port: Option<PortTransition>,
+    idle_minutes: Option<IdleTransition>,
     chat_history: Option<HistoryTransition>,
     previous: Option<String>,
     current: Option<String>,
@@ -159,6 +169,19 @@ impl Context {
                 .unwrap_or(DEFAULT_PORT)),
         }
     }
+    pub fn idle_input(value: &str) -> Result<Input> {
+        let minutes = match value {
+            "default" => None,
+            _ => {
+                let n = value.parse::<u16>().map_err(|_| Fault::Invalid)?;
+                if !valid_idle(Some(n)) || n.to_string() != value {
+                    return Err(Fault::Invalid);
+                }
+                Some(n)
+            }
+        };
+        Ok(Input::GatewayIdle { minutes })
+    }
     pub fn port_input(value: &str) -> Result<Input> {
         let port = match value {
             "default" => None,
@@ -196,6 +219,7 @@ impl Context {
         let old = before.as_deref().unwrap_or_default();
         let mut parsed = parse(old)?;
         let mut chat_history = None;
+        let mut idle_minutes = None;
         let (previous, current, port) = match input {
             Input::ChatHistory { enabled } => {
                 if *enabled == parsed.history {
@@ -206,6 +230,17 @@ impl Context {
                     current: *enabled,
                 });
                 parsed.history = *enabled;
+                (None, None, None)
+            }
+            Input::GatewayIdle { minutes } => {
+                if !valid_idle(*minutes) || *minutes == parsed.idle_minutes {
+                    return Err(Fault::Invalid);
+                }
+                idle_minutes = Some(IdleTransition {
+                    previous: parsed.idle_minutes,
+                    current: *minutes,
+                });
+                parsed.idle_minutes = *minutes;
                 (None, None, None)
             }
             Input::GatewayPort { port } => {
@@ -259,6 +294,7 @@ impl Context {
             previous,
             current,
             port,
+            idle_minutes,
             chat_history,
         })
     }
@@ -271,6 +307,9 @@ impl Preferences {
             "port": self.port.unwrap_or(DEFAULT_PORT),
             "port_custom": self.port.is_some(),
             "default_port": DEFAULT_PORT,
+            "idle_minutes": self.idle_minutes.unwrap_or(DEFAULT_IDLE_MINUTES),
+            "idle_custom": self.idle_minutes.is_some(),
+            "default_idle_minutes": DEFAULT_IDLE_MINUTES,
         })
     }
 }
@@ -292,6 +331,7 @@ impl Change {
         let id = records::id(&self.scope).map_err(|_| Fault::Changed)?;
         let pending = PendingDefault {
             port: self.port,
+            idle_minutes: self.idle_minutes,
             chat_history: self.chat_history,
             operation: plan.plan_id.clone(),
             receipt: plan.plan_hash.clone(),
@@ -335,7 +375,27 @@ pub(super) fn reconcile(c: &mut Catalogue, local: &Directory) -> Result<()> {
     let raw = local.local_config()?;
     let actual = digest(&raw)?;
     let value = parse(raw.as_deref().unwrap_or_default())?;
-    let (inverse, action) = if let Some(HistoryTransition { previous, current }) = p.chat_history {
+    let (inverse, action) = if let Some(IdleTransition { previous, current }) = p.idle_minutes {
+        if p.previous.is_some()
+            || p.current.is_some()
+            || p.port.is_some()
+            || p.chat_history.is_some()
+            || previous == current
+            || !valid_idle(previous)
+            || !valid_idle(current)
+        {
+            return Err(Fault::Damage);
+        }
+        if actual == p.before && value.idle_minutes == previous {
+            return Ok(());
+        }
+        if actual != p.after || raw.is_none() || value.idle_minutes != current {
+            return Err(Fault::Changed);
+        }
+        c.inverse
+            .retain(|_, i| !matches!(i, Inverse::GatewayIdle { .. }));
+        (Inverse::GatewayIdle { previous, current }, "settings.idle")
+    } else if let Some(HistoryTransition { previous, current }) = p.chat_history {
         if p.previous.is_some() || p.current.is_some() || p.port.is_some() || previous == current {
             return Err(Fault::Damage);
         }
@@ -409,4 +469,35 @@ pub(super) fn reconcile(c: &mut Catalogue, local: &Directory) -> Result<()> {
         p.scope,
     ));
     Ok(())
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+
+    #[test]
+    fn idle_setting_is_bounded_and_preserves_unrelated_preferences() -> Result<()> {
+        for bad in ["0", "01", "1441", "65536", "+1", "-1", "", " 1", "1.0"] {
+            assert!(Context::idle_input(bad).is_err());
+        }
+        for bad in ["0", "-1", "1441", "true", "1.5"] {
+            assert!(parse(&format!("idle_minutes = {bad}")).is_err());
+        }
+        let original = "history = true\nidle_minutes = 42 # note\nport = 9999\n";
+        for minutes in [Some(1), Some(1440), None] {
+            let mut desired = parse(original)?;
+            desired.idle_minutes = minutes;
+            let choice = minutes.map_or_else(|| "default".to_owned(), |n| n.to_string());
+            let input = Context::idle_input(&choice)?;
+            assert_eq!(input, Input::GatewayIdle { minutes });
+            let edited = edit(original, &desired, &input)?;
+            assert!(edited.starts_with("history = true\n# note\nport = 9999\n"));
+            assert_eq!(parse(&edited)?.idle_minutes, minutes);
+            assert_eq!(
+                desired.desktop_view().get("idle_minutes"),
+                Some(&json!(minutes.unwrap_or(10)))
+            );
+        }
+        Ok(())
+    }
 }

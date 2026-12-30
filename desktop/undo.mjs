@@ -5,6 +5,12 @@ export function undoKind(plan, vault) {
   const { kind, previous, model } = plan.inverse
   if (plan.trust_change !== (kind === 'chat_history' && previous === true)) return null
   switch (kind) {
+    case 'gateway_idle': {
+      const { current } = plan.inverse
+      const valid = minutes => minutes === null || (Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440)
+      return plan.model === null && plan.default_idle_minutes === 10 && previous !== current &&
+        valid(previous) && valid(current) ? kind : null
+    }
     case 'chat_history':
     case 'gateway_port':
     case 'default_vault':
@@ -42,6 +48,7 @@ async function reviewUndo() {
     priority: [w.undoPriority, w.settingHint, priority],
     copy_goal: [w.undoGoal, w.settingHint, (v) => v],
     default_vault: [w.undoDefault, w.defaultReview, vault],
+    gateway_idle: [w.undoIdle, w.idleScope, (minutes) => format('idleMinutes', { minutes })],
     gateway_port: [w.undoPort, w.portScope, (v) => v],
     chat_history: [w.undoHistory, p.trust_change ? w.historyRisk : w.historyKeep, toggle],
   }[kind]
@@ -49,6 +56,7 @@ async function reviewUndo() {
   function value(v) {
     if (v != null) return describe(v)
     if (kind === 'default_vault') return w.undoNoDefault
+    if (kind === 'gateway_idle') return format('settingDefault', { value: describe(p.default_idle_minutes) })
     if (kind === 'gateway_port') return format('settingDefault', { value: p.default_port })
     if (kind === 'chat_history' || kind === 'priority')
       return format('settingDefault', { value: describe(false) })

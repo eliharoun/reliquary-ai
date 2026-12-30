@@ -126,6 +126,7 @@ jobs:
           python3 -B tests/default_vault.py
           python3 -B tests/gateway_port.py
           python3 -B tests/history_setting.py
+          python3 -B tests/idle_setting.py
           python3 -B tests/clear_history.py
           python3 -B tests/terminal.py
           python3 -B tests/vault_picker.py

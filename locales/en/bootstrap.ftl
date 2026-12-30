@@ -201,6 +201,8 @@ help = Reliquary AI · Local model archives
     settings set copies MODEL NUMBER|default
     settings set default-vault current|none
     settings set port NUMBER|default
+    settings set idle-minutes NUMBER|default
+        Scheduled gateway idle timeout in minutes (1 to 1440, default 10).
     settings set history on|off|default
     clear-history --dry-run
     remove MODEL [--now] | trash list | trash empty [--model ID]
@@ -989,6 +991,13 @@ plan-compare-save = Save private JSON and HTML reports with prompts and replies.
 compare-hidden = Keep model identities hidden for judging.
 compare-identified = Include model identities, runtime details and measurements.
 gateway-port = Local gateway port
+gateway-idle = Gateway idle timeout (minutes)
+gateway-idle-default = Default gateway idle timeout (minutes)
+gateway-idle-note = Takes effect in the next scheduled client gateway session. Only idle models unload. The timeout never interrupts active requests.
+plan-settings-idle = Change the idle timeout for the scheduled client gateway on this computer.
+undo-idle = Restore the previous gateway idle timeout.
+settings-idle = Change the gateway idle timeout (settings set idle-minutes)
+choose-idle = Enter 1 to 1440 minutes or type default for 10 minutes.
 plan-settings-port = Set the local gateway port on this computer.
 undo-port = Restore the previous local gateway port.
 settings-port = Change the local gateway port (settings set port)

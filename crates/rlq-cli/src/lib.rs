@@ -607,7 +607,7 @@ enum Drive {
 enum Setting {
     Get,
     Set {
-        #[arg(value_parser=["priority","copies","default-vault","source-alerts","port","history"])]
+        #[arg(value_parser=["priority","copies","default-vault","source-alerts","port","history","idle-minutes"])]
         field: String,
         model: String,
         value: Option<String>,
@@ -811,6 +811,19 @@ fn history_preference(enabled: Option<bool>) -> String {
         None => "chat-history-default",
     })
 }
+fn show_idle(rows: &mut Vec<String>, minutes: Option<u16>) {
+    let label = if minutes.is_some() {
+        "gateway-idle"
+    } else {
+        "gateway-idle-default"
+    };
+    rows.push(format!(
+        "{}  {}",
+        t(label),
+        minutes.unwrap_or(DEFAULT_IDLE_MINUTES)
+    ));
+    rows.push(t("gateway-idle-note"));
+}
 fn settings_text(data: &Value) -> String {
     let mut rows = vec![match data.get("default_vault").and_then(Value::as_str) {
         Some(id) => format!("{}  {}", t("current-default"), safe(id)),
@@ -818,6 +831,14 @@ fn settings_text(data: &Value) -> String {
     }];
     if let Some(port) = data.get("port").and_then(Value::as_u64) {
         rows.push(format!("{}  {port}", t("gateway-port")));
+    }
+    if let (Some(minutes), Some(custom)) = (
+        data.get("idle_minutes")
+            .and_then(Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok()),
+        data.get("idle_custom").and_then(Value::as_bool),
+    ) {
+        show_idle(&mut rows, custom.then_some(minutes));
     }
     rows.push(history_preference(
         data.get("history").and_then(Value::as_bool),

@@ -1238,6 +1238,15 @@ impl Context {
                             return Err(Fault::Changed);
                         }
                     }
+                    Inverse::GatewayIdle { previous, current } => {
+                        let local = self.local(false)?.ok_or(Fault::Missing)?;
+                        if !valid_idle(*previous) || !valid_idle(*current) || previous == current {
+                            return Err(Fault::Damage);
+                        }
+                        if preferences::idle_minutes(&local)? != *current {
+                            return Err(Fault::Changed);
+                        }
+                    }
                     Inverse::GatewayPort { current, .. } => {
                         let local = self.local(false)?.ok_or(Fault::Missing)?;
                         if preferences::port(&local)? != *current {
@@ -1730,7 +1739,10 @@ impl Context {
                 backup = Some(item.backup);
                 (b.dst.root, Some(b.dst.id.to_string()), b.baseline, peak)
             }
-            Input::ChatHistory { .. } | Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
+            Input::ChatHistory { .. }
+            | Input::GatewayIdle { .. }
+            | Input::GatewayPort { .. }
+            | Input::DefaultVault { .. } => {
                 let change = self.preference_change(&catalogue, &input)?;
                 (change.local, Some(change.scope), change.baseline, 0)
             }
@@ -2057,6 +2069,7 @@ impl Context {
                     format!("RELIQUARY_HOME/{}", compare::delivery::name(id))
                 }
                 Input::ChatHistory { .. }
+                | Input::GatewayIdle { .. }
                 | Input::GatewayPort { .. }
                 | Input::DefaultVault { .. } => "RELIQUARY_HOME/config.toml".into(),
                 Input::InstallClient { .. } => client_destination.ok_or(Fault::Invalid)?.into(),
@@ -3217,7 +3230,10 @@ impl Context {
                 (export.vault, None)
             }
             Input::Sources { .. } | Input::Register => (self.open()?.id, None),
-            Input::ChatHistory { .. } | Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
+            Input::ChatHistory { .. }
+            | Input::GatewayIdle { .. }
+            | Input::GatewayPort { .. }
+            | Input::DefaultVault { .. } => {
                 let change = self.preference_change(&catalogue, effective)?;
                 (change.commit(&mut catalogue, &_lock, p, &persist)?, None)
             }
@@ -3696,7 +3712,10 @@ impl Context {
         };
         if !matches!(
             effective,
-            Input::DefaultVault { .. } | Input::ChatHistory { .. } | Input::GatewayPort { .. }
+            Input::DefaultVault { .. }
+                | Input::ChatHistory { .. }
+                | Input::GatewayIdle { .. }
+                | Input::GatewayPort { .. }
         ) {
             if !matches!(
                 input,

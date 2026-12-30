@@ -197,6 +197,10 @@ pub enum Input {
     ChatHistory {
         enabled: Option<bool>,
     },
+    GatewayIdle {
+        #[schemars(range(min = 1, max = 1440))]
+        minutes: Option<u16>,
+    },
     GatewayPort {
         port: Option<u16>,
     },
@@ -429,6 +433,7 @@ impl Input {
             Self::ClearHistory => "clear-history",
             Self::SaveChat => "chat.save",
             Self::ChatHistory { .. } => "settings.history",
+            Self::GatewayIdle { .. } => "settings.idle",
             Self::GatewayPort { .. } => "settings.port",
             Self::DefaultVault { .. } => "settings.default_vault",
             Self::Priority { .. } => "settings.priority",
@@ -854,6 +859,7 @@ impl Plan {
     pub(crate) fn is_desktop_preference(&self) -> bool {
         let opt_in = match self.input {
             Input::ChatHistory { enabled } => enabled == Some(true),
+            Input::GatewayIdle { minutes } if valid_idle(minutes) => false,
             Input::GatewayPort { port } if port != Some(0) => false,
             _ => return false,
         };
@@ -870,6 +876,12 @@ impl Plan {
                     return false;
                 }
                 *previous == Some(true)
+            }
+            Some(Inverse::GatewayIdle { previous, current }) => {
+                if previous == current || !valid_idle(*previous) || !valid_idle(*current) {
+                    return false;
+                }
+                false
             }
             Some(
                 Inverse::DefaultVault { .. }
@@ -1518,6 +1530,7 @@ impl Approval {
                     | Input::ExportTails { .. }
                     | Input::DiscardTails { .. }
                     | Input::ChatHistory { .. }
+                    | Input::GatewayIdle { .. }
                     | Input::GatewayPort { .. }
                     | Input::Undo
             )
@@ -1835,6 +1848,12 @@ pub enum Inverse {
         previous: Option<bool>,
         current: Option<bool>,
     },
+    GatewayIdle {
+        #[schemars(range(min = 1, max = 1440))]
+        previous: Option<u16>,
+        #[schemars(range(min = 1, max = 1440))]
+        current: Option<u16>,
+    },
     GatewayPort {
         previous: Option<u16>,
         current: Option<u16>,
@@ -1865,6 +1884,7 @@ impl Inverse {
     pub(crate) fn input(&self) -> Input {
         match self {
             Self::ChatHistory { previous, .. } => Input::ChatHistory { enabled: *previous },
+            Self::GatewayIdle { previous, .. } => Input::GatewayIdle { minutes: *previous },
             Self::GatewayPort { previous, .. } => Input::GatewayPort { port: *previous },
             Self::DefaultVault { previous, .. } => Input::DefaultVault {
                 vault: previous.clone(),
@@ -1896,6 +1916,14 @@ pub struct PortTransition {
 }
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct IdleTransition {
+    #[schemars(range(min = 1, max = 1440))]
+    pub(crate) previous: Option<u16>,
+    #[schemars(range(min = 1, max = 1440))]
+    pub(crate) current: Option<u16>,
+}
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryTransition {
     pub(crate) previous: Option<bool>,
     pub(crate) current: Option<bool>,
@@ -1907,6 +1935,8 @@ pub struct PendingDefault {
     pub(crate) chat_history: Option<HistoryTransition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) port: Option<PortTransition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) idle_minutes: Option<IdleTransition>,
     pub(crate) receipt: String,
     pub(crate) operation: String,
     pub(crate) scope: String,
@@ -2542,6 +2572,11 @@ pub struct Registration {
     pub inventory: bool,
     pub installed: bool,
     pub execution: bool,
+}
+pub const DEFAULT_IDLE_MINUTES: u16 = 10;
+#[cfg(unix)]
+pub(crate) fn valid_idle(minutes: Option<u16>) -> bool {
+    matches!(minutes, None | Some(1..=1440))
 }
 pub const DEFAULT_PORT: u16 = 8642;
 

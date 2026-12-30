@@ -57,6 +57,7 @@ struct Scope {
     baseline: String,
     generation: String,
     port: u16,
+    idle_minutes: u16,
     caller_port: Option<u16>,
     profile_bytes: u64,
     workspace_bytes: u64,
@@ -92,6 +93,7 @@ impl Scope {
             policy: policy(cx, &vault, &local, &model.id)?,
             baseline: baseline(&vault, &local, &model.id)?,
             port: cx.gateway_port(port)?,
+            idle_minutes: preferences::idle_minutes(&local)?.unwrap_or(DEFAULT_IDLE_MINUTES),
             caller_port: port,
             generation: generation.handoff_digest()?,
             profile_bytes,
@@ -105,6 +107,8 @@ impl Scope {
         if model != self.model
             || !model.confirmed
             || self.port != cx.gateway_port(self.caller_port)?
+            || self.idle_minutes
+                != preferences::idle_minutes(&local)?.unwrap_or(DEFAULT_IDLE_MINUTES)
             || self.policy != policy(cx, &vault, &local, &model.id)?
             || self.baseline != baseline(&vault, &local, &model.id)?
             || self.generation != vault.generation(&cx.vault)?.handoff_digest()?
@@ -147,6 +151,7 @@ impl Approval {
             &scope.baseline,
             &scope.generation,
             scope.caller_port,
+            scope.idle_minutes,
         ))?;
         view.as_object_mut()
             .ok_or(Fault::Invalid)?

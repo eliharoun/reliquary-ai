@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.5 • Configure scheduled gateway idle minutes in the gallery and CLI · 30 December 2026
+
+D795 Fixed the CLI parser, compact help, test indexing and Unix validator build scope after local failures. Regenerated and compared bounded schemas. Native gallery, 113 Node tests, worker, undo, both CLI aliases, interrupted writes, signed consent binding and exact expiry after overlapping replies passed. Workspace 753 passed and 74 ignored. All 31 socket checks, locked build, native Clippy, no-default CLI checks for both Linux targets and Intel Mac, no-default Windows actions and CLI cross Clippy, policy, language, format, deny and diff checks passed. Native Windows, trusted runtime qualification, hardware and gates pending.
+
 ## 3.5 • Build the single runtime listener wrapper only on its supported hosts · 30 December 2026
 
 D794 Windows job 163401638794 reported the unused connections wrapper. Reproduced on Windows MSVC cross Clippy with gateway-http and all engine targets. The same check passed after restricting the wrapper to Linux and macOS. Shared local socket suite passed 31 cases. Native Windows CI remains pending.

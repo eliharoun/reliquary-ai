@@ -54,6 +54,7 @@ fn action(name: &str) -> Result<&str> {
         | "settings.copies"
         | "settings.default_vault"
         | "settings.history"
+        | "settings.idle"
         | "settings.port"
         | "settings.priority"
         | "settings.source_alerts"

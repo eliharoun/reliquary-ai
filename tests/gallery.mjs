@@ -986,6 +986,48 @@ test('gateway port accepts only a canonical local port number', async () => {
   }
 })
 
+test('gateway idle timeout binds canonical minutes or reset to one local profile review', async () => {
+  const { validGatewayIdle, idleReviewMatches } = await import('../desktop/preferences.mjs')
+  const plan = {
+    plan_id: '01900000-0000-7000-8000-000000000013', version: 1, vault_id: 'drive', caller: 'desktop', destination: 'RELIQUARY_HOME/config.toml',
+    input: { action: 'gateway_idle', minutes: 30 }, effect: 'change', offline: true,
+    network: false, execution: false, disclosure: false, trust_change: false, permanent: false,
+    copy_bytes: 0, download_bytes: 0, files: [], plan_hash: 'a'.repeat(64), created_at: 100, expires_at: 1900,
+  }
+  for (const value of ['1','10','30','1440','default']) {
+    const minutes = value === 'default' ? null : Number(value)
+    assert.equal(validGatewayIdle(value), minutes !== null)
+    const p = { ...plan, input: { ...plan.input, minutes } }
+    assert.ok(idleReviewMatches(p, 'drive', value))
+    assert.ok(!idleReviewMatches(p, 'other', value))
+    assert.ok(!idleReviewMatches(p, 'drive', minutes === null ? '10' : 'default'))
+  }
+  for (const value of ['0','01','1441','0010','-1','+10','1e2','1.5','30 ','30\n','３０','',30,null]) {
+    assert.ok(!validGatewayIdle(value))
+    assert.ok(!idleReviewMatches(plan, 'drive', value))
+  }
+  for (const patch of [{ input: { action: 'gateway_port', minutes: 30 } }, { input: { ...plan.input, minutes: '30' } },
+    { input: { ...plan.input, minutes: 15 } }, { input: { ...plan.input, port: 8642 } },
+    { inverse: {} }, { network: true }, { permanent: true }, { trust_change: true }, { disclosure: true },
+    { execution: true }, { offline: false }, { caller: 'cli' }, { files: [{}] }, { destination: 'other' },
+    { plan_id: null }, { plan_hash: 'x' }, { expires_at: 1901 }])
+    assert.ok(!idleReviewMatches({ ...plan, ...patch }, 'drive', '30'))
+})
+
+test('undo timeout accepts only distinct optional minute settings on this drive', async () => {
+  const { undoKind } = await import('../desktop/undo.mjs')
+  const plan = (previous, current) => ({
+    inverse: { kind: 'gateway_idle', previous, current }, trust_change: false, model: null,
+    vault_id: 'drive', default_idle_minutes: 10,
+  })
+  for (const p of [plan(1,1440), plan(30,null), plan(null,15)])
+    assert.equal(undoKind(p,'drive'), 'gateway_idle')
+  for (const p of [plan(null,null), plan(1,1), plan(0,10), plan(30,1441), plan('1',2), plan(1,undefined),
+    { ...plan(1,2), model: {} }, { ...plan(1,2), trust_change: true }, { ...plan(1,2), default_idle_minutes: 60 }])
+    assert.equal(undoKind(p,'drive'), null)
+  assert.equal(undoKind(plan(1,2),'other'), null)
+})
+
 test('undo offers consent only for history opt-in and refuses unknown or conflicting reviews', async () => {
   const { undoKind } = await import('../desktop/undo.mjs')
   const view = (kind, previous = null, trust_change = false) => ({

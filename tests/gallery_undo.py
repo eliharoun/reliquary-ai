@@ -41,6 +41,8 @@ def exercise(root):
             view = send("undo")
             if kind == "gateway_port":
                 assert view.pop("default_port") == 8642
+            if kind == "gateway_idle":
+                assert view.pop("default_idle_minutes") == 10
             assert before == {p: p.stat().st_mtime_ns for p in root.rglob("*")}
             assert set(view) == {"plan_id", "plan_hash", "vault_id", "expires_at",
                                  "trust_change", "inverse", "model"}
@@ -132,6 +134,23 @@ def exercise(root):
         assert cli("settings", "get")["port"] == 9101
         approve(undo("gateway_port", previous=None, current=9101))
         assert send("preferences")["port_custom"] is False
+
+        approve(send("gatewayidle", choice="30"))
+        assert send("preferences")["idle_minutes"] == 30
+        p = undo("gateway_idle", previous=None, current=30)
+        config.write_text(config.read_text() + "# private-sentinel\n")
+        approve(p, error="PLAN_CHANGED")
+        assert send("preferences")["idle_minutes"] == 30
+        approve(send("gatewayidle", choice="default"))
+        assert send("preferences")["idle_custom"] is False
+        approve(undo("gateway_idle", previous=30, current=None))
+        assert send("preferences")["idle_minutes"] == 30
+        p = send("gatewayidle", choice="1")
+        config.write_text(config.read_text() + "# changed after preview\n")
+        approve(p, error="PLAN_CHANGED")
+        assert send("preferences")["idle_minutes"] == 30
+        approve(send("gatewayidle", choice="default"))
+        assert send("preferences")["idle_custom"] is False
 
         cli("settings", "set", "history", "on", "--yes")
         approve(undo("chat_history", previous=None, current=True))

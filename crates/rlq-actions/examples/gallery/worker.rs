@@ -558,6 +558,9 @@ enum Request {
     Gatewayport {
         choice: String,
     },
+    Gatewayidle {
+        choice: String,
+    },
     Specs {
         model: String,
     },
@@ -2341,6 +2344,10 @@ impl Session {
                     view.as_object_mut()
                         .ok_or(Fault::Invalid)?
                         .insert("default_port".into(), json!(DEFAULT_PORT));
+                } else if matches!(review.plan().inverse, Some(Inverse::GatewayIdle { .. })) {
+                    view.as_object_mut()
+                        .ok_or(Fault::Invalid)?
+                        .insert("default_idle_minutes".into(), json!(DEFAULT_IDLE_MINUTES));
                 }
                 self.review = Some(review);
                 return Ok(view);
@@ -2361,6 +2368,9 @@ impl Session {
             }
             Request::Gatewayport { choice } => {
                 return self.preference(Context::port_input(&choice)?, displayed);
+            }
+            Request::Gatewayidle { choice } => {
+                return self.preference(Context::idle_input(&choice)?, displayed);
             }
             Request::Specs { model } => return self.current()?.desktop_specs(&model),
             Request::Organize { revision, change } => {

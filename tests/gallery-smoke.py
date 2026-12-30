@@ -992,11 +992,12 @@ tasks:
         assert marker.read_bytes() == b"unverified"
         assert config.read_bytes() == original
         log = json.loads((root / "home" / "drives.json").read_bytes())["history"]
-        tracked = {"settings.history", "settings.port", "undo", "remove", "trash.restore"}
+        tracked = {"settings.history", "settings.port", "settings.idle", "undo", "remove", "trash.restore"}
         changes = [(action, vault) for _, action, vault in log if action in tracked]
         assert [action for action, _ in changes] == [
             "settings.history", "settings.history", "undo", "settings.history",
-            "settings.port", "settings.port", "remove", "undo", "remove", "trash.restore",
+            "settings.port", "settings.port", "settings.idle", "settings.idle", "undo", "settings.idle",
+            "remove", "undo", "remove", "trash.restore",
         ], changes
         assert len({vault for _, vault in changes}) == 1
         assert not saved.exists()

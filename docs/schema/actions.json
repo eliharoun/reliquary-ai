@@ -248,6 +248,30 @@
         },
         "type": "object"
       },
+      "IdleTransition": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "format": "uint16",
+            "maximum": 1440,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "previous": {
+            "format": "uint16",
+            "maximum": 1440,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Inverse": {
         "oneOf": [
           {
@@ -266,6 +290,37 @@
               "previous": {
                 "type": [
                   "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "format": "uint16",
+                "maximum": 1440,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "gateway_idle",
+                "type": "string"
+              },
+              "previous": {
+                "format": "uint16",
+                "maximum": 1440,
+                "minimum": 1,
+                "type": [
+                  "integer",
                   "null"
                 ]
               }
@@ -478,6 +533,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "idle_minutes": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/IdleTransition"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "operation": {
@@ -3255,6 +3320,28 @@
         "additionalProperties": false,
         "properties": {
           "action": {
+            "const": "gateway_idle",
+            "type": "string"
+          },
+          "minutes": {
+            "format": "uint16",
+            "maximum": 1440,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
             "const": "gateway_port",
             "type": "string"
           },
@@ -5902,6 +5989,28 @@
             "additionalProperties": false,
             "properties": {
               "action": {
+                "const": "gateway_idle",
+                "type": "string"
+              },
+              "minutes": {
+                "format": "uint16",
+                "maximum": 1440,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
                 "const": "gateway_port",
                 "type": "string"
               },
@@ -6825,6 +6934,37 @@
               "previous": {
                 "type": [
                   "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "current": {
+                "format": "uint16",
+                "maximum": 1440,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "gateway_idle",
+                "type": "string"
+              },
+              "previous": {
+                "format": "uint16",
+                "maximum": 1440,
+                "minimum": 1,
+                "type": [
+                  "integer",
                   "null"
                 ]
               }

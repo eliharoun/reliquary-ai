@@ -47,6 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
             send(action, error="NOT_FOUND")
         send("chathistory", choice="on", error="NOT_FOUND")
         send("gatewayport", choice="9100", error="NOT_FOUND")
+        send("gatewayidle", choice="30", error="NOT_FOUND")
         assert not (root / "home").exists()
         travel = dict(folder=str(root), name="Travel")
         plan = send("create", **travel)
@@ -688,7 +689,8 @@ tasks:
         # cannot supply the previous settings or a different profile path.
         config = root / "home" / "config.toml"
         defaults = dict(history=False, history_custom=False, port=8642,
-                        port_custom=False, default_port=8642)
+                        port_custom=False, default_port=8642, idle_minutes=10,
+                        idle_custom=False, default_idle_minutes=10)
 
         def settings_cli(*args):
             result = subprocess.run(
@@ -716,12 +718,13 @@ tasks:
         send("gatewayport", choice="9100", error="PLAN_CHANGED")
         for op, malformed in [
             ("gatewayport", [0, 9111, "0", "65536", "+80", "080", "1.1", "localhost:9000"]),
+            ("gatewayidle", [None, 30, "0", "1441", "65536", "01", "+5", "1.5", "30 ", "DEFAULT"]),
             ("chathistory", [True, 1, "true", "auto", "ON", ""]),
         ]:
             for bad in malformed:
                 send("preferences")
                 send(op, choice=bad, error="INVALID_INPUT")
-            choice = "on" if op == "chathistory" else "9100"
+            choice = {"chathistory": "on", "gatewayport": "9100", "gatewayidle": "30"}[op]
             for extra in (dict(expected=defaults), dict(drive=drive), dict(confirmation="yes")):
                 send("preferences")
                 send(op, choice=choice, **extra, error="INVALID_INPUT")
@@ -729,6 +732,18 @@ tasks:
             send("preferences")
             send("list", drive=drive)
             send(op, choice=choice, error="PLAN_CHANGED")
+        assert send("preferences") == defaults
+        p = preference("gatewayidle", "30")
+        send("cancel")
+        send("approve", hash=p["plan_hash"], error="PLAN_USED")
+        assert send("preferences") == defaults
+        p = preference("gatewayidle", "1")
+        assert p["input"] == {"action": "gateway_idle", "minutes": 1}
+        approve(p)
+        assert send("preferences") == dict(defaults, idle_minutes=1, idle_custom=True)
+        approve(preference("gatewayidle", "1440"))
+        assert send("preferences") == dict(defaults, idle_minutes=1440, idle_custom=True)
+        approve(preference("gatewayidle", "default"))
         assert send("preferences") == defaults
         settings_cli("set", "port", "9100", "--yes")
         send("chathistory", choice="on", error="PLAN_CHANGED")

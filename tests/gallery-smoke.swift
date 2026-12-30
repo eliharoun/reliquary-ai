@@ -3862,7 +3862,7 @@ func smoke(_ host: Host) {
     const openSettings=async()=>{
       await wait(()=>one('.profileSettings'))
       click('.profileSettings')
-      await wait(()=>one('dialog[open] .historyToggle') && one('.gatewayPort'))
+      await wait(()=>one('dialog[open] .historyToggle') && one('.gatewayPort') && one('.gatewayIdle'))
       if(one('dialog').textContent.includes('private sentinel'))throw Error('saved chat in settings')
     }
     const cancelSetting=async()=>{
@@ -3959,6 +3959,46 @@ func smoke(_ host: Host) {
     if(!one('.portDefault') || one('.gatewayPort').value!=='49321')throw Error('port not saved')
     await approveSetting('.portDefault')
     if(one('.portDefault') || one('.gatewayPort').value!=='8642')throw Error('port default not restored')
+    const editIdle=value=>{
+      one('.gatewayIdle').value=value
+      one('.gatewayIdle').dispatchEvent(new Event('input'))
+    }
+    const defaultIdle=()=>{
+      if(one('.idleDefault') || one('.gatewayIdle').value!=='10')throw Error('unexpected idle override')
+    }
+    defaultIdle()
+    for(const invalid of ['0','1441','01']){
+      editIdle(invalid)
+      click('.idleReview')
+      if(!one('.idleError[role=alert]')?.textContent || !one('.gatewayIdle[aria-invalid=true]') ||
+         one('.settingConfirm'))throw Error('invalid idle timeout '+invalid)
+    }
+    editIdle('30')
+    click('.idleReview')
+    await wait(()=>one('.settingConfirm'))
+    if(!one('dialog').innerText.includes('10 min (default)') || !one('dialog').innerText.includes('30 min'))
+      throw Error('missing timeout change')
+    await cancelSetting()
+    await openSettings()
+    defaultIdle()
+    editIdle('30')
+    await approveSetting('.idleReview')
+    if(!one('.idleDefault') || one('.gatewayIdle').value!=='30' || one('.gatewayPort').value!=='8642')
+      throw Error('idle timeout not saved independently')
+    await approveSetting('.idleDefault')
+    defaultIdle()
+    await cancelSetting()
+    click('.undoChange')
+    await wait(()=>one('dialog[open] .undoReview') && one('.undoConfirm'))
+    if(!one('dialog').innerText.includes('Restore the previous idle timeout') ||
+       !one('dialog').innerText.includes('30 min') || one('.historyConsent') || one('.undoConfirm').disabled)
+      throw Error('invalid idle undo')
+    click('.undoConfirm')
+    await done()
+    await openSettings()
+    if(!one('.idleDefault') || one('.gatewayIdle').value!=='30')throw Error('idle undo not applied')
+    await approveSetting('.idleDefault')
+    defaultIdle()
     await cancelSetting()
     """
   let inspectAll = """

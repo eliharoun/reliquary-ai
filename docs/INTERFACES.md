@@ -89,6 +89,7 @@ Expose only working stages. Preserve the command order below for everyday help, 
 
 | Stage | More commands and extensions |
 | --- | --- |
+| 3 | `settings set idle-minutes NUMBER\|default` | Local profile change for scheduled client gateways. Use whole minutes from 1 to 1440 or reset to ten. `settings get` returns the effective `idle_minutes` and whether an override exists in `idle_custom`. The `settings.idle` plan uses `gateway_idle` with nullable `minutes`. Undo requires the current override to match the recorded change. |
 | 3 | `vault rename ID NAME`, `vault trash ID`, `vault restore ID`, `vault purge ID`, `trash restore --model ID`. Whole-vault purge is limited to a previously trashed registration. Require the full ID, or for scripts both permanent flags and `--confirm-id ID`. Never overwrite an occupied restore destination. |
 | 3 | `rename MODEL NAME`, `library list`, `library create NAME`, `library rename NAME NEW`, `library delete NAME`, `library membership NAME MODEL`, `library favorite MODEL`, `library wish REPO [NEW_REPO]`. Display labels and organization stay local. Empty display labels reset to the original. Membership and favorite commands toggle. Omit the replacement repository to remove a bookmark. |
 | 1 | `vault create <path> [--name <label>], vault list, vault forget <id>, vault register <path>`. Forget drops catalogue association only and preserves security pins unless separately confirmed. |

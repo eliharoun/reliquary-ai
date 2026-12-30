@@ -70,6 +70,7 @@ pub(super) fn retire(c: &mut Catalogue, key: &str) -> Result<()> {
     if c.inverse.get(key).is_some_and(|step| match step {
         Inverse::DefaultVault { .. }
         | Inverse::ChatHistory { .. }
+        | Inverse::GatewayIdle { .. }
         | Inverse::GatewayPort { .. } => false,
         Inverse::Added { model, .. }
         | Inverse::CopyGoal { model, .. }

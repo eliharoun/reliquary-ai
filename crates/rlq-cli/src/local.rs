@@ -233,6 +233,7 @@ fn settings_menu(o: &Options) -> Result<Cmd> {
         "settings-port",
         "settings-history-on",
         "settings-history-off",
+        "settings-idle",
     ]
     .map(t);
     let (field, model, value) = match choice(o, &options)? {
@@ -255,6 +256,7 @@ fn settings_menu(o: &Options) -> Result<Cmd> {
         9 => ("port", line("choose-port")?, None),
         10 => ("history", "on".into(), None),
         11 => ("history", "off".into(), None),
+        12 => ("idle-minutes", line("choose-idle")?, None),
         _ => return Err(Fault::Cancelled),
     };
     Ok(Cmd::Settings {
@@ -2291,6 +2293,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                         | Input::DefaultVault { .. }
                         | Input::ChatHistory { .. }
                         | Input::GatewayPort { .. }
+                        | Input::GatewayIdle { .. }
                         | Input::Priority { .. }
                         | Input::PackExport { .. }
                         | Input::Family { .. }
@@ -2744,6 +2747,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 },
             },
             ("port", None) => Context::port_input(&model)?,
+            ("idle-minutes", None) => Context::idle_input(&model)?,
             ("priority", Some(value @ ("high" | "normal"))) => Input::Priority {
                 model,
                 high: value == "high",

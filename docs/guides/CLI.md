@@ -120,6 +120,7 @@ In the macOS gallery, open a registered vault and go to **Drives → Chat & gate
 
 - To allow future chat saves, choose **Turn on chat history**, read the plain-text storage warning, check the consent box and select **Save setting**. Turning history off leaves existing chats intact. Use **Drives → Saved chats** to review a separate deletion.
 - To change the local gateway port, enter a number from 1 to 65535 and choose **Review port change**. Check both values before saving. To remove your override, choose **Use default port (8642)**.
+- To free memory sooner, enter a shorter **Gateway idle timeout** and choose **Review timeout change**. A longer timeout can reduce reloads when switching models.
 - If someone changes a setting in the CLI while you review it, reopen **Chat & gateway** and check the updated values before trying again.
 
 Run `rlq settings get` to check the current values in the terminal.
@@ -130,6 +131,21 @@ registered vault selected. Review the change before applying with `--yes`.
 Use `settings set port default` to clear the override. A command's explicit
 `serve --port` wins over the saved value. The setting affects routing previews.
 It never starts a server, changes the bind address or selects a remote service.
+
+The scheduled client gateway normally unloads an idle model after 10 minutes.
+The timer starts after the last active reply ends. Memory pressure can unload an
+idle model sooner. This preference applies to future gateway sessions and leaves
+independently running Ollama and LM Studio services alone.
+
+Choose a whole number from 1 to 1440 minutes. For example, preview five minutes
+and then confirm the change with a registered vault selected.
+
+```sh
+rlq settings set idle-minutes 5 --dry-run
+rlq settings set idle-minutes 5 --yes
+```
+
+Use `rlq settings set idle-minutes default --yes` to restore the ten-minute default.
 
 Chat history defaults to off. Preview a change with `rlq settings set history on --dry-run`. Use `off` to disable it or `default` to remove the override. `rlq run MODEL --no-history --dry-run` shows the one-session override without changing settings. This preference covers Reliquary AI on this computer. Other providers may keep their own records. Changing this preference does not erase saved chats or start a model.
 

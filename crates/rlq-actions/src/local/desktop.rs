@@ -96,6 +96,7 @@ impl Context {
             Some(
                 Inverse::ChatHistory { .. }
                 | Inverse::GatewayPort { .. }
+                | Inverse::GatewayIdle { .. }
                 | Inverse::DefaultVault { .. },
             ) => return Ok(None),
         };
@@ -157,7 +158,10 @@ impl DesktopReview {
         input: Input,
         expected: &serde_json::Value,
     ) -> Result<Self> {
-        if !matches!(input, Input::ChatHistory { .. } | Input::GatewayPort { .. }) {
+        if !matches!(
+            input,
+            Input::ChatHistory { .. } | Input::GatewayPort { .. } | Input::GatewayIdle { .. }
+        ) {
             return Err(Fault::Restricted);
         }
         if &context.desktop_settings()? != expected {
@@ -614,7 +618,9 @@ impl DesktopReview {
             confirmation
                 if matches!(
                     p.input,
-                    Input::ChatHistory { .. } | Input::GatewayPort { .. }
+                    Input::ChatHistory { .. }
+                        | Input::GatewayPort { .. }
+                        | Input::GatewayIdle { .. }
                 ) =>
             {
                 Approval::desktop_preference(p, confirmation)?
@@ -721,6 +727,7 @@ fn preview_rejects_other_principals_and_effects_before_planning() -> Result<()> 
             enabled: Some(true),
         },
         Input::GatewayPort { port: Some(8080) },
+        Input::GatewayIdle { minutes: Some(30) },
         Input::Sources { targets: vec![] },
         Input::Destroy { model: "x".into() },
         Input::Add {
@@ -1203,7 +1210,9 @@ fn desktop_preferences_require_the_displayed_state_and_typed_opt_in() -> Result<
         before,
         serde_json::json!({
             "history":false,"history_custom":false,"port":DEFAULT_PORT,
-            "port_custom":false,"default_port":DEFAULT_PORT
+            "port_custom":false,"default_port":DEFAULT_PORT,
+            "idle_minutes":DEFAULT_IDLE_MINUTES,"idle_custom":false,
+            "default_idle_minutes":DEFAULT_IDLE_MINUTES
         })
     );
     let on = || {
@@ -1276,9 +1285,24 @@ fn desktop_preferences_require_the_displayed_state_and_typed_opt_in() -> Result<
     let plan = review.plan().clone();
     review.approve_typed(&plan.plan_hash, Some(&plan.plan_id), |_| {})?;
     assert!(desktop()?.chat_history_enabled(false)?);
+    let current = desktop()?.desktop_settings()?;
+    let idle = DesktopReview::preference(
+        desktop()?,
+        Input::GatewayIdle {
+            minutes: Some(DEFAULT_IDLE_MINUTES),
+        },
+        &current,
+    )?;
+    let hash = idle.plan().plan_hash.clone();
+    idle.approve(&hash, |_| {})?;
+    assert!(matches!(
+        DesktopReview::preference(desktop()?, Input::GatewayPort { port: None }, &current),
+        Err(Fault::Changed)
+    ));
     for input in [
         Input::ChatHistory { enabled: None },
         Input::GatewayPort { port: None },
+        Input::GatewayIdle { minutes: None },
     ] {
         let change = DesktopReview::preference(desktop()?, input, &desktop()?.desktop_settings()?)?;
         let hash = change.plan().plan_hash.clone();

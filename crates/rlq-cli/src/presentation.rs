@@ -82,6 +82,7 @@ fn summary(p: &Plan) -> String {
         Some(Inverse::DefaultVault { .. }) => t("undo-default"),
         Some(Inverse::ChatHistory { .. }) => t("undo-chat-history"),
         Some(Inverse::GatewayPort { .. }) => t("undo-port"),
+        Some(Inverse::GatewayIdle { .. }) => t("undo-idle"),
         Some(Inverse::Added { .. }) => t("undo-added"),
         Some(Inverse::CopyGoal { .. }) => t("undo-goal"),
         Some(Inverse::Priority { .. }) => t("undo-priority"),
@@ -583,6 +584,7 @@ fn summary(p: &Plan) -> String {
         }
         Input::PackExport { to } => field(&mut rows, "pack-export", to),
         Input::ChatHistory { enabled } => rows.push(history_preference(*enabled)),
+        Input::GatewayIdle { minutes } => show_idle(&mut rows, *minutes),
         Input::GatewayPort { port } => field(
             &mut rows,
             "gateway-port",
@@ -613,6 +615,7 @@ fn summary(p: &Plan) -> String {
         Input::AddKit | Input::Register => {}
         Input::Undo => match &p.inverse {
             Some(Inverse::ChatHistory { previous, .. }) => rows.push(history_preference(*previous)),
+            Some(Inverse::GatewayIdle { previous, .. }) => show_idle(&mut rows, *previous),
             Some(Inverse::GatewayPort { previous, .. }) => field(
                 &mut rows,
                 "gateway-port",

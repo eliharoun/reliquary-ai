@@ -80,6 +80,7 @@ impl ServingPair {
         if a.scope.model.name == b.scope.model.name
             || a.scope.model.content_id == b.scope.model.content_id
             || a.scope.port != b.scope.port
+            || a.scope.idle_minutes != b.scope.idle_minutes
             || a.scope.generation != b.scope.generation
             || a.cx.caller != b.cx.caller
             || a.signer != b.signer

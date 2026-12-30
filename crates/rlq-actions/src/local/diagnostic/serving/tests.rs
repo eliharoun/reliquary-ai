@@ -46,6 +46,10 @@ pub(in crate::local::diagnostic) fn signed_scope(
     let original = local.entries()?;
     let scope = Scope::capture(cx, model, None, plan.runtime.session_peak_bytes)?;
     let other = Scope::capture(cx, model, Some(scope.port), plan.runtime.session_peak_bytes)?;
+    let mut changed_idle = Scope::capture(cx, model, None, plan.runtime.session_peak_bytes)?;
+    assert_eq!(changed_idle.idle_minutes, 10);
+    changed_idle.idle_minutes = 1;
+    assert_eq!(changed_idle.verify(cx), Err(Fault::Changed));
     let now = Timestamp::now().as_second();
     let id = Uuid::now_v7().to_string();
     let consent = |s: &Scope, client| {
@@ -73,6 +77,7 @@ pub(in crate::local::diagnostic) fn signed_scope(
         let hash = &approved.hash;
         assert_eq!(&consent(&scope, client)?.hash, hash);
         assert_ne!(&consent(&other, client)?.hash, hash);
+        assert_ne!(&consent(&changed_idle, client)?.hash, hash);
         assert_ne!(&plan.plan_hash, hash);
         assert_eq!(approved.confirm(hash, false, now), Err(Fault::Cancelled));
         assert_eq!(approved.confirm(hash, true, now - 1), Err(Fault::Expired));

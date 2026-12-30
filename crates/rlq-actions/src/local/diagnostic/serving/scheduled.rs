@@ -170,13 +170,14 @@ fn run(
     let selected = &sources.first().ok_or(Fault::Invalid)?.selected;
     let client = Client::parse(&selected.request.client)?.protocol();
     let port = selected.scope.port;
+    let idle = Duration::from_secs(u64::from(selected.scope.idle_minutes) * 60);
     owner.ensure_owner().map_err(|_| Fault::Cancelled)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| Fault::Restricted)?;
     runtime.block_on(async {
-        let mut router = Coordinator::bind(port, client, sources.clone(), capacity, 16, None)
+        let mut router = Coordinator::bind(port, client, sources.clone(), capacity, 16, Some(idle))
             .await
             .map_err(|_| Fault::Restricted)?;
         if let Some(grants) = grants {
