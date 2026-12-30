@@ -185,7 +185,7 @@ def exercise(root, expiry=False):
                     assert traffic() == expected, (op, contact, traffic())
                     if not mutation:
                         assert snapshot() == before
-                    if op in ("providercheck", "providerloaded", "lmstudioask"):
+                    if op in ("providercheck", "lmstudiofolder", "providerloaded", "lmstudioask"):
                         assert all(word not in line for word in (
                             str(root), "fixture-loaded-id", "hidden-sentinel", "publisher/sample",
                             "private-prompt", "replacement-instance",
@@ -207,12 +207,16 @@ def exercise(root, expiry=False):
                     seen.add(identifier)
                     return identifier
 
-                def preview(engine, *, match=True, eligible=True):
+                def preview(engine, *, match=True, eligible=True, direct=False):
                     port, _ = ENDPOINTS[engine]
-                    found = send("discover", kind=engine, folder=str(stores[engine]))
-                    assert len(found["candidates"]) == 1
-                    request = dict(drive=drive, model=model, engine=engine, context=context, mode="copy", index="0")
-                    result = send("providercheck", **request)
+                    request = dict(drive=drive, model=model, context=context, mode="copy")
+                    if direct:
+                        assert engine == "lmstudio"
+                        result = send("lmstudiofolder", folder=str(folder), **request)
+                    else:
+                        found = send("discover", kind=engine, folder=str(stores[engine]))
+                        assert len(found["candidates"]) == 1
+                        result = send("providercheck", engine=engine, index="0", **request)
                     report = result["report"]
                     assert report["provider"]["weight_match"] is match
                     assert not report["provider"]["import_approved"] and not report["execution"] and not report["history"]
@@ -319,6 +323,19 @@ def exercise(root, expiry=False):
                     address = f"127.0.0.1:{port}"
                     unchecked = send("providercheck", drive=drive, model=model, engine=engine, mode="copy")
                     assert "inquiry" not in unchecked and "can_ask_lm" not in unchecked
+                    if engine == "lmstudio":
+                        direct = preview(engine, direct=True)
+                        if not offline:
+                            send("providerloaded", contact=engine, **direct)
+                            spent(direct)
+                            direct = preview(engine, direct=True)
+                            prior = root / "prior-direct"
+                            folder.rename(prior)
+                            shutil.copytree(prior, folder)
+                            send("providerloaded", refuse=True, **direct)
+                            spent(direct)
+                            shutil.rmtree(folder)
+                            prior.rename(folder)
                     if offline:
                         send("lmstudioask", id=model, drive=drive, model=model, scope="question",
                              confirmation="ASK 127.0.0.1:1234", prompt="private-prompt", refuse=True)

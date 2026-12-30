@@ -374,23 +374,24 @@ tasks:
             before_inquiry = provider_snapshot()
             inquiry_env = {**env, **environment(local_chat)}
             inquiry_env.pop("RELIQUARY_OFFLINE")
-            # Never launch the client if a real service owns the fixed port.
-            with inventory_server("lmstudio", lm_row(lm_model, context=4096),
-                                  lm_ask=LM_ASK_SUPPORTED) as server:
+            for operation, selected in (("--provider-loaded", lm_root), ("--provider-direct", lm_model)):
+                # Never launch the client if a real service owns the fixed port.
+                with inventory_server("lmstudio", lm_row(lm_model, context=4096),
+                                      lm_ask=LM_ASK_SUPPORTED) as server:
+                    if LM_ASK_SUPPORTED:
+                        server.answers.append({"answer": "Sample answer"})
+                    subprocess.run(
+                        [str(root / "preview"), str(output), operation, str(selected), manifest["id"]],
+                        env=inquiry_env, timeout=90, check=True,
+                    )
+                expected = ["/api/v1/models"]
                 if LM_ASK_SUPPORTED:
-                    server.answers.append({"answer": "Sample answer"})
-                subprocess.run(
-                    [str(root / "preview"), str(output), "--provider-loaded", str(lm_root), manifest["id"]],
-                    env=inquiry_env, timeout=90, check=True,
-                )
-            expected = ["/api/v1/models"]
-            if LM_ASK_SUPPORTED:
-                expected += ["/api/v1/models", LM_CHAT, "/api/v1/models"]
-                body, = server.asks
-                turn = json.loads(body["messages"][1]["content"])
-                assert turn == dict(request="Sample question", permitted=[], observations=[])
-            assert server.calls == expected, server.calls
-            assert provider_snapshot() == before_inquiry
+                    expected += ["/api/v1/models", LM_CHAT, "/api/v1/models"]
+                    body, = server.asks
+                    turn = json.loads(body["messages"][1]["content"])
+                    assert turn == dict(request="Sample question", permitted=[], observations=[])
+                assert server.calls == expected, server.calls
+                assert provider_snapshot() == before_inquiry
 
         if "RLQ_RUN_SMOKE" in env:
             from provider_review import trial

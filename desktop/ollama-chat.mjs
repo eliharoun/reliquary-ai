@@ -338,7 +338,8 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
   changeScope()
   dialog.addEventListener('close', clear, {once:true})
   sheet(lm ? w.lmstudioAsk : w.ollamaAsk, el('div', lm ? 'ollamaAskReview lmstudioAskReview' : 'ollamaAskReview', modelInfo(model),
-    fact(lm ? w.source : w.ollamaFolder, candidate.folder), lm ? null : fact(w.item, candidate.item),
+    lm ? fact(w.source, candidate.folder || w.providerSelectedFolder) : fact(w.ollamaFolder, candidate.folder),
+    lm ? null : fact(w.item, candidate.item),
     fact(w.providerAddress, inquiry.address), fact(w.fitContext, context),
     el('p', '', lm ? w.lmstudioAskScope : w.ollamaAskScope), el('label', '', w.ollamaAskPrompt, prompt), error,
     permissions, hint,

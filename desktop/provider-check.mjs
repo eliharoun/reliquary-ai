@@ -51,6 +51,13 @@ export function ollamaReceiptMatches(receipt, plan) {
     (!('continuation' in receipt) || receipt.continuation === true)
 }
 
+// The native picker supplies the only path. No library index or service authority
+// crosses the bridge with this request.
+export function lmstudioFolderFields({drive, model, engine, mode, context}) {
+  if (engine !== 'lmstudio' || !['copy','connected'].includes(mode)) return null
+  return context === undefined ? {drive, model, mode} : {drive, model, mode, context}
+}
+
 function providerForm(model, bound = null) {
   const drive = active
   const option = (value, text) => {
@@ -74,6 +81,11 @@ function providerForm(model, bound = null) {
       return start('verify')
   }, 'providerQuickVerify')
   const shortcut = el('div', 'workItem', quick, el('p', 'muted', w.providerQuickScope))
+  const exact = button(w.providerExactFolder, () => {
+    if (exact.isConnected && dialog.open && !busy && !reviewing && engine.value === 'lmstudio')
+      return start('exact')
+  }, 'providerExactFolder')
+  const single = el('div', 'workItem', exact, el('p', 'muted', w.providerExactScope))
   const error = el('p', 'error providerError')
   error.role = 'alert'
   function refresh() {
@@ -83,6 +95,7 @@ function providerForm(model, bound = null) {
     if (connected.disabled) mode.value = 'copy'
     hint.hidden = mode.value !== 'connected'
     shortcut.hidden = engine.value !== 'ollama'
+    single.hidden = engine.value !== 'lmstudio'
   }
   engine.onchange = mode.onchange = tokens.oninput = refresh
   refresh()
@@ -91,7 +104,7 @@ function providerForm(model, bound = null) {
   const show = () => sheet(w.providerCheck, modelInfo(model), el('p', '', w.providerScope),
     el('label', '', w.providerEngine, engine), el('label', '', w.providerMode, mode), hint,
     el('label', '', w.fitContext, tokens), error, actions(close(), estimate),
-    el('h3', '', w.providerCompare), shortcut, el('p', 'muted', w.providerLibrary),
+    el('h3', '', w.providerCompare), shortcut, single, el('p', 'muted', w.providerLibrary),
     actions(button(w.scanLocal, () => start('local'), 'providerLocal'),
       button(w.customRoot, () => start('folder'), 'providerFolder')))
   function invalid(text) {
@@ -115,6 +128,13 @@ function providerForm(model, bound = null) {
     const fields = {drive:drive.id, model:model.id, engine:engine.value, mode:mode.value}
     if (tokens.value) fields.context = String(tokens.valueAsNumber)
     if (action === 'estimate') return check(fields)
+    if (action === 'exact') {
+      const packet = lmstudioFolderFields(fields)
+      if (!packet) return problem('INVALID_INPUT')
+      const data = await request('lmstudiofolder', packet, w.drillWorking, failed)
+      if (data === false) return show()
+      return present(data, {...fields, index:'0'}, {source:'lmstudio', item:null})
+    }
     return discover(fields, action === 'folder' || action === 'verify', null, action === 'verify')
   }
   async function discover(fields, custom, estimate = null, verify = false) {
@@ -162,6 +182,9 @@ function providerForm(model, bound = null) {
   async function check(fields, candidate, estimate = null) {
     if (active !== drive) return problem('PLAN_CHANGED')
     const data = await request('providercheck', fields, w.drillWorking, failed)
+    return present(data, fields, candidate, estimate)
+  }
+  async function present(data, fields, candidate, estimate = null) {
     if (!data) return
     if (active !== drive || !providerMatches(data, {...fields, offline})) {
       if (data.inquiry) await request('cancel', {}, null)

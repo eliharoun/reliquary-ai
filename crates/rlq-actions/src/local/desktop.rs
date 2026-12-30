@@ -1615,6 +1615,12 @@ fn desktop_provider_check_binds_discovery_and_rejects_replaced_folders() -> Resu
     let inspect = |candidate: &LocalCandidate| {
         cx.desktop_provider_check(&id, None, "lmstudio", false, Some(candidate))
     };
+    let direct = cx.desktop_lmstudio_folder(candidate.folder.clone())?;
+    assert_eq!(direct.discovery, candidate.discovery);
+    assert!(inspect(&direct).is_ok());
+    for invalid in ["/", "../model", "model"] {
+        assert!(cx.desktop_lmstudio_folder(invalid.into()).is_err());
+    }
     let before = cx.open()?.generation(&cx.vault)?;
     let report = inspect(&candidate)?;
     assert!(report.provider.is_none() && matches!(report.run.status, RunStatus::ArchiveOnly));
@@ -1640,6 +1646,10 @@ fn desktop_provider_check_binds_discovery_and_rejects_replaced_folders() -> Resu
     online.offline = false;
     for rejected in [cli, online] {
         assert!(matches!(
+            rejected.desktop_lmstudio_folder(candidate.folder.clone()),
+            Err(Fault::Restricted)
+        ));
+        assert!(matches!(
             rejected.desktop_provider_check(&id, None, "ollama", false, None),
             Err(Fault::Restricted)
         ));
@@ -1653,6 +1663,7 @@ fn desktop_provider_check_binds_discovery_and_rejects_replaced_folders() -> Resu
     candidate.item = None;
     std::fs::rename(&candidate.folder, root.join("original")).map_err(|_| Fault::Storage)?;
     publisher.mkdir("repo")?.put_new("model.gguf", b"inert")?;
+    assert!(matches!(inspect(&direct), Err(Fault::Changed)));
     assert!(matches!(inspect(&candidate), Err(Fault::Changed)));
     assert!(matches!(
         DesktopReview::import_candidate(desktop()?, &candidate),

@@ -107,6 +107,14 @@ enum Request {
         drive: String,
         model: String,
     },
+    Lmstudiofolder {
+        drive: String,
+        model: String,
+        mode: String,
+        folder: String,
+        #[serde(default, deserialize_with = "selected_value")]
+        context: Option<u64>,
+    },
     Providercheck {
         drive: String,
         model: String,
@@ -737,7 +745,67 @@ struct Session {
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     comparison: Option<DesktopComparison>,
 }
+enum ProviderSelection<'a> {
+    Estimate,
+    Discovered(&'a str, &'a LocalCandidate),
+    LmFolder(String),
+}
+
 impl Session {
+    fn check_provider(
+        &mut self,
+        drive: &str,
+        model: &str,
+        engine: &str,
+        mode: &str,
+        context: Option<u64>,
+        selection: ProviderSelection<'_>,
+    ) -> Result<Value> {
+        let connected = match (engine, mode) {
+            ("ollama" | "lmstudio", "copy") => false,
+            ("lmstudio", "connected") => true,
+            _ => return Err(Fault::Invalid),
+        };
+        let cx = self.active_model_context(drive, model)?;
+
+        let exact;
+        let (index, candidate) = match selection {
+            ProviderSelection::Estimate => (None, None),
+            ProviderSelection::Discovered(i, item) => (Some(i), Some(item)),
+            ProviderSelection::LmFolder(folder) => {
+                exact = cx.desktop_lmstudio_folder(folder)?;
+                (Some("0"), Some(&exact))
+            }
+        };
+        #[cfg(not(feature = "https"))]
+        let report = cx.desktop_provider_check(model, context, engine, connected, candidate)?;
+        #[cfg(feature = "https")]
+        let (report, token) =
+            cx.desktop_provider_preview(model, context, engine, connected, candidate)?;
+        self.active_model_context(drive, model)?;
+        let response = json!({
+            "vault_id":drive, "engine":engine, "mode":mode, "index":index, "report":report
+        });
+        #[cfg(feature = "https")]
+        if let Some(token) = token {
+            let mut response = response;
+            response.as_object_mut().ok_or(Fault::Invalid)?.insert(
+                "inquiry".into(),
+                json!({"id":token.id(), "address":token.address()}),
+            );
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if token.can_ask_lm() {
+                response
+                    .as_object_mut()
+                    .ok_or(Fault::Invalid)?
+                    .insert("can_ask_lm".into(), Value::Bool(true));
+            }
+            self.inquiry = Some(token);
+            return Ok(response);
+        }
+        Ok(response)
+    }
+
     fn path(&self, id: &str) -> Result<PathBuf> {
         self.drives
             .iter()
@@ -1168,12 +1236,6 @@ impl Session {
                 context,
                 index,
             } => {
-                let connected = match (engine.as_str(), mode.as_str()) {
-                    ("ollama" | "lmstudio", "copy") => false,
-                    ("lmstudio", "connected") => true,
-                    _ => return Err(Fault::Invalid),
-                };
-                let cx = self.active_model_context(&drive, &model)?;
                 #[cfg(feature = "https")]
                 let candidates = match imported {
                     Some((vault, saved, candidate)) => {
@@ -1198,37 +1260,34 @@ impl Session {
                         candidates
                             .get(i)
                             .filter(|c| c.source == engine)
+                            .map(|item| ProviderSelection::Discovered(text, item))
                             .ok_or(Fault::Changed)
                     })
                     .transpose()?;
-                #[cfg(not(feature = "https"))]
-                let report =
-                    cx.desktop_provider_check(&model, context, &engine, connected, candidate)?;
-                #[cfg(feature = "https")]
-                let (report, token) =
-                    cx.desktop_provider_preview(&model, context, &engine, connected, candidate)?;
-                self.active_model_context(&drive, &model)?;
-                let response = json!({
-                    "vault_id":drive, "engine":engine, "mode":mode, "index":index, "report":report
-                });
-                #[cfg(feature = "https")]
-                if let Some(token) = token {
-                    let mut response = response;
-                    response.as_object_mut().ok_or(Fault::Invalid)?.insert(
-                        "inquiry".into(),
-                        json!({"id":token.id(), "address":token.address()}),
-                    );
-                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    if token.can_ask_lm() {
-                        response
-                            .as_object_mut()
-                            .ok_or(Fault::Invalid)?
-                            .insert("can_ask_lm".into(), Value::Bool(true));
-                    }
-                    self.inquiry = Some(token);
-                    return Ok(response);
-                }
-                return Ok(response);
+                return self.check_provider(
+                    &drive,
+                    &model,
+                    &engine,
+                    &mode,
+                    context,
+                    candidate.unwrap_or(ProviderSelection::Estimate),
+                );
+            }
+            Request::Lmstudiofolder {
+                drive,
+                model,
+                mode,
+                context,
+                folder,
+            } => {
+                return self.check_provider(
+                    &drive,
+                    &model,
+                    "lmstudio",
+                    &mode,
+                    context,
+                    ProviderSelection::LmFolder(folder),
+                );
             }
             #[cfg(feature = "https")]
             Request::Ollamaimport {

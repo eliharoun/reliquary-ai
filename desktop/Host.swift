@@ -1596,6 +1596,17 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
       request["confirmation"] = confirmation
     }
+    let lmPicker = op == "lmstudiofolder"
+    if lmPicker {
+      var fields: Set<String> = ["op", "drive", "model", "mode"]
+      if request["context"] != nil { fields.insert("context") }
+      guard Set(request.keys) == fields, valid("drive", id), valid("model", id),
+        request["model"] != request["drive"], valid("mode", "copy|connected")
+      else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     let shrinkPicker = op == "shrinkfolder" || op == "shrinkmatrix"
     let shrinkOutput = shrinkPicker || op == "shrinkderived"
     if shrinkOutput || op == "shrinkchildren" {
@@ -2076,8 +2087,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     let turnID = ["ollamaturn", "vaultturn"].contains(op) ? request["id"] : nil
     var payload: [String: Any] = request
-    if shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "ollamaimport", "diagnostic", "servetext", "vaultchat"].contains(op), let text = request["context"] {
+    if lmPicker || shrinkOutput || sizingRequest != nil || ["fit", "shrink", "shrinktool", "runcheck", "providercheck", "ollamaimport", "diagnostic", "servetext", "vaultchat"].contains(op), let text = request["context"] {
       guard let tokens = UInt64(text), tokens > 0, String(tokens) == text else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      guard !lmPicker || tokens <= UInt32.max else {
         replyHandler(["error": "INVALID_INPUT"], nil)
         return
       }
@@ -2085,12 +2100,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     // Use the chosen folder only for this check. Never retain it as a
     // generic selection or send its path back to the renderer.
-    if shrinkPicker || sizingRequest != nil {
+    if lmPicker || shrinkPicker || sizingRequest != nil {
       folder = nil
       busy = true
       let path = pick()
       busy = false
-      guard let path, path.hasPrefix("/"), sizingRequest == nil || sizingGeneration == generation else {
+      guard let path, path.hasPrefix("/"), (!lmPicker && sizingRequest == nil) || sizingGeneration == generation else {
         replyHandler(["result": false], nil)
         return
       }

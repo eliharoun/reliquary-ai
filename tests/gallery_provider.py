@@ -65,8 +65,9 @@ def exercise(root):
             before = snapshot()
             print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
             line = worker.stdout.readline()
-            if op in ("providercheck", "ollamahints") or error:
-                assert all(secret not in line for secret in (str(root), item, "private-name", "private-model"))
+            if op in ("providercheck", "lmstudiofolder", "ollamahints") or error:
+                assert all(secret not in line for secret in
+                           (str(root), item, "private-name", "private-model", "private-sibling"))
             reply = json.loads(line)
             assert "event" not in reply and reply.get("error") == error, (op, reply.get("error"), error)
             assert snapshot() == before
@@ -115,8 +116,55 @@ def exercise(root):
             return expected["provider"]
 
         base = dict(drive=drive, model=model, engine="lmstudio", mode="copy")
+        direct = dict(drive=drive, model=model, mode="copy", folder=str(folder))
+
+        def exact_folder(mode, *, match, context=None):
+            fields = dict(direct, mode=mode)
+            args = ["run", model, "--dry-run", "--no-history", "--engine", "lmstudio",
+                    "--provider-folder", folder]
+            if mode == "connected":
+                args.append("--connected-drive")
+            if context is not None:
+                fields["context"] = context
+                args += ["--context", str(context)]
+            before = snapshot()
+            expected = cli(vault, *args)
+            assert snapshot() == before
+            result = send("lmstudiofolder", **fields)
+            assert result == dict(vault_id=drive, engine="lmstudio", mode=mode, index="0", report=expected)
+            assert not expected["execution"] and not expected["history"]
+            provider = expected["provider"]
+            assert provider["weight_match"] is match and not provider["import_approved"]
+            assert provider["lmstudio"] == dict(repository="reliquary/" + model, mode=mode,
+                source_sha256=sha256(data).hexdigest(), compared_sha256=sha256(weight.read_bytes()).hexdigest())
+
         send("providercheck", **base, error="NOT_FOUND")
+        send("lmstudiofolder", **direct, error="NOT_FOUND")
         assert send("list", drive=drive)["collection"]["id"] == drive
+        for key in direct:
+            send("lmstudiofolder", error="INVALID_INPUT", **{k: v for k, v in direct.items() if k != key})
+        for change in (dict(mode="other"), dict(model="sample"), dict(drive=str(vault)),
+                       dict(context=None), dict(context=0), dict(context="512"), dict(context=4097),
+                       dict(folder=None), dict(folder=str(vault)), dict(folder=str(home)),
+                       dict(index="0"), dict(item=item), dict(engine="lmstudio"), dict(port=1234),
+                       dict(prompt="hello"), dict(execution=True), dict(approve="yes")):
+            send("lmstudiofolder", **dict(direct, **change), error="INVALID_INPUT")
+        send("lmstudiofolder", **dict(direct, drive=other), error="PLAN_CHANGED")
+        send("lmstudiofolder", **dict(direct, model=other), error="NOT_FOUND")
+        # Choosing one model directory must bypass discovery entirely.
+        # A malformed sibling cannot spoil the match or be returned as an option.
+        discover()
+        sibling = folder.parent / "private-sibling"
+        sibling.mkdir()
+        broken = sibling / "invalid.gguf"
+        broken.write_bytes(b"not a model")
+        exact_folder("copy", match=True)
+        send("providercheck", index="0", error="PLAN_CHANGED", **base)
+        exact_folder("connected", match=True, context=512)
+        send("import", index="0", error="PLAN_CHANGED")
+        send("lmstudiofolder", **dict(direct, folder=str(sibling)), error="CHECK_INCOMPLETE")
+        broken.unlink()
+        sibling.rmdir()
         for change in (dict(drive=str(vault)), dict(model="sample"), dict(engine="hf_cache"),
                        dict(mode="other"), dict(engine="ollama", mode="connected"),
                        dict(context=None), dict(context=0), dict(context="512"), dict(context=4097),
@@ -161,6 +209,10 @@ def exercise(root):
             assert matched["weight_match"] is True and matched["weight_copy_bytes"] == 0
         assert review("lmstudio", "connected", compare=True)["weight_match"] is True
         weight.write_bytes(data[:-1] + b"x")
+        exact_folder("copy", match=False, context=512)
+        send("providercheck", index="0", error="PLAN_CHANGED", **base)
+        exact_folder("connected", match=False)
+        send("import", index="0", error="PLAN_CHANGED")
         write_ollama(ollama, b"other")
         for engine in ("lmstudio", "ollama"):
             mismatch = review(engine, compare=True)
@@ -277,6 +329,7 @@ def exercise(root):
         vault.rename(root / "detached")
         shutil.copytree(root / "detached", vault)
         send("providercheck", error="PLAN_CHANGED", **base)
+        send("lmstudiofolder", error="PLAN_CHANGED", **direct)
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0
     saved = cli(travel, "add", sample, "--source", "folder-chat", "--yes")["model_id"]

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Compare a single LM Studio model folder directly in the Mac gallery · 30 December 2026
+
+D800 Direct and library comparisons passed native cancellation, malformed fields, offline mismatch, synthetic inventory and single-question consent. Worker tests passed CLI parity, no writes, private paths, changed folders and replay refusal. Workspace 754 passed and 74 ignored. All 114 Node tests, Swift typecheck, locked builds, native and cross gallery Clippy, format, policy, schema, language, deny and diff passed. The anonymous CLI release probe still found all 5 standard and 17 extended artifacts missing for v1.2.0. Installed LM Studio, trusted bundled execution, hardware and gates pending.
+
 ## 2.2 • Recheck earlier model files before returning portable fit estimates · 30 December 2026
 
 D799 The two-model Unix regression reproduced stale results on an identical weight replacement during the second visit. It passed after the fix including a selected-only check with a hard link in the other model. Workspace 754 passed and 74 ignored. Standalone portable verification, two-shard fit checks for both aliases, format, policy, language, schema, native and Windows cross Clippy, build, deny and diff passed. Native Windows execution, physical media and acceptance gates remain pending.

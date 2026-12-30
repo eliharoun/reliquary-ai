@@ -1880,7 +1880,7 @@ test('private cache review binds the original, target, signer, action and destin
 })
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
-import {canImportOllama, ollamaCopyLookup, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
+import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat} from '../desktop/ollama-chat.mjs'
 
@@ -2209,6 +2209,17 @@ test('post-import memory review needs the retained tag, exact estimated inputs a
     assert.ok(!valid({report:{...report,inputs:{...inputs,...change}}}))
   for (const change of [{weight_match:false,weight_copy_bytes:123},{tested_cli_version:'0.35.2'}])
     assert.ok(!valid({report:{...report,provider:{...provider,...change}}}))
+})
+
+test('single LM Studio folder check sends only selected scope and optional context', () => {
+  for (const mode of ['copy','connected']) {
+    const scope = {drive:'vault',model:'model',mode}
+    const fields = {...scope,engine:'lmstudio',folder:'/private',index:'1',followup:'lmstudio'}
+    assert.deepEqual(lmstudioFolderFields(fields),scope)
+    assert.deepEqual(lmstudioFolderFields({...fields,context:'512'}),{...scope,context:'512'})
+    assert.equal(lmstudioFolderFields({...fields,engine:'ollama'}),null)
+    assert.equal(lmstudioFolderFields({...fields,mode:'other'}),null)
+  }
 })
 
 test('running app inventory is bound to the matched comparison and exact loopback address', () => {

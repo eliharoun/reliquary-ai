@@ -83,7 +83,7 @@ To choose manually from the start, use **Find models** or **Choose folder**, the
 
 The lookup compares the size and SHA-256 listed in up to 256 local Reliquary AI manifests. It skips unreadable manifests and those larger than 64 KiB. A **Possible copy** label is only a suggestion. Select an entry to check the actual files. If the search is incomplete, the other entries remain available for manual selection.
 
-For LM Studio, choose the library root above `publisher/model`. For example, if your file is `Models/Publisher/Model/model.gguf`, pick `Models`. If you move the library, scan it again.
+**Already know the LM Studio model folder?** Choose **Check one LM Studio model folder…**. For a file at `Models/Publisher/Model/model.gguf`, pick `Model`. Reliquary AI compares that folder directly without listing other models or contacting LM Studio. If you want to browse the whole library, choose **Choose folder** and pick `Models` instead.
 
 **A match means the selected weights have the same SHA-256.** The app checks the files offline. It cannot tell whether that model is loaded or whether chat works. A mismatch leaves both copies intact. The connected-drive estimate assumes you keep the vault attached when a separate copy is absent. This check creates no links, imports no files and sends no prompts.
 

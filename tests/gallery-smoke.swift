@@ -1924,7 +1924,8 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {
+  if CommandLine.arguments.count == 5, ["--provider-loaded", "--provider-direct"].contains(CommandLine.arguments[2]) {
+    let direct = CommandLine.arguments[2] == "--provider-direct"
     #if arch(arm64)
     let askLM = true
     #else
@@ -1946,16 +1947,21 @@ func smoke(_ host: Host) {
         setField('.providerEngine','lmstudio')
         setField('.providerMode','copy')
         setField('.providerTokens','4096')
-        click('.providerFolder')
-        await wait(()=>one('.providerCandidate'))
-        if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
-        click('.providerCandidate')
+        if(direct)click('.providerExactFolder')
+        else{
+          click('.providerFolder')
+          await wait(()=>one('.providerCandidate'))
+          if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
+          click('.providerCandidate')
+        }
         await wait(()=>one('.providerLoaded'))
         if(!one('.providerMatch'))throw Error('offered inquiry before a weight match')
         if(!!one('.lmstudioAsk')!==askLM)throw Error('wrong LM Ask availability')
         if(step==='back' || step==='send'){
           click('.lmstudioAsk')
           await wait(()=>one('.lmstudioAskReview'))
+          if(direct && ['lm-library','undefined','publisher/trial'].some(s=>one('dialog').innerText.includes(s)))
+            throw Error('unexpected model folder disclosure')
           const field=one('.ollamaAskConfirmation'), prompt=one('.ollamaAskPrompt')
           const send=one('.ollamaAskSend')
           if(!one('.lmstudioAskReview').innerText.includes('LM Link') ||
@@ -2010,14 +2016,13 @@ func smoke(_ host: Host) {
         click('.providerAdjust')
         await wait(()=>one('.providerSubmit'))
       }
-      """, arguments: ["modelID": CommandLine.arguments[4], "askLM": askLM]) {
+      """, arguments: ["modelID": CommandLine.arguments[4], "askLM": askLM, "direct": direct]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        var expected = ["list", "discoverfolder", "providercheck", "cancel",
-          "discoverfolder", "providercheck", "providerloaded"]
+        let compare = direct ? ["lmstudiofolder"] : ["discoverfolder", "providercheck"]
+        var expected = ["list"] + compare + ["cancel"] + compare + ["providerloaded"]
         if askLM {
-          expected += ["discoverfolder", "providercheck", "cancel",
-            "discoverfolder", "providercheck", "lmstudioask"]
+          expected += compare + ["cancel"] + compare + ["lmstudioask"]
         }
         guard host.process.terminationStatus == 0, picks == (askLM ? 4 : 2),
           observedOperations == expected
@@ -2166,8 +2171,13 @@ func smoke(_ host: Host) {
     check("""
       await wait(()=>one('.tile'))
       click('.cover')
+      const model=one('.tile').dataset.id
+      const drive=one('dialog .identity').textContent.match(/[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}/g)?.find(id=>id!==model)
+      if(!drive||!model)throw Error('missing provider selection')
       click('.providerCheck')
       await wait(()=>one('.providerEngine'))
+      const exactVisible=()=>!!one('.providerExactFolder')?.getClientRects().length
+      if(exactVisible())throw Error('LM Studio model picker visible for Ollama')
       const setField=(selector,value)=>{
         one(selector).value=value
         one(selector).dispatchEvent(new Event('input'))
@@ -2205,6 +2215,7 @@ func smoke(_ host: Host) {
       await compare('.providerMatch')
       await adjust()
       setField('.providerEngine','lmstudio')
+      if(!exactVisible())throw Error('missing LM Studio model picker')
       setField('.providerMode','connected')
       click('.providerSubmit')
       await wait(()=>one('.providerResults'))
@@ -2216,14 +2227,36 @@ func smoke(_ host: Host) {
       const hashes=one('.lmstudioHashes')?.textContent.match(/[a-f0-9]{64}/g)
       if(hashes?.length!==2||hashes[0]===hashes[1]||one('.providerResults').textContent.includes('lm-library'))
         throw Error('incorrect LM Studio comparison details')
+      await adjust()
+      const pick=extra=>window.webkit.messageHandlers.library.postMessage({
+        op:'lmstudiofolder',drive,model,mode:'copy',...extra
+      })
+      for(const extra of [{folder:'/forged'}, {path:'/forged'}, {context:'0'}, {context:'4294967296'}]){
+        const rejected=await pick(extra).catch(error=>{
+          if(!String(error).includes('INVALID_INPUT'))throw error
+          return {error:'INVALID_INPUT'}
+        })
+        if(rejected.error!=='INVALID_INPUT')throw Error('invalid LM Studio folder request reached picker')
+      }
+      if((await pick({})).result!==false)throw Error('picker cancellation accepted a folder')
+      if(!exactVisible()||one('.providerTokens').value!=='512'||one('.providerMode').value!=='copy')
+        throw Error('lost comparison settings')
+      click('.providerExactFolder')
+      await wait(()=>one('.providerResults')||one('.providerCandidate')||one('.providerError')?.textContent)
+      const direct=one('.lmstudioHashes')?.textContent.match(/[a-f0-9]{64}/g)
+      if(!one('.providerMismatch')||one('.providerCandidate,.providerLoaded,.lmstudioAsk,.providerRequiresDrive')||
+        direct?.join()!==hashes.join()||one('dialog').textContent.includes('lm-library')||
+        !Array.from(one('.providerResults').querySelectorAll('.fact bdi')).some(v=>v.textContent==='512'))
+        throw Error('direct LM Studio comparison changed the selection or disclosed a path')
       """) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 3,
+        guard host.process.terminationStatus == 0, picks == 5,
           observedOperations == ["list", "providercheck", "discoverfolder", "providercheck",
-            "discoverfolder", "providercheck", "providercheck", "discoverfolder", "providercheck"]
+            "discoverfolder", "providercheck", "providercheck", "discoverfolder", "providercheck",
+            "lmstudiofolder"]
         else { print(observedOperations); exit(10) }
-        print("Offline provider estimates, Ollama match and LM Studio mismatch passed")
+        print("Offline provider estimates, Ollama match and LM Studio library and direct comparisons passed")
         exit(0)
     }
     return
@@ -4809,7 +4842,7 @@ host.pick = {
     guard picks <= 3 else { return nil }
     return CommandLine.arguments[3]
   }
-  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {
+  if CommandLine.arguments.count == 5, ["--provider-loaded", "--provider-direct"].contains(CommandLine.arguments[2]) {
     guard picks <= 4 else { return nil }
     return CommandLine.arguments[3]
   }
@@ -4818,6 +4851,10 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {
+    if picks == 4 { return nil }
+    if picks == 5 {
+      return URL(fileURLWithPath: CommandLine.arguments[4]).appendingPathComponent("publisher/trial").path
+    }
     guard picks <= 3 else { return nil }
     return CommandLine.arguments[picks == 3 ? 4 : 3]
   }

@@ -1191,6 +1191,35 @@ type ProviderObservation = (
 );
 
 impl Context {
+    /// Bind just the model folder selected by the native picker. Do not
+    /// enumerate its parent or add this selection to the import list.
+    pub fn desktop_lmstudio_folder(&self, folder: String) -> Result<LocalCandidate> {
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        let path = host_path(PathBuf::from(&folder))?;
+        if path.parent().is_none()
+            || path
+                == directories::BaseDirs::new()
+                    .ok_or(Fault::Invalid)?
+                    .home_dir()
+        {
+            return Err(Fault::Invalid);
+        }
+        separate(&path, &self.home)?;
+        separate(&path, &self.vault)?;
+        let dir = Directory::absolute(&path)?;
+        let discovery = candidate_binding("lmstudio", &folder, None, &dir)?;
+        dir.verify()?;
+        Ok(LocalCandidate {
+            source: "lmstudio".into(),
+            folder,
+            item: None,
+            verified: false,
+            discovery,
+        })
+    }
+
     /// A one-shot desktop comparison uses only the candidate held by the
     /// worker. A matching weight is never permission to import or run it.
     pub fn desktop_provider_check(

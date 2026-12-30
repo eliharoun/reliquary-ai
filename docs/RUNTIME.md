@@ -641,6 +641,8 @@ Compare the new input and template digests, weight count and byte
 count with the estimate before displaying a match. A hint is never
 sufficient evidence for an import, load or conversation.
 
+For a direct LM Studio comparison the native picker accepts only a drive, model, placement mode and optional token count from the renderer. The host supplies the selected directory to a single worker request. Bind its identity as for a discovered candidate and run the same read-only comparison. Do not enumerate sibling directories, expose the selected path to the renderer or retain a candidate for import. Index 0 in this response identifies the sole comparison only.
+
 An offline comparison with matching weights may produce one private, five-minute inventory review when HTTPS support is present and offline mode is off. Bind it to the profile, vault generation, model selection and local trust record, library directory and verified files, provider and effective context. Any intervening worker request consumes the review. Require the exact service address as confirmation. Verify all bindings before the GET and again before returning a match. Fail closed on a changed selection or ambiguous response.
 
 Use only GET /api/ps on 127.0.0.1:11434 for a local Reliquary AI Ollama tag, or GET /api/v1/models on 127.0.0.1:1234 for a single-file LM Studio folder. Send no body or credentials. Ignore proxy settings and reject redirects. The renderer receives only the checked identifiers, context and advisory match status. No service output or loaded-instance ID is retained. This grants no import, execution, chat or isolation authority.
