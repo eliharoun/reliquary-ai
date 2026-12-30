@@ -1,0 +1,1 @@
+Usage: ./desktop/run [--build-only | --install]

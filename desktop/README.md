@@ -1,6 +1,29 @@
 # Reliquary AI gallery for macOS
 
-From the repository root, run `./desktop/run` with Rust, Cargo and Apple's Swift compiler installed. The launcher builds the locked worker, MCP command and AppKit host under `target/debug`. The first build may need cached crates or a package download. The running preview uses local assets and private pipes. It opens no listening ports. The launcher produces `target/debug/Reliquary AI.app`. Its internal executable stays separate from the `reliquary` CLI on case-insensitive volumes. Rebuild with `./desktop/run` after changes. This local development bundle is for local testing. It has not been signed for distribution or notarized.
+From the repository root, run `./desktop/run` to build and open the gallery. You’ll need Rust, Cargo and Apple’s Swift compiler. See the [setup instructions](../README.md#get-started) for prerequisites. The first build may download dependencies.
+
+## Install and update the Mac app
+
+For a copy you can open from Finder, quit the gallery and run the following from the repository root.
+
+```sh
+mkdir -p ~/Applications
+./desktop/run --install
+```
+
+Use your own account’s Applications folder. It must already exist when you run the installer, belong to you and allow only you to write to it. If the folder is shared or you can’t verify its permissions, use `./desktop/run` instead. Don’t run the installer with `sudo`.
+
+The installer builds `~/Applications/Reliquary AI.app` for this Mac and leaves it closed. In Finder, press **Shift-Command-G**, enter `~/Applications`, and double-click **Reliquary AI**. The bundle includes a private command for client integrations. Installation leaves your shell’s `PATH` and any CLI commands unchanged.
+
+**Updates are manual.** The installer refuses to replace any existing item with the same name.
+
+1. If you connected Codex or Claude Code through the old app, close the client and [disconnect it](../docs/guides/INTEGRATIONS.md#change-inventory-access-or-disconnect-a-client) before moving that app.
+2. Quit Reliquary AI. Move the old app bundle aside in Finder. Leave your vaults and private profile in place.
+3. Run `./desktop/run --install` from your updated checkout. Open the new app and [reconnect any clients](../docs/guides/INTEGRATIONS.md#connect-a-client-from-the-mac-gallery) you still use.
+
+These are local builds without a distribution signature or notarization. Keep macOS security protections enabled.
+
+## Use the gallery
 
 **The preview can change real files after approval.** It reads registrations in the CLI's default home or the absolute physical path in `RELIQUARY_HOME`. Select drives in the window. The preview does not use the CLI's `--vault` flag or `RELIQUARY_VAULT` environment variable.
 
@@ -61,6 +84,8 @@ Choose **Drives → Manage → Check offline readiness** to inspect a vault. You
 See the [display name inventory](../docs/DISPLAY-NAME.md) for the macOS app, gallery, command line, archives, integrations and installers.
 
 ## Implementation
+
+The launcher builds the locked worker, MCP command and AppKit host. The development bundle is `target/debug/Reliquary AI.app`. Its internal executable stays separate from the `reliquary` CLI on case-insensitive volumes. Running `./desktop/run` rebuilds the development copy and leaves an installed copy unchanged.
 
 The [design reference](../docs/ui/HANDOFF.md) supplies both palettes, covers and icons. The host embeds those files, the [English catalogue](../locales/en/gallery.json) and the local styles and modules into a nonpersistent WebKit view. Geometry lives in the CSS. Typography falls back to Georgia and system fonts. The four original covers remain available. The [landscape renderer](artwork.mjs) uses a content-derived seed for the other models. Artwork carries no safety meaning. AppKit sets [the Dock icon](Reliquary.png) at launch.
 

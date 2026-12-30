@@ -1,19 +1,48 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+case "$#:${1:-}" in
+  0:|1:--build-only|1:--install) ;;
+  *) cat locales/en/mac-run-usage.txt >&2; exit 2 ;;
+esac
+install_error() {
+  cat locales/en/mac-install-error.txt >&2
+  exit 1
+}
+mkdir -p target/debug
+stage=$(mktemp -d target/debug/gallery-build.XXXXXXXX)
+# This directory is always created by this invocation. Never remove an app
+# from the destination on failure, including after a lost rename response.
+cleanup() {
+  if [ -n "${publish:-}" ]; then rmdir "$publish" 2>/dev/null || :; fi
+  rm -rf "$stage"
+}
+publish=
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 contents='target/debug/Reliquary AI.app/Contents'
+if [ "${1:-}" = --install ]; then
+  umask 077
+  case "${HOME:-}" in /*) ;; *) install_error ;; esac
+  apps="$HOME/Applications"
+  swiftc -module-cache-path target/swift-cache packaging/MacPublish.swift -o "$stage/install"
+  "$stage/install" --check "$apps" || install_error
+  # A fresh build cannot inherit stale resources from the preview bundle.
+  contents="$stage/Reliquary AI.app/Contents"
+fi
 resources="$contents/Resources"
 mkdir -p "$contents/MacOS" "$resources/desktop" "$resources/docs/ui" "$resources/locales/en"
 cp desktop/Info.plist "$contents/"
 cp desktop/*.mjs desktop/gallery.css desktop/Reliquary.png "$resources/desktop/"
 cp docs/ui/tokens.json "$resources/docs/ui/"
-cp -R docs/ui/icons docs/ui/covers "$resources/docs/ui/"
+mkdir -p "$resources/docs/ui/icons" "$resources/docs/ui/covers"
+cp docs/ui/icons/*.svg "$resources/docs/ui/icons/"
+cp docs/ui/covers/*.png "$resources/docs/ui/covers/"
 cp locales/en/gallery.json locales/en/diagnostic.json locales/en/vault-chat.json locales/en/serving.json locales/en/comparison.json locales/en/sizing.json locales/en/quantize.json "$resources/locales/en/"
 # Replace executable files by rename. Overwriting a previously launched
 # executable in place can leave macOS using its old code signature.
-stage=$(mktemp -d target/debug/gallery-build.XXXXXXXX)
 if [ ! -f "$resources/Reliquary.icns" ] || [ desktop/Reliquary.png -nt "$resources/Reliquary.icns" ]; then
-  icons=$(mktemp -d target/debug/icons.XXXXXXXX)/Reliquary.iconset
+  icons="$stage/Reliquary.iconset"
   mkdir "$icons"
   for size in 16 32 128 256 512; do
     sips -z "$size" "$size" desktop/Reliquary.png --out "$icons/icon_${size}x$size.png" >/dev/null
@@ -21,11 +50,6 @@ if [ ! -f "$resources/Reliquary.icns" ] || [ desktop/Reliquary.png -nt "$resourc
     sips -z "$double" "$double" desktop/Reliquary.png --out "$icons/icon_${size}x$size@2x.png" >/dev/null
   done
   iconutil -c icns "$icons" -o "$resources/Reliquary.icns"
-  unlink_icons() {
-    for file in "$icons"/icon_*.png; do unlink "$file"; done
-    rmdir "$icons" "${icons%/*}"
-  }
-  unlink_icons
 fi
 cp desktop/Host.swift "$stage/main.swift"
 swiftc -module-cache-path target/swift-cache -D RLQ_COMPARISON "$stage/main.swift" desktop/Comparison.swift -o "$stage/ReliquaryGallery"
@@ -35,16 +59,31 @@ RLQ_NATIVE_CONSENT_SHA256=$(shasum -a 256 "$stage/ReliquaryGallery" | cut -d ' '
 [ "${#RLQ_NATIVE_CONSENT_SHA256}" -eq 64 ]
 # Client registration must point to the MCP CLI, never the gallery worker.
 # Copy first so Cargo's build aliases cannot become trusted sibling links.
-cargo build --locked -p rlq-cli --bin rlq --features mcp
+cargo build --target-dir target --locked -p rlq-cli --bin rlq --features mcp
 cp target/debug/rlq "$stage/rlq"
 RLQ_CLIENT_PROGRAM_SHA256=$(shasum -a 256 "$stage/rlq" | cut -d ' ' -f 1)
 [ "${#RLQ_CLIENT_PROGRAM_SHA256}" -eq 64 ]
-RLQ_CLIENT_PROGRAM_SHA256="$RLQ_CLIENT_PROGRAM_SHA256" RLQ_NATIVE_CONSENT_SHA256="$RLQ_NATIVE_CONSENT_SHA256" cargo build --locked -p rlq-actions --example gallery --features https
+RLQ_CLIENT_PROGRAM_SHA256="$RLQ_CLIENT_PROGRAM_SHA256" RLQ_NATIVE_CONSENT_SHA256="$RLQ_NATIVE_CONSENT_SHA256" cargo build --target-dir target --locked -p rlq-actions --example gallery --features https
 cp target/debug/examples/gallery "$stage/"
 mv -f "$stage/rlq" "$stage/gallery" "$stage/ReliquaryGallery" "$contents/MacOS/"
-rmdir "$stage"
 # Check the bundled worker starts, without requesting any vault operation.
 "$contents/MacOS/gallery" </dev/null
-if [ "${1:-}" != --build-only ]; then
+if [ "${1:-}" = --install ]; then
+  "$contents/MacOS/ReliquaryGallery" --check-resources </dev/null
+  /usr/bin/plutil -lint "$contents/Info.plist" >/dev/null
+  "$contents/MacOS/rlq" --version >/dev/null
+  if [ "$(uname -m)" = arm64 ]; then
+    "$contents/MacOS/gallery" --verify-diagnostic-consent </dev/null
+  fi
+  "$stage/install" --check "$apps" || install_error
+  publish=$(mktemp -d "$apps/.rlq-build.XXXXXXXX") || install_error
+  app="$publish/Reliquary AI.app"
+  cp -R "$stage/Reliquary AI.app" "$publish/"
+  diff -qr "$stage/Reliquary AI.app" "$app" >/dev/null || install_error
+  "$stage/install" "$app" || install_error
+  cat locales/en/mac-install-done.txt
+elif [ "${1:-}" != --build-only ]; then
+  cleanup
+  trap - EXIT
   exec "$contents/MacOS/ReliquaryGallery"
 fi

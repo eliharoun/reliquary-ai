@@ -1,0 +1,1 @@
+Installed Reliquary AI.app in ~/Applications. Open it in Finder to get started.

@@ -1,0 +1,153 @@
+"""Exercise local macOS installation under a disposable home, without opening a UI."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import plistlib
+import stat
+import subprocess
+import tempfile
+
+
+REPO = Path(__file__).resolve().parents[1]
+APP = "Reliquary AI.app"
+
+
+def snapshot(app):
+    """Detect both in-place edits and replacement of identical files."""
+    state = {}
+    for path in [app, *app.rglob("*")]:
+        meta = path.lstat()
+        assert stat.S_ISREG(meta.st_mode) or stat.S_ISDIR(meta.st_mode), path.name
+        digest = None
+        if stat.S_ISREG(meta.st_mode):
+            checksum = hashlib.sha256()
+            with path.open("rb") as file:
+                for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                    checksum.update(chunk)
+            digest = checksum.digest()
+        state[path.relative_to(app)] = (meta.st_ino, meta.st_mode, meta.st_mtime_ns, digest)
+    return state
+
+
+def check_bundle(app, work):
+    contents = app / "Contents"
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Reliquary AI"
+    assert info["CFBundlePackageType"] == "APPL"
+    assert info["CFBundleExecutable"] == "ReliquaryGallery"
+    resources = contents / "Resources"
+    assert info["CFBundleIconFile"] == "Reliquary.icns"
+    assert (resources / "Reliquary.icns").read_bytes().startswith(b"icns")
+    labels = json.loads((resources / "locales/en/gallery.json").read_bytes())
+    assert labels["brand"] == "Reliquary AI"
+    for source in (REPO / "desktop").glob("*.mjs"):
+        assert (resources / "desktop" / source.name).read_bytes() == source.read_bytes()
+    binaries = contents / "MacOS"
+    assert {p.name for p in binaries.iterdir()} == {"ReliquaryGallery", "gallery", "rlq"}
+    for path in binaries.iterdir():
+        meta = path.lstat()
+        assert stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1
+        assert os.access(path, os.X_OK) and not meta.st_mode & 0o022
+
+    def offline(*args):
+        result = subprocess.run(
+            [binaries / args[0], *args[1:]], cwd=work, stdin=subprocess.DEVNULL,
+            env={"HOME": str(work), "RELIQUARY_OFFLINE": "1", "RELIQUARY_LANGUAGE": "en"},
+            timeout=20, capture_output=True, check=True,
+        )
+        return result.stdout
+
+    assert not offline("ReliquaryGallery", "--check-resources")
+    assert not offline("gallery")
+    if platform.machine() == "arm64":
+        assert not offline("gallery", "--verify-diagnostic-consent")
+    assert offline("rlq", "--version").decode().strip() == f"Reliquary AI {info['CFBundleShortVersionString']}"
+
+
+def trial(home):
+    apps = home / "Applications"
+    apps.mkdir(mode=0o700)
+    app = apps / APP
+    work = home / "unrelated working directory"
+    work.mkdir(mode=0o700)
+    env = os.environ.copy()
+    for key, leaf in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")):
+        env[key] = str(Path(env.get(key) or Path.home() / leaf).expanduser().resolve())
+    env.update(HOME=str(home), CARGO_NET_OFFLINE="true")
+    bins = [home / "bin", home / ".local/bin"]
+    for folder in bins:
+        folder.mkdir(mode=0o700, parents=True)
+    env["PATH"] = os.pathsep.join([*map(str, bins), env["PATH"]])
+    startup = home / ".zprofile"
+    startup.write_text("# unchanged\n")
+
+    def install(refuse=False):
+        result = subprocess.run(
+            [REPO / "desktop/run", "--install"], cwd=work, env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=900,
+        )
+        assert result.returncode == int(refuse), (result.returncode, result.stderr[-1200:])
+        if refuse:
+            assert APP.encode() in result.stderr, result.stderr[-500:]
+        assert all(not list(folder.iterdir()) for folder in bins)
+        assert startup.read_text() == "# unchanged\n"
+        for name in (".zshrc", ".profile", ".bash_profile", ".bashrc"):
+            assert not os.path.lexists(home / name)
+
+    install()
+    assert list(apps.iterdir()) == [app]
+    before = snapshot(app)
+    check_bundle(app, work)
+    install(refuse=True)
+    assert snapshot(app) == before and list(apps.iterdir()) == [app]
+
+    moved = home / "relocated" / APP
+    moved.parent.mkdir(mode=0o700)
+    app.rename(moved)
+    check_bundle(moved, work)
+    app.symlink_to(moved, target_is_directory=True)
+    install(refuse=True)
+    assert app.is_symlink() and app.readlink() == moved
+    assert snapshot(moved) == before and list(apps.iterdir()) == [app]
+    app.unlink()
+
+    # A non-app collision and a directory writable by other users must
+    # also stop before installation. Preserve both the file and its mode.
+    app.write_bytes(b"private")
+    original = snapshot(apps)
+    install(refuse=True)
+    assert snapshot(apps) == original
+    app.unlink()
+    apps.chmod(0o777)
+    install(refuse=True)
+    assert not list(apps.iterdir())
+    apps.chmod(0o700)
+    apps.rmdir()
+    outside = home / "other directory"
+    outside.mkdir(mode=0o700)
+    (outside / "preserve").write_bytes(b"unchanged")
+    original = snapshot(outside)
+    apps.symlink_to(outside, target_is_directory=True)
+    install(refuse=True)
+    assert apps.is_symlink() and apps.readlink() == outside
+    assert snapshot(outside) == original
+
+    # A damaged bundle must fail its resource check even when launched
+    # from the checkout where the missing resource is available.
+    script = moved / "Contents/Resources/desktop/gallery.mjs"
+    script.unlink()
+    broken = subprocess.run(
+        [moved / "Contents/MacOS/ReliquaryGallery", "--check-resources"], cwd=REPO,
+        env={"HOME": str(work), "RELIQUARY_OFFLINE": "1"},
+        stdin=subprocess.DEVNULL, timeout=20, capture_output=True,
+    )
+    assert broken.returncode == 1 and not broken.stdout
+
+
+if __name__ == "__main__":
+    assert platform.system() == "Darwin"
+    with tempfile.TemporaryDirectory() as temporary:
+        trial(Path(temporary).resolve())
+    print("Reliquary AI app installed and relocated in a disposable home. Collisions refused.")

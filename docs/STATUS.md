@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Install a local Mac gallery build for Finder without replacing existing apps · 29 December 2026
+
+D705 Corrected a staging prefix mismatch caught during installation. On macOS 26.7.3 Apple silicon, python3 -B tests/mac_app.py passed disposable offline installation, relocation, missing resource, consent, version and collision checks. Development build, diagnostic_bundle.py, gallery_clients.py and 97 Node gallery tests passed. Workspace passed 692 with 68 ignored. Locked build, formatting, Clippy, Linux vault cross-Clippy, dependency, policy, language, schema and diff checks exited 0. No real user installation, window launch, live client routing, native Intel qualification, distribution signature, notarization, gate approval or publication.
+
 ## 1.4 • Bind CLI and gallery catalogue updates to the reviewed writer and revision · 29 December 2026
 
 D704 Apple silicon passed 692 workspace tests with 68 ignored, 13 focused HTTPS-enabled action tests and seven disposable CLI and gallery workflows for default vaults, gateway ports, history settings, undo, drive history, kits and interrupted permanent deletion. Verified refusal before approval consumption on byte-identical replacement. Locked build, formatting, Clippy, Linux vault cross-Clippy, dependency, policy, language, schema and diff checks exited 0. Native Windows writing, physical storage qualification and acceptance gates remain pending.

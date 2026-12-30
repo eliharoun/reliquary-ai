@@ -2166,6 +2166,16 @@ if CommandLine.arguments.count == 2, let argument = CommandLine.arguments.last,
   exit(MainActor.assumeIsolated { DiagnosticDialog.comparison(mode) })
 }
 #endif
+// Check the relocated app without creating a window, profile or worker.
+if CommandLine.arguments.dropFirst() == ["--check-resources"] {
+  guard bundled, (try? document()) != nil else { exit(1) }
+  for name in ["gallery", "diagnostic", "vault-chat", "serving", "comparison", "sizing", "quantize"] {
+    guard let data = try? Data(contentsOf: asset("locales/en/\(name).json")),
+          let words = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          !words.isEmpty else { exit(1) }
+  }
+  exit(0)
+}
 if CommandLine.arguments.dropFirst() == ["--diagnostic-consent"] {
   exit(MainActor.assumeIsolated { DiagnosticDialog.run() })
 }

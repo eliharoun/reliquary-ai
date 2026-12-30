@@ -1,0 +1,1 @@
+Couldn’t install Reliquary AI.app. Check that ~/Applications is a folder you own, with no links or shared write access. If an app with that name already exists, quit it and move it aside before trying again.

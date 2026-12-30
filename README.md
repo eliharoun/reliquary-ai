@@ -44,6 +44,19 @@ For your first vault, choose a new folder on APFS (macOS) or a local filesystem 
 
 Already have the files? In **Browse**, choose **Import folder** to preserve them or [**Import chat GGUF**](docs/guides/SOURCES.md#import-a-local-gguf-for-chat-checks) to check a local model for offline chat. To keep the app offline, launch it with `RELIQUARY_OFFLINE=1 ./desktop/run`. Building still needs any uncached dependencies.
 
+#### Optional installation for Finder
+
+To open Reliquary AI without Terminal next time, quit the app and run these commands from the repository root.
+
+```sh
+mkdir -p ~/Applications
+./desktop/run --install
+```
+
+In Finder, press **Shift-Command-G**, enter `~/Applications`, and open **Reliquary AI**. The installer builds for this Mac and leaves the app closed. It won’t overwrite an existing item, install CLI commands, or change your `PATH`.
+
+This local build has no distribution signature, notarization, or automatic updates. See [installing and updating the Mac app](desktop/README.md#install-and-update-the-mac-app) for folder permissions and how to replace an older build.
+
 ### Try the CLI on macOS or Linux
 
 This example saves the four cover images included with the project, about 12 MB. You can try the whole workflow without downloading model weights. Run one command at a time in the same terminal.

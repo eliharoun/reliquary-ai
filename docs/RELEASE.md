@@ -103,6 +103,20 @@ From Stage 2 prepend instructions for double-clicking Start on Windows.cmd or St
 - Use semantic versioning. Vault format, repair format, action schema and program versions evolve independently. Keep a read-only sealed fixture per released format. New readers must read all older formats. Migrations require written plans, verified backups, compatibility tests and authorisation. Never mutate original signed evidence in place to upgrade.
 - Maintain README, SECURITY.md, CONTRIBUTING.md, LICENSE, CHANGELOG.md and NOTICE as needed. Record a private release checklist including outstanding limitations. Do not copy competitor code without licence review and required attribution. Optional benchmarking may compare [darsay](https://pypi.org/project/darsay/), [ModelArk](https://github.com/Auspex-Aerie/modelark), [llm-preserver](https://github.com/bbirkinbine/llm-preserver), [model-mirror](https://github.com/xlr8harder/model-mirror) and [PAR2](https://github.com/Parchive/par2cmdline) under identical documented conditions. Avoid unsupported claims of uniqueness.
 
+### Local macOS app installation
+
+The [Finder installation](../desktop/README.md#install-and-update-the-mac-app) builds for the current Mac. It targets only `~/Applications/Reliquary AI.app` in an existing user-owned Applications directory. The directory must exclude writes by other users. The installer leaves existing entries untouched, keeps the bundled MCP command private to the app and makes no shell or updater changes.
+
+On a Mac with Apple’s Command Line Tools, the pinned Rust toolchain and the locked Cargo dependencies cached, run the disposable installation test from the repository root.
+
+```sh
+python3 -B tests/mac_app.py
+```
+
+The test invokes `./desktop/run --install` with a disposable home and Applications folder, keeping the existing Rust and Cargo caches available offline. It checks the app name, icon, bundled scripts and executables. Before and after moving the bundle, it checks CLI version output, worker shutdown on closed input and, on Apple silicon, the native diagnostic consent helper. It checks that the relocated host can read its own resources and rejects a missing gallery module even when launched from the checkout. It also exercises existing apps, regular file collisions, symbolic links and a writable shared folder. Shell startup files and user commands must stay unchanged. It does not open a gallery window.
+
+Keep the output local. Record the host architecture, macOS version and test outcome. This rehearsal provides no distribution signature or notarization. Track Intel and Apple silicon distribution builds, signature verification and clean-machine testing separately.
+
 ### Private Linux binary checks
 
 The `linux-static` job in `.github/workflows/check.yml` builds both command names with the default HTTPS and MCP features and builds recovery separately with no default features. Use a disposable native Linux runner with musl tools for each architecture. Keep the pinned Rust toolchain, frozen dependency graph, path remapping and release profile in that job. Never use a test CA or fixture build. The job prints hashes and starts each binary with an empty environment for its offline version check. It uploads nothing.
