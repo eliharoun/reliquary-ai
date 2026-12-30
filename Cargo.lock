@@ -1929,6 +1929,7 @@ dependencies = [
  "inquire",
  "rlq-actions",
  "rmcp",
+ "rustix",
  "serde_json",
  "signal-hook",
  "tokio",

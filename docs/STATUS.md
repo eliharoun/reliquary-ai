@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Keep terminal Ask questions out of shell history when prompt is omitted · 30 December 2026
+
+D790 Both disposable PTY suites passed omitted dry runs, echo suppression, Unicode editing, restored terminal settings, blank and Ctrl-C cancellation and refusal to accept a pasted second line as consent. Signed isolated Ollama returned the expected deterministic reply through hidden entry, then closed with unchanged weights. Chrome, gallery, CLI memory, workspace 746 passed and 73 ignored, native Clippy, CLI no-default checks for both Linux targets and Intel Mac, language, policy, schema, format, deny and diff passed. Run 52784627887 confirmed the previous LM Studio terminal listener test on Ubuntu x64 and arm64. Native Linux hidden entry, installed LM Studio, hardware and gates remain pending.
+
 ## 4.6 • Enable terminal LM Studio questions on Linux x64 and ARM64 · 30 December 2026
 
 D789 Apple silicon passed the expanded LM Studio listener fixture including nested remote markers, mismatched context and identical file replacement during reply, plus the Ollama terminal fixture. Host matrix and locked workspace 744 passed and 73 ignored. Native build and Clippy, format, language, policy, schemas, dependency, diff and workflow parsing passed. CLI no-default checks including both Linux architectures and Intel Mac passed. Linux HTTPS requires native CI as the local Linux C cross-toolchains are absent. Installed LM Studio, hardware and gates pending.

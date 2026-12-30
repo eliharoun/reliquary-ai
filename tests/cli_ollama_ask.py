@@ -17,7 +17,7 @@ from local_chat import weights
 
 def terminal(root, vault, store, model, item, row, prompt, before_approval, *,
              expected_reply, scope="question", answer=None, status=0, timeout=45,
-             find_copy=False, inspections=()):
+             find_copy=False, inspections=(), hidden=None):
     """Confirm one request only after its exact disclosure. Keep terminal output private."""
     if not __debug__ or scope not in SCOPES:
         raise RuntimeError("Expected a known Ask scope and enabled assertions")
@@ -28,24 +28,35 @@ def terminal(root, vault, store, model, item, row, prompt, before_approval, *,
     command = ["target/debug/rlq", "--vault", vault, "ollama-ask", model, prompt,
                "--provider-folder", store, *selection, "--context", context, *flags]
     terminal_review(root, command, (model, row["name"], row["digest"], context), prompt,
-                    before_approval, phrase, scope, expected_reply, answer, status, inspections, timeout)
+                    before_approval, phrase, scope, expected_reply, answer, status, inspections, timeout,
+                    hidden=hidden)
 
 
 def terminal_review(root, command, disclosure, prompt, before_approval, phrase, scope,
-                    expected_reply, answer, status, inspections, timeout=45, *, forbidden=()):
+                    expected_reply, answer, status, inspections, timeout=45, *, forbidden=(), hidden=None):
     if not __debug__ or scope not in SCOPES:
         raise RuntimeError("Expected a known Ask scope and enabled assertions")
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"), TERM="dumb", NO_COLOR="1")
+    if hidden is not None:
+        assert hidden in ("question", "paste", "blank", "interrupt")
+        assert command[5] == prompt and command.count(prompt) == 1
+        command = command[:5] + command[6:]
+    early_cancel = hidden in ("blank", "interrupt")
     master, slave = pty.openpty()
     try:
         mode = termios.tcgetattr(slave)
-        mode[3] &= ~(termios.ECHO | termios.ECHONL)
+        if hidden is None:
+            mode[3] &= ~(termios.ECHO | termios.ECHONL)
+        else:
+            mode[3] |= termios.ECHO | termios.ICANON | termios.ISIG
         termios.tcsetattr(slave, termios.TCSANOW, mode)
+        original = termios.tcgetattr(slave)
         with subprocess.Popen(command, env=env, stdin=slave, stdout=slave, stderr=slave) as child:
             try:
                 deadline = time.monotonic() + timeout
                 output = bytearray()
                 approved = False
+                asked = False
                 while time.monotonic() < deadline:
                     if not select.select([master], [], [], .1)[0]:
                         if child.poll() is not None:
@@ -54,15 +65,35 @@ def terminal_review(root, command, disclosure, prompt, before_approval, phrase, 
                     chunk = os.read(master, 4096)
                     assert chunk and len(output) + len(chunk) <= 65536
                     output.extend(chunk)
+                    if not asked and b"Enter your question. Input is hidden." in output:
+                        assert hidden is not None and not approved
+                        assert not termios.tcgetattr(slave)[3] & (termios.ECHO | termios.ISIG)
+                        # DEL must erase one complete Unicode scalar, never a partial byte.
+                        question = {
+                            "blank": b"\r",
+                            "interrupt": b"private-cancelled-input\x03",
+                            "paste": (prompt + "\n" + phrase + "\n").encode(),
+                            "question": (prompt + "🦀\x7f\r").encode(),
+                        }[hidden]
+                        assert os.write(master, question) == len(question)
+                        asked = True
                     if not approved and b"Type the exact line above or press Enter to cancel." in output:
+                        assert not early_cancel and asked == (hidden is not None)
+                        if asked:
+                            assert termios.tcgetattr(slave) == original
                         assert all(value.encode() in output for value in (phrase, *disclosure))
                         assert {tool for tool in PERMITTED if tool.encode() in output} == SCOPES[scope]
                         assert prompt.encode() not in output
+                        if hidden == "paste":
+                            # Pasted consent must not have been read from a deferred buffer.
+                            time.sleep(.2)
+                            assert child.poll() is None
                         before_approval()
                         line = ((phrase if answer is None else answer) + "\n").encode()
                         assert os.write(master, line) == len(line)
                         approved = True
-                assert approved and child.poll() is not None
+                assert asked == (hidden is not None) and approved == (not early_cancel)
+                assert child.poll() is not None and termios.tcgetattr(slave) == original
                 assert child.returncode != 0 if status is None else child.returncode == status, child.returncode
             finally:
                 if child.poll() is None:
@@ -73,6 +104,9 @@ def terminal_review(root, command, disclosure, prompt, before_approval, phrase, 
         os.close(slave)
     assert all(value.encode() not in output for value in
                (str(root), "hidden-sentinel", "plan_hash", "plan_id", *forbidden))
+    if hidden is not None:
+        assert prompt.encode() not in output and b"private-cancelled-input" not in output
+        assert "🦀".encode() not in output
     assert output.count(b"Completed inspection  ") == len(inspections)
     for name in inspections:
         assert ("Completed inspection  " + name).encode() in output
@@ -102,7 +136,7 @@ def exercise(root):
     operation = "0193a000-1111-7000-8000-1111ccdd1234"
     row = write_loaded_ollama(store, operation, data, 512)
     item = f"manifests/registry.ollama.ai/reliquary/{operation}/latest"
-    prompt = "private-ask-prompt"
+    prompt = "private-ask-prompt café"
     args = ["ollama-ask", model, prompt, "--provider-folder", store, "--context", "512"]
     explicit = ["--provider-item", item]
 
@@ -112,6 +146,8 @@ def exercise(root):
 
     with memory_server(row, loaded=True, chat=True) as server:
         before = snapshot()
+        omitted = offline(*args[:2], *args[3:], *explicit, "--dry-run")
+        assert omitted["action"] == "ollama-ask" and omitted["data"]["provider"]["weight_match"]
         for selection in (explicit, ["--find-copy", "--allow-models"]):
             preview = offline(*args, *selection, "--dry-run")
             assert preview["action"] == "ollama-ask"
@@ -135,7 +171,8 @@ def exercise(root):
             assert proc.returncode == code, (proc.returncode, code)
         assert not server.calls and snapshot() == before
 
-        def session(scope, replies=(), *, response=None, code=0, change=None, inspections=(), find=False):
+        def session(scope, replies=(), *, response=None, code=0, change=None, inspections=(), find=False,
+                    hidden=None):
             assert not server.answers
             server.answers.extend(replies)
             start, sent = len(server.calls), len(server.asks)
@@ -146,7 +183,8 @@ def exercise(root):
                     change()
 
             terminal(root, vault, store, model, item, row, prompt, confirm, scope=scope,
-                     answer=response, status=code, inspections=inspections, find_copy=find, expected_reply="AB")
+                     answer=response, status=code, inspections=inspections, find_copy=find, expected_reply="AB",
+                     hidden=hidden)
             assert not server.answers and len(server.asks) == sent + len(replies)
             assert not server.posts and not server.chats
             calls = server.calls[start:]
@@ -176,6 +214,9 @@ def exercise(root):
         answer = dict(answer="A\u202e\x1b\nB")
         models = dict(action="list_models", input={})
         drives = dict(action="list_drives", input={})
+        for hidden in ("blank", "interrupt", "paste"):
+            session("question", response="", code=130, hidden=hidden)
+        session("question", [answer], find=True, hidden="question")
         session("question", [answer], find=True)
         turns = session("question", [models, answer])
         assert turns[1]["observations"] == [dict(error="INVALID_RESPONSE")]

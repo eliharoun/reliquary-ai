@@ -73,7 +73,7 @@ enum ReportCommand {
 #[derive(clap::Args)]
 struct ProviderQuestion {
     model: String,
-    prompt: String,
+    prompt: Option<String>,
     #[arg(long)]
     provider_folder: PathBuf,
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]

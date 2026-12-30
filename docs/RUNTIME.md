@@ -648,12 +648,16 @@ inside action arguments. The existing single retry receives only a generic
 rejection for that step. Untagged reasoning remains indistinguishable from
 ordinary prose.
 
+### Enter a question privately
+
+For `ollama-ask` and `lmstudio-ask`, omitting `PROMPT` keeps the question out of shell history and process listings. A live command reads one hidden line of up to 2,000 Unicode scalar values from the terminal. A blank line or Ctrl+C cancels. A dry run never requests an omitted question. Both commands still accept the question as a positional argument. Neither input method grants permission to send it. Require separate typed approval for the selected scope and address.
+
 ### Ask a verified Ollama import from the terminal
 
 The [verified terminal command](guides/INTEGRATIONS.md#ask-a-verified-ollama-import-from-the-terminal) uses the gallery’s single-question checks on Apple silicon with HTTPS support.
 
 ```text
-rlq ollama-ask MODEL PROMPT --provider-folder DIR (--find-copy | --provider-item ITEM) --context N [--allow-models | --allow-drives | --allow-inventory]
+rlq ollama-ask MODEL [PROMPT] --provider-folder DIR (--find-copy | --provider-item ITEM) --context N [--allow-models | --allow-drives | --allow-inventory]
 ```
 
 Use the confirmed vault model ID, private Ollama store and exact loaded context. Resolve the import as for terminal memory management. A local `--dry-run` supports `--offline` and `--json` without contacting Ollama. Live use requires an interactive terminal for input, output and diagnostics. Reject JSON, offline mode, stored approvals and `--yes`. Require the exact confirmation phrase for the selected scope, followed by a space and `127.0.0.1:11434`. The default `ASK` permits no inspections. `MODELS` permits only `list_models`, `DRIVES` only `list_drives`, and `INVENTORY` the gallery’s read-only checks and previews. Do not inherit additional grants from the independent `rlq ask` command.
@@ -665,10 +669,10 @@ Recheck both tested executables, the vault and provider files, tag, manifest dig
 The HTTPS build includes the [LM Studio terminal command](guides/INTEGRATIONS.md#ask-lm-studio-from-the-terminal) on Apple silicon Macs and on Linux x64 and ARM64. All three targets use the Mac gallery’s single-question review rules. The test fixture uses a synthetic loopback listener. Qualification with an installed LM Studio build remains pending.
 
 ```text
-rlq lmstudio-ask MODEL PROMPT --provider-folder DIR --context N [--allow-models | --allow-drives | --allow-inventory]
+rlq lmstudio-ask MODEL [PROMPT] --provider-folder DIR --context N [--allow-models | --allow-drives | --allow-inventory]
 ```
 
-Require a confirmed vault model ID, one question of up to 2,000 Unicode scalar values, the private `publisher/model` folder with a single matching GGUF and the loaded context. Reject `--find-copy` and `--provider-item`. A local `--dry-run` supports `--offline` and `--json` without contacting the service. Live use requires terminal input, output and diagnostics. Refuse JSON, offline mode, stored approvals and `--yes`.
+Require a confirmed vault model ID, the private `publisher/model` folder with a single matching GGUF and the loaded context. Reject `--find-copy` and `--provider-item`. A local `--dry-run` supports `--offline` and `--json` without contacting the service. Live use requires one question and terminal input, output and diagnostics. Refuse JSON, offline mode, stored approvals and `--yes`.
 
 Use the same four scopes, six-step limit, reply checks and terminal output as `ollama-ask`. Require exactly `ASK 127.0.0.1:1234`, `MODELS 127.0.0.1:1234`, `DRIVES 127.0.0.1:1234` or `INVENTORY 127.0.0.1:1234` for the selected scope. The general `rlq ask` command grants no access here.
 

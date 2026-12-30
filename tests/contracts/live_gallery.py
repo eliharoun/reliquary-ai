@@ -194,6 +194,13 @@ def exercise(root, vault, models, port, model, item, server, own):
             own(server)
             ask(env, vault, tag, server)
             own(server)
+            from cli_ollama_ask import terminal as ask_terminal
+            ask_terminal(root, vault, models, model, item, loaded, "sample",
+                         lambda: own(server), expected_reply="A", find_copy=True,
+                         hidden="question", timeout=90)
+            assert snapshot() == before
+            own(server)
+            print("Hidden terminal Ask returned A without saving history", flush=True)
             identifier = inquiry(end)
             answer = send("ollamaask", **binding, id=identifier, prompt="hello",
                           scope="question", confirmation="ASK " + address)

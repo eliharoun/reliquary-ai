@@ -127,9 +127,9 @@ help = Reliquary AI · Local model archives
                                Manage a local Ollama copy on Apple silicon.
                                Use --dry-run for a local comparison only.
                                Live requests need typed terminal approval.
-    ollama-ask MODEL_ID PROMPT --provider-folder DIR
+    ollama-ask MODEL_ID [PROMPT] --provider-folder DIR
         (--provider-item ITEM | --find-copy) --context N
-    lmstudio-ask MODEL_ID PROMPT --provider-folder DIR --context N
+    lmstudio-ask MODEL_ID [PROMPT] --provider-folder DIR --context N
         Optional scope for either command
         --allow-models | --allow-drives | --allow-inventory
                                Compare a copy and ask one question.
@@ -139,7 +139,8 @@ help = Reliquary AI · Local model archives
                                and ARM64.
                                Use --dry-run to compare without sending.
                                Live requests need typed terminal approval.
-                               Your shell may save the prompt in history.
+                               Omit PROMPT to type privately. Shell history
+                               may include questions given as arguments.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
     run MODEL --chat --offline --vault PATH --context N
         --verify-key KEY --engine-version TAG [--browser] [--no-history]
@@ -1319,12 +1320,14 @@ lmstudio-ask-disclosure = Verify the service and library independently. LM Studi
     receives your question and permitted inspection results. It may keep
     them or forward them through LM Link. Matching service metadata cannot
     prove where the model runs or which weights are loaded. Reliquary AI
-    saves no chat history. Your shell may retain the prompt.
+    saves no chat history. Shell history can include prompt arguments.
 ollama-ask-preview = Local comparison only. No question was sent to Ollama.
 ollama-ask-disclosure = Verify the local service and store independently. Ollama
     receives your question and any permitted inspection results. It may keep
     or forward them. Reliquary AI checks the loaded model for each exchange
-    and saves no chat history. Your shell may retain the prompt.
+    and saves no chat history. Shell history can include prompt arguments.
+provider-ask-hidden = Enter your question. Input is hidden.
+    Use one line of up to 2000 characters. Press Enter on a blank line to cancel.
 provider-ask-question = Question only. No vault inspections are permitted.
 provider-ask-models = Share confirmed model IDs and sizes only (list_models).
 provider-ask-drives = Share free space on this drive only (list_drives).

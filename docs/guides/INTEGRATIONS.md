@@ -368,16 +368,16 @@ Reliquary AI keeps the exchange out of chat history. Ollama may retain or forwar
 
 Use `rlq ollama-ask` on Apple silicon to compare an Ollama import against
 your saved model before asking one question. You need the HTTPS build and
-the [tested Ollama installation](#import-into-local-ollama). Use a private
-terminal and enter a single line of up to 2,000 characters. Your shell
-can retain the question in its history.
+the [tested Ollama installation](#import-into-local-ollama). Leave the
+question out of the command to keep it out of shell history and process
+listings. You can still put a quoted question immediately after `MODEL`.
 
 Replace `MODEL` with the model ID from `rlq list` and set `STORE` to the
 absolute path of Ollama’s models folder. This preview stays offline and
-sends nothing to Ollama.
+sends nothing to Ollama. It won’t ask you to enter a question.
 
 ```sh
-rlq ollama-ask MODEL "How much space is free on this drive?" \
+rlq ollama-ask MODEL \
   --provider-folder "$STORE" --find-copy --context 4096 \
   --allow-drives --offline --dry-run --json
 ```
@@ -392,11 +392,15 @@ service independently and turn off cloud forwarding. Matching files and
 a loopback address cannot identify the listening process.
 
 ```sh
-rlq ollama-ask MODEL "How much space is free on this drive?" \
+rlq ollama-ask MODEL \
   --provider-folder "$STORE" --find-copy --context 4096 --allow-drives
 ```
 
-Check the model, tag, context and permission before typing the exact phrase.
+At the hidden prompt, enter one line of up to 2,000 characters, such as
+“How much space is free on this drive?” The terminal hides what you type.
+Press Enter on a blank line or press Ctrl+C to cancel.
+
+Approval is separate. Check the model, tag, context and permission before typing the exact phrase.
 For this example, type `DRIVES 127.0.0.1:11434`. Choose at most one flag.
 
 | Permission | Type to confirm |
@@ -416,17 +420,19 @@ The HTTPS build includes `rlq lmstudio-ask` on Apple silicon Macs and on
 Linux x64 and ARM64. It compares a local GGUF with your vault copy before
 sending one question. **Live LM Studio qualification is still pending.**
 The automated test uses a simulated service. Try a non-sensitive question.
-Shell history and process listings can expose command arguments.
+Omit the question from the command to keep it out of shell history and
+process listings. A quoted question immediately after `MODEL` also works.
 
 Use the confirmed model ID from `rlq list` for `MODEL`. Set `DIR` to the
 absolute path of your private `publisher/model` folder containing just the
 matching GGUF. Only your user should have access. Supply this folder
 directly. The Ollama options `--find-copy` and `--provider-item` do not apply.
 
-First preview the comparison and permissions without contacting LM Studio.
+First preview the comparison and permissions. This skips question entry
+and makes no connection to LM Studio.
 
 ```sh
-rlq lmstudio-ask MODEL "How many models are saved?" \
+rlq lmstudio-ask MODEL \
   --provider-folder "$DIR" --context 4096 --allow-models --offline --dry-run --json
 ```
 
@@ -436,12 +442,16 @@ independently. A local address cannot identify the listener, and LM Link
 can forward a request to another computer.
 
 ```sh
-rlq lmstudio-ask MODEL "How many models are saved?" \
+rlq lmstudio-ask MODEL \
   --provider-folder "$DIR" --context 4096 --allow-models
 ```
 
-Review the model, context, address and [permissions](#ask-one-question-in-the-mac-gallery)
-in a private terminal. Choose at most one flag. For this example, type
+At the hidden prompt, enter one line of up to 2,000 characters, such as
+“How many models are saved?” Press Enter on a blank line or press Ctrl+C
+to cancel.
+
+At the separate approval prompt, review the model, context, address and
+[permissions](#ask-one-question-in-the-mac-gallery). Choose at most one flag. For this example, type
 `MODELS 127.0.0.1:1234` to share confirmed model IDs and sizes.
 
 | Permission | Type to confirm |

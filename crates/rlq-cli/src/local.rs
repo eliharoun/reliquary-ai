@@ -3,6 +3,17 @@ mod comparison;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod diagnostic;
 mod drill;
+#[cfg(all(
+    feature = "https",
+    any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    )
+))]
+mod private_question;
 mod reports;
 mod resume;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
@@ -670,6 +681,36 @@ fn terminal_provider_supported(command: &str, os: &str, arch: &str, https: bool)
         )
 }
 
+#[cfg(any(
+    test,
+    all(
+        feature = "https",
+        any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )
+        )
+    )
+))]
+fn live_question(prompt: Option<String>, read: impl FnOnce() -> Result<String>) -> Result<String> {
+    let text = match prompt {
+        Some(text) => text,
+        None => {
+            let text = read()?;
+            if text.trim().is_empty() {
+                return Err(Fault::Cancelled);
+            }
+            text
+        }
+    };
+    if text.trim().is_empty() || clean_field(&text) != text {
+        return Err(Fault::Invalid);
+    }
+    Ok(text)
+}
+
 impl ProviderQuestion {
     fn run(self, cx: &Context, ollama_item: Option<&str>, dry_run: bool) -> Result<(u8, Value)> {
         let Self {
@@ -729,10 +770,12 @@ impl ProviderQuestion {
             )
         ))]
         {
+            let prompt = live_question(prompt, private_question::read)?;
             let confirm = |address: &str, disclosure: &str| {
                 emit(true, &t(disclosure))?;
                 emit(true, &t(notice))?;
                 let expected = format!("{keyword} {address}");
+                private_question::discard_pending()?;
                 emit(true, &safe(&expected))?;
                 let typed = exact_line("ollama-memory-type")?;
                 if typed != expected {
@@ -802,10 +845,10 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
     let terminal_provider = match &o.command {
         Some(Cmd::OllamaMemory { model, .. }) => Some(("ollama-memory", model, None)),
         Some(Cmd::OllamaAsk { question, .. }) => {
-            Some(("ollama-ask", &question.model, Some(&question.prompt)))
+            Some(("ollama-ask", &question.model, question.prompt.as_ref()))
         }
         Some(Cmd::LmstudioAsk(question)) => {
-            Some(("lmstudio-ask", &question.model, Some(&question.prompt)))
+            Some(("lmstudio-ask", &question.model, question.prompt.as_ref()))
         }
         _ => None,
     };
@@ -3117,42 +3160,69 @@ mod confirmation {
     }
 
     #[test]
+    fn hidden_question_is_one_clean_line_or_cancellation() -> super::Result<()> {
+        use super::{Fault, live_question};
+        let sentinel = "one line".to_owned();
+        assert_eq!(
+            live_question(Some(sentinel.clone()), || Err(Fault::Restricted))?,
+            sentinel
+        );
+        assert_eq!(live_question(None, || Ok(sentinel.clone()))?, sentinel);
+        for empty in ["", "   "] {
+            assert_eq!(
+                live_question(None, || Ok(empty.into())),
+                Err(Fault::Cancelled)
+            );
+        }
+        for bad in [
+            "two\nlines".to_owned(),
+            "a\u{202e}b".to_owned(),
+            "a".repeat(2001),
+        ] {
+            assert_eq!(live_question(None, || Ok(bad)), Err(Fault::Invalid));
+        }
+        assert_eq!(
+            live_question(None, || Ok("日".repeat(2000)))?
+                .chars()
+                .count(),
+            2000
+        );
+        Ok(())
+    }
+
+    #[test]
     fn provider_ask_requires_a_live_owner_before_opening_the_vault() -> super::Result<()> {
         use super::{Fault, Options, Parser, dispatch};
         let model = "0193a000-1111-7000-8000-1111ccdd1234";
         for command in ["ollama-ask", "lmstudio-ask"] {
-            let parse = |model: &str, prompt: &str, flags: &[&str]| {
+            let parse = |model: &str, prompt: Option<&str>, flags: &[&str]| {
                 Options::try_parse_from(
                     ["rlq"]
                         .into_iter()
                         .chain(flags.iter().copied())
-                        .chain([
-                            command,
-                            model,
-                            prompt,
-                            "--context",
-                            "512",
-                            "--provider-folder",
-                            "folder",
-                        ])
+                        .chain([command, model])
+                        .chain(prompt)
+                        .chain(["--context", "512", "--provider-folder", "folder"])
                         .chain((command == "ollama-ask").then_some("--find-copy")),
                 )
                 .map_err(|_| Fault::Invalid)
             };
-            parse(model, "question", &["--offline", "--json", "--dry-run"])?;
-            for (flags, expected) in [
-                (&["--yes"][..], Fault::Invalid),
-                (&["--apply-plan", "-", "--yes"][..], Fault::Invalid),
-                (&["--permanently"][..], Fault::Invalid),
-                (&["--json"][..], Fault::Restricted),
-                (&["--offline"][..], Fault::Offline),
-            ] {
-                let mut action = "";
-                assert_eq!(
-                    dispatch(parse(model, "question", flags)?, &mut action),
-                    Err(expected)
-                );
-                assert_eq!(action, command);
+            for prompt in [None, Some("question")] {
+                parse(model, prompt, &["--offline", "--json", "--dry-run"])?;
+                for (flags, expected) in [
+                    (&["--yes"][..], Fault::Invalid),
+                    (&["--apply-plan", "-", "--yes"][..], Fault::Invalid),
+                    (&["--permanently"][..], Fault::Invalid),
+                    (&["--json"][..], Fault::Restricted),
+                    (&["--offline"][..], Fault::Offline),
+                ] {
+                    let mut action = "";
+                    assert_eq!(
+                        dispatch(parse(model, prompt, flags)?, &mut action),
+                        Err(expected)
+                    );
+                    assert_eq!(action, command);
+                }
             }
             let too_long = "a".repeat(2001);
             for (id, prompt) in [
@@ -3164,7 +3234,7 @@ mod confirmation {
             ] {
                 let mut action = "";
                 assert_eq!(
-                    dispatch(parse(id, prompt, &["--dry-run"])?, &mut action),
+                    dispatch(parse(id, Some(prompt), &["--dry-run"])?, &mut action),
                     Err(Fault::Invalid)
                 );
                 assert_eq!(action, command);

@@ -35,7 +35,7 @@ def exercise(root):
     weight.write_bytes(data)
     row = lm_row(folder, 512)
     instance, = row["loaded_instances"]
-    prompt = "private-studio-prompt"
+    prompt = "private-studio-prompt café"
     args = ["lmstudio-ask", model, prompt, "--provider-folder", folder, "--context", "512"]
     endpoint = ENDPOINTS["lmstudio"][1]
 
@@ -46,6 +46,8 @@ def exercise(root):
     # An occupied port must abort the fixture before any provider request.
     with inventory_server("lmstudio", row, lm_ask=True) as studio:
         before = snapshot()
+        omitted = offline(*args[:2], *args[3:], "--dry-run")
+        assert omitted["action"] == "lmstudio-ask" and omitted["data"]["provider"]["weight_match"]
         preview = offline(*args, "--allow-models", "--dry-run")
         assert preview["action"] == "lmstudio-ask"
         assert all(value not in json.dumps(preview) for value in (str(root), prompt, instance["id"]))
@@ -68,7 +70,8 @@ def exercise(root):
             assert result.returncode == code, (result.returncode, code)
         assert not studio.calls and snapshot() == before
 
-        def session(scope, replies=(), *, response=None, code=0, change=None, inspections=(), calls=None):
+        def session(scope, replies=(), *, response=None, code=0, change=None, inspections=(), calls=None,
+                    hidden=None):
             assert not studio.answers
             studio.answers.extend(replies)
             start, sent = len(studio.calls), len(studio.asks)
@@ -82,7 +85,7 @@ def exercise(root):
             phrase = ("ASK" if scope == "question" else scope.upper()) + " " + ADDRESS
             terminal_review(root, [*cli, *args, *flags], (model, "publisher/sample", "512", "LM Link"),
                             prompt, confirm, phrase, scope, "AB", response, code, inspections,
-                            forbidden=(instance["id"], "replacement-instance"))
+                            forbidden=(instance["id"], "replacement-instance"), hidden=hidden)
             assert not studio.answers and len(studio.asks) == sent + len(replies)
             expected = [endpoint, LM_CHAT, endpoint] * len(replies) if calls is None else calls
             assert studio.calls[start:] == expected
@@ -119,6 +122,9 @@ def exercise(root):
         answer = dict(answer="A\u202e\x1b\nB")
         models = dict(action="list_models", input={})
         drives = dict(action="list_drives", input={})
+        for hidden in ("blank", "interrupt", "paste"):
+            session("question", response="", code=130, hidden=hidden)
+        session("question", [answer], hidden="question")
         session("question", [answer])
         turns = session("question", [models, answer])
         assert turns[1]["observations"] == [dict(error="INVALID_RESPONSE")]

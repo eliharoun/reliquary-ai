@@ -17,9 +17,10 @@ inquire = "0.9"
 [features]
 default = ["https","mcp"]
 mcp = ["dep:rmcp","dep:tokio"]
-https = ["rlq-actions/https", "dep:signal-hook"]
+https = ["rlq-actions/https", "dep:signal-hook", "dep:rustix"]
 
 [target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["termios"], optional = true }
 signal-hook = { version = "0.3", optional = true }
 rmcp = {version="3",default-features=false,features=["server","transport-io"],optional=true}
 tokio = {version="1",features=["rt","time","sync"],optional=true}
