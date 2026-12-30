@@ -37,7 +37,9 @@ def trial(root,origin):
             assert self.path=="/api/chat"
             raw=self.rfile.read(int(self.headers["Content-Length"]))
             assert all(value.encode() not in raw for value in [pid,str(root),"sentinel","file.bin"])
-            ctx=json.loads(json.loads(raw)["messages"][1]["content"])
+            body=json.loads(raw)
+            assert body["think"] is False
+            ctx=json.loads(body["messages"][1]["content"])
             tool,=[s for s in ctx["permitted"] if s["action"]=="plan_save"]
             assert tool["input"]["properties"]["repo"]["const"]==REPO
             args=dict(repo=REPO)

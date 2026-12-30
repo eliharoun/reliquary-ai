@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Clear spent inventory controls and verify native Qwen follow-up isolation · 30 December 2026
+
+D759 Reproduced a retained checkbox on the detached form. New questions already defaulted to no inventory. Fixed the stale structured Ask fixture and required thinking off for CPU and cached requests. Real Apple silicon Ollama 0.35.1 passed fresh pinned download and verification, 8192-token native inventory lookup, exact ID, Ask again without inspections, native chat, CLI and browser checks, separate unload and unchanged history. Disposable data removed. Native synthetic chat and memory, standalone worker suites, 109 Node tests, bundle, portable, language, policy, rebuilt cached fixture and six signed synthetic CPU runs passed. Synthetic evidence does not qualify a helper.
+
 ## 1.1 • Allow for a cold release build on Intel Mac CI · 30 December 2026
 
 D758 Intel job 163088291038 timed out on the first clean install at 900 seconds. Its separate native drill failure predates D756. Simulated platform deadline checks passed for both Mac and Linux architectures. Full offline private Cargo packaging, default install, guide, conflicts, selected commands and standalone recovery passed locally on Apple silicon. Policy, locales and diff checks passed. Hosted Intel confirmation remains pending.

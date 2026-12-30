@@ -90,7 +90,7 @@ func smoke(_ host: Host) {
       case .failure(let error):
         if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
           print("Drill scenario did not start")
-        } else if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
+        } else if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
           // WebKit exceptions can include the entire visible transcript.
           print("Public model window check failed", observedOperations)
         } else {
@@ -1258,11 +1258,12 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
+  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
     let pin = trialImports[CommandLine.arguments[2]]
     let importing = pin != nil
+    let inventoryTrial = CommandLine.arguments[2] == "--ollama-inventory"
     let askQwen35 = CommandLine.arguments[2] == "--ollama-qwen35-import"
-    let publicModel = importing || ["--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2])
+    let publicModel = importing || ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2])
     let restartTest = CommandLine.arguments[2] == "--ollama-memory" || (publicModel && !importing)
     if importing {
       // Foundation can shorten /private/tmp to /tmp on macOS.
@@ -1284,6 +1285,7 @@ func smoke(_ host: Host) {
         !FileManager.default.fileExists(atPath: history) else { exit(10) }
     }
     check("""
+      const tokens=inventoryTrial?'8192':'512'
       const deadline=publicModel?2400:500
       await wait(()=>one('.tile'),deadline)
       const selected=Array.from(document.querySelectorAll('.tile')).filter(tile=>tile.dataset.id===modelID)
@@ -1298,18 +1300,18 @@ func smoke(_ host: Host) {
       if(publicModel){
         click('.runCheck')
         await wait(()=>one('.runTokens'))
-        enter('.runTokens','512')
+        enter('.runTokens',tokens)
         click('.runSubmit')
         await wait(()=>one('.runResults'),deadline)
         if(!one('.runResults').textContent.includes(modelID))throw Error('wrong model in run preview')
         click('.runProvider')
         await wait(()=>one('.providerSubmit'))
-        if(one('.providerTokens').value!=='512')throw Error('provider context was not carried forward')
+        if(one('.providerTokens').value!==tokens)throw Error('provider context was not carried forward')
       }else click('.providerCheck')
       const review=async(fromEstimate=false)=>{
         await wait(()=>one('.providerSubmit'))
         if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
-        enter('.providerTokens','512')
+        enter('.providerTokens',tokens)
         if(fromEstimate){
           click('.providerSubmit')
           await wait(()=>one('.providerResults'),deadline)
@@ -1333,7 +1335,7 @@ func smoke(_ host: Host) {
       const checkMemory=async()=>{
         await wait(()=>one('.ollamaMemoryReview'),deadline)
         const text=one('.ollamaMemoryReview').textContent
-        for(const value of [modelID,storePath,address,'512']){
+        for(const value of [modelID,storePath,address,tokens]){
           if(!text.includes(value))throw Error('incomplete memory review')
         }
         if(document.activeElement!==one('.ollamaMemoryCancel')||!one('.ollamaMemoryApply').disabled||
@@ -1407,6 +1409,49 @@ func smoke(_ host: Host) {
       }
       confirm('LOAD')
       await expectResult(true)
+      if(inventoryTrial){
+        click('.ollamaAsk')
+        await wait(()=>one('.ollamaAskReview'),deadline)
+        const field=one('.ollamaAskPrompt'), typed=one('.ollamaAskConfirmation')
+        const scope=one('.ollamaAskInventory'), send=one('.ollamaAskSend')
+        if(field.value||typed.value||scope.checked||!send.disabled||document.activeElement!==one('.ollamaAskCancel'))
+          throw Error('expected fresh consent')
+        enter('.ollamaAskPrompt','What is the exact model ID of my only saved model? Give only the ID.')
+        enter('.ollamaAskConfirmation','ASK '+address)
+        if(send.disabled)throw Error('missing question option')
+        scope.click()
+        if(typed.value||!send.disabled)throw Error('inventory inherited question consent')
+        enter('.ollamaAskConfirmation','INVENTORY '+address)
+        if(send.disabled)throw Error('inventory scope refused')
+        click('.ollamaAskSend')
+        await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
+        const panel=one('.ollamaAskResult')
+        const checks=document.querySelectorAll('.ollamaAskInspection')
+        const correct=panel&&one('#sheetTitle').textContent==='Ollama’s answer'&&
+          one('.ollamaAskText')?.textContent===modelID&&checks.length===1&&
+          checks[0].textContent==='Listed saved models'&&!one('.ollamaAskSummary')
+        if(!panel||field.value||typed.value||scope.checked)throw Error('uncleared inventory question')
+        click('.ollamaAskAgain')
+        await wait(()=>one('.ollamaAskReview'),deadline)
+        if(panel.textContent||one('.ollamaAskInventory').checked||one('.ollamaAskConfirmation').value||
+           one('.ollamaAskPrompt').value||!one('.ollamaAskSend').disabled)throw Error('retained inventory grant')
+        enter('.ollamaAskPrompt','What is the capital of France? Reply with just the city name.')
+        enter('.ollamaAskConfirmation','ASK '+address)
+        click('.ollamaAskSend')
+        await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
+        const next=one('.ollamaAskResult')
+        const isolated=next&&!one('.ollamaAskInspection')&&next.textContent.includes('No inventory checks were performed.')&&
+          /^Paris[.]?$/i.test(one('.ollamaAskText')?.textContent.trim())
+        click('.ollamaMemoryManage')
+        await checkMemory()
+        if(next.textContent)throw Error('question retained at unload')
+        confirm('UNLOAD')
+        await expectResult(false)
+        click('dialog .actions button')
+        await wait(()=>!one('dialog[open]'))
+        if(!correct||!isolated)throw Error('incorrect inspection or answer')
+        return
+      }
       let privateResult=null, askAnswered=true
       if(askQwen35){
         click('.ollamaAsk')
@@ -1456,6 +1501,7 @@ func smoke(_ host: Host) {
           throw Error('missing step limit details')
         if(!inspect&&one('.ollamaAskText')?.textContent!=='A')throw Error('missing initial answer')
         const earlier=one('.ollamaAskResult')
+        if(inventory.checked||typed.value)throw Error("spent inventory consent remained in the old form")
         click('.ollamaAskAgain')
         await wait(()=>one('.ollamaAskReview'))
         if(earlier.textContent||document.activeElement!==one('.ollamaAskCancel')||
@@ -1524,7 +1570,7 @@ func smoke(_ host: Host) {
       if(!askAnswered||!answered)throw Error('unexpected model reply')
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
         "digest": pin?.digest ?? "", "pinnedSize": pin?.bytes ?? 0,
-        "publicModel": publicModel, "importing": importing, "restartTest": restartTest, "askQwen35": askQwen35,
+        "publicModel": publicModel, "importing": importing, "restartTest": restartTest, "askQwen35": askQwen35, "inventoryTrial": inventoryTrial,
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
@@ -1533,8 +1579,8 @@ func smoke(_ host: Host) {
           ? ["providercheck", "ollamafolder", "ollamaimport", "approve", "providercheck"]
           : lookup + ["cancel"] + (publicModel ? ["providercheck"] : []) + lookup
         let turn = ["ollamachat", "ollamaturn", "ollamaend"]
-        let chats = restartTest ? turn + turn : turn
-        let asks = askQwen35 ? ["ollamaask"] : (publicModel ? [] : ["ollamaask", "ollamaask"])
+        let chats = inventoryTrial ? [] : (restartTest ? turn + turn : turn)
+        let asks = askQwen35 ? ["ollamaask"] : (publicModel && !inventoryTrial ? [] : ["ollamaask", "ollamaask"])
         let expected = (publicModel ? ["list", "runcheck"] : ["list"]) +
           selection + ["ollamamemory"] + asks +
           chats + ["ollamamemory", "cancel"]
@@ -1542,7 +1588,7 @@ func smoke(_ host: Host) {
           observedOperations == expected,
           !publicModel || !FileManager.default.fileExists(atPath: history)
         else { print(observedOperations); exit(10) }
-        print("Ollama load, private turn, end and separate unload consent passed")
+        print(inventoryTrial ? "Native inventory answer, fresh question and unload passed" : "Ollama load, private turn, end and separate unload consent passed")
         exit(0)
     }
     return
@@ -4548,7 +4594,7 @@ host.pick = {
     guard picks == 1 else { return nil }
     return CommandLine.arguments[3]
   }
-  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) {
     guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 4 : 2) else { return nil }
     return CommandLine.arguments[3]
   }

@@ -209,6 +209,12 @@ def exercise(root, vault, models, model, item, server, own, *, inventory=False):
     print("Qwen answered the capital question in the gallery and CLI, then unloaded without history")
     assert gallery._inventory("/api/ps") == []
     own(server)
+    if inventory:
+        subprocess.run([root / "preview", root, "--ollama-inventory", models, model],
+                       env=dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state)),
+                       stdin=subprocess.DEVNULL, check=True, timeout=300)
+        own(server)
+        assert gallery._inventory("/api/ps") == [] and snapshot() == before
     subprocess.run([root / "preview", root, "--ollama-qwen", models, model],
                    env=dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state)),
                    stdin=subprocess.DEVNULL, check=True, timeout=300)

@@ -363,7 +363,11 @@ and starts a separately confirmed chat. The trial also exercises streamed
 gallery and terminal chat, optional private browser chat and CLI Ask.
 After unloading, it requests an 8,192-token context for a separate CLI
 inventory trial. Each of three questions must produce the disposable
-model ID after exactly one model listing. The test checks for an empty provider memory list,
+model ID after exactly one model listing. A separate native window uses
+the same context to check an inventory answer, then chooses **Ask again**
+and confirms a question with inventory off. It verifies that changing
+scope clears the confirmation and submitting clears the old form. The
+test checks for an empty provider memory list,
 unchanged files and no saved history. This does not qualify a default helper.
 
 ### Check fresh chats with SmolLM2

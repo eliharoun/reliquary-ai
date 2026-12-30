@@ -279,6 +279,8 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
   }
   const clear = () => {
     prompt.value = typed.value = ''
+    inventory.checked = false
+    instruction.textContent = ''
     dialog.removeEventListener('close', clear)
   }
   const back = button(w.cancel, () => { clear(); return cancel() }, 'ollamaAskCancel')

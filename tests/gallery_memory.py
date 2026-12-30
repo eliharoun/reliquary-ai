@@ -101,7 +101,8 @@ def memory_server(row, loaded=False, *, chat=False):
                 if self.server.answers:
                     assert self.server.loaded and body["model"] == row["model"] and body["stream"] is False
                     assert body["options"] == dict(num_ctx=row["context_length"], temperature=0)
-                    assert body["format"] and set(body) == {"model", "stream", "messages", "options", "format"}
+                    assert body["think"] is False
+                    assert body["format"] and set(body) == {"model", "stream", "messages", "options", "format", "think"}
                     self.server.asks.append(body)
                     answer = self.server.answers.pop(0)
                     message = dict(role="assistant", content=json.dumps(answer), thinking="hidden-sentinel")

@@ -52,9 +52,11 @@ the capital of France?” with inventory off. Check that the result shows
 no inspections. For a separate inventory question, use an 8,192-token
 context if the memory check allows it. In a vault with one confirmed
 model, try “What is the exact model ID of my only saved model? Give only
-the ID.” Allow inventory for that question and compare the answer with
-the model listing under the reply. If the model skips the check or gives
-a different ID, rely on the listing in **My models**.
+the ID.” Allow inventory for that question. Under **Inventory checks
+performed**, look for **Listed saved models**. Compare the answer with
+the **Model ID** above it. That ID identifies the model running the
+request, so this comparison works only when it is the sole saved model
+in the vault. Choose **Ask again** to start with inventory off.
 
 These steps use the model you selected. Automatic helper selection still
 requires separate evaluation.
