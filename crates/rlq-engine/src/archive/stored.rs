@@ -38,6 +38,7 @@ pub(crate) const ELF_SYSTEM: &[&str] = &[
     "libgcc_s.so.1",
     "libstdc++.so.6",
 ];
+mod dependencies;
 mod imports;
 mod macho;
 pub use cache::CachePlan;
@@ -438,23 +439,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
     if closure(&payload, "", &inv, false)? != inv.files.len() {
         return Err(Payload);
     }
-    let supported = target == "macos-arm64-metal"
-        || target.starts_with("linux-")
-        || target.starts_with("windows-");
-    let mut review = imports::Review::new(&m);
-    // Mach-O resolves @executable_path separately for each process.
-    let quantizer = m.files.iter().find(|f| matches!(f.role, Role::Quantizer));
-    let mut tool_review = match (&review, quantizer) {
-        (Some(imports::Review::Apple(_)), Some(_)) => {
-            Some(macho::Review::new(&m, Role::Quantizer).ok_or(Payload)?)
-        }
-        _ => None,
-    };
-    let mut tool_edges = BTreeMap::new();
-    let mut tool_budget = 65536usize;
-    let mut edges = BTreeMap::new();
-    let mut remaining_edges = 65536usize;
-
+    let mut graph = dependencies::Graph::new(&m)?;
     for (path, size) in &inv.files {
         let file = payload.read_path(path)?;
         let stamp = Stamp::read(&file)?;
@@ -463,24 +448,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         }
         inv.verify(path, &file, Some(inv.hashes.get(path).ok_or(Payload)?))
             .map_err(|_| Payload)?;
-        if let Some(parser) = tool_review.as_mut() {
-            match parser.inspect(path, &file) {
-                Some(required) if required.len() <= tool_budget => {
-                    tool_budget -= required.len();
-                    tool_edges.insert(path.as_str(), required);
-                }
-                _ => review = None,
-            }
-        }
-        if let Some(parser) = review.as_mut() {
-            match parser.inspect(path, &file) {
-                Some(required) if required.len() <= remaining_edges => {
-                    remaining_edges -= required.len();
-                    edges.insert(path.as_str(), required);
-                }
-                _ => review = None,
-            }
-        }
+        graph.inspect(path, &file);
         if Stamp::read(&file)? != stamp {
             return Err(Payload);
         }
@@ -522,38 +490,18 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
         return Err(Authentication);
     }
     root.verify()?;
-    let static_dependencies = if review.is_some() {
-        DependencyStatus::Matched
-    } else if supported {
-        DependencyStatus::Unresolved
-    } else {
-        DependencyStatus::Unsupported
-    };
-    let required = match m.files.iter().find(|f| matches!(f.role, Role::Server)) {
-        Some(server) if review.is_some() => startup_imports(&server.path, &edges).ok_or(Payload)?,
-        _ => BTreeSet::new(),
-    };
-    let quantizer_sha256 = quantizer.map(|f| f.sha256.clone());
-    // Separate executables in one signed archive have different import graphs.
-    // A companion archive needs cross-archive resolution before we can count it.
-    let (quantizer_imports, quantizer_startup_bytes) = match quantizer {
-        Some(tool) if review.is_some() && !target.ends_with("-cuda") => {
-            let graph = if tool_review.is_some() {
-                &tool_edges
-            } else {
-                &edges
-            };
-            let imports = startup_imports(&tool.path, graph).ok_or(Payload)?;
-            let size = imports
-                .iter()
-                .try_fold(tool.size, |total, path| {
-                    total.checked_add(*inv.files.get(path)?)
-                })
-                .ok_or(Payload)?;
-            (Some(imports), Some(size))
-        }
-        _ => (None, None),
-    };
+    let dependencies::Summary {
+        static_dependencies,
+        required,
+        quantizer_imports,
+        quantizer_startup_bytes,
+        ..
+    } = graph.finish(&inv)?;
+    let quantizer_sha256 = m
+        .files
+        .iter()
+        .find(|f| matches!(f.role, Role::Quantizer))
+        .map(|f| f.sha256.clone());
     Ok(Checked {
         quantizer_imports,
         required,

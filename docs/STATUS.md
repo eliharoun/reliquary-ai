@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Check static runtime dependencies before installation · 30 December 2026
+
+D728 Signed 17-target fixture review passed on Apple silicon including independent Mach-O startup graphs, missing transitive library, complete and truncated Linux ELF and Windows PE on both architectures. Focused stored checks 27 passed and one ignored. Both CLI aliases, engine add, workspace 715 passed and 69 ignored, format, Clippy, dependencies, policy, language, schema and diff checks exited 0. No native cross-platform execution or production approval. The stable assets and independent signer remain pending.
+
 ## 3.5 • Verify queued Qwen and SmolLM2 replies through the local gateway · 30 December 2026
 
 D727 Apple silicon with signed Ollama 0.35.1 passed the public two-client trial in phases after a low-space stop and verified resume reusing 402669383 bytes. Initial exact sentence assertions failed. SmolLM2 mentioned Paris in four of five separate probes. Final run reported Paris for both slots, queued the second client until stream completion, verified both runner exits and unchanged vault, profile and provider files. Generated A/B regression passed separately. Workspace 712 passed and 69 ignored. Both ignored live cases ran explicitly. Gateway and workspace Clippy, format, policy, dependency, language, schema and diff checks exited 0. No production switch approval, RAM measurement or gate claimed.

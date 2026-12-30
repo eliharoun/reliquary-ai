@@ -67,6 +67,9 @@ fn signed_review_rechecks_every_member_before_return() -> Result<(), Failure> {
         ("/targets/0/asset_bytes", json!(archive.len())),
         ("/targets/0/publisher_digest", json!(false)),
         ("/targets/0/library_count", json!(0)),
+        ("/targets/0/static_dependencies", json!("unresolved")),
+        ("/targets/0/server_startup_bytes", json!(null)),
+        ("/targets/0/quantizer_startup_bytes", json!(null)),
         (
             "/targets/0/server_sha256",
             json!("6df632aca7526a4ad5a3e98dba10199c456c10c2414fc148a2864a29b2d69929"),

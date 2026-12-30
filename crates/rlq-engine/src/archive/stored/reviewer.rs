@@ -86,7 +86,9 @@ fn review(
         if stamp.len != m.asset_bytes || m.commit != commit {
             return Err(Payload);
         }
-        stage::audit_asset(&dir, &m, &inv, stamp, |_, _| Ok(()))?;
+        let mut scan = dependencies::Stream::new(&m)?;
+        stage::audit_asset(&dir, &m, &inv, stamp, |path, bytes| scan.block(path, bytes))?;
+        let summary = scan.finish(&inv)?;
         dir.verify()?;
         let server = m.files.iter().find(|f| matches!(f.role, Role::Server));
         let quantizer = m.files.iter().find(|f| matches!(f.role, Role::Quantizer));
@@ -97,6 +99,9 @@ fn review(
             "publisher_digest": m.publisher_sha256.is_some(),
             "server_sha256": server.map(|f| &f.sha256),
             "quantizer_sha256": quantizer.map(|f| &f.sha256),
+            "static_dependencies": summary.static_dependencies,
+            "server_startup_bytes": summary.server_startup_bytes,
+            "quantizer_startup_bytes": summary.quantizer_startup_bytes,
             "library_count": m.files.iter().filter(|f| matches!(f.role,Role::Library)).count(),
         }));
     }

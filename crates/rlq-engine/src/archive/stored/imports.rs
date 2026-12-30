@@ -7,6 +7,42 @@ use std::{
     os::unix::fs::FileExt,
 };
 
+/// Random access to either one verified installed image or one bounded
+/// archive member. The parsers retain their own total read budgets.
+pub(super) trait ReadAt {
+    fn byte_len(&self) -> Option<u64>;
+    fn read_into(&self, offset: u64, buf: &mut [u8]) -> Option<()>;
+}
+
+impl ReadAt for File {
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.metadata().ok()?.len())
+    }
+
+    fn read_into(&self, offset: u64, buf: &mut [u8]) -> Option<()> {
+        if buf.len() > 4 << 20 || offset.checked_add(buf.len() as u64)? > self.byte_len()? {
+            return None;
+        }
+        self.read_exact_at(buf, offset).ok()
+    }
+}
+
+impl ReadAt for Vec<u8> {
+    fn byte_len(&self) -> Option<u64> {
+        u64::try_from(self.len()).ok()
+    }
+
+    fn read_into(&self, offset: u64, buf: &mut [u8]) -> Option<()> {
+        if buf.len() > 4 << 20 {
+            return None;
+        }
+        let start = usize::try_from(offset).ok()?;
+        let end = start.checked_add(buf.len())?;
+        buf.copy_from_slice(self.get(start..end)?);
+        Some(())
+    }
+}
+
 fn number<const N: usize>(b: &[u8], i: usize) -> Option<[u8; N]> {
     b.get(i..i.checked_add(N)?)?.try_into().ok()
 }
@@ -34,7 +70,7 @@ struct Segment {
     length: u64,
 }
 struct Image<'a> {
-    file: &'a File,
+    file: &'a dyn ReadAt,
     length: u64,
     remaining: &'a mut usize,
     segments: Vec<Segment>,
@@ -48,7 +84,7 @@ impl Image<'_> {
         let mut buf = Vec::new();
         buf.try_reserve_exact(len).ok()?;
         buf.resize(len, 0);
-        self.file.read_exact_at(&mut buf, offset).ok()?;
+        self.file.read_into(offset, &mut buf)?;
         Some(buf)
     }
     fn segment(&mut self, address: u64, offset: u64, length: u64) -> Option<()> {
@@ -131,7 +167,7 @@ impl<'a> Review<'a> {
         }
         Some(Self::Other(data))
     }
-    pub(super) fn inspect(&mut self, path: &str, file: &File) -> Option<BTreeSet<&'a str>> {
+    pub(super) fn inspect(&mut self, path: &str, file: &dyn ReadAt) -> Option<BTreeSet<&'a str>> {
         let data = match self {
             Self::Apple(a) => return a.inspect(path, file),
             Self::Other(d) => d,
@@ -149,7 +185,7 @@ impl<'a> Review<'a> {
         let mut remaining = data.remaining;
         let mut image = Image {
             file,
-            length: file.metadata().ok()?.len(),
+            length: file.byte_len()?,
             remaining: &mut remaining,
             segments: vec![],
         };
@@ -417,6 +453,82 @@ impl<'a> Imports<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn file_and_buffer_reads_share_ranges_and_image_checks() -> Result<(), super::super::Failure> {
+        use super::super::Failure::Payload;
+        use rlq_vault::{fsx::Directory, records};
+
+        // Inert PE32+ headers with one zero-filled section and no imports.
+        let mut image = vec![0u8; 1024];
+        let opt = 64 + 24;
+        let section = opt + 240;
+        for (offset, value) in [
+            (0, 0x5a4du32),
+            (60, 64),
+            (64, 0x4550),
+            (68, 0x0001_8664),
+            (84, 0x0002_00f0),
+            (opt, 0x20b),
+            (opt + 16, 4096),
+            (opt + 32, 4096),
+            (opt + 36, 512),
+            (opt + 56, 8192),
+            (opt + 60, 512),
+            (opt + 70, 0x140),
+            (opt + 108, 16),
+            (section + 8, 512),
+            (section + 12, 4096),
+            (section + 16, 512),
+            (section + 20, 512),
+            (section + 36, 0x6000_0020),
+        ] {
+            image
+                .get_mut(offset..offset + 4)
+                .ok_or(Payload)?
+                .copy_from_slice(&value.to_le_bytes());
+        }
+        let tmp = std::env::temp_dir().canonicalize().map_err(|_| Payload)?;
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).map_err(|_| Payload)?;
+        let leaf = records::digest(&nonce);
+        let dir = Directory::absolute(&tmp)?.mkdir(&leaf)?;
+        let mut manifest: Manifest =
+            serde_json::from_slice(include_bytes!("stage/zip.json")).map_err(|_| Payload)?;
+        for (name, matched) in [("whole", true), ("truncated", false)] {
+            if !matched {
+                image.pop();
+            }
+            dir.put_new(name, &image)?;
+            let file = dir.read(name)?;
+            for input in [&file as &dyn ReadAt, &image] {
+                let size = input.byte_len().ok_or(Payload)?;
+                assert_eq!(size, image.len() as u64);
+                let mut magic = [0; 4];
+                assert!(input.read_into(64, &mut magic).is_some());
+                assert_eq!(magic, *b"PE\0\0");
+                assert!(input.read_into(size - 4, &mut magic).is_some());
+                assert!(input.read_into(size - 3, &mut magic).is_none());
+                assert!(input.read_into(u64::MAX, &mut magic).is_none());
+                assert!(input.read_into(size, &mut []).is_some());
+                assert!(input.read_into(size + 1, &mut []).is_none());
+                for target in [
+                    "windows-x64-cpu",
+                    "windows-arm64-cpu",
+                    "linux-x64-cpu",
+                    "macos-arm64-metal",
+                ] {
+                    manifest.target = target.into();
+                    let mut parser = Review::new(&manifest).ok_or(Payload)?;
+                    assert_eq!(
+                        parser.inspect("bin/llama-server.exe", input),
+                        (matched && target == "windows-x64-cpu").then(BTreeSet::new)
+                    );
+                }
+            }
+        }
+        std::fs::remove_dir_all(tmp.join(leaf)).map_err(|_| Payload)
+    }
+
     #[test]
     fn reject_ambiguous_segments_and_unbounded_reads() -> std::io::Result<()> {
         let file = File::open(std::env::current_exe()?)?;

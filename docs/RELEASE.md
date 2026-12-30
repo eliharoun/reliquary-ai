@@ -138,6 +138,22 @@ the signed inventory included a matching checksum. Confirm its origin separately
 Each target also reports its declared minimum OS, library count and hashes
 for the server and quantizer when present.
 
+Check `static_dependencies` separately for every selected target. A
+`matched` result means the static parser recognized the images and resolved
+the imports it checks. An `unresolved` result can indicate a missing library,
+an unsupported image layout or a parser limit. The reviewer buffers at most
+one executable or library at a time, up to 64 MiB. A larger image leaves
+dependency review unresolved while the archive integrity check continues.
+`unsupported` means there is no parser for the target. Exit 0 alone does
+not establish a dependency match.
+
+For matched standalone targets, `server_startup_bytes` and
+`quantizer_startup_bytes` count the respective executable and its reachable
+bundled startup libraries once each. These are file sizes. They exclude
+system libraries, runtime allocations, deferred loads and model weights.
+A missing executable, incomplete dependency review or separate CUDA runtime
+companion leaves the corresponding size null.
+
 The reviewer reads the archives without extracting, installing or launching
 them. The report always says `execution: false`. It cannot prove build
 provenance, loader compatibility or isolation. Keep execution approval and

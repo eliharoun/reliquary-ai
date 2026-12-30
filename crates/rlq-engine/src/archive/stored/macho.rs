@@ -1,7 +1,7 @@
 //! Inspect declared load names without invoking a loader. Even a match does
 //! not authenticate system libraries or constrain dynamic runtime loading.
 mod layout;
-use super::{Manifest, Role};
+use super::{Manifest, Role, imports::ReadAt};
 use std::collections::BTreeSet;
 
 fn word(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -137,18 +137,13 @@ impl<'a> Review<'a> {
         Some(review)
     }
 
-    pub(super) fn inspect(
-        &mut self,
-        path: &str,
-        file: &std::fs::File,
-    ) -> Option<BTreeSet<&'a str>> {
-        use std::os::unix::fs::FileExt;
+    pub(super) fn inspect(&mut self, path: &str, file: &dyn ReadAt) -> Option<BTreeSet<&'a str>> {
         let library = self.libraries.contains(path);
         if !library && !self.programs.contains(&path) {
             return Some(BTreeSet::new());
         }
         let mut header = [0; 32];
-        file.read_exact_at(&mut header, 0).ok()?;
+        file.read_into(0, &mut header)?;
         // Thin, little-endian arm64 for macOS. Reject arm64e and fat images.
         if word(&header, 0)? != 0xfeed_facf
             || word(&header, 4)? != 0x0100_000c
@@ -167,14 +162,9 @@ impl<'a> Review<'a> {
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(size).ok()?;
         bytes.resize(size, 0);
-        file.read_exact_at(&mut bytes, 32).ok()?;
+        file.read_into(32, &mut bytes)?;
         let dependencies = self.commands(path, library, count, &bytes)?;
-        layout::verify(
-            word(&header, 24)?,
-            library,
-            &bytes,
-            file.metadata().ok()?.len(),
-        )?;
+        layout::verify(word(&header, 24)?, library, &bytes, file.byte_len()?)?;
         Some(dependencies)
     }
 
