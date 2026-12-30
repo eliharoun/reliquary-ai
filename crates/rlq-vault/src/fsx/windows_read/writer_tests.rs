@@ -262,6 +262,7 @@ fn windows_resolvable_dos_aliases_are_not_absent() -> Result<()> {
 }
 
 mod private;
+mod profile;
 
 fn private_access(handle: &File, scope: crate::fsx::windows_acl::Scope) -> Result<()> {
     use windows_permissions::{

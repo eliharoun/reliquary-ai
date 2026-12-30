@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Test protected Windows profiles from the first directory handle · 29 December 2026
+
+D690 Added three Windows profile trials, extended the portable ACL test and updated Windows CI and acceptance instructions. Apple silicon passed 652 workspace tests with 67 ignored, locked build, formatting, Clippy, dependency, policy, schema, language and diff checks. Windows x64 MSVC vault and offline CLI cross-Clippy passed. Checked six expected names and eight synthetic result scenarios. No Windows execution, production write grant, signing key or publication. Native filesystem behavior, no-replace promotion, durability and gates pending.
+
 ## 2.9 • Show separate release approvals for chat, comparisons and each client · 29 December 2026
 
 D689 Updated engine selection, actions, schema, CLI, Mac gallery, native approvals, English labels, runtime guides and tests. Rebuilt an outdated test CLI and corrected a Rust fixture after the new required fields exposed both. Apple silicon passed 652 workspace tests with 67 ignored, 144 gateway engine tests with 49 ignored, explicit consent binding, 96 gallery tests, 163 diagnostic and 566 client validation trials, AppKit dialog checks, signed gallery and runtime selection, offline drill, bundle integrity and read-only client startup. Formatting, Clippy, dependency, policy, schema, language and diff checks passed. Positive grants were synthetic only. Production approvals, live inference, hardware and gates remain pending.

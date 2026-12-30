@@ -7,7 +7,7 @@ pub(super) enum Scope {
     File,
 }
 
-pub(super) fn matches_owner(sid: &str, descriptor: &str, scope: Scope) -> bool {
+fn account(sid: &str) -> bool {
     // The caller obtains the SID from the process token. Restrict its
     // spelling to the account SID forms covered by these trials.
     let Some(parts) = sid
@@ -16,11 +16,18 @@ pub(super) fn matches_owner(sid: &str, descriptor: &str, scope: Scope) -> bool {
     else {
         return false;
     };
-    if parts.split('-').count() != 4
-        || !parts
+    parts.split('-').count() == 4
+        && parts
             .split('-')
             .all(|n| n.parse::<u32>().is_ok_and(|v| v.to_string() == n))
-    {
+}
+
+pub(super) fn profile_policy(sid: &str) -> Option<String> {
+    account(sid).then(|| format!("O:{sid}D:P(A;OICI;FA;;;{sid})"))
+}
+
+pub(super) fn matches_owner(sid: &str, descriptor: &str, scope: Scope) -> bool {
+    if !account(sid) {
         return false;
     }
     // P prevents changes higher up from propagating into the parent.
@@ -41,6 +48,7 @@ fn exact_private_descriptors_only() {
     for id in ["S-1-5-21-1-2-3-1001", "S-1-12-1-4294967295-0-123-456"] {
         let parent = format!("O:{id}D:P(A;OICI;FA;;;{id})");
         let file = format!("O:{id}D:AI(A;ID;FA;;;{id})");
+        assert_eq!(profile_policy(id).as_ref(), Some(&parent));
         assert!(matches_owner(id, &parent, Parent));
         assert!(matches_owner(id, &parent.replace("D:P", "D:PAI"), Parent));
         assert!(matches_owner(id, &file, File));
@@ -77,6 +85,7 @@ fn exact_private_descriptors_only() {
         "S-1-5-21-1-2-3-4294967296",
         "S-1-5-21-1-2-3-4)(A;;FA;;;WD",
     ] {
+        assert!(profile_policy(id).is_none());
         assert!(!matches_owner(
             id,
             &format!("O:{id}D:P(A;OICI;FA;;;{id})"),

@@ -18,16 +18,20 @@ Run these commands from a clean checkout on a Windows x64 host with a disposable
 
 ```powershell
 cargo test --offline --locked -p rlq-vault --lib windows_acl
-cargo test --offline --locked -p rlq-vault --lib windows_read::writer_tests::private
+python -B tests/windows_writer_evidence.py
 ```
 
-Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and three native tests, all passing with exit 0. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
+Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and six named native tests, all passing with exit 0. The Python check requires each native test to report success exactly once. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
 
 - Check that the exclusive empty file inherits the single user grant before writing the disposable byte. Check both the original and reopened handles after syncing.
 - Changing the parent to disable inheritance, add a second grant or accept inheritance from above must stop creation with no new file.
 - Changing the empty file’s permissions must invalidate both handle checks even when the identity and length stay unchanged.
 
-These tests prepare only empty disposable directories and use no signing key. A successful run covers the permission primitives. Production qualification still requires protected profile creation, stable ancestor checks, replacement and promotion tests, durable readback, and interruption trials on supported media.
+- Create a new profile relative to a held directory with the owner and protected access list specified in the [creation request](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile). Require the same [protected permissions](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-control) on the creation handle and an independent reopen with permission to read the access list. Verify the inherited permissions before writing inert bytes and after syncing.
+- Insert a competing profile after the absence check. Exclusive creation must fail with the original directory, file identity and contents unchanged. A case alias must also fail.
+- Move an ancestor and recreate its original path. Refuse creation through the detached handle. Both profiles must remain empty.
+
+These tests use disposable directories and no signing key. A successful run covers the permission primitives. Production qualification still requires integration with profile selection, protection against concurrent changes, no-replace promotion, durable readback and interruption trials on supported media.
 
 ### Codec and recovery
 
