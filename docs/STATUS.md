@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Check ordered directory flushes and separate refusal from durability · 29 December 2026
+
+D693 Apple silicon passed 655 workspace tests with 68 ignored, four focused promotion tests, two isolated portable checks, four evidence parser test groups, locked build, Clippy, formatting, schema, language, policy, dependency and diff checks. Linux vault and isolated Windows MSVC cross-Clippy passed after simplifying a nested conditional. The Windows test dependency graph passed cargo-deny. No native Windows execution or flush result yet. Production Windows writing, physical durability, hardware trials and gates pending.
+
 ## 1.4 • Verify both directory names after promotion and reopen after process exit · 29 December 2026
 
 D692 The new Unix regression initially returned success for an immediately reused stage name. Fixed the post-rename check and verified both directories survive. Apple silicon passed three focused promotion tests including two child exits, 654 workspace tests with 68 ignored, build, formatting, Clippy, schema, language, policy, dependency and diff checks. Linux vault and isolated Windows MSVC cross-Clippy passed. The isolated portable test, Windows graph check and seven-name evidence parser checks passed. No native Windows run. Windows directory durability, production integration, physical interruption and gates pending.

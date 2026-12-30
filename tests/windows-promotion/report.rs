@@ -1,0 +1,17 @@
+//! Fixed test-runner markers only. Never log paths, handles or profile data.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Directory {
+    Stage,
+    Destination,
+    Source,
+}
+
+pub fn observation(blocked: Option<Directory>) {
+    let status = match blocked {
+        None => "accepted",
+        Some(Directory::Stage) => "unsupported_stage",
+        Some(Directory::Destination) => "unsupported_destination",
+        Some(Directory::Source) => "unsupported_source",
+    };
+    println!("RLQ_DIRECTORY_FLUSH={status}");
+}

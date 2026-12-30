@@ -357,38 +357,45 @@ impl Directory {
         )?;
         let staged = self.child(name)?;
         ensure(staged.identity == expected)?;
-        staged.file.sync_all()?;
-        destination.verify()?;
-        destination.check_alias(final_name)?;
-        staged.verify()?;
-        authorize()?;
-        destination.verify()?;
-        destination.check_alias(final_name)?;
-        staged.verify()?;
-        fs::renameat_with(
-            &self.file,
-            name,
-            &destination.file,
-            final_name,
-            RenameFlags::NOREPLACE,
-        )?;
-        #[cfg(test)]
-        after_rename()?;
-        destination.file.sync_all()?;
-        self.file.sync_all()?;
-        // Arrival alone does not establish a clean move. If the old name
-        // was reused or a parent detached, leave both trees for review.
-        self.verify()?;
-        self.check_alias(name)?;
-        match fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Err(rustix::io::Errno::NOENT) => (),
-            Err(error) => return Err(error.into()),
-            Ok(_) => return Err(INVALID),
-        }
-        let published = destination.child(final_name)?;
-        ensure(published.identity == expected)?;
-        self.verify()?;
-        published.verify()
+        super::promotion_order::commit(
+            || Ok(staged.file.sync_all()?),
+            || {
+                destination.verify()?;
+                destination.check_alias(final_name)?;
+                staged.verify()?;
+                authorize()?;
+                destination.verify()?;
+                destination.check_alias(final_name)?;
+                staged.verify()?;
+                fs::renameat_with(
+                    &self.file,
+                    name,
+                    &destination.file,
+                    final_name,
+                    RenameFlags::NOREPLACE,
+                )?;
+                #[cfg(test)]
+                after_rename()?;
+                Ok(())
+            },
+            || Ok(destination.file.sync_all()?),
+            || Ok(self.file.sync_all()?),
+            || {
+                // Arrival alone does not establish a clean move. If the old name
+                // was reused or a parent detached, leave both trees for review.
+                self.verify()?;
+                self.check_alias(name)?;
+                match fs::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW) {
+                    Err(rustix::io::Errno::NOENT) => (),
+                    Err(error) => return Err(error.into()),
+                    Ok(_) => return Err(INVALID),
+                }
+                let published = destination.child(final_name)?;
+                ensure(published.identity == expected)?;
+                self.verify()?;
+                published.verify()
+            },
+        )
     }
     pub fn identity_key(&self, create: bool) -> Result<Identity> {
         self.private()?;

@@ -13,7 +13,10 @@ CASES = tuple("fsx::windows_read::writer_tests::" + name for name in (
     "profile::windows_profile_rejects_detached_ancestor",
 ))
 
+FLUSH_PROBE = "windows::directory_flush_probe"
 PROMOTION = (
+    "promotion_requires_the_exact_transition",
+    "promotion_order::all_stops_preserve_the_first_error",
     "windows::published_identity_and_payload",
     "windows::collision_after_review",
     "windows::source_replaced_after_review",
@@ -21,7 +24,27 @@ PROMOTION = (
     "windows::lost_acknowledgement",
     "windows::exit_before_promotion",
     "windows::exit_after_promotion",
+    FLUSH_PROBE,
 )
+
+
+def flush_outcome(lines):
+    # The isolated test uses println! and libtest --show-output. A marker
+    # attributed to any other case is not evidence from the flush probe.
+    header = f"---- {FLUSH_PROBE} stdout ----".encode("ascii")
+    markers = [i for i, line in enumerate(lines) if b"RLQ_DIRECTORY_FLUSH" in line]
+    if len(markers) != 1 or lines.count(header) != 1 or markers[0] != lines.index(header) + 1:
+        raise SystemExit("Missing, duplicate or misplaced directory flush evidence")
+    outcomes = {
+        b"RLQ_DIRECTORY_FLUSH=accepted": "OS acknowledgement only. Power-loss durability remains unverified.",
+        b"RLQ_DIRECTORY_FLUSH=unsupported_stage": "Qualification blocked. Staging directory flush unsupported.",
+        b"RLQ_DIRECTORY_FLUSH=unsupported_destination": "Qualification blocked. Destination directory flush unsupported.",
+        b"RLQ_DIRECTORY_FLUSH=unsupported_source": "Qualification blocked. Source directory flush unsupported.",
+    }
+    marker = lines[markers[0]]
+    if marker not in outcomes:
+        raise SystemExit("Invalid directory flush evidence")
+    print(marker.decode("ascii"), outcomes[marker])
 
 
 def check(output, status, cases=CASES):
@@ -31,13 +54,15 @@ def check(output, status, cases=CASES):
     for case in cases:
         prefix = b"test " + case.encode("ascii") + b" ... "
         results = [line for line in lines if line.startswith(prefix)]
-        if results == [prefix + b"ok"]:
-            print("PASS", case)
-        else:
+        if results != [prefix + b"ok"]:
             print("FAILED, skipped or missing", case)
             passed = False
+        elif case != FLUSH_PROBE:
+            print("PASS", case)
     if not passed:
         raise SystemExit("Windows writer test evidence incomplete")
+    if FLUSH_PROBE in cases:
+        flush_outcome(lines)
 
 
 if __name__ == "__main__":
@@ -53,9 +78,10 @@ if __name__ == "__main__":
     else:
         cases = CASES
         command = ["cargo", "test", "--offline", "--locked", "-p", "rlq-vault", "--lib"]
+    flags = ["--show-output"] if args.promotion else []
     trial = subprocess.run(
         [*command, "--", "--exact", "--format", "pretty", "--color", "never",
-         "--test-threads=1", *cases],
+         "--test-threads=1", *flags, *cases],
         capture_output=True, close_fds=True, timeout=900,
     )
     check(trial.stdout, trial.returncode, cases)

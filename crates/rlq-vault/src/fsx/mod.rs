@@ -249,6 +249,8 @@ mod tests;
 #[cfg(unix)]
 mod directory;
 #[cfg(unix)]
+mod promotion_order;
+#[cfg(unix)]
 pub use directory::*;
 #[cfg(test)]
 mod windows_acl;

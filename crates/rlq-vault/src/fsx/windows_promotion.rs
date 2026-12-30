@@ -2,6 +2,11 @@
 //! the candidate Windows backend. All filesystem changes use disposable data.
 #![forbid(unsafe_code)]
 
+mod promotion_order;
+#[cfg(windows)]
+#[path = "../../../../tests/windows-promotion/report.rs"]
+mod report;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Outcome {
     Confirmed,
@@ -468,6 +473,112 @@ mod windows {
     #[test]
     fn exit_after_promotion() -> Result {
         exit_trial(true)
+    }
+
+    // Probe directory flushing separately from rename semantics. Only a
+    // refusal from sync_all on a still-valid writable directory is a
+    // capability observation. Setup, identity and device errors stay fatal.
+    #[test]
+    fn directory_flush_probe() -> Result {
+        use report::Directory::{Destination, Source, Stage};
+        use std::{cell::Cell, os::windows::fs::OpenOptionsExt};
+        use windows_sys::Win32::{
+            Foundation::{
+                ERROR_ACCESS_DENIED, ERROR_INVALID_FUNCTION, ERROR_INVALID_HANDLE,
+                ERROR_NOT_SUPPORTED,
+            },
+            Storage::FileSystem::FILE_GENERIC_WRITE,
+        };
+        owned_trial("flush", |path, t| {
+            let expected = fingerprint(&t.root, &t.destination, &t.stage)?;
+            let blocked = Cell::new(None);
+            let flush = |role, handle: &File, original: &File| -> Result {
+                let identity = id(original)?;
+                if id(handle)? != identity {
+                    return Err(BAD);
+                }
+                let result = handle.sync_all();
+                if id(handle)? != identity || id(original)? != identity {
+                    return Err(BAD);
+                }
+                if let Err(error) = &result
+                    && matches!(
+                        error.raw_os_error().and_then(|n| u32::try_from(n).ok()),
+                        Some(
+                            ERROR_INVALID_FUNCTION
+                                | ERROR_NOT_SUPPORTED
+                                | ERROR_ACCESS_DENIED
+                                | ERROR_INVALID_HANDLE
+                        )
+                    )
+                {
+                    blocked.set(Some(role));
+                }
+                result.map_err(Failure::from)
+            };
+            let writable = |name: &str| {
+                fs_at::OpenOptions::default()
+                    .desired_access(DIR | FILE_GENERIC_WRITE)
+                    .create_options(DIRECTORY_NO_FOLLOW)
+                    .follow(false)
+                    .open_dir_at(&t.root, name)
+            };
+            let source = File::options()
+                .read(true)
+                .write(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)?;
+            let destination = writable("models")?;
+            let verify = |moved: bool| -> Result {
+                let root = open_root(path)?;
+                let models = directory(&root, "models", false)?;
+                let stage = if moved {
+                    exact_members(&root, &["models"])?;
+                    exact_members(&models, &["final"])?;
+                    if observed(&root, "stage")?.is_some() {
+                        return Err(BAD);
+                    }
+                    directory(&models, "final", false)?
+                } else {
+                    exact_members(&root, &["models", "stage"])?;
+                    exact_members(&models, &[])?;
+                    t.ready()?;
+                    directory(&root, "stage", false)?
+                };
+                if fingerprint(&root, &models, &stage)? != expected {
+                    return Err(BAD);
+                }
+                Ok(())
+            };
+            t.ready()?;
+            let result = promotion_order::commit(
+                || flush(Stage, &writable("stage")?, &t.stage),
+                || {
+                    t.ready()?;
+                    if id(&source)? != id(&t.root)? || id(&destination)? != id(&t.destination)? {
+                        return Err(BAD);
+                    }
+                    arcforge_platform_fs::publish_open_file(
+                        &t.stage,
+                        &t.destination,
+                        OsStr::new("final"),
+                    )?;
+                    Ok(())
+                },
+                || flush(Destination, &destination, &t.destination),
+                || flush(Source, &source, &t.root),
+                || verify(true),
+            );
+            match (result, blocked.get()) {
+                (Ok(()), None) => (),
+                (Err(_), Some(role)) => verify(role != Stage)?,
+                (Err(error), None) => return Err(error),
+                _ => return Err(BAD),
+            }
+            report::observation(blocked.get());
+            Ok(())
+        })
     }
 
     #[test]

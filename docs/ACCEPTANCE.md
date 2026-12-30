@@ -43,11 +43,10 @@ Prepare the compiler and dependency cache before disconnecting. Run from the rep
 rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
 cargo +1.100.1 fetch --locked --manifest-path tests/windows-promotion/Cargo.toml
 cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target x86_64-pc-windows-msvc --locked --config deny.toml check
-cargo +1.100.1 test --offline --locked --manifest-path tests/windows-promotion/Cargo.toml --test promotion -- --exact promotion_requires_the_exact_transition
 python -B tests/windows_writer_evidence.py --promotion
 ```
 
-Record the OS and filesystem, exit codes, one portable result and seven named native successes. Keep paths and account details private. Require all of the following.
+Record the OS and filesystem, exit codes, two portable results, seven named native promotion checks and one directory flush observation. The portable tests cover the identity transition and the first error at every step from stage sync through final readback. Keep paths and account details private. Require all of the following.
 
 - A successful move preserves the original directory identity and bytes and removes the original name.
 - A directory inserted at the destination after review retains its identity and contents. The source stays in place.
@@ -57,11 +56,19 @@ Record the OS and filesystem, exit codes, one portable result and seven named na
 - A child exits before the move. Reopen both parents and verify the original directory and payload remain only in staging.
 - A child exits immediately after the move. Reopen both parents and verify the same directory and payload are present only under the destination name. Require the expected child exit code in both cases.
 
-The native tests exercise the rename and identity checks. They cannot establish power-loss durability or authorize production writes. Directory syncing, journal recovery, removable media and native integration remain separate requirements.
+The flush probe uses [write-capable handles](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers) to the exact staging directory and both parents. It syncs the stage before attempting promotion, then the destination parent, then the source parent. Check the printed `RLQ_DIRECTORY_FLUSH` result even if the test job succeeds.
+
+| Observation | Required interpretation |
+| --- | --- |
+| `accepted` | All three sync calls returned success. Fresh handles confirmed the move and payload. This records OS acknowledgement only. |
+| `unsupported_stage` | Stop before rename. The original staging tree must remain intact. |
+| `unsupported_destination` or `unsupported_source` | Stop after rename. Reopen the original payload at the destination and preserve it for reconciliation. |
+
+An unsupported result blocks write qualification. The test checks safe refusal and can succeed on a host without directory flushing. A missing or malformed observation, failed identity check or unexpected I/O error fails the test job. Never infer power-loss durability from these trials. Journal recovery, physical media and native production integration remain separate requirements.
 
 ### Unix directory promotion • Task 1.4
 
-Run `cargo test --offline --locked -p rlq-vault --lib promotion` on macOS and Linux. Expect three passing tests. The ignored child runs twice under its controller, exiting with 81 before the rename and 82 after it, before syncing the parents. Verify exact file bytes, identities and membership from new handles. If another directory appears at the staging name after rename, require an error and preserve both directories. A successful process-exit trial does not establish power-loss durability.
+Run `cargo test --offline --locked -p rlq-vault --lib promotion` on macOS and Linux. Expect four passing tests including the ordered sync failure cases. The ignored child runs twice under its controller, exiting with 81 before the rename and 82 after it, before syncing the parents. Verify exact file bytes, identities and membership from new handles. If another directory appears at the staging name after rename, require an error and preserve both directories. A successful process-exit trial does not establish power-loss durability.
 
 ### Codec and recovery
 

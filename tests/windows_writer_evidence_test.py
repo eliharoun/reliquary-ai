@@ -1,0 +1,64 @@
+"""Synthetic libtest output only. No Windows host or filesystem is needed."""
+from contextlib import redirect_stdout
+from io import StringIO
+import unittest
+
+from windows_writer_evidence import CASES, FLUSH_PROBE, PROMOTION, check
+
+
+HEADER = f"---- {FLUSH_PROBE} stdout ----"
+MARKER = "RLQ_DIRECTORY_FLUSH=accepted"
+
+
+def results(cases):
+    return [f"test {case} ... ok" for case in cases]
+
+
+class WindowsEvidence(unittest.TestCase):
+    def parse(self, lines, status=0, cases=PROMOTION):
+        log = StringIO()
+        with redirect_stdout(log):
+            check("\r\n".join(lines).encode(), status, cases)
+        return log.getvalue()
+
+    def test_supported_outcomes_are_scope_limited(self):
+        for value in ("accepted", "unsupported_stage", "unsupported_destination", "unsupported_source"):
+            with self.subTest(value=value):
+                marker = f"RLQ_DIRECTORY_FLUSH={value}"
+                log = self.parse(results(PROMOTION) + ["successes:", "", HEADER, marker])
+                self.assertIn(marker, log)
+                self.assertNotIn("PASS " + FLUSH_PROBE, log)
+                self.assertIn("OS acknowledgement only" if value == "accepted" else "Qualification blocked", log)
+                self.assertEqual(log.count("PASS "), 9)
+
+    def test_missing_duplicate_malformed_or_misattributed_marker(self):
+        for evidence in ([], [HEADER], [MARKER], [HEADER, MARKER, MARKER],
+                         [HEADER, MARKER, "RLQ_DIRECTORY_FLUSH=unknown"],
+                         [HEADER, "---- other stdout ----", MARKER],
+                         [HEADER, MARKER + " "], [HEADER, "RLQ_DIRECTORY_FLUSH=unsupported"],
+                         [HEADER, "x" + MARKER], [HEADER, "RLQ_DIRECTORY_FLUSH=ACCEPTED"]):
+            with self.subTest(evidence=evidence), self.assertRaises(SystemExit):
+                self.parse(results(PROMOTION) + evidence)
+
+    def test_all_named_cases_and_exit_status_are_required(self):
+        for cases in (CASES, PROMOTION):
+            lines = results(cases)
+            if cases == PROMOTION:
+                lines += [HEADER, MARKER]
+            for case in cases:
+                row = f"test {case} ... ok"
+                other = [line for line in lines if line != row]
+                for extra in ([], [row, row], [row.replace(" ... ok", " ... ignored")]):
+                    with self.subTest(case=case, extra=extra), self.assertRaises(SystemExit):
+                        self.parse(other + extra, cases=cases)
+            with self.assertRaises(SystemExit):
+                self.parse(lines, status=101, cases=cases)
+
+    def test_workspace_writer_results_need_no_marker_and_hide_other_output(self):
+        log = self.parse(results(CASES) + ["private fixture details"], cases=CASES)
+        self.assertEqual(log.count("PASS "), 6)
+        self.assertNotIn("private fixture details", log)
+
+
+if __name__ == "__main__":
+    unittest.main()
