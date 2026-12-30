@@ -12,6 +12,8 @@ These optional integrations are separate from archiving. A local provider can lo
 - [Load or unload an Ollama import](#load-or-unload-an-ollama-import)
 - [Chat with an already loaded Ollama import](#chat-with-an-already-loaded-ollama-import)
 - [Ask a local provider](#ask-a-local-provider)
+  - [Ask a verified Ollama import from the terminal](#ask-a-verified-ollama-import-from-the-terminal)
+  - [Ask by provider model name](#ask-from-the-terminal)
 - [Local MCP inspection and offline jobs](#local-mcp-inspection-and-offline-jobs)
 - [Optional MCP inspection permissions](#optional-mcp-inspection-permissions)
 - [Review signed helper evaluations](#review-signed-helper-evaluations)
@@ -328,7 +330,7 @@ and goals in the result before relying on it.
 
 Choose the least access that answers your question. These options work with both local providers. Each applies to one question, including any follow-up checks within that exchange. Changing the option clears the confirmation.
 
-| Mac app | Terminal flag | What the service can request | Type before the address in the app |
+| Mac app | Terminal flag | What the service can request | Confirmation prefix for the app and `ollama-ask` |
 | --- | --- | --- | --- |
 | **Question only** (default) | None | No vault checks | `ASK` |
 | **Saved models only** | `--allow-models` | Confirmed model IDs and sizes on this drive | `MODELS` |
@@ -361,7 +363,56 @@ Choose **Ask again** to start fresh after any result. If Ollama asked for clarif
 
 Reliquary AI keeps the exchange out of chat history. Ollama may retain or forward what it receives. Stopping the request cannot recall a question or data already sent. Opening a chat or managing memory from the result requires a fresh decision. A new chat starts without the question and answer.
 
+### Ask a verified Ollama import from the terminal
+
+Use `rlq ollama-ask` on Apple silicon to compare an Ollama import against
+your saved model before asking one question. You need the HTTPS build and
+the [tested Ollama installation](#import-into-local-ollama). Use a private
+terminal and enter a single line of up to 2,000 characters. Your shell
+can retain the question in its history.
+
+Replace `MODEL` with the model ID from `rlq list` and set `STORE` to the
+absolute path of Ollama’s models folder. This preview stays offline and
+sends nothing to Ollama.
+
+```sh
+rlq ollama-ask MODEL "How much space is free on this drive?" \
+  --provider-folder "$STORE" --find-copy --context 4096 \
+  --allow-drives --offline --dry-run --json
+```
+
+If the search cannot identify one import, replace `--find-copy` with
+`--provider-item manifests/registry.ollama.ai/reliquary/PLAN_ID/latest`.
+Use the import receipt’s plan ID for `PLAN_ID`.
+
+For a live question, [load the exact import](#manage-memory-from-the-terminal)
+first. Use its loaded context length in place of `4096`. Verify the local
+service independently and turn off cloud forwarding. Matching files and
+a loopback address cannot identify the listening process.
+
+```sh
+rlq ollama-ask MODEL "How much space is free on this drive?" \
+  --provider-folder "$STORE" --find-copy --context 4096 --allow-drives
+```
+
+Check the model, tag, context and permission before typing the exact phrase.
+For this example, type `DRIVES 127.0.0.1:11434`. Choose at most one flag.
+
+| Permission | Type to confirm |
+| --- | --- |
+| Question only, no flag | `ASK 127.0.0.1:11434` |
+| `--allow-models` | `MODELS 127.0.0.1:11434` |
+| `--allow-drives` | `DRIVES 127.0.0.1:11434` |
+| `--allow-inventory` | `INVENTORY 127.0.0.1:11434` |
+
+The [same permissions as the Mac app](#ask-one-question-in-the-mac-gallery)
+apply for one question. Reliquary AI saves no chat history. Ollama can keep
+or forward what it receives. Each live request needs fresh terminal approval.
+
 ### Ask from the terminal
+
+The general `rlq ask` command selects a model by provider name. It works
+independently of `ollama-ask` and its vault-to-import comparison.
 
 Use an already loaded model and a service you trust. Check the exact model identifier and port in your local service. Run a preview first.
 

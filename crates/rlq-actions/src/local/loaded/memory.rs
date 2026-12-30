@@ -228,87 +228,22 @@ impl Context {
         approve: impl FnOnce(&str, &str, &str) -> Result<()>,
     ) -> Result<Value> {
         let load = loading(action)?;
-        if self.offline || disabled() {
-            return Err(Fault::Offline);
-        }
-        if self.caller != "cli" || ollama::port() != 11434 || self.kit.is_some() {
+        let (review, key) = self.terminal_ollama_review(model, context, folder, item)?;
+        let Target::Ollama { tag, manifest } = &review.target else {
             return Err(Fault::Restricted);
-        }
-        records::id(model).map_err(|_| Fault::Invalid)?;
-        let key = records::id(
-            item.strip_prefix("manifests/registry.ollama.ai/reliquary/")
-                .and_then(|s| s.strip_suffix("/latest"))
-                .ok_or(Fault::Invalid)?,
-        )
-        .map_err(|_| Fault::Invalid)?;
-        let tag = format!("reliquary/{key}:latest");
-        let installation =
-            rlq_engine::provider::OllamaInstallation::capture().ok_or(Fault::Unsupported)?;
-        let profile = Profile::capture(self)?;
-        let binding = profile.binding(self)?;
-        let vault = self.open()?;
-        let generation = vault.generation(&self.vault)?;
-        let pin_path = format!("{}-{model}.pin", vault.id);
-        let read_pin = || -> Result<Stamp> {
-            Ok(Stamp::read(
-                &self.local(false)?.ok_or(Fault::Changed)?.read(&pin_path)?,
-            )?)
         };
-        let pin = read_pin()?;
-        let folder = host_path(folder.to_owned())?;
-        let root = Directory::absolute(&folder)?;
-        let (report, input, weights) = self.observe_provider(
-            model,
-            Some(context),
-            "ollama",
-            false,
-            Some((&folder, Some(root.identity()))),
-            Some(item),
-        )?;
-        let provider = report.provider.ok_or(Fault::Unsupported)?;
-        if report.run.model_id != model
-            || provider.weight_match != Some(true)
-            || provider.tested_cli_version.as_deref() != Some("0.35.1")
-        {
-            return Err(Fault::Unsupported);
-        }
-        let ctx = report.run.inputs.ok_or(Fault::Unsupported)?.context;
-        if u64::from(ctx) != context {
-            return Err(Fault::Changed);
-        }
-        let input = input.ok_or(Fault::Changed)?;
-        let weights = weights.ok_or(Fault::Changed)?;
-        let (doc, manifest) = ollama::inventory::document(&root, item)?;
-        ollama::inventory::checked_config(&root, &doc)?;
-        let created = Instant::now();
+        let ctx = review.context;
         let local = || -> Result<()> {
-            if created.elapsed() >= Duration::from_secs(300) {
-                return Err(Fault::Expired);
-            }
-            profile.verify(self, &binding)?;
-            generation
-                .verify_vault(&self.open()?, &self.vault)
-                .map_err(|_| Fault::Changed)?;
-            self.verify_input(&vault, &input)?;
-            root.require_local_write()?;
-            if read_pin()? != pin
-                || Directory::absolute(&folder)?.identity() != root.identity()
-                || !weights.checked_match(&root).map_err(|_| Fault::Changed)?
-            {
-                return Err(Fault::Changed);
-            }
-            generation.verify().map_err(|_| Fault::Changed)?;
-            if !installation.unchanged() {
-                return Err(Fault::Changed);
-            }
+            review.verify(self)?;
+            review.verify_installation()?;
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
         };
         local()?;
-        approve(&tag, &manifest, "127.0.0.1:11434")?;
+        approve(tag, manifest, review.address())?;
         // The provider adapters report transport failures as offline. If
         // the terminal cancelled during a request, preserve its exit status
         // even when the service may have already changed residency.
-        let result = transition(key, &tag, &manifest, ctx, load, local);
+        let result = transition(key, tag, manifest, ctx, load, local);
         rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
         let changed = result?;
         Ok(json!({"model_id":model,"context":ctx,"loaded":load,"changed":changed,"history":false}))

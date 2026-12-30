@@ -202,6 +202,16 @@ def exercise(root, vault, models, model, item, server, own, *, inventory=False):
                 inventory_question(scoped, model, "What is the exact model ID of my only saved model? Give only the ID.")
                 inventory_question(scoped, model, "Use list_models once with empty input. Answer with the exact model_id of the only saved model.")
                 inventory_question(scoped, model, "List my saved models. Return only the model_id.")
+                from cli_ollama_ask import terminal as verified_ask
+                prompt = "Use list_models once with empty input. Answer with the exact model_id of the only saved model."
+                assert model not in prompt and model not in scoped.tag
+                scoped.check()
+                row, = scoped._inventory("/api/ps")
+                verified_ask(root, vault, models, model, item, row, prompt, scoped.check,
+                             scope="models", find_copy=True, timeout=180,
+                             inspections=["list_models"], expected_reply=model)
+                scoped.check()
+                print("Verified terminal Ask returned the exact ID with only list_models", flush=True)
             finally:
                 scoped.unload()
     own(server)

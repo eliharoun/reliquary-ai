@@ -30,6 +30,63 @@ fn allowed(name: &str) -> bool {
     )
 }
 
+#[test]
+fn terminal_ask_requires_the_exact_question_and_disclosure_choice() {
+    for (scope, phrase) in [
+        ("question", "ASK"),
+        ("models", "MODELS"),
+        ("drives", "DRIVES"),
+        ("inventory", "INVENTORY"),
+    ] {
+        let address = "127.0.0.1:11434";
+        let confirmation = format!("{phrase} {address}");
+        assert!(validate("Hello", scope, &confirmation, address).is_ok());
+        for bad in [" ", "text\nINVENTORY 127.0.0.1:11434", "bad\u{202e}"] {
+            assert!(validate(bad, scope, &confirmation, address).is_err());
+        }
+    }
+}
+
+impl Context {
+    /// A single terminal question, with no reusable ticket or transcript.
+    pub fn ollama_ask(
+        &self,
+        model: &str,
+        context: u64,
+        (folder, item): (&Path, &str),
+        prompt: &str,
+        scope: &str,
+        approve: impl FnOnce(&str, &str, &str) -> Result<String>,
+    ) -> Result<Value> {
+        if prompt.trim().is_empty()
+            || clean_field(prompt) != prompt
+            || !matches!(scope, "question" | "models" | "drives" | "inventory")
+        {
+            return Err(Fault::Invalid);
+        }
+        let (review, _) = self.terminal_ollama_review(model, context, folder, item)?;
+        let Target::Ollama { tag, manifest } = &review.target else {
+            return Err(Fault::Restricted);
+        };
+        review.verify(self)?;
+        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        let confirmation = approve(tag, manifest, review.address())?;
+        let result = review.question(
+            self,
+            (&review.id, &review.drive, model),
+            prompt,
+            scope,
+            &confirmation,
+        );
+        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        let report = result?;
+        review.verify(self)?;
+        Ok(json!({"kind": report.get("kind").ok_or(Fault::Invalid)?,
+                  "inspections": report.get("inspections").ok_or(Fault::Invalid)?,
+                  "text": report.get("text").ok_or(Fault::Invalid)?}))
+    }
+}
+
 impl DesktopLoaded {
     pub fn ask(
         mut self,

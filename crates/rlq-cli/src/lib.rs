@@ -278,6 +278,29 @@ enum Cmd {
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         context: u64,
     },
+    #[cfg(unix)]
+    OllamaAsk {
+        model: String,
+        prompt: String,
+        #[arg(long)]
+        provider_folder: PathBuf,
+        #[arg(
+            long,
+            required_unless_present = "find_copy",
+            conflicts_with = "find_copy"
+        )]
+        provider_item: Option<String>,
+        #[arg(long)]
+        find_copy: bool,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        context: u64,
+        #[arg(long, group = "inspection")]
+        allow_models: bool,
+        #[arg(long, group = "inspection")]
+        allow_drives: bool,
+        #[arg(long, group = "inspection")]
+        allow_inventory: bool,
+    },
     Run {
         model: String,
         #[arg(long, group = "browser_source", requires_all = ["verify_key", "engine_version", "context"],
@@ -3583,6 +3606,28 @@ fn client_change_text(data: &Value) -> String {
     rows.join("\n")
 }
 
+fn ollama_answer(report: &Value) -> String {
+    let mut lines = Vec::new();
+    if let Some(actions) = report.get("inspections").and_then(Value::as_array) {
+        for action in actions.iter().filter_map(Value::as_str) {
+            lines.push(format!("{}  {}", t("ask-read"), safe(action)));
+        }
+    }
+    lines.push(
+        match (
+            report.get("kind").and_then(Value::as_str),
+            report.get("text").and_then(Value::as_str),
+        ) {
+            (Some("limit"), Some("")) => t("ask-limit"),
+            (Some("answer" | "question"), Some(reply)) if !reply.trim().is_empty() => {
+                format!("{}  {}", t("ask-generated"), safe(reply))
+            }
+            _ => t("ask-stop"),
+        },
+    );
+    lines.join("\n")
+}
+
 fn output(value: &Value, json: bool, details: bool) -> String {
     if json {
         value.to_string()
@@ -3599,6 +3644,10 @@ fn output(value: &Value, json: bool, details: bool) -> String {
                     sizing_text(v)
                 } else if value.get("action").and_then(Value::as_str) == Some("shrink.convert") {
                     conversion_text(v)
+                } else if value.get("action").and_then(Value::as_str) == Some("ollama-ask")
+                    && v.get("kind").is_some()
+                {
+                    ollama_answer(v)
                 } else {
                     presentation::render(v, details)
                 },
@@ -3666,19 +3715,63 @@ fn ollama_copy_choice_is_exclusive() {
         "--provider-folder",
         "/models",
     ];
-    for command in [&run[..], &memory[..]] {
+    let ask = [
+        "rlq",
+        "ollama-ask",
+        "id",
+        "question",
+        "--context",
+        "512",
+        "--provider-folder",
+        "/models",
+    ];
+    for command in [&run[..], &memory[..], &ask[..]] {
         let parse = |args: &[&str]| Options::try_parse_from(command.iter().chain(args).copied());
         assert!(parse(&["--find-copy"]).is_ok());
         assert!(parse(&["--provider-item", "exact"]).is_ok());
         assert!(parse(&["--find-copy", "--provider-item", "exact"]).is_err());
     }
     assert!(Options::try_parse_from(memory).is_err());
+    assert!(Options::try_parse_from(ask).is_err());
+    for scope in ["--allow-models", "--allow-drives", "--allow-inventory"] {
+        let args = ask.into_iter().chain(["--find-copy", scope]);
+        assert!(Options::try_parse_from(args.clone()).is_ok());
+        for other in [
+            "--allow-models",
+            "--allow-drives",
+            "--allow-inventory",
+            "--allow-log",
+        ] {
+            assert!(Options::try_parse_from(args.clone().chain([other])).is_err());
+        }
+    }
     assert!(Options::try_parse_from(run.into_iter().chain(["--find-copy", "--browser"])).is_ok());
     for flag in ["--connected-drive", "--check-loaded"] {
         assert!(Options::try_parse_from(run.into_iter().chain(["--find-copy", flag])).is_err());
     }
     assert!(
         Options::try_parse_from(["rlq", "run", "id", "--engine", "ollama", "--find-copy"]).is_err()
+    );
+}
+
+#[test]
+fn ollama_ask_escapes_generated_text_even_with_details() {
+    for kind in ["question", "answer"] {
+        let data =
+            json!({"kind":kind,"text":"visible\u{1b}\u{202e}","inspections":["list_models"]});
+        let shown = output(&success("ollama-ask", data, &[]), false, true);
+        assert_eq!(
+            shown,
+            format!(
+                "{}  list_models\n{}  visible\\u001b\\u202e",
+                t("ask-read"),
+                t("ask-generated")
+            )
+        );
+    }
+    assert_eq!(
+        ollama_answer(&json!({"kind":"limit","text":"","inspections":[]})),
+        t("ask-limit")
     );
 }
 

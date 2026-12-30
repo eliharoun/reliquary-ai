@@ -637,7 +637,7 @@ With both tested Ollama executables present and port 11434 unused, run `python3 
 
 ### Ask Ollama from the Mac gallery
 
-[Ask Ollama](guides/INTEGRATIONS.md#ask-one-question-in-the-mac-gallery) consumes the same single-use review as chat or memory management. It accepts one question of up to 2,000 Unicode scalar values. Reject input that would change under helper text cleaning. The user chooses either a question alone or read-only inventory access. Changing that choice clears the typed confirmation. A successful response offers a new review for chat or memory management. Failure, cancellation and replay confer no new access.
+[Ask Ollama](guides/INTEGRATIONS.md#ask-one-question-in-the-mac-gallery) consumes the same single-use review as chat or memory management. It accepts one question of up to 2,000 Unicode scalar values. Reject input that would change under helper text cleaning. The user can ask a question alone, allow one kind of listing or grant read-only inventory access. Changing that choice clears the typed confirmation. A successful response offers a new review for chat or memory management. Failure, cancellation and replay confer no new access.
 
 The live generated model trial tests a question without inventory access. The gallery memory test uses a scripted provider for both scopes, invalid requests, stale pins, service changes, denied operations and the six-step limit. Its native smoke test also checks a model listing and literal display of markup in the answer.
 
@@ -648,6 +648,18 @@ inside action arguments. The existing single retry receives only a generic
 rejection for that step. Untagged reasoning remains indistinguishable from
 ordinary prose.
 
+### Ask a verified Ollama import from the terminal
+
+The [verified terminal command](guides/INTEGRATIONS.md#ask-a-verified-ollama-import-from-the-terminal) uses the gallery’s single-question checks on Apple silicon with HTTPS support.
+
+```text
+rlq ollama-ask MODEL PROMPT --provider-folder DIR (--find-copy | --provider-item ITEM) --context N [--allow-models | --allow-drives | --allow-inventory]
+```
+
+Use the confirmed vault model ID, private Ollama store and exact loaded context. Resolve the import as for terminal memory management. A local `--dry-run` supports `--offline` and `--json` without contacting Ollama. Live use requires an interactive terminal for input, output and diagnostics. Reject JSON, offline mode, stored approvals and `--yes`. Require the exact confirmation phrase for the selected scope, followed by a space and `127.0.0.1:11434`. The default `ASK` permits no inspections. `MODELS` permits only `list_models`, `DRIVES` only `list_drives`, and `INVENTORY` the gallery’s read-only checks and previews. Do not inherit additional grants from the independent `rlq ask` command.
+
+Recheck both tested executables, the vault and provider files, tag, manifest digest and reported loaded context throughout the exchange. A mismatch invalidates the review. The local file checks cannot authenticate the listener. Apply the gallery’s six-step limit and reply checks. Do not save the exchange or carry approval into another question.
+
 ### Terminal and browser chat with a loaded Ollama tag
 
 On Apple silicon with HTTPS enabled and both tested Ollama executables installed, use an interactive terminal. Replace MODEL, STORE and ID with the confirmed model selector, absolute private Ollama models directory and import operation UUID. Check that the service already has this exact local tag loaded with the requested context. Verify the service and store independently.
@@ -656,7 +668,7 @@ On Apple silicon with HTTPS enabled and both tested Ollama executables installed
 rlq run MODEL --engine ollama --provider-folder STORE --provider-item manifests/registry.ollama.ai/reliquary/ID/latest --context 4096 --no-history
 ```
 
-For a confirmed model ID and explicit store, `--find-copy` can replace `--provider-item ITEM` in the Ollama run and memory commands. It looks at up to 256 Reliquary AI receipts. A partial scan or anything other than one matching receipt stops selection with `OLLAMA_COPY_UNRESOLVED` and exit 4. The relative manifest name is advisory. Apply the same full comparison, service checks and consent as for an explicit item. Never select an ordinary provider tag by name.
+For a confirmed model ID and explicit store, `--find-copy` can replace `--provider-item ITEM` in the Ollama run, memory and verified Ask commands. It looks at up to 256 Reliquary AI receipts. A partial scan or anything other than one matching receipt stops selection with `OLLAMA_COPY_UNRESOLVED` and exit 4. The relative manifest name is advisory. Apply the same full comparison, service checks and consent as for an explicit item. Never select an ordinary provider tag by name.
 
 Dry runs stay local. A session requires typing the displayed loopback address. Scripts, JSON, offline mode and --yes cannot approve chat. No import, application startup or client configuration is performed. The service can retain or forward data. It can misrepresent its state or change between checks. The checks supply no proof of generation, effective template, isolation or offline operation.
 

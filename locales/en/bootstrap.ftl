@@ -127,6 +127,13 @@ help = Reliquary AI · Local model archives
                                Manage a local Ollama copy on Apple silicon.
                                Use --dry-run for a local comparison only.
                                Live requests need typed terminal approval.
+    ollama-ask MODEL_ID PROMPT --provider-folder DIR
+        (--provider-item ITEM | --find-copy) --context N
+        Optional scope (--allow-models | --allow-drives | --allow-inventory)
+                               Ask one question of a verified, loaded copy.
+                               Use --dry-run to compare without sending.
+                               Live requests need typed terminal approval.
+                               Your shell may save the prompt in history.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
     run MODEL --chat --offline --vault PATH --context N
         --verify-key KEY --engine-version TAG [--browser] [--no-history]
@@ -1299,6 +1306,18 @@ ollama-save = Save the completed conversation in private local history? [y/N]
 ollama-chat-review = Verify the local Ollama service and store independently. The service can log or forward your prompts and earlier turns even with history off. It must already have this model loaded. Type the address above to allow this session or press Enter to cancel.
 ollama-chat-end = Chat stopped. Any prompts already sent may remain with the service. Check the model, context and service. If Ollama changed, repeat the file comparison and start a new session.
 ollama-chat-closed = Chat closed.
+ollama-ask-preview = Local comparison only. No question was sent to Ollama.
+ollama-ask-disclosure = Verify the local service and store independently. Ollama
+    receives your question and any permitted inspection results. It may keep
+    or forward them. Reliquary AI checks the loaded model for each exchange
+    and saves no chat history. Your shell may retain the prompt.
+ollama-ask-question = Question only. No vault inspections are permitted.
+ollama-ask-models = Share confirmed model IDs and sizes only (list_models).
+ollama-ask-drives = Share free space on this drive only (list_drives).
+ollama-ask-inventory = Allow model and drive listings, fit and integrity checks,
+    and previews of removal, collection planning and shrinking. No changes.
+    list_models, list_drives, check_fit, plan_check, plan_remove, plan_set,
+    plan_shrink
 ollama-memory-load-preview = Local comparison only. No load request was sent to Ollama.
 ollama-memory-unload-preview = Local comparison only. No unload request was sent to Ollama.
 ollama-memory-load = Load this model into Ollama memory? This can evict other models. Ollama will be asked to keep this model loaded for five minutes after use.

@@ -80,7 +80,16 @@ impl Target {
     }
 }
 
+// Terminal proofs stay private to the one-shot command. Only the gallery
+// constructor can issue a ticket that crosses the actions boundary.
+enum ReviewOrigin {
+    Gallery,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    Terminal(Box<Vault>),
+}
+
 pub struct DesktopLoaded {
+    origin: ReviewOrigin,
     id: String,
     created: Instant,
     drive: String,
@@ -153,6 +162,7 @@ impl Context {
             None
         };
         let token = DesktopLoaded {
+            origin: ReviewOrigin::Gallery,
             id: Uuid::now_v7().to_string(),
             created: Instant::now(),
             drive: vault.id.to_string(),
@@ -205,7 +215,12 @@ impl DesktopLoaded {
         self.verify_current(cx)
     }
     fn verify_current(&self, cx: &Context) -> Result<()> {
-        if disabled() || !cx.offline_desktop() {
+        let authorized = match &self.origin {
+            ReviewOrigin::Gallery => cx.offline_desktop(),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            ReviewOrigin::Terminal(_) => cx.caller == "cli" && !cx.offline && cx.kit.is_none(),
+        };
+        if disabled() || !authorized {
             return Err(Fault::Offline);
         }
         self.profile.verify(cx, &self.binding)?;
@@ -214,6 +229,12 @@ impl DesktopLoaded {
             .verify_vault(&vault, &cx.vault)
             .map_err(|_| Fault::Changed)?;
         cx.verify_input(&vault, &self.input)?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if let ReviewOrigin::Terminal(original) = &self.origin {
+            cx.verify_input(original, &self.input)?;
+            self.root.require_local_write()?;
+            self.verify_installation()?;
+        }
         let local = cx.local(false)?.ok_or(Fault::Changed)?;
         if Stamp::read(&local.read(&format!("{}-{}.pin", self.drive, self.model))?)? != self.pin
             || Directory::absolute(&self.path)?.identity() != self.root.identity()
@@ -303,5 +324,89 @@ impl DesktopLoaded {
             json!({"id":id,"vault_id":drive,"model_id":model,"engine":engine,"context":self.context,
             "inventory_match":true,"execution":false,"history":false}),
         )
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+impl Context {
+    fn terminal_ollama_review(
+        &self,
+        model: &str,
+        context: u64,
+        folder: &Path,
+        item: &str,
+    ) -> Result<(DesktopLoaded, Uuid)> {
+        if self.offline || disabled() {
+            return Err(Fault::Offline);
+        }
+        if self.caller != "cli" || ollama::port() != 11434 || self.kit.is_some() {
+            return Err(Fault::Restricted);
+        }
+        records::id(model).map_err(|_| Fault::Invalid)?;
+        let key = records::id(
+            item.strip_prefix("manifests/registry.ollama.ai/reliquary/")
+                .and_then(|s| s.strip_suffix("/latest"))
+                .ok_or(Fault::Invalid)?,
+        )
+        .map_err(|_| Fault::Invalid)?;
+        let tag = format!("reliquary/{key}:latest");
+        let installation =
+            rlq_engine::provider::OllamaInstallation::capture().ok_or(Fault::Unsupported)?;
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let vault = self.open()?;
+        let generation = vault.generation(&self.vault)?;
+        let pin_path = format!("{}-{model}.pin", vault.id);
+        let read_pin = || -> Result<Stamp> {
+            Ok(Stamp::read(
+                &self.local(false)?.ok_or(Fault::Changed)?.read(&pin_path)?,
+            )?)
+        };
+        let pin = read_pin()?;
+        let folder = host_path(folder.to_owned())?;
+        let root = Directory::absolute(&folder)?;
+        let (report, input, weights) = self.observe_provider(
+            model,
+            Some(context),
+            "ollama",
+            false,
+            Some((&folder, Some(root.identity()))),
+            Some(item),
+        )?;
+        let provider = report.provider.ok_or(Fault::Unsupported)?;
+        if report.run.model_id != model
+            || provider.weight_match != Some(true)
+            || provider.tested_cli_version.as_deref() != Some("0.35.1")
+        {
+            return Err(Fault::Unsupported);
+        }
+        let ctx = report.run.inputs.ok_or(Fault::Unsupported)?.context;
+        if u64::from(ctx) != context {
+            return Err(Fault::Changed);
+        }
+        let input = input.ok_or(Fault::Changed)?;
+        let weights = weights.ok_or(Fault::Changed)?;
+        let (doc, manifest) = ollama::inventory::document(&root, item)?;
+        ollama::inventory::checked_config(&root, &doc)?;
+        let review = DesktopLoaded {
+            id: Uuid::now_v7().to_string(),
+            created: Instant::now(),
+            drive: vault.id.to_string(),
+            model: model.into(),
+            context: ctx,
+            profile,
+            binding,
+            generation,
+            pin,
+            input,
+            root,
+            path: folder,
+            weights,
+            target: Target::Ollama { tag, manifest },
+            inventory_used: false,
+            installation: Some(installation),
+            origin: ReviewOrigin::Terminal(Box::new(vault)),
+        };
+        Ok((review, key))
     }
 }

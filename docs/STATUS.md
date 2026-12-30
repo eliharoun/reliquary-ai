@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Ask one question of a verified Ollama import from the terminal · 30 December 2026
+
+D787 The first workspace and provider run caught invalid Fluent help syntax. Fixed the optional scope line and rebuilt. Workspace 742 passed and 73 ignored. CLI parser, terminal refusal, all four scopes, changed manifest and service, synthetic memory, offline gallery and provider checks passed. Two disposable Qwen3.5 2B gallery trials passed import, terminal and browser replies, native chat and unload with unchanged files. The second also returned the exact model ID through verified terminal Ask with just one list_models inspection. No history retained. CLI no-default checks, Linux x64 and arm64 and Intel Mac no-default cross-Clippy, native Clippy, formatting, language, schemas, dependency, policy and diff checks passed. Both Ubuntu architectures passed three signed handoffs on run 52771586828. Listener identity, bundled runtime, hardware and gates remain pending.
+
 ## 2.7 • Verify both Ollama executables and reject changed session files · 30 December 2026
 
 D786 Command alone failed the new regression before implementation. Both images passed replacement, link, mode and digest cases. Isolated signed Ollama import, deterministic GGUF terminal and native replies, Chrome reset, scoped Ask, unload and runner exit passed. Offline provider comparisons, synthetic CLI memory, 111 gallery tests, workspace 739 passed with 73 ignored, Linux x64 and arm64 and Intel Mac engine cross-Clippy, native Clippy, formatting, policy, language, schema, dependency and diff checks passed. Hostile replacement used disposable fixtures only. Ubuntu ARM run 52771586828 passed signed generation, diagnostic consent and comparison handoffs. Bundled runtime, hardware and gates pending.
