@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Verify a signed runtime set before installation · 30 December 2026
+
+D723 Passed locked example build, signed replacement unit test, disposable signed matrix with rejected invalid inputs, engine all-target Clippy, format, policy and diff checks. All payloads were inert. No production assets, signing, installation, execution or qualification.
+
 ## 1.8 • Distinguish donor replacement failures from fixture setup errors · 29 December 2026
 
 D722 Focused donor checks passed twice on macOS including RUNNER_TEMP set to /private/tmp. Pinned Windows cross-Clippy and diff checks passed. The Windows failure cause and native rerun remain unconfirmed. No reader behavior changed.

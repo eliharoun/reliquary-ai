@@ -22,13 +22,17 @@ pub struct BundlePlan<'a> {
 }
 
 #[derive(Serialize)]
-struct BundleInput {
+pub(super) struct BundleInput {
     target: Option<String>,
     directory: rlq_vault::fsx::Object,
     files: BTreeMap<String, Stamp>,
 }
 impl BundleInput {
-    fn capture(dir: &Directory, target: Option<&str>, archive: &str) -> Result<Self, Failure> {
+    pub(super) fn capture(
+        dir: &Directory,
+        target: Option<&str>,
+        archive: &str,
+    ) -> Result<Self, Failure> {
         let names = if target.is_some() {
             ["engine.json", "engine.json.sig", archive]
         } else {
@@ -44,7 +48,7 @@ impl BundleInput {
             files,
         })
     }
-    fn verify(&self, input: &Directory) -> Result<(), Failure> {
+    pub(super) fn verify(&self, input: &Directory) -> Result<(), Failure> {
         let child;
         let dir = if let Some(id) = &self.target {
             child = input.child(id)?;

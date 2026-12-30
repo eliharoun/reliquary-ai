@@ -23,6 +23,38 @@ pub struct StagePlan<'a> {
     stamp: Stamp,
     peak: u64,
 }
+// Shared by the installer and the independent, read-only maintainer check.
+// The caller must authenticate the inventory and bind the names around this read.
+pub(super) fn audit_asset(
+    source: &Directory,
+    m: &Manifest,
+    inv: &Inventory,
+    stamp: Stamp,
+    block: impl FnMut(&str, &[u8]) -> Result<(), Error>,
+) -> Result<(), Failure> {
+    let asset = Asset {
+        name: m.asset.clone(),
+        size: m.asset_bytes,
+        digest: m.publisher_sha256.as_ref().map(|v| format!("sha256:{v}")),
+        browser_download_url: String::new(),
+    };
+    let file = source.read(&asset.name)?;
+    if Stamp::read(&file)? != stamp {
+        return Err(Payload);
+    }
+    let report = if asset.name.ends_with(".zip") {
+        inv.stream_zip(&asset, &file, block)
+    } else {
+        inv.stream_tar_gz(&asset, &file, block)
+    }
+    .map_err(|_| Payload)?;
+    if report.sha256 != m.asset_sha256 || report.files != inv.hashes || Stamp::read(&file)? != stamp
+    {
+        return Err(Payload);
+    }
+    Ok(())
+}
+
 impl<'a> StagePlan<'a> {
     pub fn review(
         source: &'a Directory,
@@ -108,29 +140,7 @@ impl<'a> StagePlan<'a> {
     }
     fn scan(&self, block: impl FnMut(&str, &[u8]) -> Result<(), Error>) -> Result<(), Failure> {
         self.current()?;
-        let m = &self.manifest;
-        let asset = Asset {
-            name: m.asset.clone(),
-            size: m.asset_bytes,
-            digest: m.publisher_sha256.as_ref().map(|v| format!("sha256:{v}")),
-            browser_download_url: String::new(),
-        };
-        let file = self.source.read(&asset.name)?;
-        if Stamp::read(&file)? != self.stamp {
-            return Err(Payload);
-        }
-        let report = if asset.name.ends_with(".zip") {
-            self.inv.stream_zip(&asset, &file, block)
-        } else {
-            self.inv.stream_tar_gz(&asset, &file, block)
-        }
-        .map_err(|_| Payload)?;
-        if report.sha256 != m.asset_sha256
-            || report.files != self.inv.hashes
-            || Stamp::read(&file)? != self.stamp
-        {
-            return Err(Payload);
-        }
+        audit_asset(self.source, &self.manifest, &self.inv, self.stamp, block)?;
         self.current()
     }
     /// Consume only after write approval. A failure can leave an uncommitted

@@ -17,6 +17,8 @@ pub use quantizer::{
 };
 pub(crate) mod selection;
 pub use quantizer::{QuantizerPlan, QuantizerSession};
+mod reviewer;
+pub use reviewer::review_runtime_set;
 mod set;
 pub use selection::select;
 mod source;

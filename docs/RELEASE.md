@@ -84,6 +84,65 @@ With the debug CLI and Python cryptography installed, add `--matrix` to
 test independent disposable signing, offline installation and readback of
 the source and all 17 targets. The test uses no production signing material.
 
+## Review a signed runtime set offline
+
+Before distributing a signed set, check the selected archives together on
+macOS or Linux. From the repository root, with the locked dependencies cached,
+build the reviewer and try the disposable test. The test needs Python’s
+`cryptography` package and creates its own signing key.
+
+```sh
+cargo build --offline --locked -p rlq-engine --example review_runtime_set
+python3 -B tests/review_runtime_set.py
+```
+
+For a real review, obtain the stable release tag, full lowercase commit and
+Ed25519 **public** key independently of the bundle. Keep the original
+signed JSON bytes unchanged. Use an absolute directory path without symlinks.
+The directory must contain `source.json`, `source.json.sig` and `source.tar.gz`.
+Each selected target has its own subdirectory named by target ID containing
+`engine.json`, `engine.json.sig` and the archive named in that inventory.
+
+Save a JSON request of at most 4 KiB outside the bundle. This example uses the
+[inert test set](../crates/rlq-engine/src/archive/stored/reviewer/tests.rs).
+Replace all four values for a real release.
+
+```json
+{
+  "release": "v1.2.3",
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "verify_key": "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc=",
+  "selection": "macos-arm64-metal"
+}
+```
+
+Choose `standard` for all five standard targets, `extended` for all 17, or
+one [target ID](../crates/rlq-engine/src/release.rs). A CUDA selection
+includes its matching runtime companion. A `-cudart` companion cannot be
+selected alone. The reviewer checks only the selected targets and source.
+
+```sh
+target/debug/examples/review_runtime_set /absolute/signed-bundle \
+  < /absolute/review/request.json
+```
+
+Require exit 0 before using the JSON on stdout. Exit 2 means the reviewer
+could not read, validate or emit the report. Discard any partial output.
+Check the request, signatures, archive names and digests, and repeat the
+review if a selected file was replaced, even with identical bytes.
+
+Compare `signer_sha256` with the SHA-256 of the 32 decoded public key bytes.
+Check the release, commit, source and target inventory hashes, archive hashes
+and byte counts against independent records. A true `publisher_digest` means
+the signed inventory included a matching checksum. Confirm its origin separately.
+Each target also reports its declared minimum OS, library count and hashes
+for the server and quantizer when present.
+
+The reviewer reads the archives without extracting, installing or launching
+them. The report always says `execution: false`. It cannot prove build
+provenance, loader compatibility or isolation. Keep execution approval and
+live qualification separate.
+
 ## Stage 1 emergency kit
 
 Ship a minimal, versioned, offline-capable `rlq-recover` utility using the same least-privilege verification and recovery actions. It must not require the main program, catalogue, online registry, existing user account with a service or original signing key. Keep the codec boundary documented and reproducible. Offer the kit at creation and copy, identify missing targets and include storage cost in the plan. Supply through offline installation media or explicit approved acquisition. Never fetch automatically when opening a vault.
