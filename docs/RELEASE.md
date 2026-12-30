@@ -21,6 +21,36 @@ The owner may authorise a separate weekly public-contract job using only bounded
 
 Useful upstream references for these checks include [Hugging Face Hub](https://github.com/huggingface/huggingface_hub), [HTTP range semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7.3), [reed-solomon-simd 3.1.0](https://docs.rs/crate/reed-solomon-simd/3.1.0), [llama.cpp server](https://github.com/ggml-org/llama.cpp/tree/master/tools/server), [releases](https://github.com/ggml-org/llama.cpp/releases), [Ollama](https://github.com/ollama/ollama), [LM Studio import](https://lmstudio.ai/docs/cli/local-models/import), [Claude Code MCP](https://code.claude.com/docs/en/mcp), [Codex MCP](https://developers.openai.com/codex/mcp), [ZipNN](https://github.com/zipnn/zipnn), [trusted distribution metadata](https://theupdateframework.io/docs/metadata/) and [Linux sandboxing](https://docs.kernel.org/userspace-api/landlock.html).
 
+## Compare captured server options with the private watcher
+
+Use independently collected output from the same reviewed build and target.
+Keep the original captures private. Record the release, commit, binary
+digest, platform and both capture digests together in the review notes.
+The following command reads existing UTF-8 files without running the server.
+
+```sh
+cargo build --offline --locked -p rlq-actions --example review_adapter
+python3 -c 'import json, pathlib
+def capture(name):
+    return pathlib.Path(name).read_bytes().decode("utf-8")
+print(json.dumps(dict(help=capture("help.txt"), devices=capture("devices.txt"))))' |
+  target/debug/examples/review_adapter
+```
+
+Supply the complete newline-terminated output of `--help` and
+`--list-devices`. The limits are 256 KiB and 16 KiB respectively, with
+a 1 MiB limit on the JSON envelope. The device listing must start with
+`Available devices:` on its own line. A header alone records zero devices.
+GPU names and raw output stay out of the report.
+
+Exit 0 means the parser found all required option declarations. Exit 1
+lists missing options. Exit 2 means the review could not produce a report.
+Compare the SHA-256 values against the original captures, including line
+endings. A successful parse cannot establish where the output came from,
+whether it was complete, or how the server interprets its arguments.
+Every report carries `verified: false`. Keep the separate publisher,
+isolation and live behaviour checks in the release review.
+
 ## Prepare an unsigned runtime inventory offline
 
 On macOS or Linux, build the maintainer tool from the repository root.

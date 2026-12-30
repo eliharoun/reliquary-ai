@@ -221,22 +221,33 @@ impl Launch {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        let [
+            model_flag,
+            host_flag,
+            cors_origins_flag,
+            offline_flag,
+            no_ui_flag,
+            fit_flag,
+            ctx_size_flag,
+            alias_flag,
+            api_key_file_flag,
+        ] = crate::release::SERVER_OPTIONS.map(|(name, _)| name);
         Ok([
-            "--model".into(),
+            model_flag.into(),
             model.into(),
-            "--host".into(),
+            host_flag.into(),
             endpoint.into(),
-            "--cors-origins".into(),
+            cors_origins_flag.into(),
             "localhost".into(),
-            "--offline".into(),
-            "--no-ui".into(),
-            "--fit".into(),
+            offline_flag.into(),
+            no_ui_flag.into(),
+            fit_flag.into(),
             "on".into(),
-            "--ctx-size".into(),
+            ctx_size_flag.into(),
             self.inputs.context().to_string().into(),
-            "--alias".into(),
+            alias_flag.into(),
             self.inputs.alias().into(),
-            "--api-key-file".into(),
+            api_key_file_flag.into(),
             key.into(),
         ])
     }

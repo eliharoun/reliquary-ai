@@ -1,5 +1,21 @@
 use serde::{Deserialize, Serialize};
 
+pub mod adapter;
+
+/// Required options for the private Unix server, in argument order.
+/// The boolean marks switches that require a separate value.
+pub(crate) const SERVER_OPTIONS: [(&str, bool); 9] = [
+    ("--model", true),
+    ("--host", true),
+    ("--cors-origins", true),
+    ("--offline", false),
+    ("--no-ui", false),
+    ("--fit", true),
+    ("--ctx-size", true),
+    ("--alias", true),
+    ("--api-key-file", true),
+];
+
 const BASE: &str = "https://github.com/ggml-org/llama.cpp/releases/download";
 pub const STANDARD: &[(&str, &str)] = &[
     ("windows-x64-cpu", "win-cpu-x64.zip"),

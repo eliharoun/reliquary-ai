@@ -48,6 +48,12 @@ jobs:
       - run: cargo clippy --offline --workspace --locked --all-targets -- -D warnings
       - id: workspace_build
         run: cargo build --workspace --offline --locked
+      - name: Review offline server option and device captures
+        if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' }}
+        shell: bash
+        run: |
+          cargo build --offline --locked -p rlq-actions --example review_adapter
+          python3 -B tests/review_adapter.py
       - name: Verify terminal LM Studio consent with a disposable loopback service
         if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' && (runner.os == 'Linux' || (runner.os == 'macOS' && runner.arch == 'ARM64')) }}
         run: python3 -B tests/cli_lmstudio_ask.py
