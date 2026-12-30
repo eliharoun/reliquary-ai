@@ -1,7 +1,9 @@
 //! Non-secret test events under an exclusively created protected profile.
 //! An unsupported parent flush must leave the append unacknowledged.
 use super::*;
-use crate::fsx::{Event, Phase, TransactionReview, journal::append_checked, replay};
+use crate::fsx::{
+    Event, Phase, TransactionReview, journal::append_checked, replay, writer_record::Ownership,
+};
 use uuid::Uuid;
 use windows_sys::Win32::{
     Foundation::{
@@ -19,16 +21,45 @@ struct Locked {
     root: Directory,
     profile: Directory,
     lock: File,
+    host: Uuid,
+    owner: Ownership,
     journal: Directory,
+}
+
+fn check_lock(
+    root: &Directory,
+    profile: &Directory,
+    journal: &Directory,
+    lock: &File,
+) -> Result<()> {
+    verify(root, "profile", profile)?;
+    profile.check_names(&[("journal".into(), true), ("lock".into(), false)])?;
+    verify(profile, "journal", journal)?;
+    private_file(lock)?;
+    recheck(profile, "lock", lock)?;
+    let other = profile.read("lock")?;
+    private_file(&other)?;
+    if Stamp::read(&other)? != Stamp::read(lock)?
+        || !matches!(other.try_lock(), Err(TryLockError::WouldBlock))
+    {
+        return Err(BAD);
+    }
+    recheck(profile, "lock", lock)
 }
 
 impl Locked {
     fn new(root: Directory) -> Result<(Self, File)> {
         let profile = create(&root, "profile", || Ok(()))?;
-        let lock = private_create(&profile, "lock")?;
+        let mut lock = private_create(&profile, "lock")?;
         lock.try_lock().map_err(|_| BAD)?;
         let journal = create(&profile, "journal", || Ok(()))?;
+        let host = Uuid::now_v7();
+        let owner = Ownership::publish(&mut lock, host, |file| {
+            check_lock(&root, &profile, &journal, file)
+        })?;
         let held = Self {
+            owner,
+            host,
             root,
             profile,
             lock,
@@ -59,20 +90,8 @@ impl Locked {
     }
 
     fn verify_lock(&self) -> Result<()> {
-        verify(&self.root, "profile", &self.profile)?;
-        self.profile
-            .check_names(&[("journal".into(), true), ("lock".into(), false)])?;
-        verify(&self.profile, "journal", &self.journal)?;
-        private_file(&self.lock)?;
-        recheck(&self.profile, "lock", &self.lock)?;
-        let other = self.profile.read("lock")?;
-        private_file(&other)?;
-        if Stamp::read(&other)? != Stamp::read(&self.lock)?
-            || !matches!(other.try_lock(), Err(TryLockError::WouldBlock))
-        {
-            return Err(BAD);
-        }
-        recheck(&self.profile, "lock", &self.lock)
+        check_lock(&self.root, &self.profile, &self.journal, &self.lock)?;
+        self.owner.verify(&self.lock)
     }
 
     fn verify_month(&self, file: &File) -> Result<()> {
@@ -125,12 +144,12 @@ impl Locked {
     }
 }
 
-fn event(vault: Uuid) -> Event {
+fn event(vault: Uuid, host: Uuid) -> Event {
     Event {
         time: "2026-01-15T00:00:00Z".into(),
         operation: Uuid::now_v7(),
         phase: Phase::Intent,
-        host: Uuid::now_v7(),
+        host,
         action: "save".into(),
         summary: "save".into(),
         caller: "cli".into(),
@@ -145,7 +164,7 @@ fn windows_locked_append() -> Result<()> {
     fixture(|_, root| {
         let (held, mut file) = Locked::new(root)?;
         let vault = Uuid::now_v7();
-        let mut e = event(vault);
+        let mut e = event(vault, held.host);
         let mut expected = String::new();
         let mut unsupported = None;
         for phase in [
@@ -208,7 +227,7 @@ fn windows_torn_refusal() -> Result<()> {
         file.sync_all()?;
         held.verify_month(&file)?;
         let before = Stamp::read(&file)?;
-        let line = event(Uuid::now_v7()).line()?;
+        let line = event(Uuid::now_v7(), held.host).line()?;
         let result = append_checked(
             &mut file,
             &line,
@@ -230,7 +249,7 @@ fn windows_replaced_lock() -> Result<()> {
     fixture(|path, root| {
         let (held, mut file) = Locked::new(root)?;
         let before = Stamp::read(&file)?;
-        let line = event(Uuid::now_v7()).line()?;
+        let line = event(Uuid::now_v7(), held.host).line()?;
         // Move the locked object aside while preserving the exact name set.
         fs::rename(path.join("profile/lock"), path.join("held"))?;
         let other = private_create(&held.profile, "lock")?;
@@ -250,5 +269,86 @@ fn windows_replaced_lock() -> Result<()> {
         assert!(Stamp::read(&file)? == before);
         readback(&mut held.journal.read(MONTH)?, b"")?;
         Ok(())
+    })
+}
+
+fn require_refusal(held: &Locked, file: &mut File) -> Result<()> {
+    let before = Stamp::read(file)?;
+    let line = event(Uuid::now_v7(), held.host).line()?;
+    assert!(
+        append_checked(
+            file,
+            &line,
+            |file| held.verify_month(file),
+            || panic!("unowned append reached sync")
+        )
+        .is_err()
+    );
+    assert!(Stamp::read(file)? == before);
+    recheck(&held.journal, MONTH, file)?;
+    readback(&mut held.journal.read(MONTH)?, b"")
+}
+
+#[test]
+fn windows_lock_owner_changed() -> Result<()> {
+    fixture(|_, root| {
+        let (mut held, mut file) = Locked::new(root)?;
+        let before = Stamp::read(&held.lock)?;
+        // Mutate exactly one byte through the handle that still owns the OS lock.
+        held.lock.rewind()?;
+        let mut byte = [0];
+        held.lock.read_exact(&mut byte)?;
+        let [first] = byte;
+        held.lock.rewind()?;
+        held.lock.write_all(&[first ^ 1])?;
+        held.lock.sync_all()?;
+        let after = Stamp::read(&held.lock)?;
+        assert_eq!((after.id, after.len), (before.id, before.len));
+        check_lock(&held.root, &held.profile, &held.journal, &held.lock)?;
+        assert!(held.owner.verify(&held.lock).is_err());
+        require_refusal(&held, &mut file)
+    })
+}
+
+#[test]
+fn windows_lock_reacquired() -> Result<()> {
+    fixture(|_, root| {
+        let (mut held, mut file) = Locked::new(root)?;
+        let before = Stamp::read(&held.lock)?;
+        let bytes = |file: &mut File| -> Result<Vec<u8>> {
+            let mut raw = Vec::new();
+            file.rewind()?;
+            file.take(4097).read_to_end(&mut raw)?;
+            assert!(!raw.is_empty() && raw.len() <= 4096);
+            Ok(raw)
+        };
+        let stale = bytes(&mut held.lock)?;
+        held.lock.unlock()?;
+        // Even unchanged owner bytes are not authority after OS lock release.
+        require_refusal(&held, &mut file)?;
+        drop(held.lock);
+        let mut lock = fs_at::OpenOptions::default()
+            .read(true)
+            .write(fs_at::OpenOptionsWriteMode::Write)
+            .follow(false)
+            .open_at(&held.profile.file, "lock")?;
+        lock.try_lock().map_err(|_| BAD)?;
+        check_lock(&held.root, &held.profile, &held.journal, &lock)?;
+        assert_eq!(Stamp::read(&lock)?.id, before.id);
+        // Windows may finalize the last-write time on closing the old handle.
+        assert!(bytes(&mut lock)? == stale);
+        let owner = Ownership::publish(&mut lock, held.host, |file| {
+            check_lock(&held.root, &held.profile, &held.journal, file)
+        })?;
+        assert_eq!(Stamp::read(&lock)?.id, before.id);
+        assert!(bytes(&mut lock)? != stale);
+        assert!(held.owner.verify(&lock).is_err());
+        let resumed = Locked {
+            lock,
+            owner,
+            ..held
+        };
+        resumed.verify_month(&file)?;
+        readback(&mut file, b"")
     })
 }

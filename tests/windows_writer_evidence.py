@@ -5,6 +5,7 @@ import sys
 
 
 CASES = tuple("fsx::windows_read::writer_tests::" + name for name in (
+    "windows_lock_lifetime",
     "private::windows_file_is_private_before_first_byte_and_after_sync",
     "private::windows_parent_acl_change_blocks_creation_without_leaving_a_file",
     "private::windows_file_acl_change_invalidates_same_empty_file",
@@ -14,6 +15,8 @@ CASES = tuple("fsx::windows_read::writer_tests::" + name for name in (
     "profile::journal::windows_locked_append",
     "profile::journal::windows_torn_refusal",
     "profile::journal::windows_replaced_lock",
+    "profile::journal::windows_lock_owner_changed",
+    "profile::journal::windows_lock_reacquired",
 ))
 
 JOURNAL_PROBE = "fsx::windows_read::writer_tests::profile::journal::windows_locked_append"

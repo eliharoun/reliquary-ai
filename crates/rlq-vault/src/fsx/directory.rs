@@ -509,6 +509,7 @@ impl Directory {
         self.lock_record(host, true)
     }
     fn lock_record(&self, host: uuid::Uuid, vault: bool) -> Result<Writer<'_>> {
+        crate::records::id(&host.to_string()).map_err(|_| INVALID)?;
         self.controlled()?;
         let file = self.open("lock", OFlags::RDWR | OFlags::CREATE)?;
         self.check_private_file("lock", &file)?;
@@ -524,21 +525,25 @@ impl Directory {
             Err(e) => return Err(io::Error::from(e).into()),
         }
         let mut locked = ExclusiveFile(file);
-        let handle = &mut locked.0;
-        self.controlled()?;
-        self.check_private_file("lock", handle)?;
-        let owner = serde_json::json!({"pid":std::process::id(),"host":host,"instance":uuid::Uuid::now_v7(),"started_at":jiff::Timestamp::now().to_string()});
-        handle.set_len(0)?;
-        handle.write_all(owner.to_string().as_bytes())?;
-        handle.sync_all()?;
+        let owner = super::writer_record::Ownership::publish(&mut locked.0, host, |handle| {
+            self.controlled()?;
+            self.check_alias("lock")?;
+            self.check_private_file("lock", handle)
+        })?;
         self.file.sync_all()?;
-        Ok(Writer {
+        let writer = Writer {
             handle: locked,
             dir: self,
-        })
+            host,
+            owner,
+        };
+        writer.verify()?;
+        Ok(writer)
     }
 }
 pub struct Writer<'a> {
+    owner: super::writer_record::Ownership,
+    host: uuid::Uuid,
     handle: ExclusiveFile,
     dir: &'a Directory,
 }
@@ -546,7 +551,8 @@ impl Writer<'_> {
     pub fn verify(&self) -> Result<()> {
         self.dir.controlled()?;
         self.dir.check_alias("lock")?;
-        self.dir.check_private_file("lock", &self.handle.0)
+        self.dir.check_private_file("lock", &self.handle.0)?;
+        self.owner.verify(&self.handle.0)
     }
     pub fn append(&self, journal: &Directory, event: &super::Event) -> Result<()> {
         self.append_observed(
@@ -565,7 +571,7 @@ impl Writer<'_> {
     ) -> Result<()> {
         self.verify()?;
         journal.controlled()?;
-        ensure(journal.identity.device == self.dir.identity.device)?;
+        ensure(event.host == self.host && journal.identity.device == self.dir.identity.device)?;
         let line = event.line()?;
         let month = event.month()?;
         let mut f = journal.open(&month, OFlags::RDWR | OFlags::APPEND | OFlags::CREATE)?;

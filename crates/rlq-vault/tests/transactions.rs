@@ -834,6 +834,123 @@ fn contention_reports_only_vault_acquisitions() -> Test {
 }
 
 #[test]
+fn writer_requires_valid_host_and_matching_event_before_creation() -> Test {
+    let (_tmp, root) = fixture();
+    let dir = root.mkdir("control")?;
+    let journal = dir.mkdir("journal")?;
+    assert!(dir.lock(Uuid::nil()).is_err());
+    assert_eq!(dir.entries()?, [("journal".into(), true)]);
+    let host = Uuid::now_v7();
+    let guard = dir.lock(host)?;
+    assert!(
+        guard
+            .append(
+                &journal,
+                &event(Uuid::now_v7(), Uuid::now_v7(), Phase::Intent)
+            )
+            .is_err()
+    );
+    assert!(journal.entries()?.is_empty());
+    guard.append(&journal, &event(Uuid::now_v7(), host, Phase::Intent))?;
+    guard.verify()
+}
+
+#[test]
+fn writer_rejects_same_inode_owner_changes_before_journal_append() -> Test {
+    use rlq_vault::layout::Vault;
+    use std::os::unix::fs::{FileExt, MetadataExt};
+    for truncate in [false, true] {
+        let (tmp, root) = fixture();
+        let local = root.mkdir("local")?;
+        let host = local.local_id(true)?;
+        let v = Vault::create(
+            &root,
+            "vault",
+            "Backup",
+            &local.identity_key(true)?,
+            b"fixture",
+        )?;
+        let path = tmp.0.join("vault/.reliquary");
+        let lock = path.join("lock");
+        let writer = v.writer(host)?;
+        let operation = Uuid::now_v7();
+        writer.event(operation, Phase::Intent)?;
+        let entries = v.journal.entries()?;
+        let [(name, false)] = entries.as_slice() else {
+            panic!("expected one journal")
+        };
+        let journal = path.join("journal").join(name);
+        let before = fs::read(&journal)?;
+        let file = fs::OpenOptions::new().write(true).open(&lock)?;
+        let original = file.metadata()?;
+        let bytes = fs::read(&lock)?;
+        let record = parse(&bytes).map_err(|_| Failure::io(std::io::ErrorKind::InvalidData))?;
+        assert_eq!(record.get("host"), Some(&json!(host)));
+        if truncate {
+            file.set_len(0)?;
+        } else {
+            let instance = record
+                .get("instance")
+                .and_then(|value| value.as_str())
+                .filter(|value| id(value).is_ok())
+                .ok_or(Failure::io(std::io::ErrorKind::InvalidData))?;
+            let offset = bytes
+                .windows(instance.len())
+                .position(|part| part == instance.as_bytes())
+                .ok_or(Failure::io(std::io::ErrorKind::InvalidData))?;
+            file.write_all_at(Uuid::now_v7().to_string().as_bytes(), offset as u64)?;
+            assert_eq!(file.metadata()?.len(), original.len());
+            assert!(parse(&fs::read(&lock)?).is_ok());
+        }
+        file.sync_all()?;
+        assert_eq!(fs::metadata(&lock)?.ino(), original.ino());
+        assert_ne!(fs::read(&lock)?, bytes);
+        assert!(writer.verify().is_err());
+        assert!(writer.event(operation, Phase::Prepared).is_err());
+        assert_eq!(v.journal.entries()?, entries);
+        assert_eq!(fs::read(&journal)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn writer_reacquisition_rotates_instance_for_same_host() -> Test {
+    use rlq_vault::layout::Vault;
+    let (tmp, root) = fixture();
+    let local = root.mkdir("local")?;
+    let host = local.local_id(true)?;
+    let v = Vault::create(
+        &root,
+        "vault",
+        "Backup",
+        &local.identity_key(true)?,
+        b"fixture",
+    )?;
+    let instance = || {
+        let bytes = fs::read(tmp.0.join("vault/.reliquary/lock"))?;
+        let bad = Failure::io(std::io::ErrorKind::InvalidData);
+        let record = parse(&bytes).map_err(|_| bad)?;
+        assert_eq!(record.get("host"), Some(&json!(host)));
+        id(record
+            .get("instance")
+            .and_then(|value| value.as_str())
+            .ok_or(bad)?)
+        .map_err(|_| bad)
+    };
+    let first = v.writer(host)?;
+    let previous = instance()?;
+    drop(first);
+    assert_eq!(instance()?, previous);
+    let next = v.writer(local.local_id(false)?)?;
+    let current = instance()?;
+    assert_ne!(previous, current);
+    next.event(Uuid::now_v7(), Phase::Intent)?;
+    next.verify()?;
+    assert_eq!(instance()?, current);
+    Ok(())
+}
+
+#[test]
 fn writer_refuses_exposed_layout_before_creating_or_replacing_lock() -> Test {
     use rlq_vault::layout::Vault;
     let (tmp, root) = fixture();

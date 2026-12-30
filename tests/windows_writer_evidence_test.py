@@ -84,14 +84,26 @@ class WindowsEvidence(unittest.TestCase):
         self.assertEqual(JOURNAL_PROBE, prefix + "windows_locked_append")
         self.assertIn(prefix + "windows_torn_refusal", CASES)
         self.assertIn(prefix + "windows_replaced_lock", CASES)
+        self.assertIn(prefix + "windows_lock_owner_changed", CASES)
+        self.assertIn(prefix + "windows_lock_reacquired", CASES)
         for marker, outcome in [(APPENDED, "OS acknowledgement only"), (UNSUPPORTED, "Qualification blocked")]:
             with self.subTest(marker=marker):
                 lines = results(CASES) + ["successes:", "", JOURNAL, marker, "private fixture details"]
                 log = self.parse(lines, cases=CASES)
                 self.assertIn(marker + " " + outcome, log)
-                self.assertEqual(log.count("PASS "), 8)
+                self.assertEqual(log.count("PASS "), 11)
                 self.assertNotIn("PASS " + JOURNAL_PROBE, log)
                 self.assertNotIn("private fixture details", log)
+
+    def test_contender_output_cannot_replace_lock_lifetime_result(self):
+        prefix = "fsx::windows_read::writer_tests::"
+        lifetime = prefix + "windows_lock_lifetime"
+        self.assertIn(lifetime, CASES)
+        lines = results(CASES) + [JOURNAL, APPENDED]
+        lines.remove(f"test {lifetime} ... ok")
+        nested = [f"test {lifetime} ... running 1 test", f"test {prefix}contender ... ok", "ok"]
+        with self.assertRaises(SystemExit):
+            self.parse(lines + nested, cases=CASES)
 
     def test_journal_marker_requires_locked_append_and_exact_unique_result(self):
         other = JOURNAL.replace("windows_locked_append", "windows_torn_refusal")

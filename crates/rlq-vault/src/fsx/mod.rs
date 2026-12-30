@@ -250,6 +250,8 @@ mod tests;
 mod directory;
 #[cfg(unix)]
 mod promotion_order;
+#[cfg(any(unix, all(windows, test)))]
+mod writer_record;
 #[cfg(unix)]
 pub use directory::*;
 #[cfg(test)]

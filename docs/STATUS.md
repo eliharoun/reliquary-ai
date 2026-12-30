@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Bind writer authority to the recorded lock acquisition · 29 December 2026
+
+D698 Reproduced acceptance of a same-length owner replacement on the same inode before journal append. Apple silicon passed 676 workspace tests with 68 ignored, five focused transaction tests, the readback regression, locked build, formatting, Clippy, dependency, policy, schema, language and diff checks. Linux and Windows MSVC vault cross-Clippy and seven synthetic Windows evidence tests passed. Native Windows contention, flush behaviour, physical durability and acceptance gates remain pending.
+
 ## 1.4 • Verify locked journal appends across file and parent syncs · 29 December 2026
 
 D697 Reproduced a false success when a lock was replaced during sync. Apple silicon passed 672 workspace tests with 68 ignored, six focused journal tests, build, formatting, Clippy, dependency, schema, language and diff checks. Moved fixed Windows test output to a test-only reporter after the source policy rejected a literal print. Policy, formatting, Windows MSVC vault cross-Clippy and all six synthetic evidence groups passed on recheck. Linux vault cross-Clippy passed. No native Windows execution, directory flush observation, physical durability result, gate approval or publication.

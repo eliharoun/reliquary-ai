@@ -27,7 +27,7 @@ jobs:
       # streams and keep the extra-descriptor refusal case in the suite.
       - name: Run locked workspace tests with runner descriptors closed
         run: python3 -c "import subprocess; subprocess.run(['cargo', 'test', '--no-fail-fast', '--workspace', '--offline', '--locked'], close_fds=True, check=True)"
-      - name: Verify nine Windows private file, profile and journal tests including the journal flush probe
+      - name: Verify twelve Windows private file, profile, lock and journal tests including the journal flush probe
         if: runner.os == 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success'
         run: python -B tests/windows_writer_evidence.py
       # Keep failures fatal. Collect independent results after a successful

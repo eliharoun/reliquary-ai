@@ -122,6 +122,7 @@ fn windows_lock_lifetime() -> Result<()> {
                 .current_dir(path)
                 .env("RLQ_TEST_LOCK_ID", format!("{volume}:{index}"))
                 .stdin(Stdio::null())
+                .stdout(Stdio::null())
                 .spawn()?;
             let start = Instant::now();
             loop {
