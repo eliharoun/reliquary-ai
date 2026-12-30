@@ -203,6 +203,59 @@ fn verify_images(
     guard()
 }
 
+// Keep this separate from the ad hoc compiler fixture. The signed image is
+// only a publisher control, never an approved release or a launch candidate.
+#[cfg(all(test, target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires pinned Ollama 0.35.1 runner and working offline Developer ID verification"]
+fn offline_developer_id_control() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::archive::stored::Asset;
+    use std::os::unix::fs::MetadataExt;
+
+    const PIN: &str = "3976db37fb4495d2523223e4d67129ddb240473a91c14a8fc0d31b2820cde2d5";
+    const TEAM: &str = "3MU9H2V9Y9";
+    const WRONG: &str = "A1B2C3D4E5";
+    const NAME: &str = "bin/llama-server";
+    let source = Directory::absolute(Path::new("/Applications/Ollama.app/Contents/Resources"))?;
+    let input = source.read("llama-server")?;
+    let stamp = Stamp::read(&input)?;
+    assert_eq!(stamp.len, 17_871_808);
+    let temp = std::env::temp_dir().canonicalize()?;
+    let home = Directory::absolute(&temp)?;
+    let mut tree = SessionTree::new(&home)?;
+    let root = temp.join(tree.name());
+    tree.copy(NAME, input, stamp, PIN, || false)?;
+    let image = Asset {
+        path: root.join(NAME),
+        size: stamp.len,
+        digest: PIN.to_owned(),
+    };
+    let files = BTreeMap::from([(NAME.to_owned(), (image.size, image.digest.clone()))]);
+    let code = SelectedCode::fixture(image, vec![]);
+    let stable = || {
+        tree.verify(&root).map_err(|_| DENY)?;
+        if code.program().path.metadata()?.mode() & 0o7777 != 0o600 {
+            return Err(DENY.into());
+        }
+        Ok(())
+    };
+    stable()?;
+    let integrity = verify_set(&code, &tree, &root, "always", stable);
+    let publisher = verify(&code, &tree, &root, TEAM, stable);
+    let other = verify(&code, &tree, &root, WRONG, stable);
+    let images = verify_quantizer_images(&tree, &root, &files, TEAM, stable);
+    let mismatch = verify_quantizer_images(&tree, &root, &files, WRONG, stable);
+    stable()?;
+    tree.remove()?;
+    assert!(!root.try_exists()?);
+    assert!(matches!(other, Err(e) if e.kind() == DENY));
+    assert!(matches!(mismatch, Err(e) if e.kind() == DENY));
+    integrity.map_err(|_| "offline signature integrity control unavailable")?;
+    publisher.map_err(|_| "offline server publisher control unavailable")?;
+    images.map_err(|_| "offline image publisher control unavailable")?;
+    Ok(())
+}
+
 #[test]
 #[ignore = "local macOS compiler and sandbox signature contract, no image execution"]
 fn offline_signature_contract() -> Result<(), Box<dyn std::error::Error>> {

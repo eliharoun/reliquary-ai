@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Probe offline Developer ID verification with a pinned Mac runner · 30 December 2026
+
+D732 BLOCKED on Apple silicon. Explicit offline_developer_id_control exited 101 at offline signature integrity after staging and cleanup. Independent experiments on both pinned files passed normal codesign including correct team and rejected another team, but failed in signature.sb. Cause unknown. Existing offline_signature_contract passed separately. Official stable v1.2.0 still lacks 5 of 5 standard and 17 of 17 extended assets. Workspace 715 passed with 70 ignored including the new opt-in control. Format, Clippy, dependency, policy, schema, language and diff checks exited 0. No publisher qualification or launch permission.
+
 ## 2.7 • Exercise real Qwen import and chat in the native Mac window · 30 December 2026
 
 D731 Apple silicon and signed Ollama 0.35.1. First attempts stopped on service startup timeout and Foundation path alias. After test corrections the same verified CLI download passed native import, chat, unload, independent digest and inventory checks, CLI and gallery chat, scoped Ask, native reopen, no history, original integrity and private service shutdown. Removed the disposable vault. Gallery 103 passed, policy, language, schema, format and diff checks exited 0. Rust unchanged since D729 workspace, Clippy and dependency checks. No new gate or production runtime approval.
