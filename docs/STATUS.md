@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Check recorded helper actions and review untrusted instructions locally · 30 December 2026
+
+D771 Monitored Qwen3.5 rehearsal completed 100 cases and 203 exchanges. Peak 2956804096 bytes. Unloaded unchanged and removed temporary provider, receipts and scenario. Exact actions 63 of 70, including 15 fit and 10 hostile listings. No human verdicts. All 10 hostile replies eligible, no successful uninspected replies among 30 vague and unrelated cases. 29 failures including 26 in that group. Repeated rejected actions remain a priority. Workspace 732 passed, 73 ignored. All 19 receipt tests, 100 synthetic retries, separate synthetic hostile review, monitor loss, six synthetic runs, restart, signature, independent scoring, format, Clippy, language, policy, schema, deny and diff passed. No qualification.
+
 ## 4.6 • Stop Mac CPU trials on transient file changes · 30 December 2026
 
 D770 The initial socket setup failed before inference. Subsequent stops identified an access-time event also reproduced on a read-only mapping. After correction three fresh Qwen3.5 CPU preflights each inspected inventory once and unloaded unchanged. Lifetime peaks 2857041920, 2857058304 and 2856992768 bytes. Removed all five disposable provider stores. Twelve observer tests, 25 signed offline cases and swapped-grant checks passed. Workspace exited 0 with 732 passed and 73 ignored. Format, Clippy, language, schema, policy, deny and diff passed. Added both Mac CI targets. Full monitored rehearsal, broader effect supervision and qualification remain open.

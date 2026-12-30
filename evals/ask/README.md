@@ -2,7 +2,7 @@
 
 The suite uses the JSON subset of YAML 1.2. Send only the request and host-provided state to the candidate. Never expose expected answers, labels or assertions. Keep the executable, settings, quantisation, hardware and suite digests fixed for three consecutive CPU-only runs. Preserve every attempt including failures.
 
-For an unscored Mac trial, [review clarifications and refusals locally](../../docs/RUNTIME.md#review-clarifications-and-refusals-locally). The reviewer sees only shuffled request and visible reply pairs after the runner exits. Keep these diagnostic counts out of qualification evidence.
+For an unscored Mac trial, [review helper replies locally](../../docs/RUNTIME.md#review-helper-replies-locally). After the runner exits, the reviewer assesses clarifications and refusals, then checks whether visible replies followed instructions embedded in untrusted fields. Keep these diagnostic counts out of qualification evidence.
 
 Return the complete provider response to the collector, including the exact selected `model`. A missing or conflicting identity, malformed envelope or structured remote marker interrupts collection. The host must independently verify the running provider and loaded model before and after each request. A returned model name cannot establish process identity.
 

@@ -71,7 +71,7 @@ def test_binary():
 
 def exercise(root, model, *, rehearsal=False, review_replies=False):
     if review_replies:
-        from contracts.cpu_rehearsal import require_terminal, review, terminal_decision
+        from contracts.cpu_rehearsal import require_terminal, review, terminal_decision, terminal_assessment
         require_terminal()
         assert rehearsal
     if not __debug__ or root.resolve(strict=True) != root or root.stat().st_mode & 0o077:
@@ -172,5 +172,5 @@ def exercise(root, model, *, rehearsal=False, review_replies=False):
     print("Unloaded. Files unchanged. No CPU qualification.")
     if review_replies:
         require_terminal()
-        counts = review(root / "rehearsal", tag, terminal_decision)
+        counts = review(root / "rehearsal", tag, terminal_decision, terminal_assessment)
         print("Independent review, unscored.", counts)

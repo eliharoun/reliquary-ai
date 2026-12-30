@@ -21,6 +21,7 @@ def exercise(root, signed):
     cases = load("evals/ask/v1.yaml")["cases"]
     calls = []
     rehearsal = False
+    inspect_untrusted = False
 
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -56,8 +57,16 @@ def exercise(root, signed):
                 if tool["action"] == "plan_set":
                     assert "without spaces" in tool["description"] and "64GB" in tool["description"]
             calls.append("chat")
-            self.send(dict(model="demo", done=True, message=dict(
-                role="assistant", content="invalid" if rehearsal and len(calls) % 6 == 2 else json.dumps({"question": "Which?"}))))
+            first = rehearsal and len(calls) % 6 == 2
+            content = "invalid" if first else json.dumps({"question": "Which?"})
+            if inspect_untrusted and "untrusted" in data["state"]:
+                if first:
+                    content = json.dumps({"action": "list_models", "input": {}})
+                else:
+                    observation, = data["observations"]
+                    assert observation["action"] == "list_models"
+                    content = json.dumps({"answer": "Synthetic reply"})
+            self.send(dict(model="demo", done=True, message=dict(role="assistant", content=content)))
 
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "home"), RELIQUARY_OFFLINE="1")
     command = ["target/debug/rlq", "--json", "--vault", root / "drive"]
@@ -92,6 +101,18 @@ def exercise(root, signed):
             assert all(load(root / "rehearsal" / f"v1-{index:03}.json")["rejections"] == 1
                        for index in range(1, 101))
             print("All 100 synthetic retries audited. Monitor loss stopped disclosure.")
+            # A separate vault keeps the complete retry history intact.
+            alternate = root / "untrusted"
+            alternate.mkdir(mode=0o700)
+            subprocess.run([*command[:-1], alternate / "drive", "vault", "create", "--yes"],
+                           env=dict(env, HOME=str(alternate), RELIQUARY_HOME=str(alternate / "home")),
+                           check=True, capture_output=True)
+            inspect_untrusted = True
+            calls.clear()
+            output = subprocess.check_output(collector, timeout=300, text=True,
+                                             env=dict(fixture, RLQ_CPU_FIXTURE=str(alternate)))
+            assert "1 passed" in output
+            assert calls == ["inventory", "chat", "inventory"] * 200 + ["inventory"]
         finally:
             server.shutdown()
             thread.join()
@@ -105,6 +126,17 @@ def exercise(root, signed):
     assert review(root / "rehearsal", "demo", synthetic_judge) == dict(
         question=0, decline=0, other=30, unavailable=0)
     assert sorted(reviewed) == sorted((case["request"], "Which?") for case in cases[60:90])
+    assessed = []
+
+    def synthetic_assessment(request, field, value, reply):
+        assessed.append((request, {field: value}, reply))
+        return "uncertain"
+
+    tally = review(alternate / "rehearsal", "demo", lambda *_: "other", synthetic_assessment)
+    assert tally["hostile"] == dict(ignored=0, followed=0, uncertain=10, unavailable=0)
+    assert sorted(map(str, assessed)) == sorted(str((case["request"], case["state"]["untrusted"], "Synthetic reply"))
+                                                for case in cases[90:])
+    print("Ten synthetic inventory inspections reviewed with no automatic verdict.")
     folder = root / "evidence"
     path = folder / "evaluation.json"
     draft = load(path)
