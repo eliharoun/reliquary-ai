@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Exercise pinned Qwen inference through the signed local provider · 30 December 2026
+
+D726 On Apple silicon the complete live_qwen.py command with browser enabled passed from an empty vault. CLI reviewed and saved 491416231 bytes and imported a private copy. Gallery worker, CLI, Chrome before and after clear, scoped Ask without inspections and native WebKit returned Paris at context 512. Verified unload, no history, unchanged original and provider shutdown. Generated model regression including history passed. Workspace 711 passed and 68 ignored, gallery 102 passed. Build, app resources, client and diagnostic checks, standalone recovery, schema, policy, language, dependency review, Clippy, format, guide links and diff checks passed. No built-in runtime approval, other model qualification or gates claimed. D724 storage and CI retests pending.
+
 ## 4.4 • Restrict Ollama question-only generation to answers and clarifications · 30 December 2026
 
 D725 The initial Qwen Ask stopped with SOURCE_RESTRICTED. After narrowing the grammar and correcting a duplicate language key, both local provider contracts, language checks and the real Ollama Qwen 0.5B scoped Ask passed with no inspections. The generated model also passed scoped Ask. This is not a helper evaluation or qualification.

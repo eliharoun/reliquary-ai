@@ -269,6 +269,32 @@ python3 -B tests/provider_review.py --ollama-inference
 
 The test enables history in the temporary profile. First it checks that `--no-history` overrides the setting and leaves the profile unchanged. The second session requests a save after two responses. The terminal confirms only after the review appears. The test checks the exact transcript, private file permissions, corresponding receipt and writer identity. Both sessions clear the conversation, ask a fresh question and close with an unsent draft. The test checks that the page erases the draft, clears the session cookie and shuts down the CLI listener. The one-time link travels over a pipe. Keep it out of command arguments, logs and screenshots.
 
+### Run the pinned Qwen trial
+
+On Apple silicon with Xcode tools and the tested signed Ollama 0.35.1 app,
+quit any existing Ollama server first. The test refuses an occupied port.
+Use a development checkout with the locked dependencies available. Allow
+at least 6 GiB free after building. This is an explicit public download
+and local inference test. It creates a temporary vault and deletes it on exit.
+
+```sh
+cargo build --offline --locked -p rlq-cli
+cargo build --offline --locked -p rlq-actions --features https --example gallery
+python3 -B tests/live_qwen.py --download-and-run
+```
+
+The CLI fetches Qwen2.5 0.5B Instruct Q4_K_M from the pinned upstream
+revision with its licence and model card (491,416,231 bytes total).
+The trial checks the archived GGUF against its independent SHA-256,
+runs a private loopback-only sandboxed service, approves a separate
+copy and verifies the imported layer. It checks a city answer in the
+gallery worker, CLI and native window with history off. A separate Ask
+review permits only the question and checks for zero inspections. It checks that
+the model unloads, the transcript clears and the original stays intact.
+The optional browser variables above add a private session without saving.
+This trial covers a particular local provider and model. It grants no
+built-in runtime approval or general helper qualification.
+
 ### Desktop inventory consent
 
 An offline comparison with matching weights may produce one private, five-minute inventory review when HTTPS support is present and offline mode is off. Bind it to the profile, vault generation, model selection and local trust record, library directory and verified files, provider and effective context. Any intervening worker request consumes the review. Require the exact service address as confirmation. Verify all bindings before the GET and again before returning a match. Fail closed on a changed selection or ambiguous response.

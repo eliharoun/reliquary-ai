@@ -4,6 +4,7 @@
 
 These optional integrations are separate from archiving. A local provider can log or forward a request. Check the service, endpoint and permissions before sharing questions or inventory. Keep model files and responses untrusted.
 
+- [Try Qwen in the Mac app](#try-qwen-in-the-mac-app)
 - [Compare a provider weight without importing it](#compare-a-provider-weight-without-importing-it)
 - [Ask a running app for its model list](#ask-a-running-app-for-its-model-list)
 - [Check what LM Studio reports as loaded](#check-what-lm-studio-reports-as-loaded)
@@ -16,6 +17,22 @@ These optional integrations are separate from archiving. A local provider can lo
 - [Review signed helper evaluations](#review-signed-helper-evaluations)
 - [Preview a model comparison](#preview-a-model-comparison)
 - [Review an external helper](#review-an-external-helper)
+
+## Try Qwen in the Mac app
+
+This small model is a convenient first chat on Apple silicon. The test used
+Ollama 0.35.1 with a 512-token context. Use a trusted local service with cloud
+forwarding disabled. The app needs offline mode off to contact that service.
+Your prompts go to Ollama. Keep sensitive information out of the test.
+
+1. In **Browse**, enter `Qwen/Qwen2.5-0.5B-Instruct-GGUF` and choose **Open repository**. The starter Qwen card selects a different size.
+2. Choose **Q4_K_M** and **Review download**. The tested revision was `9217f5db79a29953eb74d5343926648285ec7e67`. The weights, license and model card total about 491 MB. Check the peak space requirement before approving. [Pin the revision from the CLI](SOURCES.md#select-files-and-pin-a-revision) if the current revision differs.
+3. Open the saved model and choose **Check files**. After **Files matched**, [import a separate copy into Ollama](#import-into-local-ollama). Keep the tag on the receipt. The provider copy uses additional disk space.
+4. Choose **Manage Ollama memory**, check that the tag matches and [load the model](#load-or-unload-an-ollama-import) with a context of `512`. Then select **Chat with Ollama** and review the address before starting chat.
+5. Ask “What is the capital of France? Reply with just the city name.” The test returned Paris. When finished, choose **End chat and manage memory**, then **Unload from memory**. Unloading leaves both files on disk.
+
+If a check stops, verify the model size, selected tag, context and service
+version. A successful file check alone does not establish compatibility.
 
 ## Compare a provider weight without importing it
 
@@ -159,8 +176,7 @@ The app checks what Ollama reports before making a change. If the model is alrea
 On the same supported build, independently verify the local service,
 disable cloud forwarding and [load the exact imported tag](#load-or-unload-an-ollama-import) first.
 Use its actual context length. The service can keep or forward prompts
-and earlier turns even when Reliquary AI history is off. The development
-tests used scripted replies and a generated two-layer model with the signed Ollama service. Representative open-weight inference is still unqualified.
+and earlier turns even when Reliquary AI history is off. The [Qwen walkthrough](#try-qwen-in-the-mac-app) covers one tested combination. Other models and provider builds may behave differently.
 
 ### Chat in the Mac app
 

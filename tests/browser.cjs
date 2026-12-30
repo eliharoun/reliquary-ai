@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 async function test() {
     const link = fs.readFileSync(0,"utf8");
+    const qwen = process.env.RLQ_TEST_QWEN === "1";
     const live = process.env.RLQ_TEST_LIVE === "1";
     assert(/^http:\/\/127\.0\.0\.1:[0-9]+\/#[0-9a-f]{64}$/.test(link));
     const {origin, hostname} = new URL(link);
@@ -40,16 +41,30 @@ async function test() {
         const history=process.env.RLQ_TEST_HISTORY==="1";
         assert.equal(await page.isVisible("#history"),history);
         assert.equal(await page.isDisabled("#save"),true);
-        await page.fill("#prompt","sample");
-        await page.click("#send");
-        await page.waitForSelector("#prompt:enabled");
-        assert.equal(await page.locator("#messages").textContent(),live?"sampleA":"sample<img src=x>hello");
-        assert.equal(await page.locator("#messages img").count(),0);
-        await page.fill("#prompt","second");
-        await page.click("#send");
-        await page.waitForSelector("#prompt:enabled");
-        assert.equal(await page.locator("#messages p").count(),4);
-        if(live)assert.deepEqual(await page.locator("#messages p").allTextContents(),["sample","A","second","A"]);
+        const question="What is the capital of France? Reply with just the city name.";
+        async function checkQwen(){
+            assert(live && !history);
+            await page.fill("#prompt",question);
+            await page.click("#send");
+            await page.waitForSelector("#prompt:enabled");
+            const turns=await page.locator("#messages p").allTextContents();
+            assert(turns.length===2 && turns[0]===question && /\bParis\b/i.test(turns[1]));
+            assert.equal(await page.locator("#messages img").count(),0);
+        }
+        if(qwen){
+            await checkQwen();
+        }else{
+            await page.fill("#prompt","sample");
+            await page.click("#send");
+            await page.waitForSelector("#prompt:enabled");
+            assert.equal(await page.locator("#messages").textContent(),live?"sampleA":"sample<img src=x>hello");
+            assert.equal(await page.locator("#messages img").count(),0);
+            await page.fill("#prompt","second");
+            await page.click("#send");
+            await page.waitForSelector("#prompt:enabled");
+            assert.equal(await page.locator("#messages p").count(),4);
+            if(live)assert.deepEqual(await page.locator("#messages p").allTextContents(),["sample","A","second","A"]);
+        }
         if(history){
             await page.click("#save");
             await page.waitForSelector("#saved:not([hidden])");
@@ -59,12 +74,15 @@ async function test() {
         assert.equal(await page.isVisible("#saved"),false);
         assert.equal(await page.isDisabled("#save"),true);
         assert.equal(await page.locator("#messages").textContent(),"");
-        await page.fill("#prompt","reset");
-        await page.click("#send");
-        await page.waitForSelector("#prompt:enabled");
-        assert.equal(await page.locator("#messages p").count(),2);
+        if(qwen)await checkQwen();
+        else{
+            await page.fill("#prompt","reset");
+            await page.click("#send");
+            await page.waitForSelector("#prompt:enabled");
+            assert.equal(await page.locator("#messages p").count(),2);
+            if(live)assert.deepEqual(await page.locator("#messages p").allTextContents(),["reset","A"]);
+        }
         if(live){
-            assert.deepEqual(await page.locator("#messages p").allTextContents(),["reset","A"]);
             await page.fill("#prompt","unsent draft");
             await page.click("#close");
             await page.waitForSelector("#closed:not([hidden])");
@@ -78,7 +96,7 @@ async function test() {
             await page.reload();
             await page.waitForSelector("#failure:not([hidden])");
         }
-        const expected=[204,200,200,...(history?[204]:[]),200,live?204:403];
+        const expected=[204,200,...(qwen?[]:[200]),...(history?[204]:[]),200,live?204:403];
         assert.deepEqual(statuses,expected.map(code=>[code,true,false]));
         assert.equal(external.length,0);
     } finally {

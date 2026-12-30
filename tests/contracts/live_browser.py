@@ -21,11 +21,14 @@ def read_until(master, child, pattern):
     raise RuntimeError("Private terminal did not reach the expected review")
 
 
-def session(root, cmd, server, history):
+def session(root, cmd, server, history, *, qwen=False):
     master, slave = pty.openpty()
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"), TERM="dumb")
     web = {k: os.environ[k] for k in ("PATH", "NODE_PATH", "RLQ_TEST_CHROME") if k in os.environ}
     web.update(HOME=str(root), TMPDIR=str(root), RLQ_TEST_LIVE="1", RLQ_TEST_HISTORY=str(int(history)))
+    if qwen:
+        assert not history and "--no-history" in cmd
+        web["RLQ_TEST_QWEN"] = "1"
     try:
         with subprocess.Popen(cmd, env=env, stdin=slave, stdout=slave, stderr=slave) as host:
             try:

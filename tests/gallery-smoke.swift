@@ -81,7 +81,12 @@ func smoke(_ host: Host) {
       switch result {
       case .success: next()
       case .failure(let error):
-        print(error)
+        if CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--ollama-qwen" {
+          // WebKit exceptions can include the entire visible transcript.
+          print("Qwen window check failed", observedOperations)
+        } else {
+          print(error)
+        }
         exit(1)
       }
     }
@@ -1059,10 +1064,19 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen"].contains(CommandLine.arguments[2]) {
+    let qwen = CommandLine.arguments[2] == "--ollama-qwen"
+    let history = dir.appendingPathComponent("state/chat-history").path
+    if qwen {
+      guard ProcessInfo.processInfo.environment["RELIQUARY_HOME"] == dir.appendingPathComponent("state").path,
+        !FileManager.default.fileExists(atPath: history) else { exit(10) }
+    }
     check("""
-      await wait(()=>one('.tile'))
-      click('.cover')
+      const deadline=qwen?2400:500
+      await wait(()=>one('.tile'),deadline)
+      const selected=Array.from(document.querySelectorAll('.tile')).filter(tile=>tile.dataset.id===modelID)
+      if(selected.length!==1)throw Error('expected one saved copy')
+      selected[0].querySelector('.cover').click()
       click('.providerCheck')
       const address='127.0.0.1:11434'
       const enter=(selector,value)=>{
@@ -1075,16 +1089,16 @@ func smoke(_ host: Host) {
         if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
         enter('.providerTokens','512')
         click('.providerFolder')
-        await wait(()=>one('.providerCandidate'))
+        await wait(()=>one('.providerCandidate'),deadline)
         if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
         click('.providerCandidate')
-        await wait(()=>one('.providerResults'))
+        await wait(()=>one('.providerResults'),deadline)
         if(!one('.providerMatch')||!one('.ollamaMemoryManage'))throw Error('matched tested provider required')
         click('.ollamaMemoryManage')
         await checkMemory()
       }
       const checkMemory=async()=>{
-        await wait(()=>one('.ollamaMemoryReview'))
+        await wait(()=>one('.ollamaMemoryReview'),deadline)
         const text=one('.ollamaMemoryReview').textContent
         for(const value of [modelID,storePath,address,'512']){
           if(!text.includes(value))throw Error('incomplete memory review')
@@ -1109,7 +1123,7 @@ func smoke(_ host: Host) {
       }
       const expectResult=async loaded=>{
         click('.ollamaMemoryApply')
-        await wait(()=>one('.ollamaMemoryResult')||one('.ollamaMemoryError'))
+        await wait(()=>one('.ollamaMemoryResult')||one('.ollamaMemoryError'),deadline)
         if(!one('.ollamaChanged')||!one(loaded?'.ollamaLoaded':'.ollamaUnloaded')||
           !one('.ollamaMemoryManage')||!!one('.ollamaChat')!==loaded)throw Error('incorrect memory result')
       }
@@ -1120,7 +1134,7 @@ func smoke(_ host: Host) {
       await review()
       confirm('LOAD')
       await expectResult(true)
-      {
+      if(!qwen){
         const inspect=expectedReply!=='A'
         click('.ollamaAsk')
         await wait(()=>one('.ollamaAskReview'))
@@ -1168,11 +1182,17 @@ func smoke(_ host: Host) {
         throw Error('load approval carried over into chat')
       enter('.ollamaChatConfirmation',address)
       click('.ollamaChatStart')
-      await wait(()=>one('.ollamaConversation')&&!one('.ollamaPrompt').disabled)
-      enter('.ollamaPrompt','synthetic memory test')
+      await wait(()=>one('.ollamaConversation')&&!one('.ollamaPrompt').disabled,deadline)
+      const prompt=qwen?'What is the capital of France? Reply with just the city name.':'synthetic memory test'
+      if(qwen&&!one('.ollamaConversation').textContent.includes('In memory only'))throw Error('history enabled')
+      enter('.ollamaPrompt',prompt)
       click('.ollamaSend')
       if(!one('.ollamaEndMemory').hidden)throw Error('offered memory management while sending')
-      await wait(()=>one('.ollamaAssistant')?.textContent===expectedReply&&!one('.ollamaPrompt').disabled)
+      await wait(()=>one('.ollamaAssistant')&&!one('.ollamaPrompt').disabled,deadline)
+      const answer=one('.ollamaAssistant').textContent
+      const answered=qwen?/\\bParis\\b/i.test(answer):answer===expectedReply
+      if(one('.ollamaUser').textContent!==prompt||document.querySelectorAll('.ollamaAssistant').length!==1)
+        throw Error('expected one exchange')
       const transcript=one('.ollamaTranscript')
       const draft=one('.ollamaPrompt')
       if(transcript.textContent.includes('hidden-sentinel')||one('.ollamaEndMemory').hidden)
@@ -1181,20 +1201,25 @@ func smoke(_ host: Host) {
       click('.ollamaEndMemory')
       await checkMemory()
       if(draft.value||transcript.textContent||one('.ollamaPrompt')||one('.ollamaTranscript')||
-        one('dialog').textContent.includes('synthetic memory test') ||
-        (expectedReply.length>1 && one('dialog').textContent.includes(expectedReply)))throw Error('chat leaked into memory review')
+        one('dialog').textContent.includes(prompt) ||
+        (answer.length>1 && one('dialog').textContent.includes(answer)))throw Error('chat leaked into memory review')
       confirm('UNLOAD')
       await expectResult(false)
       click('dialog .actions button')
       await wait(()=>!one('dialog[open]'))
+      if(!answered)throw Error('unexpected model reply')
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
+        "qwen": qwen,
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
+        let expected = ["list", "discoverfolder", "providercheck", "cancel",
+          "discoverfolder", "providercheck", "ollamamemory"] +
+          (qwen ? [] : ["ollamaask", "ollamaask"]) +
+          ["ollamachat", "ollamaturn", "ollamaend", "ollamamemory", "cancel"]
         guard host.process.terminationStatus == 0, picks == 2,
-          observedOperations == ["list", "discoverfolder", "providercheck", "cancel",
-            "discoverfolder", "providercheck", "ollamamemory", "ollamaask", "ollamaask",
-            "ollamachat", "ollamaturn", "ollamaend", "ollamamemory", "cancel"]
+          observedOperations == expected,
+          !qwen || !FileManager.default.fileExists(atPath: history)
         else { print(observedOperations); exit(10) }
         print("Ollama load, private turn, end and separate unload consent passed")
         exit(0)
@@ -4083,7 +4108,7 @@ host.pick = {
     let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
     return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path
   }
-  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen"].contains(CommandLine.arguments[2]) {
     guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 4 : 2) else { return nil }
     return CommandLine.arguments[3]
   }

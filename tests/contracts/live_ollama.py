@@ -1,5 +1,6 @@
 """Opt-in signed Ollama smoke with test-generated weights and a private store."""
-from hashlib import sha256
+from contextlib import contextmanager
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -44,19 +45,26 @@ def own(server):
     raise TimeoutError("No private provider listener")
 
 
+def fingerprint(data):
+    if isinstance(data, Path):
+        with data.open("rb") as file:
+            return file_digest(file, "sha256").hexdigest(), data.stat().st_size
+    return sha256(data).hexdigest(), len(data)
+
+
 def import_copy(root, vault, models, model, data, server, *, by_id=False):
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"))
     def cli(*flags):
         result = subprocess.run(["target/debug/rlq", "--json", "--vault", vault, *flags,
                                  "import-ollama", model if by_id else "sample", "--provider-folder", models],
-                                env=env, capture_output=True, timeout=60)
+                                env=env, capture_output=True, timeout=300)
         assert result.returncode == 0, (result.returncode, result.stdout[:280])
         return json.loads(result.stdout)["data"]
     plan = cli("--dry-run")
     tag = "reliquary/" + plan["plan_id"]
-    digest = sha256(data).hexdigest()
+    digest, size = fingerprint(data)
     assert plan["input"]["model"] == model and plan["destination"] == ADDRESS + "/" + tag
-    assert plan["files"] == [dict(path="weights.gguf", size=len(data), sha256=digest)]
+    assert plan["files"] == [dict(path="weights.gguf", size=size, sha256=digest)]
     saved = root / ("second-review.json" if by_id else "review.json")
     saved.write_text(json.dumps(plan))
     own(server)
@@ -65,8 +73,8 @@ def import_copy(root, vault, models, model, data, server, *, by_id=False):
     item = "manifests/registry.ollama.ai/" + tag + "/latest"
     layer, = [row for row in json.loads((models / item).read_bytes())["layers"]
               if row["mediaType"] == "application/vnd.ollama.image.model"]
-    assert layer["digest"] == "sha256:" + digest and layer["size"] == len(data)
-    assert (models / "blobs" / ("sha256-" + digest)).read_bytes() == data
+    assert layer["digest"] == "sha256:" + digest and layer["size"] == size
+    assert fingerprint(models / "blobs" / ("sha256-" + digest)) == (digest, size)
     print("Signed provider imported the reviewed GGUF into an isolated store", flush=True)
     return item
 
@@ -92,20 +100,13 @@ def second_archive(root, vault, model):
     return second, data, archived
 
 
-def exercise(root, vault, model, name, data):
-    if sha256(data).hexdigest() != "1d1bb7c3399aa31f54284aa4d68bba1ffe42f5e924e1e49d2841bbf3c90f3d42":
-        raise RuntimeError("Expected only the deterministic test model")
+@contextmanager
+def isolated_server(home):
     if not __debug__:
         raise RuntimeError("Smoke checks require assertions")
     verify()
-    from gallery_host import compile_host
-    compile_host(root, {})
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", PORT))
-    source, = vault.glob("models/*/*/files/" + name)
-    originals = [(source, source.stat(), data)]
-    assert source.read_bytes() == data
-    home = root / "private-provider"
     home.mkdir(mode=0o700)
     models = home / "models"
     models.mkdir(mode=0o700)
@@ -131,21 +132,7 @@ def exercise(root, vault, model, name, data):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True) as server:
         try:
             own(server)
-            item = import_copy(root, vault, models, model, data, server)
-            from contracts.live_gallery import exercise as gallery
-            own(server)
-            gallery(root, vault, models, PORT, model, item, server, own)
-            if os.environ.get("RLQ_LIVE_SWITCH") == "1":
-                from contracts.live_switch import exercise as switch
-                own(server)
-                second_model, second_data, second_source = second_archive(root, vault, model)
-                originals.append((second_source, second_source.stat(), second_data))
-                own(server)
-                second_item = import_copy(root, vault, models, second_model, second_data, server, by_id=True)
-                assert second_item != item
-                own(server)
-                switch(root, vault, models, server, own, [(model, item), (second_model, second_item)])
-                own(server)
+            yield models, server
         finally:
             try:
                 if server.poll() is None:
@@ -157,6 +144,35 @@ def exercise(root, vault, model, name, data):
             except ProcessLookupError:
                 server.wait(timeout=5)
     verify()
+
+
+def exercise(root, vault, model, name, data):
+    if sha256(data).hexdigest() != "1d1bb7c3399aa31f54284aa4d68bba1ffe42f5e924e1e49d2841bbf3c90f3d42":
+        raise RuntimeError("Expected only the deterministic test model")
+    if not __debug__:
+        raise RuntimeError("Smoke checks require assertions")
+    verify()
+    from gallery_host import compile_host
+    compile_host(root, {})
+    source, = vault.glob("models/*/*/files/" + name)
+    originals = [(source, source.stat(), data)]
+    assert source.read_bytes() == data
+    with isolated_server(root / "private-provider") as (models, server):
+        item = import_copy(root, vault, models, model, data, server)
+        from contracts.live_gallery import exercise as gallery
+        own(server)
+        gallery(root, vault, models, PORT, model, item, server, own)
+        if os.environ.get("RLQ_LIVE_SWITCH") == "1":
+            from contracts.live_switch import exercise as switch
+            own(server)
+            second_model, second_data, second_source = second_archive(root, vault, model)
+            originals.append((second_source, second_source.stat(), second_data))
+            own(server)
+            second_item = import_copy(root, vault, models, second_model, second_data, server, by_id=True)
+            assert second_item != item
+            own(server)
+            switch(root, vault, models, server, own, [(model, item), (second_model, second_item)])
+            own(server)
     for path, original, weights in originals:
         assert path.stat() == original and path.read_bytes() == weights
     assert not list((root / "state").glob("session-*"))
