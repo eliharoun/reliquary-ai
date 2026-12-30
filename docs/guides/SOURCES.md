@@ -50,6 +50,10 @@ For incomplete files, several weight sets or an archive you simply want to prese
 
 ## Discover existing models
 
+In **Browse**, select **Ollama**, **LM Studio** or **Hugging Face cache** with a vault connected. Choose **Find models** for the standard location or **Choose folder** for a custom library. Search the results by model name, folder or snapshot ID. For an Ollama import made by Reliquary AI, you can paste the tag from its receipt.
+
+Filtering stays on your device. Select a result to review its source and destination before saving. To check whether a copy matches a model already in the vault, use the [local app comparison](INTEGRATIONS.md) instead.
+
 `rlq add --discover` reads the configured Ollama and Hugging Face cache
 locations and the standard LM Studio model directory. No vault is required.
 The list contains local paths and unverified candidates. Keep it private.

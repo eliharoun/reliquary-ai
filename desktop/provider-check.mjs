@@ -103,13 +103,12 @@ function providerForm(model, bound = null) {
       !data.candidates.every(c => c?.source === fields.engine && c.verified === false &&
         typeof c.folder === 'string' && c.folder && (fields.engine === 'ollama'
           ? typeof c.item === 'string' && c.item : c.item === null))) return problem('CHECK_INCOMPLETE')
-    const choices = data.candidates.map((c, i) =>
-      button(el('span', '', el('bdi', '', safe(c.item || c.folder.split('/').pop())),
-        el('span', 'muted', safe(c.folder))),
-      () => check({...fields, index:String(i)}, c), 'candidate providerCandidate'))
-    sheet(w[fields.engine], el('p', '', choices.length ? w.providerSelect :
+    const hasModels = data.candidates.length > 0
+    sheet(w[fields.engine], el('p', '', hasModels ? w.providerSelect :
       data.unavailable.length && !custom ? w.providerUnavailable : w.noCandidates),
-      ...choices, actions(close(), button(w.adjust, show, 'providerAdjust'),
+      hasModels ? localLibraryPicker(data.candidates, (candidate, index) =>
+        check({...fields, index}, candidate), 'providerCandidate') : null,
+      actions(close(), button(w.adjust, show, 'providerAdjust'),
         button(w.customRoot, () => start('folder'), 'providerFolder')))
   }
   async function check(fields, candidate) {

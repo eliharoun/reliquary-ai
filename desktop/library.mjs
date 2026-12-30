@@ -578,3 +578,84 @@ export function initialOption(options, file, preferred) {
   const match = options.find((o) => o.value.toLowerCase().includes(preferred || 'q4_k_m'))
   return match || (preferred ? undefined : options[0])
 }
+
+// Discovery names are unverified. Only the worker may compare the selected
+// file, using its original index in the current discovery response.
+const libraryPageSize = 32
+const receiptName = /^reliquary\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+function receiptTag(candidate) {
+  if (candidate.source !== 'ollama' || typeof candidate.item !== 'string') return null
+  const prefix = 'manifests/registry.ollama.ai/'
+  const name = candidate.item.slice(prefix.length, -'/latest'.length)
+  return receiptName.test(name) && candidate.item === prefix + name + '/latest' ? name + ':latest' : null
+}
+
+export function localLibraryPage(candidates, query, page = 0) {
+  const term = query.trim().normalize('NFC').toLowerCase()
+  const name = term.replace(/:latest$/, '')
+  const exact = receiptName.test(name) ? name + ':latest' : null
+  const start = page * libraryPageSize
+  const items = []
+  let total = 0
+  candidates.forEach((candidate, index) => {
+    const tag = receiptTag(candidate)
+    if (exact && candidate.source === 'ollama') {
+      if (exact !== tag) return
+    } else if (term && ![tag, candidate.item, candidate.folder].some(value =>
+          value && safe(value).normalize('NFC').toLowerCase().includes(term))) return
+    if (total >= start && items.length < libraryPageSize) items.push({index, tag})
+    total++
+  })
+  return {items, total}
+}
+
+function localLibraryPicker(candidates, select, cls = '') {
+  const kind = candidates[0]?.source
+  const input = el('input', 'rename providerSearch')
+  input.type = 'search'
+  input.autocomplete = 'off'
+  input.autocapitalize = 'off'
+  input.setAttribute('autocorrect', 'off')
+  input.spellcheck = false
+  const label = kind === 'ollama' ? w.providerFindTag : w.providerFindFolder
+  input.placeholder = label
+  input.setAttribute('aria-label', label)
+  const status = el('p', 'muted providerCount')
+  status.role = 'status'
+  const rows = el('div', 'providerChoices')
+  let page = 0
+  const reset = button(w.clear, () => {
+    input.value = ''
+    render(0)
+    input.focus()
+  }, 'providerReset link')
+  const prev = button(w.savedPrevious, () => render(page - 1), 'link')
+  const next = button(w.savedNext, () => render(page + 1), 'link')
+  const pages = el('div', 'libraryPages', prev, next)
+  const picker = el('section', 'libraryPicker',
+    el('div', 'libraryFilter', input, reset), status, pages, rows)
+  function render(current) {
+    page = current
+    const {items,total} = localLibraryPage(candidates,input.value,page)
+    reset.disabled = !input.value
+    prev.disabled = page === 0
+    next.disabled = (page + 1) * libraryPageSize >= total
+    pages.hidden = total <= libraryPageSize
+    status.textContent = total ? format('providerShowing', {
+      first:page * libraryPageSize + 1, last:page * libraryPageSize + items.length, total,
+    }) : w.providerNoMatch
+    rows.replaceChildren(...items.map(({index,tag}) => {
+      const c = candidates[index]
+      const title = tag || c.item || c.folder.split('/').pop()
+      const choice = button(el('span', '', el('bdi', '', safe(title)),
+        tag ? el('bdi', 'muted', safe(c.item)) : null, el('bdi', 'muted', safe(c.folder))), () => {
+        if (busy || !choice.isConnected || !dialog.open || !rows.contains(choice)) return
+        select(c, String(index))
+      }, 'candidate ' + cls)
+      return choice
+    }))
+  }
+  input.oninput = () => render(0)
+  render(0)
+  return picker
+}

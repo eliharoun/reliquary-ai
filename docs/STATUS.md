@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Find local model imports by receipt tag or folder · 30 December 2026
+
+D736 Gallery 106 passed. Native Mac search selected the second of two manifests in comparison and import review, then cancelled without fixture changes. Provider, fit notice, build, resources, schema, diagnostics, clients, recovery, policy, language, format, dependency and diff checks passed. Rust unchanged since D734 workspace and Clippy runs. No new real model trial or gate claimed.
+
 ## 2.9 • Keep native drill export test promises reachable in WebKit · 30 December 2026
 
 D735 Intel job 163030830091 on b33508d reported an unreachable WebKit completion handler during native drill export and the missing source failure addressed in D720. Local offline export passed. After retaining promises, one Apple silicon run passed and one stopped on CSS focus. Following the active-element check, three consecutive native runs passed. Gallery 104, policy and diff checks passed. Rust unchanged since D734. Hosted confirmation pending.

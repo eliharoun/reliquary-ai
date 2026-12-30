@@ -42,7 +42,9 @@ Use a confirmed model with one GGUF weight file that fits this computer. If you 
 
 1. In **My models**, open the model and choose **Check Ollama or LM Studio**.
 2. Choose the app and, optionally, a context length. For LM Studio, choose **Copy to this Mac** or **Use the connected drive**.
-3. Choose **Estimate space** to check storage without searching the library. To compare existing files instead, choose **Find models** for the standard library or **Choose folder** for a custom location. Select the library entry to compare.
+3. Choose **Estimate space** to check storage without searching the library. To compare existing files instead, choose **Find models** for the standard library or **Choose folder** for a custom location. Search by model or folder and select the entry to compare.
+
+For a copy imported into Ollama by Reliquary AI, paste the full receipt tag with or without `:latest`. This narrows the list to the exact manifest. The tag alone cannot confirm a match. Wait for the file comparison to finish.
 
 For Ollama, choose the models folder containing `manifests` and `blobs`. For LM Studio, choose the library root above `publisher/model`. For example, if your file is `Models/Publisher/Model/model.gguf`, pick `Models`. If you move the library, scan it again.
 

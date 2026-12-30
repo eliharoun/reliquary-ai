@@ -2973,3 +2973,33 @@ test('local chat setup carries only the checked single weight and context, never
   assert.equal(check(result,{...fields,context:511}),null)
   assert.equal(check(result,{...fields,context:undefined}).context,512)
 })
+
+import {localLibraryPage} from '../desktop/library.mjs'
+
+test('local library search keeps original selection indices and recognizes exact receipt tags', () => {
+  const tag = 'reliquary/' + evidenceVault
+  const item = 'manifests/registry.ollama.ai/' + tag + '/latest'
+  const rows = [item + '-fake', item, item.replace('.ai/', '.example/'), item.replace('/latest','/v2')]
+    .map(item => ({source:'ollama', folder:'/private/' + tag, item, verified:false}))
+  const snapshot = structuredClone(rows)
+  for (const term of [tag, ' '+tag.toUpperCase()+':latest ']) {
+    assert.deepEqual(localLibraryPage(rows,term),{total:1,items:[{index:1,tag:tag+':latest'}]})
+  }
+  assert.deepEqual(localLibraryPage(rows,'registry.ollama.example').items,[{index:2,tag:null}])
+  assert.equal(localLibraryPage(rows,'missing').total,0)
+  assert.equal(localLibraryPage(rows,'').total,4)
+  assert.deepEqual(rows,snapshot)
+})
+
+test('model library pages stay bounded and filter by local folder or snapshot', () => {
+  const rows=Array.from({length:65},(_,i)=>({source:'lmstudio',folder:'/模型/Studio/MODEL-'+i,item:null}))
+  assert.equal(localLibraryPage(rows,'模型/studio').total,65)
+  assert.deepEqual(localLibraryPage(rows,'model-64').items,[{index:64,tag:null}])
+  assert.equal(localLibraryPage(rows,'').items.length,32)
+  assert.equal(localLibraryPage(rows,'',1).items[0].index,32)
+  assert.deepEqual(localLibraryPage(rows,'',2).items,[{index:64,tag:null}])
+  assert.deepEqual(localLibraryPage(rows,'',3).items,[])
+  const cache=[{source:'hf_cache',folder:'/hub/models--publisher--name/snapshots/'+ 'f'.repeat(40),item:null}]
+  assert.equal(localLibraryPage(cache,'publisher').total,1)
+  assert.equal(localLibraryPage(cache,'f'.repeat(40)).total,1)
+})

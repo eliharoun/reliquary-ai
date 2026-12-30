@@ -1658,6 +1658,75 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--provider-search" {
+    guard ProcessInfo.processInfo.environment["RELIQUARY_OFFLINE"] == "1" else { exit(10) }
+    check("""
+      await wait(()=>one('.tile'))
+      const tiles=Array.from(document.querySelectorAll('.tile')).filter(tile=>tile.dataset.id===modelID)
+      if(tiles.length!==1)throw Error('expected one provider comparison model')
+      tiles[0].querySelector('.cover').click()
+      click('.providerCheck')
+      await wait(()=>one('.providerEngine'))
+      if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
+      one('.providerTokens').value='512'
+      one('.providerTokens').dispatchEvent(new Event('input'))
+      click('.providerFolder')
+      const candidates=()=>Array.from(document.querySelectorAll('.providerCandidate'))
+      await wait(()=>one('.providerSearch')&&candidates().length===2)
+      const name=tag.split(':')[0]
+      const path='manifests/registry.ollama.ai/'+name+'/latest'
+      if(candidates()[0].textContent.includes(name)||!candidates()[1].textContent.includes(name))
+        throw Error('matching provider must be the second candidate')
+      const search=value=>{
+        const field=one('.providerSearch')
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+      }
+      search('no-such-provider-tag')
+      await wait(()=>!candidates().length&&one('.providerReset'))
+      click('.providerReset')
+      await wait(()=>one('.providerSearch').value===''&&candidates().length===2)
+      search(tag)
+      await wait(()=>candidates().length===1)
+      if(!one('.providerCandidate').textContent.includes(name)||!one('.providerCandidate').getClientRects().length)
+        throw Error('filtered provider candidate missing')
+      click('.providerCandidate')
+      await wait(()=>one('.providerResults'))
+      const result=one('.providerResults').textContent
+      if(!one('.providerMatch')||!result.includes(modelID)||!result.includes(path)||
+        one('.providerLoaded,.ollamaImport,.ollamaChat,.ollamaMemoryManage,.ollamaAsk,.lmstudioAsk'))
+        throw Error('incorrect offline provider comparison after filtering')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog').open)
+      click('[data-page=sources]')
+      click('.cacheTools button:nth-child(1)')
+      click('dialog .actions button:nth-child(2)')
+      await wait(()=>one('.providerSearch')&&document.querySelectorAll('dialog .candidate').length===2)
+      search(name)
+      if(document.querySelectorAll('dialog .candidate').length!==1)throw Error('ambiguous Browse result')
+      click('dialog .candidate')
+      await wait(()=>one('dialog details')&&one('dialog .primary'))
+      click('dialog details summary')
+      click('dialog details details summary')
+      await wait(()=>one('dialog details pre'))
+      const plan=JSON.parse(one('dialog details pre').textContent)
+      if(plan.input.kind!=='ollama'||plan.input.item!==path||plan.input.source!==storePath||
+        plan.caller!=='desktop'||plan.execution!==false||plan.network!==false)
+        throw Error('incorrect Browse plan')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog').open)
+      """, arguments: ["modelID": CommandLine.arguments[4], "tag": CommandLine.arguments[5],
+                       "storePath": CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 2,
+          observedOperations == ["list", "discoverfolder", "providercheck", "discoverfolder", "import", "cancel"]
+        else { print(observedOperations); exit(10) }
+        print("Offline provider search retained the selected manifest and original index")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {
     check("""
       await wait(()=>one('.tile'))
@@ -4261,6 +4330,10 @@ host.pick = {
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded" {
     guard picks <= 4 else { return nil }
+    return CommandLine.arguments[3]
+  }
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--provider-search" {
+    guard picks <= 2 else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {

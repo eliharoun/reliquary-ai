@@ -596,22 +596,11 @@ function librarySource(kind) {
     if (custom && !(await request('choose', {}, null))) return
     const data = await request(custom ? 'discoverfolder' : 'discover', { kind }, w.scanning)
     if (!data) return
-    const entries = data.candidates.map((c, i) =>
-      button(
-        el(
-          'span',
-          '',
-          el('bdi', '', safe(c.item || c.folder.split('/').pop())),
-          el('span', 'muted', safe(c.folder)),
-        ),
-        () => plan('import', { index: String(i) }),
-        'candidate',
-      ),
-    )
+    const hasModels = data.candidates.length > 0
     sheet(
       w[kind],
-      entries.length ? el('p', 'muted', w.localReview) : el('p', '', w.noCandidates),
-      ...entries,
+      hasModels ? el('p', 'muted', w.localReview) : el('p', '', w.noCandidates),
+      hasModels ? localLibraryPicker(data.candidates, (_, index) => plan('import', {index})) : null,
       actions(
         close(),
         button(w.customRoot, () => scan(true), 'link'),
