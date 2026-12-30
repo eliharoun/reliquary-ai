@@ -2,19 +2,28 @@ use serde::{Deserialize, Serialize};
 
 pub mod adapter;
 
-/// Required options for the private Unix server, in argument order.
-/// The boolean marks switches that require a separate value.
-pub(crate) const SERVER_OPTIONS: [(&str, bool); 9] = [
-    ("--model", true),
-    ("--host", true),
-    ("--cors-origins", true),
-    ("--offline", false),
-    ("--no-ui", false),
-    ("--fit", true),
-    ("--ctx-size", true),
-    ("--alias", true),
-    ("--api-key-file", true),
-];
+#[derive(Clone, Copy)]
+pub(crate) enum ServerArgument {
+    None,
+    Value,
+    Fixed(&'static str),
+}
+
+/// Keep the watcher and offline review aligned on flag order and values.
+pub(crate) const SERVER_OPTIONS: [(&str, ServerArgument); 9] = {
+    use ServerArgument::{Fixed, None, Value};
+    [
+        ("--model", Value),
+        ("--host", Value),
+        ("--cors-origins", Fixed("localhost")),
+        ("--offline", None),
+        ("--no-ui", None),
+        ("--fit", Fixed("on")),
+        ("--ctx-size", Value),
+        ("--alias", Value),
+        ("--api-key-file", Value),
+    ]
+};
 
 const BASE: &str = "https://github.com/ggml-org/llama.cpp/releases/download";
 pub const STANDARD: &[(&str, &str)] = &[

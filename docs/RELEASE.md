@@ -43,6 +43,12 @@ a 1 MiB limit on the JSON envelope. The device listing must start with
 `Available devices:` on its own line. A header alone records zero devices.
 GPU names and raw output stay out of the report.
 
+When help lists explicit choices, the reviewer requires `--fit` to allow
+`on` and `--cors-origins` to allow `localhost`, with exact spelling and no
+duplicate choices. A finite choice list cannot represent a path, socket,
+model alias or arbitrary context length. The reviewer rejects those lists.
+A placeholder such as `MODE` confirms only that the switch takes a value.
+
 Exit 0 means the parser found all required option declarations. Exit 1
 lists missing options. Exit 2 means the review could not produce a report.
 Compare the SHA-256 values against the original captures, including line

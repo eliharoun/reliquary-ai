@@ -1,11 +1,11 @@
 //! Inspect a captured help listing. Option spellings alone cannot establish
 //! which binary produced it or whether a server honors the options.
-use super::{Error, SERVER_OPTIONS};
+use super::{Error, SERVER_OPTIONS, ServerArgument};
 use std::collections::BTreeSet;
 
 const LIMIT: usize = 256 * 1024;
 
-fn argument(slot: &str) -> bool {
+fn argument(slot: &str, expected: ServerArgument) -> bool {
     let name = |s: &str| {
         s.starts_with(|c: char| c.is_ascii_alphabetic())
             && s.bytes()
@@ -15,7 +15,15 @@ fn argument(slot: &str) -> bool {
         return name(s);
     }
     if let Some(s) = slot.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        return s.contains('|') && s.split('|').all(name);
+        // A finite set cannot attest support for arbitrary paths, model
+        // aliases or context lengths. Fixed values must appear verbatim.
+        let ServerArgument::Fixed(value) = expected else {
+            return false;
+        };
+        let mut choices = BTreeSet::new();
+        return s.contains('|')
+            && s.split('|').all(|item| name(item) && choices.insert(item))
+            && choices.contains(value);
     }
     name(slot) && !slot.bytes().any(|b| b.is_ascii_lowercase())
 }
@@ -39,12 +47,12 @@ fn declaration(mut line: &str, seen: &mut BTreeSet<&'static str>) -> Result<bool
                 Ok(false)
             };
         }
-        if let Some(&(option, takes_argument)) = SERVER_OPTIONS.iter().find(|(s, _)| *s == flag) {
+        if let Some(&(option, expected)) = SERVER_OPTIONS.iter().find(|(s, _)| *s == flag) {
             if !seen.insert(option) {
                 return Err(Error::Ambiguous);
             }
             // Two distinct required options cannot be aliases of each other.
-            if required.replace(takes_argument).is_some() {
+            if required.replace(expected).is_some() {
                 return Err(Error::Invalid);
             }
         }
@@ -52,19 +60,19 @@ fn declaration(mut line: &str, seen: &mut BTreeSet<&'static str>) -> Result<bool
             line = next.trim_start_matches([' ', '\t']);
             continue;
         }
-        let Some(takes_argument) = required else {
+        let Some(expected) = required else {
             return Ok(true);
         };
-        let tail = if takes_argument {
+        let tail = if matches!(expected, ServerArgument::None) {
+            rest
+        } else {
             let args = rest.strip_prefix(' ').ok_or(Error::Invalid)?;
             let end = args.find([' ', '\t']).unwrap_or(args.len());
             let (slot, tail) = args.split_at(end);
-            if !argument(slot) {
+            if !argument(slot, expected) {
                 return Err(Error::Invalid);
             }
             tail
-        } else {
-            rest
         };
         if !tail.is_empty() && !tail.starts_with("  ") && !tail.starts_with('\t') {
             return Err(Error::Invalid);
@@ -123,6 +131,35 @@ mod tests {
             missing_switches(partial.as_bytes()),
             Ok(vec!["--host", "--offline"])
         );
+    }
+
+    #[test]
+    fn finite_choices_must_support_the_exact_launch_argument() {
+        for (slot, replacement) in [
+            ("[on|off]", "[off|on|auto]"),
+            ("[on|off]", "MODE"),
+            ("ORIGINS", "[any|localhost]"),
+            ("ORIGINS", "<origins>"),
+        ] {
+            let help = LISTING.replace(slot, replacement);
+            assert_eq!(missing_switches(help.as_bytes()), Ok(vec![]));
+        }
+        for (slot, replacement) in [
+            ("[on|off]", "[auto|off]"),
+            ("[on|off]", "[ON|off]"),
+            ("[on|off]", "[on|off|off]"),
+            ("[on|off]", "[on|on]"),
+            ("ORIGINS", "[local|localhost-only]"),
+            ("ORIGINS", "[localhost|]"),
+            ("<address>", "[tcp|ipv4]"),
+            ("--model FNAME", "--model [file|url]"),
+            ("--ctx-size N", "--ctx-size [small|large]"),
+            ("-a STRING", "-a [first|second]"),
+            ("--api-key-file FNAME", "--api-key-file [stdin|file]"),
+        ] {
+            let help = LISTING.replace(slot, replacement);
+            assert_eq!(missing_switches(help.as_bytes()), Err(Error::Invalid));
+        }
     }
 
     #[test]

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Check advertised server choices against the actual launch arguments · 30 December 2026
+
+D809 The previous binary accepted an incompatible option listing. The rebuilt reviewer rejected it. Four adapter tests, integration cases, all 31 socket tests, locked builds, format, native and Windows cross Clippy, language, policy, schema, deny and diff passed. Workspace 765 passed and 74 ignored including a passing receiving-side test for split reasoning markers. Actual release captures, publisher verification, hardware and gates remain pending.
+
 ## 2.7 • Check Ollama residency and context from the terminal · 30 December 2026
 
 D808 Isolated signed Ollama with generated weights confirmed absence and 256 requested versus 512 loaded without changing the runner or files. CLI and gallery approval, cancellation, malformed metadata, stale selections, chat, Ask and unload passed. Workspace 764 passed and 74 ignored. Locked builds, native and Windows cross Clippy, format, policy, language, schema, deny and diff passed. Public release probe still missing five standard and seventeen extended assets at v1.2.0. Bundled inference, hardware and gates pending.

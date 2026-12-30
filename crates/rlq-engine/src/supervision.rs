@@ -221,28 +221,32 @@ impl Launch {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        use crate::release::ServerArgument::{Fixed, None as Switch, Value};
         let [
-            model_flag,
-            host_flag,
-            cors_origins_flag,
-            offline_flag,
-            no_ui_flag,
-            fit_flag,
-            ctx_size_flag,
-            alias_flag,
-            api_key_file_flag,
-        ] = crate::release::SERVER_OPTIONS.map(|(name, _)| name);
+            (model_flag, Value),
+            (host_flag, Value),
+            (cors_origins_flag, Fixed(origin)),
+            (offline_flag, Switch),
+            (no_ui_flag, Switch),
+            (fit_flag, Fixed(fit)),
+            (ctx_size_flag, Value),
+            (alias_flag, Value),
+            (api_key_file_flag, Value),
+        ] = crate::release::SERVER_OPTIONS
+        else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
         Ok([
             model_flag.into(),
             model.into(),
             host_flag.into(),
             endpoint.into(),
             cors_origins_flag.into(),
-            "localhost".into(),
+            origin.into(),
             offline_flag.into(),
             no_ui_flag.into(),
             fit_flag.into(),
-            "on".into(),
+            fit.into(),
             ctx_size_flag.into(),
             self.inputs.context().to_string().into(),
             alias_flag.into(),

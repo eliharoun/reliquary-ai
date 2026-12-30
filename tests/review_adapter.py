@@ -79,6 +79,25 @@ def exercise(root):
            missing=absent)
 
     valid = dict(help=complete, devices=CPU)
+    # An advertised choice must include the literal argument sent at launch.
+    # Aliases before and after a required switch use that same argument slot.
+    choices = complete.replace("--fit MODE", "-f,    --fit [off|on]")
+    choices = choices.replace("--cors-origins ORIGINS", "--cors-origins, -o [localhost|other]")
+    review(choices)
+    review(choices.replace("\n", "\r\n"), METAL, 1)
+    review(complete.replace("--fit MODE", "--fit <mode>")
+                   .replace("--cors-origins ORIGINS", "--cors-origins <origins>"))
+    for slot, required, other in (("[off|on]", "on", "off"),
+                                  ("[localhost|other]", "localhost", "other")):
+        for bad in (f"[{other}|auto]", f"[{required.upper()}|{other}]",
+                    f"[{other}|{required}-extra]", f"[{required}|{required}]",
+                    f"[{required}|{other}|{other}]", f"[{required}|]",
+                    f"[{required}||{other}]", f"[{required}|{other}"):
+            # Even an exact mention in the description cannot fix a bad slot.
+            invoke(dict(valid, help=choices.replace(slot, bad + "    " + required)))
+    for flag, arg in OPTIONS.items():
+        if arg and flag not in ("--fit", "--cors-origins"):
+            invoke(dict(valid, help=complete.replace(f"{flag} {arg}", f"-x, {flag} [on|localhost]")))
     raw = json.dumps(valid).encode()
     invoke(valid, 2, "private-path")
     for bad in (b"", b"\xff", raw + raw, raw + b"x", b'{"help":"private-extra",' + raw[1:],
