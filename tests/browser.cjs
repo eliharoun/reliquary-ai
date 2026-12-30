@@ -41,6 +41,15 @@ async function test() {
         const history=process.env.RLQ_TEST_HISTORY==="1";
         assert.equal(await page.isVisible("#history"),history);
         assert.equal(await page.isDisabled("#save"),true);
+        // An invalid draft must stay editable without reaching the provider.
+        const badDraft="sample\u202eprivate";
+        const prior=statuses.length;
+        await page.fill("#prompt",badDraft);
+        await page.click("#send");
+        await page.waitForSelector("#invalid:not([hidden])");
+        assert.equal(await page.inputValue("#prompt"),badDraft);
+        assert.equal(await page.locator("#messages p").count(),0);
+        assert.equal(statuses.length,prior);
         const question="What is the capital of France? Reply with just the city name.";
         async function checkQwen(){
             assert(live && !history);

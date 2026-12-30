@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Retire Ollama browser and terminal sessions on observed store changes · 30 December 2026
+
+D804 The synthetic moved-store case reproduced a post-change metadata lookup before the fix. Movement, permission loss, interrupted reply, restored store refusal, terminal and browser save controls passed afterwards. The initial Chrome run stopped on unavailable Playwright module resolution. Retried with the installed module path. Signed Ollama 0.35.1 and generated two-layer test weights passed disposable Chrome invalid draft, two history modes, approved save, reset, closure, CLI, Ask, native gallery and unload checks. Source and executable unchanged. Workspace 760 passed and 74 ignored. Locked builds, Clippy, format, language, policy, schema, deny and diff passed. Bundled execution, hardware and gates remain pending.
+
 ## 2.6 • Align private chat text checks across the gallery browser and terminal · 30 December 2026
 
 D803 New gallery and browser regressions failed before the fixes. Both suites passed 116 tests combined. Apple silicon Qwen2.5 0.5B live download, independent hash, isolated signed Ollama 0.35.1 native import, scoped Ask, CLI and native WebKit chats, transcript clear, unload, no history and intact original passed. Synthetic Ollama refusal, 97 native consent checks, vault worker, local chat, four watcher request tests and 31 socket tests passed. Workspace 760 passed and 74 ignored. Locked builds, Swift typecheck, native and Windows cross Clippy, format, policy, language, schema, deny and diff passed. Bundled inference, hardware and gates pending.

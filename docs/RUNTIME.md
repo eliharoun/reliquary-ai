@@ -752,6 +752,15 @@ Both provider previews recheck the original model selection and any supplied pro
 
 In terminal and browser chat, retain the same local profile and signed snapshot through consent. Recheck them before and after each loaded-model inquiry. If a check fails, require a new session even if the original files return. This prevents subsequent disclosure after observed revocation. A prompt sent before revocation cannot be recalled.
 
+During terminal and browser replies, recheck the vault generation, local
+model selection, provider folder identity and permissions, file observations
+and installed binaries on the first incoming record and on subsequent
+records at least 250 ms after the last completed check. Repeat the local
+checks around each service inventory review. A failed local check retires
+the session even if the stream was incomplete and the files later return.
+These checks run as records arrive. They cannot detect every temporary
+change between records or recall prompts already delivered.
+
 Before connecting, verify the single model layer, manifest, configuration and referenced blobs. Check the tested service version, exact tag, manifest digest, loaded model, context, local file observations and vault generation at startup and on both sides of each turn. Use a single-model gateway in process. Only the tag, bounded messages, context and streaming flag go to the fixed provider. Never forward gateway credentials. The 90-second HTTP request budget applies separately to each exchange. Accept newline-terminated NDJSON up to 1 MiB per record and 8 MiB on the wire for a turn. Ollama responses stream into a bounded buffer. The app waits for a stop, clean end of stream and renewed trust checks before displaying or saving any assistant content. It discards structured thinking fields and rejects replies with recognized inline reasoning markers, even across records. This cannot distinguish unmarked reasoning from ordinary text. Use /new to clear in-memory turns and /quit to leave. Saving requires local history enabled, no session override and separate confirmation. The synthetic contract runs with `python3 -B tests/provider_review.py --ollama-chat` using the fixture build. The [live Chrome test](#include-a-real-browser-session) covers a loaded two-layer test model. Representative language models remain unqualified.
 
 Add --browser to request a private link on the controlling terminal after the same checks. The CLI never provides the link through JSON, command arguments or a redirected stream. Open it within 60 seconds. The loopback listener limits the session to an hour from startup. A same-origin authenticated POST to /chat/close with an empty JSON object revokes the session, expires the cookie and ends the listener. Closing the tab only clears the page. Ctrl+C ends the host.

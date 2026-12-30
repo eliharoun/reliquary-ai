@@ -155,17 +155,10 @@ impl Context {
         let flag = crate::transfer_cancellation();
         let cancelled = || flag.load(std::sync::atomic::Ordering::Acquire);
         let rejected = std::cell::Cell::new(false);
-        let verify = || -> Result<()> {
-            if rejected.replace(true) {
-                return Err(Fault::Changed);
+        let local = || -> Result<()> {
+            if cancelled() {
+                return Err(Fault::Cancelled);
             }
-            self.verify_input(&v, &selection)?;
-            generation.verify().map_err(|_| Fault::Changed)?;
-            root.require_local_write()?;
-            if !installation.unchanged() {
-                return Err(Fault::Changed);
-            }
-            running(id, &tag, &digest, ctx)?;
             if Directory::absolute(&folder)?.identity() != root.identity()
                 || Stamp::read(&dir.read_path(entry)?)? != stamp
             {
@@ -187,10 +180,23 @@ impl Context {
             if cancelled() {
                 return Err(Fault::Cancelled);
             }
+            Ok(())
+        };
+        // Latch any observed loss of trust, even if the stream fails before
+        // its final status and the files reappear before a browser retry.
+        let verify = |contact_service: bool| -> Result<()> {
+            if rejected.replace(true) {
+                return Err(Fault::Changed);
+            }
+            local()?;
+            if contact_service {
+                running(id, &tag, &digest, ctx)?;
+                local()?;
+            }
             rejected.set(false);
             Ok(())
         };
-        verify()?;
+        verify(true)?;
         let name = tag.as_str();
         let validate = &verify;
         let generate = |body: Value, disconnected: &dyn Fn() -> bool| {
@@ -203,7 +209,7 @@ impl Context {
                 .ok_or(Fault::Invalid)?;
             let payload =
                 json!({"model":name,"stream":true,"messages":messages,"options":{"num_ctx":ctx}});
-            validate()?;
+            validate(true)?;
             if disconnected() {
                 return Err(Fault::Cancelled);
             }
@@ -214,17 +220,13 @@ impl Context {
                     return Err(Fault::Cancelled);
                 }
                 if checked.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(250)) {
-                    if !installation.unchanged() {
-                        // The browser may submit another turn after a failed stream.
-                        rejected.set(true);
-                        return Err(Fault::Changed);
-                    }
+                    validate(false)?;
                     checked = Some(Instant::now());
                 }
                 Ok(())
             };
             let reply = answer(name, stream, &mut active)?;
-            validate()?;
+            validate(true)?;
             active()?;
             let mut events = Vec::new();
             let mut parts = chunks(&reply).peekable();

@@ -81,6 +81,10 @@ def exercise(root, vault, run, report, data, binary):
             assert self.path == "/api/chat"
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             chats.append(body)
+            if mode in ("stream-public", "stream-interrupted"):
+                store.chmod(0o755)
+            if mode == "stream-moved":
+                store.rename(revoked)
             msg = dict(role="assistant", content="visible\x1b!", thinking="hidden-sentinel")
             if mode == "tool":
                 msg["tool_calls"] = [{}]
@@ -92,7 +96,7 @@ def exercise(root, vault, run, report, data, binary):
                                                  done=False)).encode()+b"\n" for text in segments)
             end = json.dumps(dict(model=tag, message=dict(role="assistant", content=""),
                                   done=True, done_reason="stop")).encode()+b"\n"
-            wire = {"partial": part, "trailing": part+end+part, "fragment": part+end[:-1],
+            wire = {"partial": part, "stream-interrupted": part, "trailing": part+end+part, "fragment": part+end[:-1],
                     "duplicate": b'{"done":false,"done":true}\n'+end,
                     "large": b"x"*((1<<20)+1)+b"\n"}.get(mode, part+end)
             self.reply(wire, "application/x-ndjson")
@@ -166,6 +170,24 @@ def exercise(root, vault, run, report, data, binary):
                     post("close",{},403)
                     headers["X-Rlq-Page"]=login.getheader("x-rlq-page")
                     assert re.fullmatch("[0-9a-f]{64}",headers["X-Rlq-Page"])
+                    if mode in ("stream-public", "stream-moved", "stream-interrupted"):
+                        before = len(chats)
+                        at_start = len(requests)
+                        try:
+                            _, reply = post("reply",dict(prompt="secret-prompt"),503)
+                            assert not reply and len(chats) == before + 1
+                            # Only the preflight may contact the provider.
+                            assert requests[at_start:] == ["/api/version", "/api/tags", "/api/ps"], mode
+                        finally:
+                            if revoked.exists():
+                                revoked.rename(store)
+                            store.chmod(0o700)
+                        _, reply = post("reply",dict(prompt="secret-prompt"),503)
+                        assert not reply and len(chats) == before + 1
+                        assert len(requests) == at_start + 3
+                        post("close",{},204)
+                        assert child.wait(timeout=12)==0
+                        return
                     if mode in ("inline", "implicit"):
                         _, reply = post("reply",dict(prompt="secret-prompt", turns=[]),503)
                         assert not reply
@@ -228,6 +250,9 @@ def exercise(root, vault, run, report, data, binary):
                         revoked.rename(target)
             mode = "revoke-browser"
             browser(False)
+            for mode in ("stream-moved", "stream-public", "stream-interrupted"):
+                browser(False)
+            print("Store movement or permission loss during replies stopped metadata checks and further turns.")
             print("Removed pin and seal prevented prompt delivery. Restoring trust required a new browser session.")
             for mode in ("tool", "partial", "trailing", "fragment", "duplicate", "large", "inline", "implicit"):
                 count = len(chats)
