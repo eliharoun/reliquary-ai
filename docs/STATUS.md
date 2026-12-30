@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.5 • Exercise Linux isolation checks on newer Ubuntu runners · 30 December 2026
+
+D779 Both Ubuntu 24.04 jobs in run 52766984532 passed ABI 8 filesystem replacement, limited launch and private worker refusal. Both skipped namespace coverage because setpriv lacks Landlock options. Checked four-target YAML expansion and unprivileged invocation. Eleven portable tests, workspace 738 passed and 73 ignored, Clippy, formatting, schema, language, policy, deny and diff passed. New image results and strict qualification pending.
+
 ## 2.5 • Check Linux worker refusals and namespace prerequisites in CI · 30 December 2026
 
 D778 Seven portable namespace tests and four Landlock tests passed after correcting the util-linux alias parser and closing the parent socket copy before checking for acknowledgements. YAML parse, workspace 738 passed and 73 ignored, formatting, Clippy, schemas, language, policy, deny and diff passed. Finch has no VM and Docker Desktop requires organization login. No native Linux execution on this Mac. Check both new CI steps for warnings. Signed runtime execution and isolation qualification remain pending.
