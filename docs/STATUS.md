@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Verify locked journal appends across file and parent syncs · 29 December 2026
+
+D697 Reproduced a false success when a lock was replaced during sync. Apple silicon passed 672 workspace tests with 68 ignored, six focused journal tests, build, formatting, Clippy, dependency, schema, language and diff checks. Moved fixed Windows test output to a test-only reporter after the source policy rejected a literal print. Policy, formatting, Windows MSVC vault cross-Clippy and all six synthetic evidence groups passed on recheck. Linux vault cross-Clippy passed. No native Windows execution, directory flush observation, physical durability result, gate approval or publication.
+
 ## 1.4 • Bind interrupted deletion and retained repair cleanup to checked parents · 29 December 2026
 
 D696 Updated vault publication, removal, filesystem checks, desktop worker tests, acceptance notes and library and backup guides. Corrected empty-folder checks after initial failures. Apple silicon passed 667 workspace tests with 68 ignored, 13 focused tests, CLI and gallery retained cleanup, gallery interrupted deletion including a swapped parent and absence, locked build, formatting, Clippy, policy, dependency, schema, language and diff checks. Linux vault cross-Clippy passed. No native Windows execution, physical media qualification, gate approval or publication.

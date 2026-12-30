@@ -12,7 +12,7 @@ These are requirements for executable tests and recorded evidence. They are not 
 
 ## Stage 1 • Required cases
 
-### Windows private file creation • Task 1.4
+### Windows private files and locked journal appends • Task 1.4
 
 Run these commands from a clean checkout on a Windows x64 host with a disposable local NTFS temporary folder and a standard user account. Use the locked dependencies already present in the offline cache.
 
@@ -21,7 +21,7 @@ cargo test --offline --locked -p rlq-vault --lib windows_acl
 python -B tests/windows_writer_evidence.py
 ```
 
-Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and six named native tests, all passing with exit 0. The Python check requires each native test to report success exactly once. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
+Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and nine named native tests, all passing with exit 0. The Python check requires each native test to report success exactly once. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
 
 - Check that the exclusive empty file inherits the single user grant before writing the disposable byte. Check both the original and reopened handles after syncing.
 - Changing the parent to disable inheritance, add a second grant or accept inheritance from above must stop creation with no new file.
@@ -31,7 +31,11 @@ Record the Windows build, filesystem, account type, exit codes and test counts. 
 - Insert a competing profile after the absence check. Exclusive creation must fail with the original directory, file identity and contents unchanged. A case alias must also fail.
 - Move an ancestor and recreate its original path. Refuse creation through the detached handle. Both profiles must remain empty.
 
-These tests use disposable directories and no signing key. A successful run covers the permission primitives. Production qualification still requires integration with profile selection, protection against concurrent changes, no-replace promotion, durable readback and interruption trials on supported media.
+- Use a protected profile and journal folder. Hold the original lock and confirm a second handle cannot acquire it. Check ownership, inherited permissions, exact membership and identities before and after each append. Require a fresh reopen and independent replay after each phase.
+- Refuse an append to a torn tail without changing it. When another file replaces the locked name, neither the original lock nor an exclusive lock on the replacement permits an append.
+- Require exactly one `RLQ_JOURNAL_FLUSH` observation from `windows_locked_append`. An `accepted` result requires replay through completion. On `unsupported`, preserve and replay the written prefix and stop before the next phase. The job can pass for a verified safe stop, but any unsupported flush blocks write qualification. Other failures and missing or misplaced evidence fail the job.
+
+These tests use disposable directories and no signing key. A successful run covers the permission and journal primitives. Production qualification still requires integration with profile selection, protection against concurrent changes, no-replace promotion, durable readback and interruption trials on supported media.
 
 ### Windows directory promotion • Task 1.4
 
@@ -67,6 +71,10 @@ The flush probe uses [write-capable handles](https://learn.microsoft.com/en-us/w
 After the child exits just after rename, require a separate `RLQ_RECOVERY_FLUSH` result. Reopen both parents with write access. Verify the original identities, exact membership, payload and absence of the old name before, between and after syncing the destination and then the source. Never rename again. Require `accepted`, `unsupported_destination` or `unsupported_source` from this test alone. A stage sync is invalid here because the directory has already moved.
 
 An unsupported result from either probe blocks write qualification. The test checks safe refusal and can succeed on a host without directory flushing. A missing or malformed observation, failed identity check or unexpected I/O error fails the test job. Never infer power-loss durability from these trials. Journal recovery, physical media and native production integration remain separate requirements.
+
+### Unix journal appends • Task 1.4
+
+Run `cargo test --offline --locked -p rlq-vault --lib journal`. Require successful replay after multiple appends. Confirm that a revoked lock, torn tail, malformed line or oversized line prevents the append. Replace the lock, journal folder and month file separately during sync, including byte-identical replacements. Refuse a success receipt if the file length or appended bytes changed or the parent sync failed. Preserve the observed file without retry or truncation.
 
 ### Unix directory promotion • Task 1.4
 

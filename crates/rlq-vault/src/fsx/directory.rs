@@ -545,30 +545,46 @@ pub struct Writer<'a> {
 impl Writer<'_> {
     pub fn verify(&self) -> Result<()> {
         self.dir.controlled()?;
+        self.dir.check_alias("lock")?;
         self.dir.check_private_file("lock", &self.handle.0)
     }
     pub fn append(&self, journal: &Directory, event: &super::Event) -> Result<()> {
+        self.append_observed(
+            journal,
+            event,
+            #[cfg(test)]
+            || Ok(()),
+        )
+    }
+
+    fn append_observed(
+        &self,
+        journal: &Directory,
+        event: &super::Event,
+        #[cfg(test)] after_sync: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         self.verify()?;
         journal.controlled()?;
         ensure(journal.identity.device == self.dir.identity.device)?;
         let line = event.line()?;
         let month = event.month()?;
         let mut f = journal.open(&month, OFlags::RDWR | OFlags::APPEND | OFlags::CREATE)?;
-        journal.check_private_file(&month, &f)?;
-        if f.metadata()?.len() > 0 {
-            use io::{Seek, SeekFrom};
-            f.seek(SeekFrom::End(-1))?;
-            let mut last = [0];
-            f.read_exact(&mut last)?;
-            ensure(last == [b'\n'])?;
-        }
-        self.verify()?;
-        journal.controlled()?;
-        journal.check_private_file(&month, &f)?;
-        ensure(f.write(line.as_bytes())? == line.len())?;
-        f.sync_all()?;
-        journal.file.sync_all()?;
-        Ok(())
+        super::journal::append_checked(
+            &mut f,
+            &line,
+            |current| {
+                self.verify()?;
+                journal.controlled()?;
+                journal.check_alias(&month)?;
+                journal.check_private_file(&month, current)
+            },
+            || {
+                journal.file.sync_all()?;
+                #[cfg(test)]
+                after_sync()?;
+                Ok(())
+            },
+        )
     }
 }
 
@@ -2784,3 +2800,53 @@ fn agent_key_must_remain_current_during_record_verification()
 }
 mod vault_trash;
 pub use vault_trash::VaultTree;
+
+#[test]
+fn journal_append_refuses_late_replacement() -> Result<()> {
+    use super::{Event, Phase};
+    use uuid::Uuid;
+    let temp = std::env::temp_dir().canonicalize()?;
+    let name = super::temporary()?;
+    let root = Directory::absolute(&temp)?.mkdir(&name)?;
+    let event = Event {
+        time: "2026-12-01T00:00:00Z".into(),
+        operation: Uuid::now_v7(),
+        host: Uuid::now_v7(),
+        phase: Phase::Intent,
+        action: "save".into(),
+        summary: "save".into(),
+        caller: "cli".into(),
+        inputs: vec![Uuid::now_v7()],
+        result: "pending".into(),
+        undo: None,
+    };
+    for change in ["lock", "month", "journal"] {
+        let control = root.mkdir(change)?;
+        let journal = control.mkdir("journal")?;
+        let writer = control.vault_lock(event.host)?;
+        let path = temp.join(&name).join(change);
+        let month = event.month()?;
+        let result = writer.append_observed(&journal, &event, || {
+            let original = match change {
+                "month" => path.join("journal").join(&month),
+                _ => path.join(change),
+            };
+            std::fs::rename(&original, path.join("held"))?;
+            if change == "journal" {
+                control.mkdir("journal")?;
+            } else {
+                std::fs::copy(path.join("held"), original)?;
+            }
+            Ok(())
+        });
+        assert!(result.is_err(), "lost {change} identity during sync");
+        let data = match change {
+            "month" => path.join("held"),
+            "journal" => path.join("held").join(&month),
+            _ => path.join("journal").join(&month),
+        };
+        assert_eq!(std::fs::read(data)?, event.line()?.as_bytes());
+    }
+    std::fs::remove_dir_all(temp.join(name))?;
+    Ok(())
+}

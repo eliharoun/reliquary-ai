@@ -140,3 +140,5 @@ fn windows_profile_rejects_detached_ancestor() -> Result<()> {
         root.relative("held/profile", false)?.check_names(&[])
     })
 }
+
+mod journal;

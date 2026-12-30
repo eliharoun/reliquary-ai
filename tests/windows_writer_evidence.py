@@ -11,8 +11,12 @@ CASES = tuple("fsx::windows_read::writer_tests::" + name for name in (
     "profile::windows_profile_protected_at_creation",
     "profile::windows_profile_collision_preserves_intervening_entry",
     "profile::windows_profile_rejects_detached_ancestor",
+    "profile::journal::windows_locked_append",
+    "profile::journal::windows_torn_refusal",
+    "profile::journal::windows_replaced_lock",
 ))
 
+JOURNAL_PROBE = "fsx::windows_read::writer_tests::profile::journal::windows_locked_append"
 FLUSH_PROBE = "windows::directory_flush_probe"
 RECOVERY_PROBE = "windows::exit_after_promotion"
 PROMOTION = (
@@ -31,6 +35,7 @@ PROMOTION = (
 
 
 PROBES = {
+    JOURNAL_PROBE: b"RLQ_JOURNAL_FLUSH",
     FLUSH_PROBE: b"RLQ_DIRECTORY_FLUSH",
     RECOVERY_PROBE: b"RLQ_RECOVERY_FLUSH",
 }
@@ -43,17 +48,20 @@ def flush_outcome(lines, case):
     name = PROBES[case]
     markers = [i for i, line in enumerate(lines) if name in line]
     if len(markers) != 1 or lines.count(header) != 1 or markers[0] != lines.index(header) + 1:
-        raise SystemExit("Missing, duplicate or misplaced directory flush evidence")
+        raise SystemExit(f"Missing, duplicate or misplaced flush evidence for {case}")
     outcomes = {
         name + b"=accepted": "OS acknowledgement only. Power-loss durability remains unverified.",
-        name + b"=unsupported_destination": "Qualification blocked. Destination directory flush unsupported.",
-        name + b"=unsupported_source": "Qualification blocked. Source directory flush unsupported.",
     }
+    if case == JOURNAL_PROBE:
+        outcomes[name + b"=unsupported"] = "Qualification blocked. Journal flush unsupported."
+    else:
+        outcomes[name + b"=unsupported_destination"] = "Qualification blocked. Destination directory flush unsupported."
+        outcomes[name + b"=unsupported_source"] = "Qualification blocked. Source directory flush unsupported."
     if case == FLUSH_PROBE:
         outcomes[name + b"=unsupported_stage"] = "Qualification blocked. Staging directory flush unsupported."
     marker = lines[markers[0]]
     if marker not in outcomes:
-        raise SystemExit("Invalid directory flush evidence")
+        raise SystemExit(f"Invalid flush evidence for {case}")
     return marker.decode("ascii"), outcomes[marker]
 
 
@@ -89,10 +97,9 @@ if __name__ == "__main__":
     else:
         cases = CASES
         command = ["cargo", "test", "--offline", "--locked", "-p", "rlq-vault", "--lib"]
-    flags = ["--show-output"] if args.promotion else []
     trial = subprocess.run(
         [*command, "--", "--exact", "--format", "pretty", "--color", "never",
-         "--test-threads=1", *flags, *cases],
+         "--test-threads=1", "--show-output", *cases],
         capture_output=True, close_fds=True, timeout=900,
     )
     check(trial.stdout, trial.returncode, cases)

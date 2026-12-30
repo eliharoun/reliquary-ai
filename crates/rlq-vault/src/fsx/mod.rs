@@ -312,6 +312,8 @@ pub struct Event {
     pub result: String,
     pub undo: Option<uuid::Uuid>,
 }
+const JOURNAL_LINE_LIMIT: usize = 16 * 1024;
+
 impl Event {
     pub fn month(&self) -> Result<String, Failure> {
         if !self.time.ends_with('Z') || self.time.parse::<jiff::Timestamp>().is_err() {
@@ -339,6 +341,9 @@ impl Event {
         let mut line =
             serde_json::to_string(self).map_err(|_| Failure::io(io::ErrorKind::InvalidData))?;
         line.push('\n');
+        if line.len() > JOURNAL_LINE_LIMIT {
+            return Err(Failure::io(io::ErrorKind::InvalidData));
+        }
         Ok(line)
     }
 }
@@ -352,11 +357,14 @@ pub fn replay(
     let mut buf = Vec::new();
     loop {
         buf.clear();
-        let n = input.by_ref().take(16385).read_until(b'\n', &mut buf)?;
+        let n = input
+            .by_ref()
+            .take(JOURNAL_LINE_LIMIT as u64 + 1)
+            .read_until(b'\n', &mut buf)?;
         if n == 0 {
             return Ok(false);
         }
-        if n > 16384 {
+        if n > JOURNAL_LINE_LIMIT {
             return Err(invalid);
         }
         if buf.last() != Some(&b'\n') {

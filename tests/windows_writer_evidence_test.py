@@ -3,13 +3,16 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from windows_writer_evidence import CASES, FLUSH_PROBE, PROMOTION, RECOVERY_PROBE, check
+from windows_writer_evidence import CASES, FLUSH_PROBE, JOURNAL_PROBE, PROMOTION, RECOVERY_PROBE, check
 
 
 HEADER = f"---- {FLUSH_PROBE} stdout ----"
 MARKER = "RLQ_DIRECTORY_FLUSH=accepted"
 RESTART = f"---- {RECOVERY_PROBE} stdout ----"
 RECOVERED = "RLQ_RECOVERY_FLUSH=accepted"
+JOURNAL = f"---- {JOURNAL_PROBE} stdout ----"
+APPENDED = "RLQ_JOURNAL_FLUSH=accepted"
+UNSUPPORTED = "RLQ_JOURNAL_FLUSH=unsupported"
 
 
 def results(cases):
@@ -65,6 +68,8 @@ class WindowsEvidence(unittest.TestCase):
             lines = results(cases)
             if cases == PROMOTION:
                 lines += [HEADER, MARKER, RESTART, RECOVERED]
+            else:
+                lines += [JOURNAL, APPENDED]
             for case in cases:
                 row = f"test {case} ... ok"
                 other = [line for line in lines if line != row]
@@ -74,10 +79,29 @@ class WindowsEvidence(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.parse(lines, status=101, cases=cases)
 
-    def test_workspace_writer_results_need_no_marker_and_hide_other_output(self):
-        log = self.parse(results(CASES) + ["private fixture details"], cases=CASES)
-        self.assertEqual(log.count("PASS "), 6)
-        self.assertNotIn("private fixture details", log)
+    def test_workspace_journal_outcomes_hide_other_output(self):
+        prefix = "fsx::windows_read::writer_tests::profile::journal::"
+        self.assertEqual(JOURNAL_PROBE, prefix + "windows_locked_append")
+        self.assertIn(prefix + "windows_torn_refusal", CASES)
+        self.assertIn(prefix + "windows_replaced_lock", CASES)
+        for marker, outcome in [(APPENDED, "OS acknowledgement only"), (UNSUPPORTED, "Qualification blocked")]:
+            with self.subTest(marker=marker):
+                lines = results(CASES) + ["successes:", "", JOURNAL, marker, "private fixture details"]
+                log = self.parse(lines, cases=CASES)
+                self.assertIn(marker + " " + outcome, log)
+                self.assertEqual(log.count("PASS "), 8)
+                self.assertNotIn("PASS " + JOURNAL_PROBE, log)
+                self.assertNotIn("private fixture details", log)
+
+    def test_journal_marker_requires_locked_append_and_exact_unique_result(self):
+        other = JOURNAL.replace("windows_locked_append", "windows_torn_refusal")
+        for evidence in ([], [JOURNAL], [APPENDED], [other, APPENDED], [JOURNAL, other, APPENDED],
+                         [JOURNAL, APPENDED, JOURNAL], [JOURNAL, APPENDED, APPENDED],
+                         [JOURNAL, APPENDED, other, UNSUPPORTED], [JOURNAL, APPENDED + " "],
+                         [JOURNAL, "x" + APPENDED], [JOURNAL, "RLQ_JOURNAL_FLUSH=ACCEPTED"],
+                         [JOURNAL, UNSUPPORTED + "_destination"], [JOURNAL, MARKER]):
+            with self.subTest(evidence=evidence), self.assertRaises(SystemExit):
+                self.parse(results(CASES) + evidence, cases=CASES)
 
 
 if __name__ == "__main__":

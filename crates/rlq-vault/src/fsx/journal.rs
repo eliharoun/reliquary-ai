@@ -4,6 +4,64 @@ use std::io::{ErrorKind, Read};
 
 const MAX_REPLAY_BYTES: u64 = 64 << 20;
 
+#[cfg(all(test, unix))]
+mod append_tests;
+
+/// The caller opens the month for read + append and retains the writer lock.
+/// Recheck the named objects around both syncs. After an ambiguous write,
+/// leave the evidence untouched for replay and never append a second time.
+#[cfg(any(unix, all(windows, test)))]
+pub(crate) fn append_checked(
+    file: &mut std::fs::File,
+    line: &str,
+    mut verify: impl FnMut(&std::fs::File) -> Result<(), Failure>,
+    sync_parent: impl FnOnce() -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    use std::io::{Seek, SeekFrom, Write};
+    let invalid = Failure::io(ErrorKind::InvalidData);
+    let body = line.strip_suffix('\n').ok_or(invalid)?;
+    if line.len() > super::JOURNAL_LINE_LIMIT || body.is_empty() || body.contains(['\r', '\n']) {
+        return Err(invalid);
+    }
+    // The append path accepts only the bounded canonical Event encoding.
+    // Reading old journals remains independent of this writer check.
+    let event: super::Event = serde_json::from_str(body).map_err(|_| invalid)?;
+    if event.line()? != line {
+        return Err(invalid);
+    }
+    verify(file)?;
+    let before = Stamp::read(file)?;
+    let end = before.len.checked_add(line.len() as u64).ok_or(invalid)?;
+    if before.len > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0];
+        file.read_exact(&mut last)?;
+        if last != [b'\n'] {
+            return Err(invalid);
+        }
+    }
+    verify(file)?;
+    if Stamp::read(file)? != before || file.write(line.as_bytes())? != line.len() {
+        return Err(invalid);
+    }
+    file.sync_all()?;
+    let written = Stamp::read(file)?;
+    if written.len != end {
+        return Err(invalid);
+    }
+    verify(file)?;
+    sync_parent()?;
+    verify(file)?;
+    file.seek(SeekFrom::Start(before.len))?;
+    let mut observed = vec![0; line.len()];
+    file.read_exact(&mut observed)?;
+    verify(file)?;
+    if observed != line.as_bytes() || Stamp::read(file)? != written {
+        return Err(invalid);
+    }
+    Ok(())
+}
+
 fn valid_month(month: &str) -> bool {
     month.len() == 7 && format!("{month}-01").parse::<jiff::civil::Date>().is_ok()
 }
@@ -91,7 +149,7 @@ fn check_budget(files: &[(String, Stamp)], events: u8) -> Result<(), Failure> {
         }
     }
     // Leave room for the bounded lines this operation still needs.
-    if remaining < u64::from(events) * 16384 {
+    if remaining < u64::from(events) * super::JOURNAL_LINE_LIMIT as u64 {
         return Err(Failure::io(ErrorKind::Unsupported));
     }
     if events != 0 && files.len() == 1024 {
