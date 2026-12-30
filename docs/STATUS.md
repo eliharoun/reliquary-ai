@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.5 • Measure both runner peaks against vault estimates during queued switching · 30 December 2026
+
+D791 An enabled history preference initially blocked the combined trial. Explicit no-history preview fixed it. Seven offline checks, two scheduler cases, held task spike and exit checks and generated A and B trial passed. Signed isolated Ollama queued SmolLM2 until Qwen2.5 exited. Peak resident bytes were 611844096 and 241188864 against 1571433312 and 1230349664 reserved respectively. Both replies mentioned Paris. Archives unchanged and provider stopped. Workspace 748 passed and 73 ignored. Native and cross Clippy, policy, language, schema, format, deny and diff passed. Production switching, hardware and gates pending.
+
 ## 4.6 • Keep terminal Ask questions out of shell history when prompt is omitted · 30 December 2026
 
 D790 Both disposable PTY suites passed omitted dry runs, echo suppression, Unicode editing, restored terminal settings, blank and Ctrl-C cancellation and refusal to accept a pasted second line as consent. Signed isolated Ollama returned the expected deterministic reply through hidden entry, then closed with unchanged weights. Chrome, gallery, CLI memory, workspace 746 passed and 73 ignored, native Clippy, CLI no-default checks for both Linux targets and Intel Mac, language, policy, schema, format, deny and diff passed. Run 52784627887 confirmed the previous LM Studio terminal listener test on Ubuntu x64 and arm64. Native Linux hidden entry, installed LM Studio, hardware and gates remain pending.

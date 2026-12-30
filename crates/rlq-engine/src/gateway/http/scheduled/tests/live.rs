@@ -22,6 +22,75 @@ const STEPS: [(&str, &str); 7] = [
 const QUESTION: &str = "What is the capital of France? Reply with just the city name.";
 
 const MAX_REPLY: usize = 16384;
+const QUEUE_CAPACITY: usize = 1;
+
+fn reservations(first: (&str, &str), second: (&str, &str)) -> io::Result<([Target; 2], u64)> {
+    let bytes = |raw: &str| {
+        if raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(io::ErrorKind::InvalidInput);
+        }
+        raw.parse::<u64>().map_err(|_| io::ErrorKind::InvalidInput)
+    };
+    let a = bytes(first.1)?;
+    let b = bytes(second.1)?;
+    let budget = a.max(b);
+    let combined = a.checked_add(b).ok_or(io::ErrorKind::InvalidInput)?;
+    if first.0 == second.0 || combined <= budget {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(([target(first.0, a), target(second.0, b)], budget))
+}
+
+#[test]
+fn live_reservations_require_positive_canonical_decimal_bytes() {
+    for bad in [
+        "",
+        "0",
+        "01",
+        "+1",
+        "-1",
+        " 1",
+        "1\n",
+        "1.0",
+        "1e3",
+        "1_000",
+        "18446744073709551616",
+    ] {
+        assert!(reservations(("a", bad), ("b", "1")).is_err());
+        assert!(reservations(("a", "1"), ("b", bad)).is_err());
+    }
+    assert!(reservations(("a", "18446744073709551615"), ("b", "1")).is_err());
+    assert!(reservations(("a", "1"), ("a", "2")).is_err());
+}
+
+#[test]
+fn live_reservations_contend_until_confirmed_stop() -> io::Result<()> {
+    for (a, b) in [(4096, 8192), (8192, 4096), (4096, 4096), (u64::MAX - 1, 1)] {
+        let ([first, second], budget) = reservations(("a", &a.to_string()), ("b", &b.to_string()))?;
+        assert_eq!((first.bytes, second.bytes, budget), (a, b, a.max(b)));
+        let request = |id, t: &Target| Request {
+            id,
+            content: t.content.clone(),
+            runtime: t.runtime.clone(),
+            context: t.context,
+            bytes: t.bytes,
+            parallelism: t.parallelism,
+        };
+        let now = Instant::now();
+        let mut pool = Pool::new(budget, QUEUE_CAPACITY);
+        assert_eq!(pool.submit(request(1, &first), now), Decision::Start);
+        assert!(pool.ready("a", 1));
+        assert_eq!(pool.submit(request(2, &second), now), Decision::Queued);
+        assert_eq!(pool.front(), Some(&request(2, &second)));
+        assert_eq!(pool.submit(request(3, &first), now), Decision::Unavailable);
+        pool.finish(1, now);
+        assert_eq!(pool.advance(now), Decision::Stop("a".into()));
+        assert_eq!(pool.advance(now), Decision::Queued);
+        assert!(pool.stopped("a"));
+        assert_eq!(pool.advance(now), Decision::Start);
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 enum Trial {
@@ -298,7 +367,11 @@ async fn trial(mode: Trial) -> io::Result<()> {
     };
     let first = model("RLQ_SWITCH_FIRST")?;
     let second = model("RLQ_SWITCH_SECOND")?;
-    assert_ne!(first, second);
+    let size = |key| std::env::var(key).map_err(|_| io::ErrorKind::InvalidInput);
+    let (targets, budget) = reservations(
+        (&first, &size("RLQ_SWITCH_FIRST_BYTES")?),
+        (&second, &size("RLQ_SWITCH_SECOND_BYTES")?),
+    )?;
     let bridge = Rc::new(Bridge::inherited(mode)?);
     let (release, receiver) = oneshot::channel();
     let supervisor = Service {
@@ -306,9 +379,10 @@ async fn trial(mode: Trial) -> io::Result<()> {
         bridge: bridge.clone(),
         release: RefCell::new(Some(receiver)),
     };
-    // One logical slot. This checks admission ordering, not actual RAM usage.
-    let targets = vec![target(&first, 1), target(&second, 1)];
-    let mut router = Router::bind(0, targets, 1, 1, None, supervisor).await?;
+    // Router::bind takes capacity in bytes before the queue length in requests.
+    // Each reservation fits alone. This tests admission, not actual RAM usage.
+    let mut router =
+        Router::bind(0, targets.into(), budget, QUEUE_CAPACITY, None, supervisor).await?;
     let key = router
         .private_key()
         .ok_or(io::ErrorKind::PermissionDenied)?

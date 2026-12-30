@@ -255,9 +255,23 @@ must revoke access, unload B and leave the saved files, provider store and
 profile unchanged.
 
 The test adapter exchanges fixed commands and single-token replies over a
-private socket. Its one-slot limit exercises scheduling under contention.
-It does not measure RAM, grant a client permission to load models, or
-qualify the production multi-model supervisor.
+private socket. Both switching trials reserve the minimum bytes from each
+model's offline fit estimate at 512 tokens. The test pool budget equals
+the larger reservation. Each model must fit alone, and the pair must
+exceed that budget. Reject unknown cache sizes, hypothetical devices and
+insufficient system memory. Before each load, repeat the local review,
+check the available memory and match the input digest to the gallery preview.
+
+For each runner, hold a macOS task reference through its last inventory
+check before unload. Read its lifetime peak resident bytes, including
+preload, and check the process identity at both observations. Report each
+peak alongside its reservation and fail the trial if either exceeds its
+reservation. The runners execute sequentially, so report the larger peak
+without summing them. These measurements exclude the provider service,
+other processes, separate GPU allocations and the unload operation. The
+scheduler enforces reservations. The peak check is retrospective and
+cannot enforce an operating system memory limit or qualify production
+switching. Run `python3 -B tests/switch_memory.py` for offline checks.
 
 #### Queue two public models
 

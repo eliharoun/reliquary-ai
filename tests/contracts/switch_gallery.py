@@ -126,7 +126,7 @@ class SwitchingGallery:
                               inquiry=result["inquiry"])
         return self._inquiry(result)
 
-    def load(self, model, item, *, context=512):
+    def load(self, model, item, *, context=512, expected_inputs=None):
         assert self.offer is None and self._inventory("/api/ps") == []
         pin, = self.state.glob(f"*-{identifier(model)}.pin")
         drive = identifier(pin.name.removesuffix(f"-{model}.pin"))
@@ -155,6 +155,8 @@ class SwitchingGallery:
         report = review["report"]
         provider = report["provider"]
         assert report["model_id"] == model and report["inputs"]["context"] == context
+        if expected_inputs is not None:
+            assert report["inputs"]["inputs_sha256"] == expected_inputs
         assert not report["history"] and not report["execution"]
         assert provider["weight_match"] and provider["tested_cli_version"] == "0.35.1"
         assert provider["weight_copy_bytes"] == 0 and not provider["import_approved"]
@@ -184,8 +186,10 @@ class SwitchingGallery:
         self.check()
         return answer
 
-    def unload(self):
+    def unload(self, *, before_unload=None):
         self.check()
+        if before_unload is not None:
+            before_unload()
         self._change(self.offer, "unload")
         self.offer = None
         assert self._inventory("/api/ps") == []

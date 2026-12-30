@@ -1,4 +1,5 @@
 """Opt-in two-client trial using the private Ollama service and pinned weights."""
+from contextlib import ExitStack
 from hashlib import file_digest
 import json
 import os
@@ -10,6 +11,7 @@ from uuid import UUID
 
 from contracts.live_ollama import BIN, RUNNER
 from contracts.switch_gallery import SwitchingGallery
+from contracts import runner_peak, switch_memory
 
 
 TRIAL = "gateway::http::scheduled::tests::live::two_loaded_models"
@@ -85,14 +87,23 @@ def exercise(root, vault, models, server, own, entries, *, public=False):
     own(server)
     assert not children(server)
     before = snapshot(roots)
+    observer = runner_peak.build(root)
+    plans = [switch_memory.review(root, vault, model) for model in (a, b)]
+    first_bytes, second_bytes = (plan[0] for plan in plans)
+    budget = max(first_bytes, second_bytes)
+    assert budget <= min(plan[1] for plan in plans)
+    peaks = []
+    identities = set()
     # Private full duplex pipe. The router can select only the exact next
     # operation. It never supplies prompts, addresses, paths or confirmations.
     control, child = socket.socketpair()
-    with control, child, SwitchingGallery(root, vault, models, server, own) as gallery:
+    with control, child, ExitStack() as observers, SwitchingGallery(root, vault, models, server, own) as gallery:
         control.settimeout(90)
         with subprocess.Popen(
             [binary, "--exact", trial, "--ignored", "--nocapture"], stdin=child, stdout=subprocess.PIPE,
-            env=dict(RLQ_SWITCH_FIRST=a, RLQ_SWITCH_SECOND=b), close_fds=True,
+            env=dict(RLQ_SWITCH_FIRST=a, RLQ_SWITCH_SECOND=b,
+                     RLQ_SWITCH_FIRST_BYTES=str(first_bytes),
+                     RLQ_SWITCH_SECOND_BYTES=str(second_bytes)), close_fds=True,
         ) as router:
             child.close()
             try:
@@ -110,8 +121,21 @@ def exercise(root, vault, models, server, own, entries, *, public=False):
                     reply = "OK"
                     if operation == b"START":
                         assert active is None and not children(server)
-                        gallery.load(*entries[position])
+                        assert position == len(peaks)
+                        model, item = entries[position]
+                        needed, available, digest = switch_memory.review(root, vault, model)
+                        assert budget <= available
+                        assert (needed, digest) == (plans[position][0], plans[position][2])
+                        own(server)
+                        assert not children(server)
+                        gallery.load(model, item, context=switch_memory.CONTEXT, expected_inputs=digest)
+                        own(server)
                         active = runner(server)
+                        initial, finish = observers.enter_context(runner_peak.observe(observer, active))
+                        identity = (active, *initial[2:])
+                        assert identity not in identities and runner(server) == active
+                        identities.add(identity)
+                        own(server)
                     elif operation == b"TURN":
                         assert runner(server) == active
                         if public:
@@ -130,8 +154,18 @@ def exercise(root, vault, models, server, own, entries, *, public=False):
                         gallery.check()
                     else:
                         assert operation == b"STOP" and runner(server) == active
-                        gallery.unload()
+                        # The held task includes preload in its lifetime high-water mark.
+                        # Stop sampling after the last inventory check, before unload.
+                        def record_peak():
+                            own(server)
+                            assert runner(server) == active and position == len(peaks)
+                            final = finish()
+                            assert runner(server) == active and identity == (active, *final[2:])
+                            peaks.append(final[1])
+
+                        gallery.unload(before_unload=record_peak)
                         exited(server, active)
+                        observers.close()
                         active = None
                     if public:
                         print("Verified", step.decode("ascii"), flush=True)
@@ -145,4 +179,10 @@ def exercise(root, vault, models, server, own, entries, *, public=False):
                     router.wait(timeout=5)
     own(server)
     assert not children(server) and snapshot(roots) == before
+    assert len(identities) == len(peaks) == 2
+    for slot, (peak, plan) in enumerate(zip(peaks, plans, strict=True)):
+        print("Slot", slot, "reserved bytes", plan[0], "runner peak RSS bytes", peak, flush=True)
+    print("Pool budget bytes", budget, "largest runner RSS bytes", max(peaks), flush=True)
+    if any(peak > plan[0] for peak, plan in zip(peaks, plans, strict=True)):
+        raise RuntimeError("Runner peak exceeded its model reservation")
     print("Both clients received verified replies, with confirmed runner exits and unchanged files", flush=True)
