@@ -14,11 +14,13 @@ These are requirements for executable tests and recorded evidence. They are not 
 
 ### Windows private files and locked journal appends • Task 1.4
 
+Use `--require-flush` for both qualification commands below. Routine CI omits this flag so it can check safe handling of unsupported flushes. Qualification requires both commands to exit successfully with all four flushes acknowledged across the two suites. These acknowledgements alone cannot establish power-loss durability or authorize production writes.
+
 Run these commands from a clean checkout on a Windows x64 host with a disposable local NTFS temporary folder and a standard user account. Use the locked dependencies already present in the offline cache.
 
 ```powershell
 cargo test --offline --locked -p rlq-vault --lib windows_acl
-python -B tests/windows_writer_evidence.py
+python -B tests/windows_writer_evidence.py --require-flush
 ```
 
 Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and fifteen named native tests, all passing with exit 0. The Python check requires each native test to report success exactly once. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
@@ -51,7 +53,7 @@ Prepare the compiler and dependency cache before disconnecting. Run from the rep
 rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
 cargo +1.100.1 fetch --locked --manifest-path tests/windows-promotion/Cargo.toml
 cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target x86_64-pc-windows-msvc --locked --config deny.toml check
-python -B tests/windows_writer_evidence.py --promotion
+python -B tests/windows_writer_evidence.py --promotion --require-flush
 ```
 
 Record the OS and filesystem, exit codes, seven portable results and sixteen named native checks including three directory flush observations. The portable tests cover exact owner and permission descriptors, destination review on both sides of authorization, the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.

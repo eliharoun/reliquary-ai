@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Require acknowledged Windows flushes for write qualification · 29 December 2026
+
+D713 All 11 synthetic evidence tests passed including rejection of all seven unsupported observations in qualification mode. Locked offline workspace build, policy, language after rebuilding the CLI, and diff checks passed. Native Windows trials, conditional replacement and durability remain pending.
+
 ## 2.9 • Guide offline drill follow-up in the gallery, CLI and saved report · 29 December 2026
 
 D712 Apple silicon passed 694 workspace tests with 68 ignored, 100 gallery tests, native duplicate-copy follow-up, CLI and native report export, cancellation and revisit, bundled client, diagnostic and standalone checks. Corrected the plain error stream and Back navigation in tests. Staged source passed locked offline workspace check and locale inventory. Locked build, formatting, Clippy including Linux vault, dependencies, policy, language, schema and diff checks passed. Full registry-format installation, real inference, hardware, Intel CI and gates remain pending.

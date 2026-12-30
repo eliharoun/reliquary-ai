@@ -87,7 +87,7 @@ def flush_outcome(lines, case):
     return marker.decode("ascii"), outcomes[marker]
 
 
-def check(output, status, cases=CASES):
+def check(output, status, cases=CASES, *, require_flush=False):
     # Only print fixed case names. Panic output may include host paths or ACLs.
     lines = output.splitlines()
     passed = status == 0
@@ -104,11 +104,16 @@ def check(output, status, cases=CASES):
     observations = [flush_outcome(lines, case) for case in PROBES if case in cases]
     for marker, outcome in observations:
         print(marker, outcome)
+    if require_flush and (not observations or any(
+            not marker.endswith("=accepted") for marker, _ in observations)):
+        raise SystemExit("Windows write qualification blocked by missing or unsupported flush")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--promotion", action="store_true")
+    parser.add_argument("--require-flush", action="store_true",
+                        help="Require OS acknowledgement for every flush in this suite")
     args = parser.parse_args()
     if sys.platform != "win32":
         raise SystemExit("Windows writer evidence requires a Windows runner")
@@ -124,4 +129,4 @@ if __name__ == "__main__":
          "--test-threads=1", "--show-output", *cases],
         capture_output=True, close_fds=True, timeout=900,
     )
-    check(trial.stdout, trial.returncode, cases)
+    check(trial.stdout, trial.returncode, cases, require_flush=args.require_flush)

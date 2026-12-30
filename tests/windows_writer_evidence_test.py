@@ -25,11 +25,30 @@ def results(cases):
 
 
 class WindowsEvidence(unittest.TestCase):
-    def parse(self, lines, status=0, cases=PROMOTION):
+    def parse(self, lines, status=0, cases=PROMOTION, require_flush=False):
         log = StringIO()
         with redirect_stdout(log):
-            check("\r\n".join(lines).encode(), status, cases)
+            check("\r\n".join(lines).encode(), status, cases, require_flush=require_flush)
         return log.getvalue()
+
+    def test_qualification_requires_every_flush_in_the_selected_suite(self):
+        for cases, evidence, failures in (
+            (CASES, [JOURNAL, APPENDED], [UNSUPPORTED]),
+            (PROMOTION, [HEADER, MARKER, RESTART, RECOVERED, METADATA, SYNCED],
+             [BLOCKED, "RLQ_DIRECTORY_FLUSH=unsupported_stage",
+              "RLQ_DIRECTORY_FLUSH=unsupported_destination", "RLQ_DIRECTORY_FLUSH=unsupported_source",
+              "RLQ_RECOVERY_FLUSH=unsupported_destination", "RLQ_RECOVERY_FLUSH=unsupported_source"]),
+        ):
+            lines = results(cases) + evidence
+            log = self.parse(lines, cases=cases, require_flush=True)
+            self.assertIn("Power-loss durability remains unverified", log)
+            for failure in failures:
+                with self.subTest(failure=failure):
+                    refused = lines.copy()
+                    refused[lines.index(failure.split("=")[0] + "=accepted")] = failure
+                    self.assertIn("Qualification blocked", self.parse(refused, cases=cases))
+                    with self.assertRaisesRegex(SystemExit, "unsupported flush"):
+                        self.parse(refused, cases=cases, require_flush=True)
 
     def test_supported_outcomes_are_scope_limited(self):
         self.assertEqual(sum(not case.startswith("windows::") for case in PROMOTION), 7)
