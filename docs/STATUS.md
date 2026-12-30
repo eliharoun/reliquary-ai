@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.1 • Pin the checkout action for verification and nightly parser tests · 30 December 2026
+
+D742 Confirmed the release tag by git ls-remote. YAML comparison against the previous commit verified all five job definitions change only the checkout reference. Shared D741 workspace and checks passed. Native Windows promotion job 163088290985 on 18f9a3e passed including directory, recovery and metadata flush acknowledgements. Power-loss durability and hosted verification of this workflow revision remain pending.
+
 ## 2.7 • Verify the native Qwen download through private chat and shutdown · 30 December 2026
 
 D741 On Apple silicon the initial trial passed native chat then stopped on missing Playwright resolution. After configuring the installed module and Chrome, the full trial passed with signed Ollama 0.35.1. SmolLM2 cancelled. Qwen saved and checked in the Mac window, independent hash, separate import, native answer, browser reset, CLI, scoped Ask, fresh window, unload, no history, intact original and private shutdown all passed. Workspace 716 passed with 70 ignored, gallery 107 passed. Mac build, resources, diagnostics, clients, portable recovery, formatting, Clippy, dependency, policy, language, schema and diff checks exited 0. D738 positive control remains blocked.
