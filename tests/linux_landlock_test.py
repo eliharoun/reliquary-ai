@@ -65,6 +65,31 @@ class LandlockTests(unittest.TestCase):
                 self.assertIn("PASS " + name, log.getvalue())
             self.assertEqual(log.getvalue().count("::warning::SKIPPED"), 2 - len(names))
 
+    def test_failure_diagnostics_are_fixed_and_redacted(self):
+        for output, label in [
+            (b'Error: "RLQ_LANDLOCK network-rules"\nError: "RLQ_LANDLOCK private"', "network-rules"),
+            (b"RLQ_LANDLOCK worker-result private", "missing exact evidence"),
+            (b'Error: "watcher launch: Permission denied /home/private"', "watcher launch"),
+            (b'Error: "watcher exited before handshake: exit status: 1"', "watcher handshake"),
+            (b'Error: "system file grants: /private/file"', "system file grants"),
+            (b'Error: "inherited descriptors: /private/file"', "descriptor inventory"),
+            (b'Error: Os { code: 13, kind: PermissionDenied, message: "private" }', "permission denied"),
+            (b'test fake ... FAILED', "fixture assertion"),
+            (b'running 0 tests', "missing case"),
+            (b'private', "missing exact evidence"),
+        ]:
+            log = io.StringIO()
+            with patch.object(subprocess, "run") as invoke, redirect_stdout(log):
+                invoke.side_effect = [
+                    subprocess.CompletedProcess([], 0, success(FILES)),
+                    subprocess.CompletedProcess([], 101, b"::warning::private", output),
+                ]
+                with self.assertRaisesRegex(SystemExit, NETWORK):
+                    checks.run(4)
+            self.assertIn("stage=" + label, log.getvalue())
+            self.assertNotIn("private", log.getvalue())
+            self.assertNotIn("::warning::", log.getvalue())
+
     def test_no_false_positive_or_hidden_failure(self):
         valid = success(FILES)
         for code, output in [

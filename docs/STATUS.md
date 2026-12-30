@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Isolate native Landlock CI and identify failed launch checks · 30 December 2026
+
+D754 Run 52704887953 passed Windows and both Ubuntu filesystem fixtures. Both Ubuntu ABI 8 watchers rejected launch with permission denied. The redaction test first failed without labels. Direct diagnostics violated output policy and were replaced by test-only failure context. Four portable tests, label round trips, YAML comparison by step name, both Linux cross-Clippy targets, 30 Mac socket cases, policy, schema, language, formatting and diff checks passed. Workspace 726 passed and 70 ignored. Dependency checks shared with D753. Native launch remains pending.
+
 ## 2.2 • Estimate the pinned Qwen3.5 hybrid cache and verify isolated Mac chats · 30 December 2026
 
 D753 The initial profile test failed before implementation. Verified the 24-layer GGUF structure against llama.cpp b11232 and exact public SHA-256. Native gallery download and offline review, CLI estimates at 512, 513 and 8192 tokens, signed sandboxed Ollama 0.35.1 import and correct answer at 512 tokens, two fresh chats, separate copy verification, unload and no-history checks passed. The test vault was removed. Workspace 726 passed and 70 ignored. Fit integration, Mac build, 109 Node tests, portable verification, policy, language, schema, Clippy, formatting, dependency and diff checks passed. No automatic helper qualification or gate claimed. Both prior Ubuntu jobs failed their native Landlock step and need investigation.

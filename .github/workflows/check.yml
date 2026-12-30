@@ -3,6 +3,24 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  # Run independently so a fixture failure has its own immediately
+  # accessible logs, even while the long workspace suite is running.
+  linux-landlock:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+      - run: cargo fetch --locked
+      - name: Check native Linux Landlock filesystem and supervised launch fixtures
+        run: |
+          python3 -B tests/linux_landlock_test.py
+          python3 -B tests/linux_landlock.py
   workspace:
     strategy:
       fail-fast: false
@@ -48,11 +66,6 @@ jobs:
       - name: Check isolated network controls and private sockets
         if: ${{ runner.os == 'macOS' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -B tests/isolation.py
-      - name: Check native Linux Landlock filesystem and supervised launch fixtures
-        if: ${{ runner.os == 'Linux' && !cancelled() && steps.workspace_build.outcome == 'success' }}
-        run: |
-          python3 -B tests/linux_landlock_test.py
-          python3 -B tests/linux_landlock.py
       - name: Check private Homebrew formula generation
         if: ${{ runner.os == 'macOS' && !cancelled() && steps.workspace_build.outcome == 'success' }}
         run: python3 -B tests/homebrew.py

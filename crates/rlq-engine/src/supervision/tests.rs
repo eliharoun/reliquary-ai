@@ -4,6 +4,18 @@ use rlq_vault::fsx::Directory;
 use std::{env, fs, io::Write, path::Path, process::Stdio};
 
 type Test = Result<(), Box<dyn std::error::Error>>;
+
+// Each launch runs in its own watcher process. Keep the last fixed label
+// across its spawning thread without opening a channel to the child.
+#[cfg(target_os = "linux")]
+static PHASE: std::sync::Mutex<&'static str> = std::sync::Mutex::new("preflight");
+#[cfg(target_os = "linux")]
+pub(super) fn landlock_phase(label: &'static str) {
+    if let Ok(mut phase) = PHASE.lock() {
+        *phase = label;
+    }
+}
+
 fn fixture(name: &str) -> io::Result<Command> {
     let mut cmd = Command::new(env::current_exe()?);
     cmd.env_clear().args([
@@ -255,9 +267,15 @@ fn watcher() -> Test {
     standard_descriptors().map_err(|e| format!("inherited descriptors: {e}"))?;
     #[cfg(target_os = "linux")]
     linux_files::Policy::system().map_err(|e| format!("system file grants: {e}"))?;
-    let mut job = watcher
-        .spawn(spec)
-        .map_err(|e| format!("watcher launch: {e}"))?;
+    let mut job = watcher.spawn(spec).map_err(|e| {
+        #[cfg(target_os = "linux")]
+        if Path::new("landlock").exists()
+            && let Ok(phase) = PHASE.lock()
+        {
+            return format!("RLQ_LANDLOCK {phase}");
+        }
+        format!("watcher launch: {e}")
+    })?;
     #[cfg(target_os = "linux")]
     if Path::new("landlock").exists() {
         use crate::isolation::{Coverage, Method, Protection};

@@ -154,6 +154,11 @@ fn worker_requires_exactly_four_high_ports() -> io::Result<()> {
     Ok(())
 }
 
+// The fixture worker has no output channels. Use only failure codes
+// outside the six accepted observations. Production always returns 1.
+#[cfg(all(test, target_os = "linux"))]
+static FAILED_CHECK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(111);
+
 fn restricted() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
@@ -161,7 +166,11 @@ fn restricted() -> io::Result<()> {
         if !rustix::thread::no_new_privs()? {
             return refuse();
         }
+        #[cfg(test)]
+        FAILED_CHECK.store(112, std::sync::atomic::Ordering::Relaxed);
         Directory::restricted_worker_controls().map_err(|e| e.0)?;
+        #[cfg(test)]
+        FAILED_CHECK.store(113, std::sync::atomic::Ordering::Relaxed);
         let mut listing = std::fs::read_dir(".")?;
         if !matches!(listing.next().transpose()?, Some(entry) if entry.file_name()==ProbeSocket::NAME)
             || listing.next().is_some()
@@ -174,6 +183,8 @@ fn restricted() -> io::Result<()> {
         }
         let channel = std::fs::metadata("/dev/fd/0")?.file_type();
         if channel.is_socket() {
+            #[cfg(test)]
+            FAILED_CHECK.store(114, std::sync::atomic::Ordering::Relaxed);
             return linux::landlock_worker();
         }
         if !channel.is_fifo() {
@@ -215,6 +226,9 @@ fn restricted() -> io::Result<()> {
 #[doc(hidden)]
 pub fn network_probe_exit() -> u8 {
     if restricted().is_err() {
+        #[cfg(all(test, target_os = "linux"))]
+        return FAILED_CHECK.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(all(test, target_os = "linux")))]
         return 1;
     }
     #[cfg(target_os = "macos")]
@@ -356,9 +370,13 @@ fn exercise(
         false,
         || watcher.check(),
     );
+    #[cfg(all(test, target_os = "linux"))]
+    super::tests::landlock_phase("worker-path");
     #[cfg(target_os = "linux")]
     let worker =
         rlq_vault::fsx::trusted_worker_path().map_err(|_| io::ErrorKind::PermissionDenied)?;
+    #[cfg(all(test, target_os = "linux"))]
+    super::tests::landlock_phase("file-controls");
     #[cfg(target_os = "linux")]
     let (keys, mut write_control, mut read_control) = {
         let dir = Directory::absolute(key.parent().ok_or(io::ErrorKind::PermissionDenied)?)
@@ -375,6 +393,8 @@ fn exercise(
         linux::inventory(&dir, key, control.name(), read.name())?;
         (dir, control, read)
     };
+    #[cfg(all(test, target_os = "linux"))]
+    super::tests::landlock_phase("worker-policy");
     #[cfg(target_os = "linux")]
     let policy = linux_files::Policy::worker(
         &worker,
@@ -394,6 +414,8 @@ fn exercise(
         #[cfg(not(test))]
         cmd.arg("--runtime-network-probe");
     }
+    #[cfg(all(test, target_os = "linux"))]
+    super::tests::landlock_phase("socket-controls");
     let mut controls = Vec::new();
     let mut request = Vec::new();
     for host in HOSTS {
@@ -457,6 +479,8 @@ fn exercise(
     }
     #[cfg(target_os = "macos")]
     let (mut child, method) = (cmd.spawn()?, Method::MacSandbox);
+    #[cfg(all(test, target_os = "linux"))]
+    super::tests::landlock_phase("worker-spawn");
     #[cfg(target_os = "linux")]
     let (mut child, method, channel) =
         linux::start_worker(cmd, boundary.as_ref(), expected, &policy)?;
@@ -481,6 +505,8 @@ fn exercise(
                     Ok(())
                 })?;
             }
+            #[cfg(test)]
+            super::tests::landlock_phase("worker-identity");
             linux::wait_for_worker(&mut child, watcher, start)?;
             if let Some(ns) = &boundary {
                 ns.verify(pid)?;
@@ -525,6 +551,21 @@ fn exercise(
         let _ = child.kill();
         child.wait()?;
     }
+    #[cfg(all(test, target_os = "linux"))]
+    if let Ok(result) = &status {
+        let label = match result.code() {
+            Some(111) => "worker-descriptors",
+            Some(112) => "worker-controls",
+            Some(113) => "worker-directory",
+            Some(114) => "worker-peer",
+            Some(115) => "worker-request",
+            Some(116) => "worker-tcp",
+            Some(117) => "worker-udp",
+            Some(1) => "worker-ipc",
+            _ => "worker-result",
+        };
+        super::tests::landlock_phase(label);
+    }
     #[cfg(target_os = "linux")]
     let (unrelated_ipc, resolver_result) = linux::observation(status?.code(), connected)?;
     #[cfg(target_os = "macos")]
@@ -537,6 +578,8 @@ fn exercise(
     {
         return refuse();
     }
+    #[cfg(all(test, target_os = "linux"))]
+    super::tests::landlock_phase("socket-observation");
     for control in controls {
         control.finish(udp)?;
     }
@@ -555,6 +598,8 @@ fn exercise(
     if let Some(files) = files {
         files.finish()?;
     }
+    #[cfg(all(test, target_os = "linux"))]
+    super::tests::landlock_phase("probe-cleanup");
     ipc.finish().map_err(|e| e.0)?;
     #[cfg(target_os = "linux")]
     {
@@ -566,6 +611,8 @@ fn exercise(
         read_control.remove().map_err(|e| e.0)?;
         write_control.remove().map_err(|e| e.0)?;
     }
+    #[cfg(all(test, target_os = "linux"))]
+    super::tests::landlock_phase("server-review");
     Ok(Evidence {
         #[cfg(target_os = "macos")]
         resolver_socket: Coverage::Blocked,

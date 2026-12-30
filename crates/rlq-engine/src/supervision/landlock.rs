@@ -232,11 +232,17 @@ pub(super) fn spawn(
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .spawn_scoped(scope, move || {
+                #[cfg(test)]
+                super::tests::landlock_phase("file-rules");
                 file_policy(&work, policy, false)?;
+                #[cfg(test)]
+                super::tests::landlock_phase("network-rules");
                 let method = restrict()?;
                 if expected.is_some_and(|m| m != &method) {
                     return Err(DENY.into());
                 }
+                #[cfg(test)]
+                super::tests::landlock_phase("child-exec");
                 Ok((cmd.spawn()?, method))
             })?
             .join()

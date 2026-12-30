@@ -41,6 +41,35 @@ def kernel_abi():
     raise RuntimeError(f"Cannot establish Landlock ABI (result {result}, errno {error})")
 
 
+def failure_stage(output):
+    # Nested watcher errors travel on stderr and libtest captures the
+    # parent on stdout. Never emit paths, panic payloads or CI commands.
+    stages = {b"preflight", b"worker-path", b"file-controls", b"worker-policy", b"socket-controls",
+              b"worker-spawn", b"file-rules", b"network-rules", b"child-exec",
+              b"worker-identity", b"worker-result", b"worker-descriptors", b"worker-controls",
+              b"worker-directory", b"worker-peer", b"worker-request", b"worker-tcp", b"worker-udp",
+              b"worker-ipc", b"socket-observation", b"probe-cleanup", b"server-review"}
+    for line in reversed(output.splitlines()):
+        stage = line.removeprefix(b'Error: "RLQ_LANDLOCK ').removesuffix(b'"')
+        if line.startswith(b'Error: "RLQ_LANDLOCK ') and line.endswith(b'"') and stage in stages:
+            return stage.decode("ascii")
+    for marker, label in (
+        (b"inherited descriptors:", "descriptor inventory"),
+        (b"system file grants:", "system file grants"),
+        (b"watcher launch:", "watcher launch"),
+        (b"watcher exited before handshake:", "watcher handshake"),
+        (b"watcher failed for landlock", "watcher shutdown"),
+        (b"PermissionDenied", "permission denied"),
+        (b"TimedOut", "timeout"),
+        (b"... FAILED", "fixture assertion"),
+        (b"running 0 tests", "missing case"),
+        (b"could not compile", "compilation"),
+    ):
+        if marker in output:
+            return label
+    return "missing exact evidence"
+
+
 def run(abi):
     print(f"Landlock ABI {abi}" if abi else "Kernel Landlock unavailable", flush=True)
     failed = []
@@ -54,7 +83,7 @@ def run(abi):
             ["cargo", "test", "--offline", "--locked", "-p", "rlq-engine",
              "--features", "gateway-http", "--lib", "--", "--ignored", "--exact",
              name, "--test-threads=1", "--color=never"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, close_fds=True, timeout=600,
+            stdin=subprocess.DEVNULL, capture_output=True, close_fds=True, timeout=600,
         )
         lines = trial.stdout.splitlines()
         cases = [line for line in lines if line.startswith(b"test ") and not line.startswith(b"test result:")]
@@ -64,8 +93,9 @@ def run(abi):
                 or len(summaries) != 1
                 or not summaries[0].startswith(b"test result: ok. 1 passed; 0 failed; 0 ignored;")):
             failed.append(name)
+            stage = failure_stage((trial.stderr or b"") + b"\n" + trial.stdout)
             print(f"::error::{name} failed or missing exact execution evidence "
-                  f"(Cargo exit {trial.returncode})", flush=True)
+                  f"(Cargo exit {trial.returncode}, stage={stage})", flush=True)
         else:
             print(f"PASS {name}", flush=True)
     if failed:

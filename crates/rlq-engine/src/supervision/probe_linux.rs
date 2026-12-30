@@ -168,6 +168,10 @@ fn sibling_outcome_requires_matching_watcher_observation() -> io::Result<()> {
         assert!(observation(Some(code), true).is_err());
         assert!(observation(Some(code + 1), false).is_err());
     }
+    for code in 111..=117 {
+        assert!(observation(Some(code), false).is_err());
+        assert!(observation(Some(code), true).is_err());
+    }
     for invalid in [
         None,
         Some(0),
@@ -265,6 +269,8 @@ pub(super) fn landlock_worker() -> io::Result<()> {
         return refuse();
     }
     namespace::native::require_user()?;
+    #[cfg(test)]
+    FAILED_CHECK.store(115, std::sync::atomic::Ordering::Relaxed);
     let mut pipe = input.lock();
     let mut mode = [0u8; 1];
     pipe.read_exact(&mut mode)?;
@@ -275,11 +281,15 @@ pub(super) fn landlock_worker() -> io::Result<()> {
     };
     let [tcp4, udp4, tcp6, udp6] = read_ports(pipe)?;
     for (host, (tcp, udp)) in HOSTS.into_iter().zip([(tcp4, udp4), (tcp6, udp6)]) {
+        #[cfg(test)]
+        FAILED_CHECK.store(116, std::sync::atomic::Ordering::Relaxed);
         if !matches!(TcpListener::bind((host,0)),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
             || !matches!(TcpStream::connect_timeout(&SocketAddr::new(host,tcp),LIMIT),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
         {
             return refuse();
         }
+        #[cfg(test)]
+        FAILED_CHECK.store(117, std::sync::atomic::Ordering::Relaxed);
         if udp_blocked {
             if !matches!(UdpSocket::bind((host,0)),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)
                 || !matches!(send_udp(SocketAddr::new(host,udp)),Err(e) if e.kind()==io::ErrorKind::PermissionDenied)

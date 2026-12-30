@@ -1233,6 +1233,13 @@ fixtures cannot establish strict namespace isolation or qualify a release.
 Run `python3 -B tests/linux_landlock_test.py` on any development host
 to check the selection and result parsing separately.
 
+The independent `linux-landlock` jobs report the last observed check on failure.
+A label locates the last checkpoint reached and does not establish the cause.
+The fixture uses private exit codes 111–117 for worker failures. None can
+count as a successful observation. Only fixed labels reach CI annotations.
+Reproduce locally on the same architecture and ABI to examine detailed errors
+without publishing raw subprocess output.
+
 The private watcher accepts a separate limited-isolation selection. Never retry a failed namespace launch automatically. Never choose this path for a strict request. The public launcher and owner approval flow remain pending. The method names in the action schema distinguish `landlock_tcp` from `landlock_tcp_udp`. Both are at most partial. These network rules do not confine files, all network protocols or local service access.
 
 Use [Landlock network rights](https://docs.kernel.org/userspace-api/landlock.html) through the Linux-only [landlock 0.4.8 crate](https://docs.rs/landlock/0.4.8/landlock/enum.AccessNet.html). Apply restrictions on a fresh spawning thread for each process. Keep the watcher available for unrestricted controls. Require all TCP bind and connect rights with an empty allow list. Require a second complete UDP bind and send layer where supported. Accept its absence only on effective ABIs 4 through 9. Reject partial rule application, inconsistent kernel reports, errors and any difference between the worker and server method. Check no-new-privileges on the spawning thread and during supervision. This property cannot establish network isolation by itself.
