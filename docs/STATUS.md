@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Exercise owner-only Windows inheritance before the first file write · 29 December 2026
+
+D684 Added a portable descriptor test, three Windows-only trials and native commands in ACCEPTANCE.md. Fixed an initial SID type error. Apple silicon workspace passed 631 tests with 66 ignored. Formatting, Clippy, policy, schema, language, diff, workspace and Windows dependency checks passed. Windows MSVC cross-Clippy passed for vault and offline CLI. Verified the library is absent from the production dependency tree. Native Windows permissions, secure profile creation, no-replace promotion and durability remain unproven. Gates remain open.
+
 ## 1.4 • Reject Windows short aliases when checking for missing vault entries · 29 December 2026
 
 D683 Passed three portable spelling and absence tests, workspace (630 passed, 66 ignored), format, Clippy, dependency, language, schema, policy and diff checks on Apple silicon. Windows MSVC vault and offline CLI cross-Clippy passed including two Windows-only tests for conflicting names, intervening creation and actual 8.3 aliases where assigned. Native Windows execution is pending. No production write permission enabled.

@@ -12,6 +12,23 @@ These are requirements for executable tests and recorded evidence. They are not 
 
 ## Stage 1 • Required cases
 
+### Windows private file creation • Task 1.4
+
+Run these commands from a clean checkout on a Windows x64 host with a disposable local NTFS temporary folder and a standard user account. Use the locked dependencies already present in the offline cache.
+
+```powershell
+cargo test --offline --locked -p rlq-vault --lib windows_acl
+cargo test --offline --locked -p rlq-vault --lib windows_read::writer_tests::private
+```
+
+Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and three native tests, all passing with exit 0. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
+
+- Check that the exclusive empty file inherits the single user grant before writing the disposable byte. Check both the original and reopened handles after syncing.
+- Changing the parent to disable inheritance, add a second grant or accept inheritance from above must stop creation with no new file.
+- Changing the empty file’s permissions must invalidate both handle checks even when the identity and length stay unchanged.
+
+These tests prepare only empty disposable directories and use no signing key. A successful run covers the permission primitives. Production qualification still requires protected profile creation, stable ancestor checks, replacement and promotion tests, durable readback, and interruption trials on supported media.
+
 ### Codec and recovery
 
 Start each row from fresh fixtures. “Wipe” overwrites existing data bytes with zeroes without changing length. Use nonzero deterministic test bytes. For refusal assert the entire sealed directory matches its damaged pre-check snapshot. Include independent file comparisons in addition to internal status.

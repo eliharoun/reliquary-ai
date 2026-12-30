@@ -33,3 +33,6 @@ fs_at = "=0.2.1"
 winapi-util = "0.1.11"
 sysinfo = { version = "0.40", default-features = false, features = ["disk"] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-permissions = "=0.2.4"

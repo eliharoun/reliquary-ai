@@ -250,6 +250,8 @@ mod tests;
 mod directory;
 #[cfg(unix)]
 pub use directory::*;
+#[cfg(test)]
+mod windows_acl;
 #[cfg(any(test, windows))]
 mod windows_path;
 

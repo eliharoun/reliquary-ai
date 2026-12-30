@@ -1,5 +1,5 @@
 //! Windows-only primitive checks with disposable, non-secret bytes. They
-//! provide no ACL, promotion, directory durability or production write grant.
+//! provide no production write grant, promotion or directory durability.
 use super::*;
 use std::{
     fs::{self, TryLockError},
@@ -259,4 +259,55 @@ fn windows_resolvable_dos_aliases_are_not_absent() -> Result<()> {
         assert!(dir.child(folder)?.entries()?.is_empty());
         Ok(())
     })
+}
+
+mod private;
+
+fn private_access(handle: &File, scope: crate::fsx::windows_acl::Scope) -> Result<()> {
+    use windows_permissions::{
+        constants::{SeObjectType::SE_FILE_OBJECT, SecurityInformation as Security},
+        utilities::current_process_sid,
+        wrappers::{
+            ConvertSecurityDescriptorToStringSecurityDescriptor, ConvertSidToStringSid,
+            GetSecurityInfo,
+        },
+    };
+    let user = current_process_sid()?;
+    let sid = ConvertSidToStringSid(&user)?
+        .into_string()
+        .map_err(|_| BAD)?;
+    let selection = Security::Owner | Security::Dacl;
+    let descriptor = GetSecurityInfo(handle, SE_FILE_OBJECT, selection)?;
+    // Inspect the entire owner and DACL. Never dereference a DACL obtained
+    // from disk, including a descriptor with a present but NULL DACL.
+    let rendered = ConvertSecurityDescriptorToStringSecurityDescriptor(&descriptor, selection)?
+        .into_string()
+        .map_err(|_| BAD)?;
+    if !crate::fsx::windows_acl::matches_owner(&sid, &rendered, scope) {
+        return Err(Failure::io(io::ErrorKind::PermissionDenied));
+    }
+    Ok(())
+}
+
+fn private_parent(parent: &File) -> Result<()> {
+    info(parent, true)?;
+    private_access(parent, crate::fsx::windows_acl::Scope::Parent)
+}
+
+fn private_file(file: &File) -> Result<()> {
+    info(file, false)?;
+    private_access(file, crate::fsx::windows_acl::Scope::File)
+}
+
+fn private_create(parent: &Directory, name: &str) -> Result<File> {
+    parent.check_chain()?;
+    private_parent(&parent.file)?;
+    let file = exclusive(parent, name)?;
+    private_file(&file)?;
+    private_parent(&parent.file)?;
+    recheck(parent, name, &file)?;
+    if Stamp::read(&file)?.len != 0 {
+        return Err(BAD);
+    }
+    Ok(file)
 }
