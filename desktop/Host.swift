@@ -1340,6 +1340,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   @MainActor @objc private func copyRecoveryFiles(_ sender: NSMenuItem) {
     if let labels = recoveryLabels { recoveryCopy.present(labels) }
   }
+  @MainActor @objc private func verifyRecoveryFiles(_ sender: NSMenuItem) {
+    guard let labels = recoveryLabels, window.attachedSheet == nil else { return }
+    recoveryCopy.verifySelection(labels, window: window)
+  }
   #endif
   func start() throws {
     struct MenuLabels: Decodable {
@@ -1374,6 +1378,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       recoveryLabels = copyLabels
       appMenu.addItem(
         withTitle: copyLabels.recoveryCopyMenu, action: #selector(copyRecoveryFiles(_:)),
+        keyEquivalent: "").target = self
+      appMenu.addItem(
+        withTitle: copyLabels.recoveryVerifyMenu, action: #selector(verifyRecoveryFiles(_:)),
         keyEquivalent: "").target = self
     }
     #endif

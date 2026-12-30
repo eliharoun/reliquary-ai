@@ -25,7 +25,9 @@ These are local builds without a distribution signature or notarization. Keep ma
 
 ## Save the recovery files
 
-Choose **Reliquary AI → Copy Recovery Files…** and record the utility’s full SHA-256 somewhere independent, such as on paper. Click **Copy Files** to put references to `rlq-recover` and its offline guide, `recovery.txt`, on the clipboard. In Finder, open a new empty folder on a separate healthy drive and press **Command-V**. Wait for both files to finish copying, then [verify the pasted utility](../docs/guides/RECOVERY.md#keep-a-copy-from-the-mac-app) against the hash you recorded. These files come from your local build and carry no recovery kit signature.
+Choose **Reliquary AI → Copy Recovery Files…** and record the utility’s full SHA-256 somewhere independent, such as on paper. Click **Copy Files** to put references to `rlq-recover` and its offline guide, `recovery.txt`, on the clipboard. In Finder, open a new empty folder on a separate healthy drive and press **Command-V**.
+
+Once both files finish copying, choose **Reliquary AI → Verify Recovery Files…** and select that folder. The app checks both files against this build without launching either one. Use the same trusted build that supplied the files. Older copies and drives that lack Unix permissions may fail verification. [Check the permissions and independently verify the utility’s SHA-256](../docs/guides/RECOVERY.md#keep-a-copy-from-the-mac-app) before use. These files carry no recovery kit signature.
 
 ## Use the gallery
 

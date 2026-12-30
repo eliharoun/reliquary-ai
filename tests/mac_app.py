@@ -46,6 +46,7 @@ def check_bundle(app, work):
     labels = json.loads((resources / "locales/en/gallery.json").read_bytes())
     assert labels["brand"] == "Reliquary AI"
     assert labels["recoveryCopyMenu"] == "Copy Recovery Files…"
+    assert labels["recoveryVerifyMenu"] == "Verify Recovery Files…"
     assert labels["recoveryCopyConfirm"] == "Copy Files"
     assert (resources / "locales/en/recovery.txt").read_bytes() == (REPO / "locales/en/recovery.txt").read_bytes()
     for source in (REPO / "desktop").glob("*.mjs"):
@@ -245,14 +246,6 @@ def recover_detached(tool, app, work, sealed, proof, digest):
 
 
 def trial(home):
-    # Use a unique private pasteboard, never the user's general clipboard.
-    with tempfile.TemporaryDirectory(dir=home) as tmp:
-        driver = Path(tmp) / "copy-test"
-        subprocess.run(
-            ["swiftc", "-module-cache-path", "target/swift-cache", "desktop/RecoveryCopy.swift",
-             "tests/RecoveryCopyTest.swift", "-o", driver], cwd=REPO, check=True, timeout=180,
-        )
-        subprocess.run([driver, tmp], check=True, timeout=30)
     apps = home / "Applications"
     apps.mkdir(mode=0o700)
     app = apps / APP
@@ -324,6 +317,16 @@ def trial(home):
 
     check_recovery_resources(moved, work)
     tool = retain_recovery(home, moved)
+    # Use a unique private pasteboard, never the user's general clipboard.
+    with tempfile.TemporaryDirectory(dir=home) as tmp:
+        driver = Path(tmp) / "copy-test"
+        subprocess.run(
+            ["swiftc", "-module-cache-path", "target/swift-cache", "desktop/RecoveryCopy.swift",
+             "tests/RecoveryCopyTest.swift", "-o", driver], cwd=REPO, check=True, timeout=180,
+        )
+        digests = [before[Path(name)][-1].hex() for name in (
+            "Contents/MacOS/rlq-recover", "Contents/Resources/locales/en/recovery.txt")]
+        subprocess.run([driver, tmp, tool.parent, *digests], check=True, timeout=30)
 
     # A damaged bundle must fail its resource check even when launched
     # from the checkout where the missing resource is available.

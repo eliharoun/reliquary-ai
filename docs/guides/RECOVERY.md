@@ -219,7 +219,10 @@ If you [installed the Mac app from source](../../desktop/README.md#install-and-u
 
 1. In a trusted installation, choose **Reliquary AI → Copy Recovery Files…**. Record the full SHA-256 of `rlq-recover` separately from both copies, for example on paper.
 2. Click **Copy Files**. This places two file references on the clipboard. In Finder, open a fresh empty folder on a separate healthy drive and press **Command-V**. Wait for both `rlq-recover` and `recovery.txt` to finish copying.
-3. In Terminal, type `shasum -a 256` followed by a space. Drag the pasted `rlq-recover` from Finder into Terminal and press Return. Compare the entire hash with your record. If it differs, do not run the copy.
+3. Choose **Reliquary AI → Verify Recovery Files…** and select the folder containing both files. The app compares `rlq-recover` and `recovery.txt` with this build without launching either file.
+4. Independently check the utility. In Terminal, type `shasum -a 256` followed by a space. Drag the pasted `rlq-recover` from Finder into Terminal and press Return. Compare the entire hash with your record. If it differs, do not run the copy.
+
+**If verification fails**, keep the originals. Use the trusted build that supplied the files, since a newer build may have different contents. Your account must own both files. Neither may be a symbolic or hard link or allow group or other users to write. The owner must be able to execute `rlq-recover`, and `recovery.txt` must have no execute permissions. If your drive cannot preserve Unix permissions, try a fresh copy on a drive that supports them.
 
 **Using Terminal**
 
