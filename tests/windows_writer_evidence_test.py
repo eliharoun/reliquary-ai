@@ -91,9 +91,15 @@ class WindowsEvidence(unittest.TestCase):
                 lines = results(CASES) + ["successes:", "", JOURNAL, marker, "private fixture details"]
                 log = self.parse(lines, cases=CASES)
                 self.assertIn(marker + " " + outcome, log)
-                self.assertEqual(log.count("PASS "), 11)
+                self.assertEqual(log.count("PASS "), 14)
                 self.assertNotIn("PASS " + JOURNAL_PROBE, log)
                 self.assertNotIn("private fixture details", log)
+
+    def test_workspace_requires_all_metadata_tests(self):
+        prefix = "fsx::windows_read::writer_tests::profile::metadata::"
+        for name in ("windows_metadata_private_staging", "windows_metadata_changed_bytes",
+                     "windows_metadata_substituted_name"):
+            self.assertIn(prefix + name, CASES)
 
     def test_contender_output_cannot_replace_lock_lifetime_result(self):
         prefix = "fsx::windows_read::writer_tests::"

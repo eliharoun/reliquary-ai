@@ -365,6 +365,67 @@ fn write_control_is_disposable_and_refuses_substitution() -> Result<(), Box<dyn 
 
 #[cfg(unix)]
 #[test]
+fn install_guarded_checks_synced_bytes_on_both_sides_of_authorization() -> Result<(), Failure> {
+    use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt};
+    for during_authorization in [false, true] {
+        let root = std::env::temp_dir().join(temporary()?);
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        let dir = File::open(&root)?;
+        create(&dir, Record::State, b"original")?;
+        let path = root.join("state.json");
+        let original = fs::metadata(&path)?;
+        let payload = vec![b'a'; 8193];
+        let change = || -> Result<(), Failure> {
+            let tmp = fs::read_dir(&root)?
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .find(|name| name.extension().is_some_and(|ext| ext == "tmp"))
+                .ok_or(Failure::io(io::ErrorKind::NotFound))?;
+            assert_eq!(fs::read(&tmp)?, payload);
+            let file = fs::OpenOptions::new().write(true).open(&tmp)?;
+            // Keep the inode and length, changing only the last readback chunk.
+            file.write_all_at(b"b", 8192)?;
+            assert_eq!(file.metadata()?.len(), payload.len() as u64);
+            assert_ne!(fs::read(tmp)?, payload);
+            Ok(())
+        };
+        let mut authorized = false;
+        let mut synced = false;
+        let result = install_guarded(
+            &dir,
+            "state.json",
+            &payload,
+            true,
+            |step| {
+                assert!(!matches!(step, Step::Renamed | Step::ParentSynced));
+                if step == Step::Synced {
+                    synced = true;
+                    if !during_authorization {
+                        assert!(change().is_ok());
+                    }
+                }
+            },
+            || {
+                authorized = true;
+                if during_authorization {
+                    assert!(change().is_ok());
+                }
+                Ok(())
+            },
+        );
+        assert!(synced);
+        assert!(result.is_err());
+        assert_eq!(fs::metadata(&path)?.ino(), original.ino());
+        assert_eq!(fs::read(&path)?, b"original");
+        assert_eq!(fs::read_dir(&root)?.count(), 1);
+        fs::remove_dir_all(root)?;
+        assert_eq!(authorized, during_authorization);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn r02_metadata_refuses_stale_target_and_changed_sibling() -> Result<(), Box<dyn std::error::Error>>
 {
     use std::os::unix::fs::DirBuilderExt;

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Verify staged metadata before and after final authorization · 29 December 2026
+
+D699 Reproduced premature authorization after changing the last byte of a synced sibling. Two sandbox socket checks also returned permission errors. All 20 focused filesystem tests passed with local sockets available. Apple silicon passed 677 workspace tests with 68 ignored. Locked build, formatting, Clippy, Linux and Windows MSVC vault cross-Clippy, eight synthetic evidence groups, dependency, policy, schema, language and diff checks exited 0. Windows CI now requires fifteen writer tests. Native Windows staging, publication, physical durability and gates remain pending.
+
 ## 1.4 • Bind writer authority to the recorded lock acquisition · 29 December 2026
 
 D698 Reproduced acceptance of a same-length owner replacement on the same inode before journal append. Apple silicon passed 676 workspace tests with 68 ignored, five focused transaction tests, the readback regression, locked build, formatting, Clippy, dependency, policy, schema, language and diff checks. Linux and Windows MSVC vault cross-Clippy and seven synthetic Windows evidence tests passed. Native Windows contention, flush behaviour, physical durability and acceptance gates remain pending.

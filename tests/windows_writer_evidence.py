@@ -17,6 +17,9 @@ CASES = tuple("fsx::windows_read::writer_tests::" + name for name in (
     "profile::journal::windows_replaced_lock",
     "profile::journal::windows_lock_owner_changed",
     "profile::journal::windows_lock_reacquired",
+    "profile::metadata::windows_metadata_private_staging",
+    "profile::metadata::windows_metadata_changed_bytes",
+    "profile::metadata::windows_metadata_substituted_name",
 ))
 
 JOURNAL_PROBE = "fsx::windows_read::writer_tests::profile::journal::windows_locked_append"

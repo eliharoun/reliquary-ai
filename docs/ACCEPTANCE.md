@@ -21,7 +21,7 @@ cargo test --offline --locked -p rlq-vault --lib windows_acl
 python -B tests/windows_writer_evidence.py
 ```
 
-Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and twelve named native tests, all passing with exit 0. The Python check requires each native test to report success exactly once. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
+Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and fifteen named native tests, all passing with exit 0. The Python check requires each native test to report success exactly once. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
 
 - Check that the exclusive empty file inherits the single user grant before writing the disposable byte. Check both the original and reopened handles after syncing.
 - Changing the parent to disable inheritance, add a second grant or accept inheritance from above must stop creation with no new file.
@@ -30,6 +30,8 @@ Record the Windows build, filesystem, account type, exit codes and test counts. 
 - Create a new profile relative to a held directory with the owner and protected access list specified in the [creation request](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile). Require the same [protected permissions](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-control) on the creation handle and an independent reopen with permission to read the access list. Verify the inherited permissions before writing inert bytes and after syncing.
 - Insert a competing profile after the absence check. Exclusive creation must fail with the original directory, file identity and contents unchanged. A case alias must also fail.
 - Move an ancestor and recreate its original path. Refuse creation through the detached handle. Both profiles must remain empty.
+
+- Stage 16,385 disposable bytes under the protected profile. Check the name, permissions and file identity before writing and on both sides of readback. After file sync, separately change the final byte without changing length and substitute a different file containing identical bytes. Both changes must stop staging. These trials do not test Windows metadata publication or directory durability.
 
 - Require the lock contender to report busy while the parent holds the lock, acquire it after release and exit without an explicit unlock. Require the original parent process to acquire it again. A replacement at the same name invalidates the held file.
 - Change the owner record in place without changing file length or identity. Require journal refusal before any write. Release the OS lock and verify unchanged stale bytes alone cannot authorize an append. Reacquire the same file with a new instance for the same host and reject the prior ownership record.

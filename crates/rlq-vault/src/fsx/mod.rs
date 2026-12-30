@@ -100,14 +100,19 @@ fn temporary() -> Result<String, Failure> {
     Ok(format!(".rlq-{bytes:032x}.tmp"))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, test)))]
+mod metadata;
+
+#[cfg(any(unix, all(windows, test)))]
 #[derive(PartialEq, Debug)]
 enum Step {
     Created,
     Written,
     Flushed,
     Synced,
+    #[cfg(unix)]
     Renamed,
+    #[cfg(unix)]
     ParentSynced,
 }
 
@@ -151,26 +156,7 @@ fn install_named(
 }
 #[cfg(unix)]
 fn verify_metadata(dir: &Directory, name: &str, file: &File, data: &[u8]) -> Result<(), Failure> {
-    use std::os::unix::fs::FileExt;
-    let invalid = Failure::io(io::ErrorKind::InvalidData);
-    let before = Stamp::read(file)?;
-    if before.len != data.len() as u64 {
-        return Err(invalid);
-    }
-    // Metadata includes private key material. Keep the scratch copy bounded and wipe it.
-    let mut scratch = zeroize::Zeroizing::new([0u8; 8192]);
-    let mut offset = 0;
-    for chunk in data.chunks(scratch.len()) {
-        let buf = scratch.get_mut(..chunk.len()).ok_or(invalid)?;
-        file.read_exact_at(buf, offset)?;
-        if buf != chunk {
-            return Err(invalid);
-        }
-        offset = offset.checked_add(chunk.len() as u64).ok_or(invalid)?;
-    }
-    if Stamp::read(file)? != before {
-        return Err(invalid);
-    }
+    metadata::readback(file, data)?;
     dir.check_private_file(name, file)
 }
 
@@ -183,7 +169,6 @@ fn install_guarded(
     mut observe: impl FnMut(Step),
     verify: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    use io::Write;
     use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags};
     let dir = Directory::trusted(parent.try_clone()?)?;
     let original = if replace {
@@ -199,15 +184,11 @@ fn install_guarded(
         OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         Mode::RUSR | Mode::WUSR,
     )?);
-    observe(Step::Created);
     let result = (|| -> Result<(), Failure> {
-        dir.check_private_file(&tmp, &file)?;
-        file.write_all(data)?;
-        observe(Step::Written);
-        file.flush()?;
-        observe(Step::Flushed);
-        file.sync_all()?;
-        observe(Step::Synced);
+        metadata::stage(&mut file, data, &mut observe, |held| {
+            dir.check_private_file(&tmp, held)
+        })?;
+        // Authorization can itself take time. Revalidate after it returns.
         verify()?;
         verify_metadata(&dir, &tmp, &file, data)?;
         if let Some((expected, old)) = original {
