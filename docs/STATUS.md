@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Export measured chat drill results with separate approval in the CLI and Mac gallery · 29 December 2026
+
+D716 Apple silicon passed 700 workspace tests with 68 ignored and 101 gallery tests. Synthetic measured reports verified exact JSON and text for passed, failed and untested rows at both destinations, wrong approval refusal and writer invalidation. Corrected a test lifetime and matched table rows by model ID. Both CLI aliases and native Mac inspection trials passed including cancellation, external and vault saves, fresh-profile readiness, signed fixture rejection, bundle and standalone checks. Locked build, format, Clippy including Linux vault, schema, policy, language, dependencies and diff checks passed. No production release approval, real inference, hardware, Intel CI or acceptance gate result.
+
 ## 2.9 • Require live isolation and individual consent for offline chat drills · 29 December 2026
 
 D715 Apple silicon passed 699 workspace tests with 68 ignored after correcting the help width and Fluent continuation. Passed 30 socket-policy tests, signed generation handoff, diagnostic consent and measured evidence checks, 163 native consent trials, 101 gallery tests, native fresh-profile readiness, CLI terminal checks, unqualified runtime and replay refusals, inspection export, app bundle and standalone verification. Locked build, formatting, Clippy including Linux vault, schema, language, policy, dependencies and diff checks passed. Positive measured results tested with synthetic evidence only. Production runtime approval, live inference, export of measured reports, Intel CI, hardware and gates remain pending.

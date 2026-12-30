@@ -53,8 +53,8 @@ pub(super) fn drill_chat(o: Options, terminal: bool) -> Result<(u8, Value)> {
     let Some(Cmd::Check {
         drill: true,
         test_chat: true,
-        save_report: false,
-        report_to: None,
+        save_report,
+        report_to,
         verify_key: Some(key),
         engine_version,
         ..
@@ -62,7 +62,14 @@ pub(super) fn drill_chat(o: Options, terminal: bool) -> Result<(u8, Value)> {
     else {
         return Err(Fault::Invalid);
     };
-    if o.json || o.dry_run || o.yes || o.permanently || o.apply_plan.is_some() || o.kit.is_some() {
+    if o.json
+        || o.dry_run
+        || o.yes
+        || o.permanently
+        || o.apply_plan.is_some()
+        || o.kit.is_some()
+        || (save_report && report_to.is_some())
+    {
         return Err(Fault::Invalid);
     }
     if !terminal {
@@ -72,7 +79,7 @@ pub(super) fn drill_chat(o: Options, terminal: bool) -> Result<(u8, Value)> {
     let home = home_path()?;
     let cx = Context::new(home.clone(), vault.clone(), true)?;
     let selected = registered(&cx, &home, &vault)?;
-    let report = cx.drill_chat(
+    let snapshot = cx.drill_chat(
         &selected.id,
         &key,
         engine_version.as_deref(),
@@ -87,7 +94,18 @@ pub(super) fn drill_chat(o: Options, terminal: bool) -> Result<(u8, Value)> {
             Ok(answer)
         },
     )?;
-    Ok(drill_result(report, "rlq engines list"))
+    if save_report || report_to.is_some() {
+        if selected.confirm(&home)? != vault {
+            return Err(Fault::Changed);
+        }
+        emit(
+            true,
+            &presentation::render(&json!(snapshot.report()), o.details),
+        )?;
+        let review = snapshot.review(report_to.clone())?;
+        return drill::save(review, &vault, report_to.as_deref());
+    }
+    Ok(drill_result(snapshot.into_report(), "rlq engines list"))
 }
 
 pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
@@ -142,7 +160,7 @@ pub(super) fn run(o: Options, interactive: bool) -> Result<(u8, Value)> {
 }
 
 #[test]
-fn drill_chat_requires_live_terminal_and_independent_key_without_export() -> Result<()> {
+fn drill_chat_requires_live_terminal_and_independent_key_even_with_export() -> Result<()> {
     for args in [
         vec!["check", "--drill", "--test-chat"],
         vec!["check", "sample", "--test-chat", "--verify-key", "key"],
@@ -169,11 +187,16 @@ fn drill_chat_requires_live_terminal_and_independent_key_without_export() -> Res
         )
         .map_err(|_| Fault::Invalid)
     };
-    assert!(parse(vec!["--save-report"]).is_err());
-    assert!(parse(vec!["--report-to", "/tmp"]).is_err());
+    assert!(parse(vec!["--save-report", "--report-to", "/tmp"]).is_err());
+    for target in [vec!["--save-report"], vec!["--report-to", "/tmp"]] {
+        assert!(matches!(
+            drill_chat(parse(target)?, false),
+            Err(Fault::Restricted)
+        ));
+    }
     for flag in ["--json", "--dry-run", "--yes", "--permanently"] {
         assert!(matches!(
-            drill_chat(parse(vec![flag])?, true),
+            drill_chat(parse(vec![flag, "--save-report"])?, true),
             Err(Fault::Invalid)
         ));
     }

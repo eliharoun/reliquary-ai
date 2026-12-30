@@ -101,19 +101,54 @@ function sameDrillData(a, b, depth = 0) {
     keys.every(k => Object.hasOwn(b,k) && sameDrillData(a[k],b[k],depth+1))
 }
 
+// An export can contain the exact inspection or the exact measured report.
+// Never let a historical result stand in for a measurement from this drill.
+function drillReportScope(report) {
+  const only = (value, names) => value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).every(k => names.includes(k))
+  const channels = ['tcp4','tcp6','udp4','udp6','inherited','dns','resolver_socket','unrelated_ipc']
+  const evidence = report?.isolation
+  if (!only(report,['offline','recovery_kit','isolation_verified','capability_passes','protection','isolation','outcomes']) ||
+      report.offline !== true || !Array.isArray(report.outcomes) ||
+      !only(evidence,['method','application_offline','private_ipc',...channels]) ||
+      evidence.application_offline !== true) return false
+  let passed = 0
+  const measured = new Set()
+  for (const row of report.outcomes) {
+    if (!only(row,['execution','history','model_id','status','inputs','drive_read','runtime','measurement']) ||
+        row.history !== false || (row.model_id !== '' && !shrinkID(row.model_id))) return false
+    if (!['chat_passed','chat_failed'].includes(row.status)) {
+      if (row.execution !== false || 'measurement' in row) return false
+      continue
+    }
+    const m = row.measurement
+    if (row.execution !== true || !row.model_id || measured.has(row.model_id) ||
+        row.runtime?.qualification !== 'matched' || row.runtime.target !== 'macos-arm64-metal' ||
+        row.runtime.cache_verified !== true || row.runtime.local_space_sufficient !== true ||
+        !shrinkHash(row.inputs?.inputs_sha256) || !shrinkHash(row.runtime.manifest_sha256) ||
+        !only(m,['visible_tokens','measured_millitokens_per_second']) ||
+        !Number.isSafeInteger(m.visible_tokens) || m.visible_tokens < 8 || m.visible_tokens > 64 ||
+        !Number.isSafeInteger(m.measured_millitokens_per_second) || m.measured_millitokens_per_second < 1) return false
+    measured.add(row.model_id)
+    if (row.status === 'chat_passed') passed++
+  }
+  if (report.capability_passes !== passed || report.isolation_verified !== (measured.size > 0)) return false
+  return measured.size ? report.protection === 'enforced' && evidence.method === 'mac_sandbox' &&
+    evidence.private_ipc === true && channels.every(k => evidence[k] === 'blocked')
+    : report.protection === 'missing' && evidence.method === 'none'
+}
+
 export function drillExportMatches(p, drive, report, external) {
   const validPath = path => typeof path === 'string' && path.startsWith('/') &&
     !/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069]/u.test(path) &&
     (path === '/' || path.slice(1).split('/').every(s => s && s !== '.' && s !== '..'))
   if (!shrinkID(drive?.id) || !validPath(drive.path) || p?.vault_id !== drive.id ||
       !shrinkID(p.id) || p.id === drive.id || !shrinkHash(p.hash) || p.folder !== 'drill-' + p.id ||
-      !Number.isSafeInteger(p.bytes) || p.bytes <= 0 || typeof external !== 'boolean' ||
+      !Number.isSafeInteger(p.bytes) || p.bytes <= 0 || p.bytes > 32 * 1024 * 1024 || typeof external !== 'boolean' ||
       p.external !== external || Object.keys(p).length !== (external ? 8 : 7) ||
       (external && (!validPath(p.destination) || p.destination === drive.path ||
         p.destination.startsWith(drive.path + '/')))) return false
-  return report?.offline === true && report.isolation_verified === false && report.capability_passes === 0 &&
-    Array.isArray(report.outcomes) && report.outcomes.every(row => row?.execution === false && row.history === false) &&
-    sameDrillData(report,p.report)
+  return drillReportScope(report) && sameDrillData(report,p.report)
 }
 
 export function drillSavedMatches(receipt, p) {
@@ -121,12 +156,14 @@ export function drillSavedMatches(receipt, p) {
     receipt.folder === p.folder && Object.keys(receipt).length === 2
 }
 
-async function exportDrill(drive, report, external, restore) {
-  if (busy || active !== drive) return
+async function exportDrill(drive, held, report, external, restore) {
+  const current = () => active === drive && collection === held && drive.id === held.id
+  if (busy || reviewing || !dialog.open) return
+  if (!current()) return problem('PLAN_CHANGED')
   const p = await request('drillexport', external ? {external:'true'} : {}, w.pending)
-  if (p === false && external && active === drive) return restore()
+  if (p === false && external) return current() ? restore() : problem('PLAN_CHANGED')
   if (p === undefined) return
-  const matches = () => active === drive && drillExportMatches(p,drive,report,external)
+  const matches = () => current() && drillExportMatches(p,drive,report,external)
   async function reject() {
     reviewing = false
     await request('cancel', {}, null)
@@ -134,6 +171,7 @@ async function exportDrill(drive, report, external, restore) {
   }
   if (!matches()) return reject()
   reviewing = true
+  const measured = report.isolation_verified
   const base = external ? p.destination : drive.path
   const destination = (base === '/' ? '' : base) + '/' + p.folder
   const cancel = button(w.cancel, dismiss, 'cancelDrillSave')
@@ -144,14 +182,14 @@ async function exportDrill(drive, report, external, restore) {
     approve.disabled = true
     const receipt = await request('drillsave', {hash:p.hash})
     if (receipt === undefined) return
-    if (active !== drive || !drillSavedMatches(receipt,p)) return problem('CHECK_INCOMPLETE')
+    if (!current() || !drillSavedMatches(receipt,p)) return problem('CHECK_INCOMPLETE')
     const revisit = button(w.drillRevisit, () => {
       if (busy || !dialog.open || !revisit.isConnected) return
-      if (active !== drive) return problem('PLAN_CHANGED')
+      if (!current()) return problem('PLAN_CHANGED')
       restore(true)
     }, 'drillRevisit')
-    sheet(w.drillResults,
-      el('section', 'drillSaved', success(w.drillSaved), fact(w.destination, destination),
+    sheet(measured ? w.drillChatResults : w.drillResults,
+      el('section', 'drillSaved', success(measured ? w.drillChatSaved : w.drillSaved), fact(w.destination, destination),
         el('p', 'muted', w.drillContents)),
       actions(button(w.done,dismiss), revisit))
   })
@@ -160,7 +198,7 @@ async function exportDrill(drive, report, external, restore) {
     el('section', 'drillExportReview',
       fact(w.drive, driveInfo(drive)), fact(w.destination, destination),
       el('p', '', w.drillContents), fact(w.bytes, format('sizeBytes',{count:p.bytes})),
-      warning(w.drillDisclosure), el('p', 'muted', w.drillPending),
+      warning(w.drillDisclosure), el('p', 'muted', measured ? w.drillChatExport : w.drillPending),
       raw(w.technical, report)),
     actions(cancel,approve))
   cancel.focus({preventScroll:true})
@@ -296,6 +334,8 @@ function drillReview() {
         el('h3', '', safe(link?.model.name || (row.execution && names.get(row.model_id)) || row.model_id || w.unknown)),
         row.model_id ? fact(w.identity, row.model_id) : null,
         failed ? warning(status) : el('p', '', status),
+        row.execution ? fact(w.runVisible, row.measurement.visible_tokens) : null,
+        row.execution ? fact(w.runRate, row.measurement.measured_millitokens_per_second / 1000) : null,
         row.inputs ? fact(w.fitContext, row.inputs.context) : null,
         row.runtime ? fact(w.runtimeChecked, row.runtime.version) : null,
         row.runtime ? qualificationView(row.runtime) : null,
@@ -316,20 +356,19 @@ function drillReview() {
     const results = (saved = false) => sheet(tested ? w.drillChatResults : w.drillResults, fact(w.drive, driveInfo(drive)),
       tested ? el('section', 'workItem drillChatResults',
         report.isolation_verified ? fact(w.drillChatPassed, report.capability_passes) : null,
-        el('p', '', report.isolation_verified ? w.drillChatMeasured : w.drillChatNone),
-        el('p', 'muted', w.drillChatNoExport)) : warning(w.drillPending),
+        el('p', '', report.isolation_verified ? w.drillChatMeasured : w.drillChatNone)) : warning(w.drillPending),
       fields.key ? null : el('p', 'muted', w.drillSkipped),
       fact(w.drillKit, w['kit_' + report.recovery_kit] || w.unknown),
-      tested ? null : saved ? el('p', 'muted', w.drillSnapshot) :
+      saved ? el('p', 'muted', tested ? w.drillChatSnapshot : w.drillSnapshot) :
         links.size ? el('p', 'muted', w.drillLeave) : null,
       !saved && review ? el('section', 'workItem', el('h3', '', w.drillChatTitle),
         el('p', '', w.drillChatScope), el('p', 'muted', w.drillChatLeave), actions(review)) : null,
       ...rows, raw(w.technical, report),
-      saved || tested ? null : el('section', 'workItem',
-        el('h3', '', w.drillSave), el('p', 'muted', w.drillOptionalSave),
+      saved ? null : el('section', 'workItem',
+        el('h3', '', w.drillSave), el('p', 'muted', report.isolation_verified ? w.drillChatOptionalSave : w.drillOptionalSave),
         el('div', 'driveChoices',
-          button(w.drillSaveVault, () => exportDrill(drive, report, false, results), 'drillSaveVault'),
-          button(w.drillSaveFolder, () => exportDrill(drive, report, true, results), 'drillSaveFolder'))),
+          button(w.drillSaveVault, () => exportDrill(drive, held, report, false, results), 'drillSaveVault'),
+          button(w.drillSaveFolder, () => exportDrill(drive, held, report, true, results), 'drillSaveFolder'))),
       actions(close(), button(w.adjust, show)))
     results()
   }

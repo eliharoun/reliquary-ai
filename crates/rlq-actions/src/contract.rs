@@ -2140,7 +2140,16 @@ pub struct DriveRead {
     pub same_volume: bool,
 }
 #[derive(Serialize, JsonSchema)]
+pub struct DrillMeasurement {
+    pub visible_tokens: u32,
+    pub measured_millitokens_per_second: u64,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub struct RunCheck {
+    /// Current diagnostic only. Historical results stay in the runtime summary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measurement: Option<DrillMeasurement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inputs: Option<rlq_engine::inputs::InputSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]

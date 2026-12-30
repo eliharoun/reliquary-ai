@@ -335,7 +335,7 @@ enum Cmd {
         #[arg(long,conflicts_with_all=["model","no_repair","quick","from","restore_to"])]
         drill: bool,
         #[cfg(unix)]
-        #[arg(long, requires_all = ["drill", "verify_key"], conflicts_with_all = ["save_report", "report_to"])]
+        #[arg(long, requires_all = ["drill", "verify_key"])]
         test_chat: bool,
         #[cfg(unix)]
         #[arg(long, requires = "drill", conflicts_with_all=["model","no_repair","quick","from","restore_to","sources","report_to"])]
@@ -2263,10 +2263,26 @@ fn text(data: &Value) -> String {
         return rows.join("\n");
     }
     if data.get("execution") == Some(&Value::Bool(true)) {
-        match data.get("status").and_then(Value::as_str) {
-            Some("chat_passed") => return t("drill-chat-passed"),
-            Some("chat_failed") => return t("drill-chat-failed"),
-            _ => {}
+        let label = match data.get("status").and_then(Value::as_str) {
+            Some("chat_passed") => Some("drill-chat-passed"),
+            Some("chat_failed") => Some("drill-chat-failed"),
+            _ => None,
+        };
+        if let Some(label) = label {
+            let mut message = t(label);
+            if let (Some(tokens), Some(rate)) = (
+                data.pointer("/measurement/visible_tokens")
+                    .and_then(Value::as_u64),
+                data.pointer("/measurement/measured_millitokens_per_second")
+                    .and_then(Value::as_u64),
+            ) {
+                message.push_str(&format!(
+                    "\n{}  {tokens}\n{}  {rate}",
+                    t("diagnostic-tokens"),
+                    t("diagnostic-rate")
+                ));
+            }
+            return message;
         }
     }
     if data.get("execution") == Some(&Value::Bool(false)) {
@@ -2859,9 +2875,14 @@ fn drill_passed(isolated: bool, passes: u64, rows: &[RunCheck]) -> bool {
     isolated
         && !rows.is_empty()
         && usize::try_from(passes) == Ok(rows.len())
-        && rows
-            .iter()
-            .all(|r| r.execution && matches!(r.status, RunStatus::ChatPassed))
+        && rows.iter().all(|r| {
+            r.execution
+                && !r.history
+                && matches!(r.status, RunStatus::ChatPassed)
+                && r.measurement.as_ref().is_some_and(|m| {
+                    (8..=64).contains(&m.visible_tokens) && m.measured_millitokens_per_second > 0
+                })
+        })
 }
 
 #[cfg(any(unix, windows))]
@@ -2889,6 +2910,7 @@ fn drill_result(report: Drill, next: &str) -> (u8, Value) {
 #[test]
 fn drill_chat_requires_enforced_isolation_and_every_model_tested() {
     let row = |status, execution| RunCheck {
+        measurement: None,
         model_id: "model".into(),
         inputs: None,
         drive_read: None,
@@ -2897,15 +2919,28 @@ fn drill_chat_requires_enforced_isolation_and_every_model_tested() {
         status,
         execution,
     };
-    let passed = row(RunStatus::ChatPassed, true);
+    let mut passed = row(RunStatus::ChatPassed, true);
+    assert!(!drill_passed(true, 1, std::slice::from_ref(&passed)));
+    assert_eq!(text(&json!(passed)), t("drill-chat-passed"));
+    passed.measurement = Some(DrillMeasurement {
+        visible_tokens: 10,
+        measured_millitokens_per_second: 4321,
+    });
     assert!(!drill_passed(true, 0, &[]));
     assert!(!drill_passed(false, 1, std::slice::from_ref(&passed)));
     assert!(!drill_passed(true, 0, std::slice::from_ref(&passed)));
     assert!(!drill_passed(true, 1, &[row(RunStatus::ChatPassed, false)]));
     assert!(drill_passed(true, 1, std::slice::from_ref(&passed)));
     let failed = row(RunStatus::ChatFailed, true);
-    assert_eq!(text(&json!(passed)), t("drill-chat-passed"));
     assert_eq!(text(&json!(failed)), t("drill-chat-failed"));
+    let measured = text(&json!({"status":"chat_failed","execution":true,
+        "measurement":{"visible_tokens":14,"measured_millitokens_per_second":4321}}));
+    assert!(
+        measured.contains(&t("drill-chat-failed"))
+            && measured.contains("14")
+            && measured.contains("4321")
+    );
+    assert!(!measured.contains(&t("drill-incomplete")));
     assert!(!drill_passed(true, 2, &[passed, failed]));
 }
 #[cfg(any(unix, windows))]

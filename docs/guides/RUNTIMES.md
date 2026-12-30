@@ -226,7 +226,7 @@ rlq --vault /Volumes/Travel/Models check --drill --test-chat --verify-key KEY
 
 Review each model separately. The test asks a fixed arithmetic question and saves a signed measurement to the vault. It does not save chat history. In Terminal, type the displayed plan hash and confirm recording. In the gallery, use the Mac confirmation dialog. Cancelling stops the remaining tests. Earlier approved measurements can remain in the vault.
 
-Only a correct answer under verified isolation with confirmed shutdown counts as a pass. An incorrect answer fails that model. A skipped row stays untested. Terminal returns 6 for an incomplete report, including an empty vault. A changed selection or failed safety check can stop the operation before a report is available. The test results appear on screen. Report export below applies to the separate inspection.
+Only a correct answer under verified isolation with confirmed shutdown counts as a pass. An incorrect answer fails that model. A skipped row stays untested. Terminal returns 6 for an incomplete report, including an empty vault. A changed selection or failed safety check can stop the operation before a report is available. You can [save the results](#save-an-offline-drill-report) after the test. Saving the report does not run the models again.
 
 ### Save an offline drill report
 
@@ -239,9 +239,19 @@ rlq --vault /Volumes/Travel check --drill --save-report
 rlq --vault /Volumes/Travel check --drill --report-to /Volumes/Backup/Reports
 ```
 
+For a chat test, include the destination in the same command. For example, to save to another folder, use the following command with your own paths and independently verified public key.
+
+```sh
+rlq --vault /Volumes/Travel check --drill --test-chat --verify-key KEY --report-to /Volumes/Backup/Reports
+```
+
+The report has its own approval after all tests finish. Cancelling this step leaves previously approved measurements in the vault. In the Mac gallery, **Back to results** shows the saved snapshot without starting another test.
+
 Check the destination, then enter the full report plan hash shown in the terminal. Press Enter without a hash to cancel. Each review expires after five minutes. If it expires, run the check again.
 
 Open the new `drill-<id>` folder to read `report.txt` or inspect `report.json` for detailed results. Anyone with access can see vault and model IDs, check outcomes and any collected runtime and performance details. Choose a private folder and check its sync settings.
+
+Only rows tested in this drill show visible token counts and speed. A dash means no current measurement. The text file displays tokens per second. In JSON, divide `measurement.measured_millitokens_per_second` by 1,000 to get the same value. The separate `runtime.previous_generation` entry can describe an earlier run.
 
 **Saving an incomplete drill still returns exit 6.** Look for “Saved both drill reports” to confirm the files were saved. A report records what the check observed at the time. Run a new check after changes. An interrupted save may leave a hidden folder ending in `.partial`. Keep it separate from completed reports.
 

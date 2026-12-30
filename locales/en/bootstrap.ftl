@@ -89,7 +89,8 @@ help = Reliquary AI · Local model archives
     check --drill --vault PATH --test-chat --verify-key KEY
                                Optional --engine-version VERSION
                                Review each offline chat test and signed
-                               measurement in a terminal. No report export.
+                               measurement in a terminal. Saving the results
+                               requires a separate review. Add one flag below.
     check --drill --vault PATH --save-report
                                Review saving both reports in the vault.
     check --drill --vault PATH --report-to FOLDER
@@ -559,6 +560,8 @@ drill-chat-incomplete = Offline drill incomplete. Check the results below before
 drill-chat-passed = Offline chat test passed.
 drill-chat-failed = Offline chat test failed.
 drill-export-title = Review saving report.txt and report.json in a new folder
+drill-export-scope = This approval saves the report only. Cancelling leaves
+    any measurements already recorded in the vault intact.
 drill-export-count = Models checked
 drill-export-bytes = Combined size in bytes
 drill-export-privacy = Anyone who can read these files can see vault and model

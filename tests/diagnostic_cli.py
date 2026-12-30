@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
+from drill_export import terminal
 from provider_review import gguf
 from runtime_inventory import KEY
 
@@ -104,6 +105,13 @@ def exercise(root, binary):
     # unread pseudo-terminal can otherwise block later writers on macOS.
     drill = ["check", "--drill", "--test-chat", "--verify-key", KEY]
     call(*drill, status=2)
+    for destination in (["--save-report"], ["--report-to", root]):
+        call(*drill, *destination, status=2)
+        piped = subprocess.run(
+            [binary, "--plain", "--vault", vault, *drill, *destination], env=env,
+            input=b"yes\n", capture_output=True, timeout=10,
+        )
+        assert piped.returncode == 10 and snapshot() == before
     for request in [drill, run, chat, browser, *turns]:
         master, slave = pty.openpty()
         try:
@@ -120,6 +128,23 @@ def exercise(root, binary):
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         assert worker.returncode > 0 and not worker.stdout
     assert snapshot() == before
+
+    # No approved runtime. The incomplete result still needs a fresh export decision.
+    reports = root / "reports"
+    reports.mkdir(mode=0o700)
+    command = [binary, "--plain", "--vault", vault, *drill]
+    before = snapshot()
+    cancelled = terminal([*command, "--save-report"], env, 130, answer=b"")
+    assert model.encode() in cancelled.split(b"Report plan hash")[0] and snapshot() == before
+    output = terminal([*command, "--report-to", reports], env)
+    assert model.encode() in output.split(b"Report plan hash")[0]
+    assert KEY.encode() not in output and b"Type the full plan hash" not in output
+    (folder,) = reports.glob("drill-*")
+    report = json.loads((folder / "report.json").read_bytes())["report"]
+    (row,) = report["outcomes"]
+    assert row["model_id"] == model and not row["execution"] and not row.get("measurement")
+    assert model in (folder / "report.txt").read_text()
+    assert not list(vault.glob("drill-*"))
 
 
 if __name__ == "__main__":

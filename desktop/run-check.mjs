@@ -54,7 +54,7 @@ function validRunCandidate(r, version) {
 export function drillRuntimeMatches(report, fields) {
   return report?.offline === true && report.isolation_verified === false && report.capability_passes === 0 &&
     Array.isArray(report.outcomes) && report.outcomes.every(row => {
-      if (row?.execution !== false || row.history !== false ||
+      if (row?.execution !== false || row.history !== false || 'measurement' in row ||
           ['chat_passed','chat_failed'].includes(row.status)) return false
       if (row.status !== 'runtime_checks_pending') return !('runtime' in row)
       return !!fields.key && validRunCandidate(row.runtime, fields.version)
@@ -92,12 +92,14 @@ export function drillChatMatches(result, fields, scan) {
     const prior = scan.outcomes[index]
     if (!row || row.model_id !== prior.model_id || row.history !== false) return false
     if (!['chat_passed','chat_failed'].includes(row.status)) {
-      if (row.execution !== false || (row.status === 'runtime_checks_pending'
+      if (row.execution !== false || 'measurement' in row || (row.status === 'runtime_checks_pending'
         ? !validRunCandidate(row.runtime,fields.version) : 'runtime' in row)) return false
       continue
     }
-    if (row.execution !== true || seen.has(row.model_id) || !drillCandidate(prior,fields) ||
-        !drillCandidate({...row,status:'runtime_checks_pending',execution:false},fields) ||
+    const {measurement, ...candidate} = row
+    if (row.execution !== true || !validMeasurement(measurement) ||
+        Object.keys(measurement).length !== 2 || seen.has(row.model_id) || !drillCandidate(prior,fields) ||
+        !drillCandidate({...candidate,status:'runtime_checks_pending',execution:false},fields) ||
         !['context','inputs_sha256','template_sha256','weight_files','weight_bytes']
           .every(k => row.inputs[k] === prior.inputs[k]) ||
         !['version','signer','manifest_sha256','server_sha256','source_manifest_sha256','commit']
@@ -130,6 +132,7 @@ export function runMatches(result, {drive, model, context, key, version, signer}
   const digest = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)
   const flag = b => typeof b === 'boolean'
   if (result?.vault_id !== drive || row?.model_id !== model || row.execution !== false || row.history !== false ||
+    'measurement' in row ||
     (context !== undefined && (!count(context) || !context)) || (version && !key)) return false
   const {status, inputs, runtime:r, drive_read:read} = row
   if (['archive_only','incomplete','too_large','unsupported'].includes(status))
@@ -187,13 +190,16 @@ export function approvedClients(runtime) {
   return [...(codex ? ['codex'] : []), ...(claude_code ? ['claude-code'] : [])]
 }
 
+function validMeasurement(result) {
+  return Number.isSafeInteger(result?.visible_tokens) && result.visible_tokens >= 8 && result.visible_tokens <= 64 &&
+    Number.isSafeInteger(result.measured_millitokens_per_second) && result.measured_millitokens_per_second > 0
+}
+
 export function diagnosticReceiptMatches(result, {drive, model}) {
   return isInquiryId(drive) && isInquiryId(model) && isInquiryId(result?.plan_id) &&
     Object.keys(result).length === 7 && result.vault_id === drive && result.model_id === model &&
     typeof result.plan_hash === 'string' && /^[a-f0-9]{64}$/.test(result.plan_hash) &&
-    Number.isSafeInteger(result.visible_tokens) && result.visible_tokens >= 8 && result.visible_tokens <= 64 &&
-    Number.isSafeInteger(result.measured_millitokens_per_second) && result.measured_millitokens_per_second > 0 &&
-    typeof result.chat_passed === 'boolean'
+    validMeasurement(result) && typeof result.chat_passed === 'boolean'
 }
 
 function servingPromptValid(prompt) {

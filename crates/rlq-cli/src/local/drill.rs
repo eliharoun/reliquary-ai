@@ -5,6 +5,7 @@ use std::path::Path;
 pub(super) fn export(o: Options, terminal: bool) -> Result<(u8, Value)> {
     let Some(Cmd::Check {
         drill: true,
+        test_chat: false,
         save_report,
         report_to,
         verify_key,
@@ -34,11 +35,19 @@ pub(super) fn export(o: Options, terminal: bool) -> Result<(u8, Value)> {
         engine_version.as_deref(),
         report_to.clone(),
     )?;
+    save(review, &vault, report_to.as_deref())
+}
+
+pub(super) fn save(
+    review: DrillExport,
+    vault: &Path,
+    external: Option<&Path>,
+) -> Result<(u8, Value)> {
     let (summary, hash) = proposal(
         review.preview(),
         review.report().outcomes.len(),
-        &vault,
-        report_to.as_deref(),
+        vault,
+        external,
     )?;
     emit(true, &summary)?;
     let answer = exact_line("drill-export-type")?;
@@ -93,7 +102,7 @@ fn proposal<'a>(
         format!("{}  {count}", t("drill-export-count")),
         format!("{}  {bytes}", t("drill-export-bytes")),
         t("drill-export-privacy"),
-        t("drill-incomplete"),
+        t("drill-export-scope"),
         format!("{}  {hash}", t("drill-export-hash")),
     ];
     Ok((lines.join("\n"), hash))
@@ -149,6 +158,8 @@ mod tests {
         let mut plan = json!({"id":id,"vault_id":drive,"folder":format!("drill-{id}"),
             "hash":"b".repeat(64),"bytes":2345,"external":true});
         let (summary, hash) = proposal(&plan, 3, vault, Some(destination))?;
+        assert!(!summary.contains(&t("drill-incomplete")));
+        assert!(summary.contains(&t("drill-export-scope")));
         assert!(summary.contains(&format!(r#""/output\n\u202earchive/drill-{id}""#)));
         assert!(summary.contains(drive) && summary.contains("2345") && summary.ends_with(hash));
         assert!(proposal(&plan, 3, vault, None).is_err());

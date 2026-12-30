@@ -9,6 +9,7 @@ use rlq_engine::{
 struct Measured {
     selection: String,
     passed: bool,
+    measurement: DrillMeasurement,
     isolation: Evidence,
 }
 
@@ -52,6 +53,7 @@ fn reconcile(mut report: Drill, mut measured: BTreeMap<String, Measured>) -> Res
         report.isolation_verified = true;
         report.protection = Protection::Enforced;
         row.execution = true;
+        row.measurement = Some(hit.measurement);
         row.status = if hit.passed {
             report.capability_passes += 1;
             RunStatus::ChatPassed
@@ -72,7 +74,7 @@ impl Context {
         key: &str,
         pin: Option<&str>,
         mut confirm: impl FnMut(&DiagnosticPlan) -> Result<String>,
-    ) -> Result<Drill> {
+    ) -> Result<DrillSnapshot> {
         if self.caller != "cli" {
             return Err(Fault::Restricted);
         }
@@ -88,9 +90,13 @@ impl Context {
         vault_id: &str,
         key: &str,
         pin: Option<&str>,
-        scan: Drill,
-    ) -> Result<Drill> {
-        if self.caller != "desktop" {
+        scan: DrillSnapshot,
+    ) -> Result<DrillSnapshot> {
+        if self.caller != "desktop"
+            || !scan.report().outcomes.iter().any(|row| {
+                eligible(row).is_some_and(|(_, runtime)| runtime.target == "macos-arm64-metal")
+            })
+        {
             return Err(Fault::Restricted);
         }
         self.measure_drill(vault_id, key, pin, Some(scan), |review| {
@@ -103,9 +109,9 @@ impl Context {
         vault_id: &str,
         key: &str,
         pin: Option<&str>,
-        inspected: Option<Drill>,
+        inspected: Option<DrillSnapshot>,
         mut execute: impl FnMut(DiagnosticReview) -> Result<(DiagnosticReceipt, Evidence)>,
-    ) -> Result<Drill> {
+    ) -> Result<DrillSnapshot> {
         if !self.offline || self.kit.is_some() {
             return Err(Fault::Restricted);
         }
@@ -136,21 +142,24 @@ impl Context {
             Ok(())
         };
         check()?;
+        let fresh = || {
+            if self.caller == "cli" {
+                Self::new(self.home.clone(), self.vault.clone(), true)
+            } else {
+                Self::desktop(self.home.clone(), self.vault.clone())
+            }
+        };
         let scan = match inspected {
             Some(scan) => scan,
-            None => self.drill_with_runtime(key, pin)?,
+            None => fresh()?.drill_snapshot(Some(key), pin)?,
         };
         let mut measured = BTreeMap::new();
-        for row in &scan.outcomes {
+        for row in &scan.report().outcomes {
             let Some((inputs, runtime)) = eligible(row) else {
                 continue;
             };
             check()?;
-            let context = if self.caller == "cli" {
-                Self::new(self.home.clone(), self.vault.clone(), true)?
-            } else {
-                Self::desktop(self.home.clone(), self.vault.clone())?
-            };
+            let context = fresh()?;
             let review = context.review_diagnostic(
                 vault_id,
                 &row.model_id,
@@ -173,6 +182,10 @@ impl Context {
                 Measured {
                     selection: expected,
                     passed: receipt.chat_passed,
+                    measurement: DrillMeasurement {
+                        visible_tokens: receipt.visible_tokens,
+                        measured_millitokens_per_second: receipt.measured_millitokens_per_second,
+                    },
                     isolation,
                 },
             );
@@ -182,13 +195,13 @@ impl Context {
         let report = if measured.is_empty() {
             scan
         } else {
-            self.drill_with_runtime(key, pin)?
+            fresh()?.drill_snapshot(Some(key), pin)?
         };
         check()?;
         if models != drill_inventory(&vault, Some(&local))? {
             return Err(Fault::Changed);
         }
-        reconcile(report, measured)
+        report.finish_chat(|current| reconcile(current, measured))
     }
 }
 
@@ -223,6 +236,10 @@ mod tests {
         Ok(Measured {
             selection: selection(inputs, runtime)?,
             passed,
+            measurement: DrillMeasurement {
+                visible_tokens: 10,
+                measured_millitokens_per_second: 12345,
+            },
             isolation: Evidence {
                 application_offline: true,
                 method: Method::MacSandbox,
@@ -257,7 +274,116 @@ mod tests {
         assert!(matches!(b.status, RunStatus::ChatFailed) && b.execution);
         assert!(matches!(c.status, RunStatus::RuntimeChecksPending) && !c.execution);
         assert!(result.isolation_verified && result.capability_passes == 1);
+        for row in [a, b] {
+            let hit = row.measurement.as_ref().ok_or(Fault::Invalid)?;
+            assert_eq!(hit.visible_tokens, 10);
+            assert_eq!(hit.measured_millitokens_per_second, 12345);
+        }
+        assert!(c.measurement.is_none());
         Ok(())
+    }
+
+    #[test]
+    fn drill_exports_current_measurements_only_with_a_separate_live_decision() -> Result<()> {
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .map_err(|_| Fault::Storage)?;
+        let name = Uuid::now_v7().to_string();
+        let parent = Directory::absolute(&base)?.mkdir(&name)?;
+        let path = base.join(name);
+        let cx = || Context::desktop(path.join("profile"), path.join("vault"));
+        let create = DesktopReview::prepare(
+            cx()?,
+            Input::Create {
+                name: "Travel".into(),
+            },
+        )?;
+        let hash = create.plan().plan_hash.clone();
+        let drive = create.approve(&hash, |_| {})?.vault_id;
+        let destination = path.join("external");
+        let external = parent.mkdir("external")?;
+        let plan = |target| {
+            let snapshot = cx()?.drill_snapshot(None, None)?;
+            // Synthetic supervisor results exercise the same reconciliation
+            // and export path without adding a qualified production release.
+            let measured = snapshot.finish_chat(|_| {
+                let mut scan = report();
+                for row in &mut scan.outcomes {
+                    row.model_id = Uuid::now_v7().to_string();
+                }
+                let [a, b, _] = scan.outcomes.as_slice() else {
+                    return Err(Fault::Invalid);
+                };
+                let mut wrong = hit(b, false)?;
+                wrong.measurement.measured_millitokens_per_second = 7001;
+                let hits = BTreeMap::from([
+                    (a.model_id.clone(), hit(a, true)?),
+                    (b.model_id.clone(), wrong),
+                ]);
+                reconcile(scan, hits)
+            })?;
+            measured.review(target)
+        };
+        let refused = plan(Some(destination.clone()))?;
+        assert!(matches!(refused.approve(&hash), Err(Fault::Changed)));
+        assert!(external.entries()?.is_empty());
+        let stale = plan(Some(destination.clone()))?;
+        let stale_hash = stale
+            .preview()
+            .get("hash")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(Fault::Invalid)?
+            .to_owned();
+        let vault = cx()?.open()?;
+        let writer = vault.writer(Uuid::now_v7())?;
+        assert!(matches!(stale.approve(&stale_hash), Err(Fault::Changed)));
+        drop(writer);
+        assert!(external.entries()?.is_empty());
+        for target in [Some(destination.clone()), None] {
+            let review = plan(target.clone())?;
+            let field = |key: &str| {
+                review
+                    .preview()
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .ok_or(Fault::Invalid)
+            };
+            let folder = target
+                .unwrap_or_else(|| path.join("vault"))
+                .join(field("folder")?);
+            let displayed = field("hash")?;
+            let reviewed = serde_json::json!({"vault_id":drive,"report":review.report()});
+            let saved = review.approve(&displayed)?;
+            let body = std::fs::read(folder.join("report.json")).map_err(|_| Fault::Storage)?;
+            let text =
+                std::fs::read_to_string(folder.join("report.txt")).map_err(|_| Fault::Storage)?;
+            let doc: serde_json::Value =
+                serde_json::from_slice(&body).map_err(|_| Fault::Invalid)?;
+            assert_eq!(doc, reviewed);
+            assert_eq!(Some(&serde_json::json!(saved)), doc.get("report"));
+            assert_eq!(saved.capability_passes, 1);
+            assert_eq!(saved.outcomes.len(), 3);
+            for (row, (status, tokens, rate)) in saved.outcomes.iter().zip([
+                ("chat_passed", "10", "12.345"),
+                ("chat_failed", "10", "7.001"),
+                ("runtime_checks_pending", "-", "-"),
+            ]) {
+                let mut lines = text.lines().filter(|line| line.starts_with(&row.model_id));
+                let line = lines.next().ok_or(Fault::Invalid)?;
+                assert_eq!(
+                    line.split_whitespace().collect::<Vec<_>>(),
+                    [row.model_id.as_str(), status, tokens, rate]
+                );
+                assert!(lines.next().is_none());
+            }
+            for private in [path.to_string_lossy().as_ref(), &displayed, &hash] {
+                assert!(
+                    !text.contains(private) && !String::from_utf8_lossy(&body).contains(private)
+                );
+            }
+        }
+        std::fs::remove_dir_all(path).map_err(|_| Fault::Storage)
     }
 
     #[test]

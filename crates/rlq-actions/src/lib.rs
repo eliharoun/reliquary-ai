@@ -457,6 +457,7 @@ impl RunCheck {
         Self {
             inputs: None,
             drive_read: None,
+            measurement: None,
             runtime: None,
             model_id,
             status: RunStatus::FailedVerification,

@@ -6,7 +6,9 @@ Protection        {protection}
 Isolation verified  {verified}
 Capability passes   {passes}
 
-This snapshot records inspection results. It does not authorize a launch.
-A skipped check is not a pass. See report.json for individual measurements.
+This report cannot authorize a launch or prove that a future run will work.
+Only chat_passed and chat_failed rows ran an isolated test in this drill.
+A dash means no measurement. Speed is in tokens per second.
+Previous runs in report.json do not count toward this result.
 
-Model ID                               Status
+Model ID                               Status                         Tokens       Speed

@@ -2350,11 +2350,38 @@ test('chat drills require a separate native review and isolate measured rows fro
     assert.equal(drillChatFields(patched(bad),fields,collection),null)
   const isolation = {method:'mac_sandbox',private_ipc:true,application_offline:true,tcp4:'blocked',tcp6:'blocked',
     udp4:'blocked',udp6:'blocked',inherited:'blocked',dns:'blocked',resolver_socket:'blocked',unrelated_ipc:'blocked'}
-  const hit = {...row,status:'chat_passed',execution:true,runtime:{...runtime,generated_text:true,
+  const measurement = {visible_tokens:13,measured_millitokens_per_second:2300}
+  const hit = {...row,status:'chat_passed',execution:true,measurement,runtime:{...runtime,generated_text:true,
     previous_generation:{date:'2026-12-10',visible_tokens:11,measured_millitokens_per_second:1200,chat_passed:true}}}
   const report = {...scan,capability_passes:1,isolation_verified:true,protection:'enforced',isolation,outcomes:[hit,other]}
   const matches = changes => drillChatMatches({vault_id:drive,report:{...report,...changes}},fields,scan)
   assert.ok(matches({}))
+  const id = drive.replace('1234','4321')
+  const vault = {id:drive,path:'/vault'}
+  const plan = {id,vault_id:drive,folder:'drill-'+id,bytes:12345,hash:signer,external:false,report}
+  const accepts = (current, preview = current) =>
+    drillExportMatches({...plan,report:preview},vault,current,false)
+  assert.ok(accepts(report,structuredClone(report)))
+  assert.ok(drillExportMatches({...plan,external:true,destination:'/private/reports'},vault,report,true))
+  assert.ok(!accepts(report,scan))
+  assert.ok(!accepts(scan,report))
+  assert.ok(!accepts({...report,capability_passes:0}))
+  assert.ok(!accepts({...report,isolation:{...isolation,tcp4:'untested'}}))
+  assert.ok(!accepts({...report,outcomes:[hit,{...other,measurement}]}))
+  assert.ok(!accepts({...report,outcomes:[{...hit,history:true},other]}))
+  assert.ok(!accepts({...report,outcomes:[{...hit,prompt:'private'},other]}))
+  assert.ok(!accepts(report,{...report,outcomes:[{...hit,measurement:{...measurement,visible_tokens:14}},other]}))
+  assert.ok(accepts({...report,capability_passes:0,outcomes:[{...hit,status:'chat_failed'},other]}))
+  assert.ok(!matches({outcomes:[hit,{...other,measurement}]}))
+  assert.ok(!drillRuntimeMatches({...scan,outcomes:[{...row,measurement}]},fields))
+  assert.ok(!runMatches({vault_id:drive,report:{...row,measurement}}, {...fields,model:model_id,signer}))
+  for (const invalid of [null,undefined,{}, {...measurement,visible_tokens:7},{...measurement,visible_tokens:65},
+    {...measurement,visible_tokens:'8'},{...measurement,measured_millitokens_per_second:0},
+    {...measurement,measured_millitokens_per_second:1.2},{...measurement,reply:'private'}]) {
+    const outcomes = [{...hit,measurement:invalid},other]
+    assert.ok(!matches({outcomes}))
+    assert.ok(!accepts({...report,outcomes}))
+  }
   assert.ok(matches(scan))
   assert.ok(matches({outcomes:[{...hit,status:'chat_failed'},other],capability_passes:0}))
   assert.ok(!drillRuntimeMatches(report,fields))

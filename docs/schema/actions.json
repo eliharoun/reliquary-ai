@@ -1758,6 +1758,25 @@
         ],
         "type": "string"
       },
+      "DrillMeasurement": {
+        "properties": {
+          "measured_millitokens_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visible_tokens": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "visible_tokens",
+          "measured_millitokens_per_second"
+        ],
+        "type": "object"
+      },
       "DriveRead": {
         "properties": {
           "below_threshold": {
@@ -1997,6 +2016,17 @@
                 "type": "null"
               }
             ]
+          },
+          "measurement": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DrillMeasurement"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Current diagnostic only. Historical results stay in the runtime summary."
           },
           "model_id": {
             "type": "string"
@@ -8156,6 +8186,25 @@
         ],
         "type": "object"
       },
+      "DrillMeasurement": {
+        "properties": {
+          "measured_millitokens_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visible_tokens": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "visible_tokens",
+          "measured_millitokens_per_second"
+        ],
+        "type": "object"
+      },
       "DriveRead": {
         "properties": {
           "below_threshold": {
@@ -8411,6 +8460,17 @@
             "type": "null"
           }
         ]
+      },
+      "measurement": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DrillMeasurement"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Current diagnostic only. Historical results stay in the runtime summary."
       },
       "model_id": {
         "type": "string"
@@ -8833,6 +8893,25 @@
         ],
         "type": "object"
       },
+      "DrillMeasurement": {
+        "properties": {
+          "measured_millitokens_per_second": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visible_tokens": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "visible_tokens",
+          "measured_millitokens_per_second"
+        ],
+        "type": "object"
+      },
       "DriveRead": {
         "properties": {
           "below_threshold": {
@@ -9012,6 +9091,17 @@
             "type": "null"
           }
         ]
+      },
+      "measurement": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DrillMeasurement"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Current diagnostic only. Historical results stay in the runtime summary."
       },
       "model_id": {
         "type": "string"

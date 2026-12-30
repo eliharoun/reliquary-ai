@@ -16,6 +16,8 @@ pub struct DrillSnapshot {
     binding: String,
     catalogue: Option<Stamp>,
     report: Drill,
+    #[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+    runtime_review: Option<(String, Option<String>)>,
     start: Instant,
     created: i64,
 }
@@ -67,6 +69,8 @@ impl Context {
             binding,
             catalogue,
             report,
+            #[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
+            runtime_review: key.map(|value| (value.to_owned(), pin.map(str::to_owned))),
             start: Instant::now(),
             created: Timestamp::now().as_second(),
         };
@@ -77,12 +81,38 @@ impl Context {
 
 impl DrillSnapshot {
     #[cfg(all(feature = "https", target_os = "macos", target_arch = "aarch64"))]
-    pub fn test_chat_native(self, drive: &str, key: &str, pin: Option<&str>) -> Result<Drill> {
+    pub fn test_chat_native(mut self, drive: &str, key: &str, pin: Option<&str>) -> Result<Self> {
         self.verify()?;
-        if self.vault.id.to_string() != drive {
+        let (original, version) = self.runtime_review.take().ok_or(Fault::Changed)?;
+        if self.cx.caller != "desktop"
+            || self.vault.id.to_string() != drive
+            || original != key
+            || version.as_deref() != pin
+        {
             return Err(Fault::Changed);
         }
-        self.cx.drill_chat_native(drive, key, pin, self.report)
+        Context::desktop(self.cx.home.clone(), self.cx.vault.clone())?
+            .drill_chat_native(drive, key, pin, self)
+    }
+
+    // Diagnostic writes retire the previous generation. Only the scan
+    // covering the final generation can become an export review.
+    #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn finish_chat(
+        mut self,
+        reconcile: impl FnOnce(Drill) -> Result<Drill>,
+    ) -> Result<Self> {
+        self.report = reconcile(self.report)?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            self.runtime_review = None;
+        }
+        self.verify()?;
+        Ok(self)
+    }
+
+    pub fn into_report(self) -> Drill {
+        self.report
     }
 
     pub fn report(&self) -> &Drill {
@@ -165,8 +195,18 @@ impl DrillSnapshot {
             if !row.model_id.is_empty() {
                 records::id(&row.model_id).map_err(|_| Fault::Damage)?;
             }
+            let (tokens, speed) = match &row.measurement {
+                Some(hit) => {
+                    let rate = hit.measured_millitokens_per_second;
+                    (
+                        hit.visible_tokens.to_string(),
+                        format!("{}.{:03}", rate / 1000, rate % 1000),
+                    )
+                }
+                None => ("-".to_owned(), "-".to_owned()),
+            };
             text.push_str(&format!(
-                "{:38} {}\n",
+                "{:38} {:29} {tokens:>6} {speed:>11}\n",
                 if row.model_id.is_empty() {
                     "—"
                 } else {

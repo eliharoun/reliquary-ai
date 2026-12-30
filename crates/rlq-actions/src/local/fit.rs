@@ -479,6 +479,7 @@ impl Context {
             RunCheck {
                 inputs,
                 drive_read: None,
+                measurement: None,
                 runtime: None,
                 model_id: model.id,
                 status,
