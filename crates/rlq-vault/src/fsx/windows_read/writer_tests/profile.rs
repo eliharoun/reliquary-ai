@@ -9,14 +9,20 @@ use windows_sys::Win32::Storage::FileSystem::{
 const DIRECTORY_NO_FOLLOW: u32 = 1 | 0x0020_0000; // FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT
 const INSPECT: u32 = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | FILE_TRAVERSE | READ_CONTROL;
 
-fn verify(root: &Directory, name: &str, profile: &Directory) -> Result<()> {
-    profile.check_chain()?;
-    private_parent(&profile.file)?;
+fn open_private(parent: &File, name: &str) -> Result<File> {
     let reopened = fs_at::OpenOptions::default()
         .desired_access(INSPECT)
         .create_options(DIRECTORY_NO_FOLLOW)
         .follow(false)
-        .open_dir_at(&root.file, name)?;
+        .open_dir_at(parent, name)?;
+    private_parent(&reopened)?;
+    Ok(reopened)
+}
+
+fn verify(root: &Directory, name: &str, profile: &Directory) -> Result<()> {
+    profile.check_chain()?;
+    private_parent(&profile.file)?;
+    let reopened = open_private(&root.file, name)?;
     if info(&reopened, true)?.0 != info(&profile.file, true)?.0
         || root.child(name)?.identity() != profile.identity()
     {
@@ -100,15 +106,39 @@ fn windows_profile_collision_preserves_intervening_entry() -> Result<()> {
 fn windows_profile_rejects_detached_ancestor() -> Result<()> {
     fixture(|path, root| {
         let ancestor = create(&root, "ancestor", || Ok(()))?;
-        let profile = create(&ancestor, "profile", || Ok(()))?;
-        // Rename only as a test stimulus under the disposable root.
+        let Directory { file, parents, ids } = create(&ancestor, "profile", || Ok(()))?;
+        // NTFS can refuse a directory rename with an open descendant.
+        // Retain every original edge, ID and parent handle across the move.
+        drop(file);
         fs::rename(path.join("ancestor"), path.join("held"))?;
         let replacement = create(&root, "ancestor", || Ok(()))?;
         let other = create(&replacement, "profile", || Ok(()))?;
-        assert!(verify(&ancestor, "profile", &profile).is_err());
-        assert!(private_create(&profile, "inert").is_err());
+        let profile = Directory {
+            file: Arc::new(open_private(&ancestor.file, "profile")?),
+            parents,
+            ids,
+        };
+        private_parent(&ancestor.file)?;
+        let moved = root.child("held")?;
+        let original = moved.child("profile")?;
+        assert_eq!(moved.identity(), ancestor.identity());
+        assert_eq!(original.identity(), profile.identity());
+        assert_eq!(
+            info(&profile.file, true)?.0,
+            *original.identity().last().ok_or(BAD)?
+        );
+        assert_ne!(
+            info(&ancestor.file, true)?.0,
+            info(&replacement.file, true)?.0
+        );
+        assert_ne!(info(&profile.file, true)?.0, info(&other.file, true)?.0);
+        assert_eq!(ancestor.check_chain(), Err(BAD));
+        assert_eq!(verify(&ancestor, "profile", &profile), Err(BAD));
+        assert_eq!(private_create(&profile, "inert").err(), Some(BAD));
+        verify(&root, "ancestor", &replacement)?;
+        verify(&replacement, "profile", &other)?;
         other.check_names(&[])?;
-        root.relative("held/profile", false)?.check_names(&[])
+        original.check_names(&[])
     })
 }
 

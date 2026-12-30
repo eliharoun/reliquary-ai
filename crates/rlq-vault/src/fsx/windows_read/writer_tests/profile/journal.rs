@@ -259,11 +259,25 @@ fn windows_replaced_lock() -> Result<()> {
         let (held, mut file) = Locked::new(root)?;
         let before = Stamp::read(&file)?;
         let line = event(Uuid::now_v7(), held.host).line()?;
-        // Move the locked object aside while preserving the exact name set.
-        fs::rename(path.join("profile/lock"), path.join("held"))?;
+        // Keep the same protected inheritance policy on both sides of the
+        // move. Only the named lock identity should invalidate the append.
+        let retired = create(&held.root, "retired", || Ok(()))?;
+        let prior = Stamp::read(&held.lock)?;
+        held.verify_month(&file)?;
+        fs::rename(path.join("profile/lock"), path.join("retired/held"))?;
         let other = private_create(&held.profile, "lock")?;
         other.try_lock().map_err(|_| BAD)?;
+        verify(&held.root, "retired", &retired)?;
+        retired.check_names(&[("held".into(), false)])?;
+        held.profile
+            .check_names(&[("journal".into(), true), ("lock".into(), false)])?;
+        private_file(&held.lock)?;
+        private_file(&retired.read("held")?)?;
+        recheck(&retired, "held", &held.lock)?;
+        held.owner.verify(&held.lock)?;
+        assert!(Stamp::read(&held.lock)? == prior);
         assert_ne!(Stamp::read(&other)?.id, Stamp::read(&held.lock)?.id);
+        assert_eq!(recheck(&held.profile, "lock", &held.lock), Err(BAD));
         let result = append_checked(
             &mut file,
             &line,
@@ -271,7 +285,10 @@ fn windows_replaced_lock() -> Result<()> {
             || panic!("stale lock reached sync"),
         );
         assert_eq!(result, Err(BAD));
-        recheck(&held.root, "held", &held.lock)?;
+        recheck(&retired, "held", &held.lock)?;
+        held.owner.verify(&held.lock)?;
+        private_file(&held.lock)?;
+        private_file(&other)?;
         recheck(&held.profile, "lock", &other)?;
         verify(&held.profile, "journal", &held.journal)?;
         recheck(&held.journal, MONTH, &file)?;

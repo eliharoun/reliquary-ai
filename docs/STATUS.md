@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Isolate Windows lock replacement and ancestor identity checks · 30 December 2026
+
+D744 Windows job 163088290957 failed at lock replacement and ancestor relocation with access denied. The revised fixtures require the expected identity error without relaxing permissions. Windows MSVC vault cross-Clippy, formatting and diff checks passed. Shared D743 Mac tests passed. Native confirmation pending.
+
 ## 2.7 • Find likely local Ollama copies without keeping receipt tags · 30 December 2026
 
 D743 Signed Ollama 0.35.1 on Apple silicon imported pinned SmolLM2 135M Q8_0. The CLI found the exact import. The Mac app suggested the copy, verified it, ran two private chats and unloaded it with unchanged files and no history. Damaged blob refusal, 257-entry limit, swapped folder, malformed and duplicate declarations, native search, inventory consent and replay passed. Workspace 718 passed and 70 ignored. Gallery 108 passed. Mac build, resources, client, diagnostics, recovery, Clippy, format, schema, dependency, policy, language and diff checks passed. No built-in approval or gate claimed.
