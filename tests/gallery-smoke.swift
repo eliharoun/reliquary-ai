@@ -70,7 +70,7 @@ func smoke(_ host: Host) {
         if(name&&!one('.runStatus').textContent.includes('No runtime has been verified'))
           throw Error('incorrect local chat preview')
         const closed=new Promise(resolve=>one('dialog').addEventListener('close',resolve,{once:true}))
-        click('dialog .actions button')
+        click('dialog > .actions > button:first-child')
         await closed
         if(one('dialog[open]'))throw Error('unexpected second refresh after opening receipt')
       }
@@ -1423,6 +1423,18 @@ func smoke(_ host: Host) {
     return
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-chat" {
+    // Wait for the test server to flush partial data before pressing Stop.
+    // No reply text may appear until a clean stop and end of stream.
+    let marker = URL(fileURLWithPath: CommandLine.arguments[0])
+      .deletingLastPathComponent().appendingPathComponent("chat-stalled")
+    func observeStall() {
+      if FileManager.default.fileExists(atPath: marker.path) {
+        web.evaluateJavaScript("window.syntheticChatStalled=true")
+      } else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { observeStall() }
+      }
+    }
+    observeStall()
     check("""
       await wait(()=>one('.tile'))
       const enter=(selector,value)=>{
@@ -1514,8 +1526,10 @@ func smoke(_ host: Host) {
          transcript.textContent.includes('hidden-sentinel'))throw Error('chat text was not rendered literally')
       enter('.ollamaPrompt','second test')
       click('.ollamaSend')
-      await wait(()=>document.querySelectorAll('.ollamaAssistant').length===2&&
-        document.querySelectorAll('.ollamaAssistant')[1].textContent===response&&!one('.ollamaStop').hidden)
+      await wait(()=>window.syntheticChatStalled&&document.querySelectorAll('.ollamaAssistant').length===2&&
+        !one('.ollamaStop').hidden)
+      if(document.querySelectorAll('.ollamaAssistant')[1].textContent)
+        throw Error('unvalidated response was displayed')
       if(!one('.ollamaEndMemory').hidden)throw Error('cannot manage memory during stalled turn')
       click('.ollamaStop')
       await wait(()=>one('.ollamaChatEnded'),100)

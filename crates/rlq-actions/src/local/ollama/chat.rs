@@ -5,7 +5,7 @@ use rlq_source::local_chat;
 use rlq_vault::fsx::Stamp;
 use serde_json::{Value, json};
 
-pub(in crate::local) fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
+fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
     let msg = row.get("message").ok_or(Denied::BadRequest)?;
     if row.get("model").and_then(Value::as_str) != Some(tag)
         || helper::remote(&row)
@@ -30,6 +30,56 @@ pub(in crate::local) fn event(tag: &str, row: Value) -> std::result::Result<Valu
         _ => return Err(Denied::BadRequest),
     };
     Ok(json!({"choices":[{"delta":{"content":text},"finish_reason":stop}]}))
+}
+
+// Some templates supply the opening marker themselves. Even the very last
+// frame can identify earlier, apparently visible text as private reasoning.
+// Keep only bounded assistant content until a clean stop and EOF. Never
+// forward separate thinking fields, raw rows or provider errors.
+pub(in crate::local) fn answer(
+    tag: &str,
+    rows: impl IntoIterator<Item = std::result::Result<Value, rlq_source::Error>>,
+    mut check: impl FnMut() -> Result<()>,
+) -> Result<String> {
+    let mut budget = rlq_engine::chat::ResponseBudget::default();
+    let mut reply = String::new();
+    for row in rows {
+        check()?;
+        let row = row.map_err(|error| match error {
+            rlq_source::Error::Cancelled => Fault::Cancelled,
+            rlq_source::Error::Invalid => Fault::Invalid,
+            _ => Fault::Offline,
+        })?;
+        let delta = event(tag, row).map_err(|_| Fault::Invalid)?;
+        let text = budget.consume(&delta).map_err(|_| Fault::Invalid)?;
+        reply.push_str(&text);
+    }
+    budget.finish().map_err(|_| Fault::Invalid)?;
+    check()?;
+    for suffix in reply.split('<').skip(1) {
+        let name = suffix.trim_start().trim_start_matches('/').trim_start();
+        if ["think", "reasoning", "analysis"].iter().any(|marker| {
+            name.get(..marker.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(marker))
+        }) {
+            return Err(Fault::Invalid);
+        }
+    }
+    Ok(reply)
+}
+
+// Preserve the downstream per-frame limit even if control-character
+// replacement expanded the original text. Split only between code points.
+pub(in crate::local) fn chunks(reply: &str) -> impl Iterator<Item = &str> {
+    let mut remaining = reply;
+    std::iter::from_fn(move || {
+        if remaining.is_empty() {
+            return None;
+        }
+        let (text, rest) = remaining.split_at(remaining.floor_char_boundary(65536));
+        remaining = rest;
+        Some(text)
+    })
 }
 
 pub(in crate::local) fn running(id: Uuid, tag: &str, digest: &str, context: u32) -> Result<()> {
@@ -164,14 +214,24 @@ impl Context {
                 return Err(Fault::Cancelled);
             }
             let stream = local_chat::ollama_stream(&payload).map_err(|_| Fault::Offline)?;
-            Ok(stream
-                .map(move |row| event(name, row.map_err(|_| Denied::Unavailable)?))
-                .chain(
-                    std::iter::once_with(move || {
-                        validate().err().map(|_| Err(Denied::Unavailable))
-                    })
-                    .flatten(),
-                ))
+            let active = || {
+                if disconnected() || cancelled() {
+                    return Err(Fault::Cancelled);
+                }
+                Ok(())
+            };
+            let reply = answer(name, stream, active)?;
+            validate()?;
+            active()?;
+            let mut events = Vec::new();
+            let mut parts = chunks(&reply).peekable();
+            while let Some(text) = parts.next() {
+                let stop = parts.peek().is_none().then_some("stop");
+                events.push(Ok(
+                    json!({"choices":[{"delta":{"content":text},"finish_reason":stop}]}),
+                ));
+            }
+            Ok(events.into_iter())
         };
         if let Some(display) = browser {
             use rlq_engine::chat::http::{Save, run_local};
@@ -204,5 +264,79 @@ impl Context {
             save.as_deref_mut(),
             cancelled,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(content: &str, done: bool) -> std::result::Result<Value, rlq_source::Error> {
+        let mut row = json!({"model":"fixture", "done":done,
+            "message":{"role":"assistant", "thinking":"private", "content":content}});
+        if done {
+            row.as_object_mut()
+                .ok_or(rlq_source::Error::Invalid)?
+                .insert("done_reason".into(), json!("stop"));
+        }
+        Ok(row)
+    }
+
+    #[test]
+    fn only_clean_stopped_content_is_released() -> Result<()> {
+        let clean = || [frame("visible", false), frame("!", true)];
+        let reply = answer("fixture", clean(), || Ok(()))?;
+        assert_eq!(reply, "visible!");
+        assert!(answer("fixture", [frame("partial", false)], || Ok(())).is_err());
+        assert!(
+            answer(
+                "fixture",
+                [frame("done", true), frame("extra", false)],
+                || Ok(())
+            )
+            .is_err()
+        );
+        let mut checks = 0;
+        assert!(
+            answer("fixture", clean(), || {
+                checks += 1;
+                if checks == 3 {
+                    return Err(Fault::Cancelled);
+                }
+                Ok(())
+            })
+            .is_err()
+        );
+        let long = format!("{}✨", "a".repeat(65535));
+        assert!(chunks(&long).all(|text| text.len() <= 65536));
+        assert_eq!(chunks(&long).collect::<String>(), long);
+        Ok(())
+    }
+
+    #[test]
+    fn no_inline_reasoning_even_across_frames_or_with_implicit_opener() {
+        for marker in [
+            "<think>",
+            "</think>",
+            "<THINKING>",
+            "< / Think >",
+            "<reasoning>",
+            "</analysis>",
+            "<think",
+        ] {
+            for index in 0..=marker.len() {
+                let (a, b) = marker.split_at(index);
+                let rows = [
+                    frame("earlier", false),
+                    frame(a, false),
+                    frame("", false),
+                    frame(b, true),
+                ];
+                assert!(matches!(
+                    answer("fixture", rows, || Ok(())),
+                    Err(Fault::Invalid)
+                ));
+            }
+        }
     }
 }

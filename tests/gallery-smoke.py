@@ -11,12 +11,17 @@ import tempfile
 # Keep both CLI spellings usable on case-insensitive macOS volumes.
 launcher = Path("desktop/run").read_text().casefold().split()
 assert "target/debug/reliquary" not in launcher
+chat_only = sys.argv[2:] == ["--chat-only"]
+if chat_only and (not __debug__ or "RLQ_FIXTURE_PORT" in os.environ):
+    raise SystemExit("The native chat trial requires assertions and the normal HTTPS worker")
 output = Path(sys.argv[1]).resolve()
 output.mkdir(exist_ok=False)
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     env = {**os.environ, "RELIQUARY_HOME": str(root / "home")}
-    if len(sys.argv) == 3:
+    if chat_only:
+        env["RLQ_CHAT_SMOKE"] = "1"
+    if len(sys.argv) == 3 and not chat_only:
         demo = Path(sys.argv[2]).resolve(strict=True)
         if (
             not demo.name.startswith("Reliquary-Gallery-")
@@ -334,6 +339,7 @@ tasks:
             with chat_server(row) as server:
                 server.mode = "native"
                 server.stall_second = True
+                server.stall_marker = root / "chat-stalled"
                 subprocess.run(
                     [str(root / "preview"), str(output), "--ollama-chat", str(chat_store), manifest["id"]],
                     env=chat_env, timeout=90, check=True,
@@ -352,6 +358,9 @@ tasks:
                 ]),
             ]
             assert provider_snapshot() == before_chat
+            if chat_only:
+                print("Native chat import, provider comparison and stalled-turn cancellation passed")
+                sys.exit(0)
 
         if env.get("RLQ_LOADED_SMOKE") == "1":
             if env.get("RELIQUARY_OFFLINE") == "1":

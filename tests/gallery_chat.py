@@ -74,6 +74,10 @@ def chat_server(row):
             mode = self.server.mode
             tag = row["model"]
             chunks = ["<b>sample</b> ", "✨ reply"] if mode == "native" else ["visible\x1b!"]
+            if mode == "inline":
+                chunks = ["<th", "ink>hidden-sentinel</think>", "visible"]
+            elif mode == "implicit":
+                chunks = ["hidden-sentinel", "</TH", "INK>visible"]
             frames = []
             for text in chunks:
                 message = dict(role="assistant", content=text, thinking="hidden-sentinel")
@@ -103,6 +107,8 @@ def chat_server(row):
             stalled = mode == "stall" or (self.server.stall_second and len(self.server.chats) == 2)
             if stalled:
                 self.server.started.set()
+                if self.server.stall_marker is not None:
+                    self.server.stall_marker.touch(exist_ok=False)
                 self.server.resume.wait(timeout=15)
             try:
                 self.wfile.write(end)
@@ -113,6 +119,7 @@ def chat_server(row):
     with Listener(("127.0.0.1", 11434), Handler) as server:
         server.calls, server.chats = [], []
         server.mode, server.during, server.stall_second = "valid", None, False
+        server.stall_marker = None
         server.started, server.resume = threading.Event(), threading.Event()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -196,8 +203,7 @@ def exercise(root):
             assert len(server.chats) == chats + int(post), (op, server.calls[calls:])
             if refuse:
                 assert "error" in reply and "result" not in reply, op
-                if server.mode in ("tool", "refusal", "wrong-model", "duplicate"):
-                    assert not parts
+                assert not parts
                 return
             assert "result" in reply, (op, reply.get("error"))
             if post:
@@ -298,7 +304,8 @@ def exercise(root):
             store.chmod(0o700)
         spent(ticket)
 
-        for mode in ("remote", "changed", "wrong-model", "tool", "refusal", "partial", "trailing", "duplicate"):
+        for mode in ("remote", "changed", "wrong-model", "tool", "refusal", "partial", "trailing", "duplicate",
+                     "inline", "implicit"):
             ticket = start()
             server.mode = mode
             send("ollamaturn", **ticket, prompt="secret-prompt", metadata=True, refuse=True,

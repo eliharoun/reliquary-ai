@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Validate complete Ollama replies before display or retention · 30 December 2026
+
+D745 Two focused Rust tests, synthetic terminal, browser and worker checks and the focused native chat import, provider comparison and stalled cancellation trial passed. The first general window attempt selected an embedded action and timed out. The focused retry needed interrupt recording enabled. Both test issues were corrected and the focused run passed. The full native suite was not rerun. Live Qwen passed window, worker, terminal, private browser and scoped Ask checks with no history. Local workspace 720 passed, 70 ignored. Formatting, Clippy, policy, language, schema, dependency checks and Mac preview verification passed. Windows workspace and promotion passed remotely for d39412e. Gates remain pending.
+
 ## 1.4 • Isolate Windows lock replacement and ancestor identity checks · 30 December 2026
 
 D744 Windows job 163088290957 failed at lock replacement and ancestor relocation with access denied. The revised fixtures require the expected identity error without relaxing permissions. Windows MSVC vault cross-Clippy, formatting and diff checks passed. Shared D743 Mac tests passed. Native confirmation pending.

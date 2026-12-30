@@ -196,7 +196,7 @@ and earlier turns even when Reliquary AI history is off. The [Qwen walkthrough](
 2. Select **Ollama**. Enter the loaded model’s **Context length in tokens**.
 3. Under **Compare with an existing model**, select **Choose folder** and pick the private Ollama models root. Select the entry for your imported tag.
 4. After the weights match, choose **Chat with Ollama**. Check the library path, tag and context. Confirm that you trust the service with each message and the conversation so far. Type `127.0.0.1:11434` and select **Start chat**.
-5. Type a message and select **Send** or press **Command-Return**. Replies appear as plain text. **Stop and clear** interrupts a reply and ends the session. **Close and clear** also discards unsent text.
+5. Type a message and select **Send** or press **Command-Return**. Replies appear as plain text after the full response passes validation. A reply with recognized inline reasoning tags is discarded. **Stop and clear** interrupts a reply and ends the session. **Close and clear** also discards unsent text.
 6. To switch topics after a reply, choose **Clear and start new chat**. This immediately clears the conversation and any draft. Review the model and type the address again to start with an empty chat. Cancelling leaves the old conversation cleared.
 7. To free memory after a reply, choose **End chat and manage memory**. This clears the conversation and any draft, then rechecks the saved model locally. Select **Unload from memory** and confirm the request to release the model. Closing the chat alone leaves Ollama in control of when it releases memory.
 

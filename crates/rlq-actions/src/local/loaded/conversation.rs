@@ -2,7 +2,6 @@
 //! user message. Any failure drops the transcript and the single-use grant.
 use super::*;
 use rlq_engine::{
-    chat::ResponseBudget,
     gateway::Gateway,
     provider::{Mode, tested_cli},
 };
@@ -177,28 +176,24 @@ impl DesktopConversation {
         let tag = self.verify(cx)?;
         let payload = json!({"model":tag,"stream":true,"messages":messages,"options":{"num_ctx":self.proof.context}});
         let stream = local_chat::ollama_stream(&payload).map_err(transport)?;
-        let mut budget = ResponseBudget::default();
-        let mut reply = String::new();
         let mut checked = None;
-        for row in stream {
+        let reply = ollama::chat::answer(tag, stream, || {
             self.check_time()?;
-            let delta =
-                ollama::chat::event(tag, row.map_err(transport)?).map_err(|_| Fault::Invalid)?;
-            let text = budget.consume(&delta).map_err(|_| Fault::Invalid)?;
-            if text.is_empty() {
-                continue;
-            }
             if checked.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(250)) {
                 self.proof.verify_current(cx)?;
                 self.proof.root.require_local_write()?;
                 checked = Some(Instant::now());
             }
-            self.check_time()?;
-            display(&text)?;
-            reply.push_str(&text);
-        }
-        budget.finish().map_err(|_| Fault::Invalid)?;
+            self.check_time()
+        })?;
         self.verify(cx)?;
+        for text in ollama::chat::chunks(&reply) {
+            self.check_time()?;
+            self.proof.verify_current(cx)?;
+            self.proof.root.require_local_write()?;
+            display(text)?;
+        }
+        self.check_time()?;
         self.turns.push([prompt, reply]);
         self.ticket = Uuid::now_v7().to_string();
         Ok(self)

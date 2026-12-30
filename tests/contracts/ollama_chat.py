@@ -85,6 +85,11 @@ def exercise(root, vault, run, report, data, binary):
             if mode == "tool":
                 msg["tool_calls"] = [{}]
             part = json.dumps(dict(model=tag, message=msg, done=False)).encode()+b"\n"
+            if mode in ("inline", "implicit"):
+                segments = (["<thi", "nk>hidden-sentinel</think>", "visible"] if mode == "inline"
+                            else ["hidden-sentinel", "</TH", "INK>visible"])
+                part = b"".join(json.dumps(dict(model=tag, message=dict(role="assistant", content=text),
+                                                 done=False)).encode()+b"\n" for text in segments)
             end = json.dumps(dict(model=tag, message=dict(role="assistant", content=""),
                                   done=True, done_reason="stop")).encode()+b"\n"
             wire = {"partial": part, "trailing": part+end+part, "fragment": part+end[:-1],
@@ -112,8 +117,10 @@ def exercise(root, vault, run, report, data, binary):
                             out.extend(os.read(master, 4096))
                         elif child.poll() is not None:
                             break
-                    assert child.poll() is not None and (child.returncode == 0) == ok, (mode, out)
+                    assert child.poll() is not None and (child.returncode == 0) == ok, mode
                     assert b"hidden-sentinel" not in out and b"\x1b" not in out
+                    if not ok:
+                        assert b"visible" not in out
                     return out
                 finally:
                     if child.poll() is None:
@@ -159,6 +166,12 @@ def exercise(root, vault, run, report, data, binary):
                     post("close",{},403)
                     headers["X-Rlq-Page"]=login.getheader("x-rlq-page")
                     assert re.fullmatch("[0-9a-f]{64}",headers["X-Rlq-Page"])
+                    if mode in ("inline", "implicit"):
+                        _, reply = post("reply",dict(prompt="secret-prompt", turns=[]),503)
+                        assert not reply
+                        post("close",{},204)
+                        assert child.wait(timeout=12)==0
+                        return
                     if mode == "revoke-browser":
                         before = len(chats)
                         pin.rename(revoked)
@@ -216,10 +229,12 @@ def exercise(root, vault, run, report, data, binary):
             mode = "revoke-browser"
             browser(False)
             print("Removed pin and seal prevented prompt delivery. Restoring trust required a new browser session.")
-            for mode in ("tool", "partial", "trailing", "fragment", "duplicate", "large"):
+            for mode in ("tool", "partial", "trailing", "fragment", "duplicate", "large", "inline", "implicit"):
                 count = len(chats)
                 session(address+"\nsecret-prompt\n/quit")
                 assert len(chats) == count+1
+                if mode in ("inline", "implicit"):
+                    browser(False)
             mode = "valid"
             run("settings", "set", "history", "on", "--yes")
             out = session(address+"\nsecret-prompt\nsecond\n/new\nthird\n/save\n/quit", True, "--no-history")
