@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 import os
 from pathlib import Path
+import re
 import select
 import socket
 import stat
@@ -20,6 +21,36 @@ def trusted_tool(name):
                 or not meta.st_mode & 1):
             raise RuntimeError("Untrusted namespace tool path")
     return str(tool)
+
+
+def namespace_blocker(abi):
+    """CI capability selection only. A failed worker is never an unsupported host."""
+    if abi < 3:
+        return "Landlock ABI 3 required"
+    helper = trusted_tool("setpriv")
+    options = dict(env={"LC_ALL": "C"}, stdin=subprocess.DEVNULL, capture_output=True,
+                   close_fds=True, timeout=5)
+    result = subprocess.run([helper, "--help"], **options)
+    if result.returncode or result.stderr:
+        raise RuntimeError("Cannot inspect setpriv options")
+    # util-linux prints the --nnp alias before --no-new-privs.
+    names = re.findall(rb"^[ \t]*(?:(?:--nnp,|-[a-zA-Z],?)[ \t]+)?(--[a-z0-9-]+)(?=[ \t=]|$)",
+                       result.stdout, re.MULTILINE)
+    if names.count(b"--no-new-privs") != 1:
+        raise RuntimeError("Unrecognized setpriv help")
+    counts = [names.count(name) for name in (b"--landlock-access", b"--landlock-rule")]
+    if counts == [0, 0]:
+        return "setpriv lacks Landlock options"
+    if counts != [1, 1]:
+        raise RuntimeError("Ambiguous setpriv Landlock support")
+    trial = subprocess.run([trusted_tool("unshare"), "--user", "--map-current-user", "--net",
+                            "--", helper, "--help"], **options)
+    if (trial.returncode == 1 and not trial.stdout
+            and trial.stderr == b"unshare: unshare failed: Operation not permitted\n"):
+        return "user and network namespace creation denied"
+    if trial.returncode or trial.stderr or trial.stdout != result.stdout:
+        raise RuntimeError("Cannot establish namespace helper support")
+    return None
 
 
 def system_files():
@@ -117,20 +148,40 @@ def expected_sibling_status():
     return 74
 
 
-def foreign_landlock_controller(program, cwd, listeners, ports):
+def foreign_landlock_controller(program, cwd, listeners, request):
     # The probe must not let a different executable use the socket channel
     # to cause datagrams on the host network.
     controller, worker = socket.socketpair()
     with controller, worker:
-        controller.sendall(bytes([0]) + ports)
+        controller.sendall(request)
         controller.shutdown(socket.SHUT_WR)
+        controller.settimeout(1)
         result = subprocess.run(program, cwd=cwd, env={"LC_ALL": "C"}, stdin=worker,
                                 capture_output=True, timeout=4)
         assert result.returncode == 1 and not result.stdout and not result.stderr
+        # Drain any unread request before closing our copy. Otherwise a
+        # reset on an early refusal could conceal a queued acknowledgement.
+        worker.settimeout(1)
+        while worker.recv(64):
+            pass
+        worker.close()
+        assert controller.recv(1) == b""
         assert not select.select(listeners, [], [], 0.1)[0]
 
 
-def main():
+def ci_namespace_ready():
+    from linux_landlock import kernel_abi, run_cases
+    abi = kernel_abi()
+    blocker = namespace_blocker(abi)
+    if blocker:
+        print(f"::warning::SKIPPED Linux namespace worker and watcher. {blocker}. "
+              "Qualification remains blocked.", flush=True)
+        return False
+    run_cases(abi, (("supervision::tests::linux_namespace_launch", 3),))
+    return True
+
+
+def main(*, ci=False):
     if (not __debug__ or sys.platform != "linux" or not os.geteuid() or not os.getegid()
             or os.getuid() != os.geteuid() or os.getgid() != os.getegid()):
         raise RuntimeError("Requires normal Python assertions and a non-root Linux account")
@@ -146,7 +197,6 @@ def main():
         for marker in (control, private):
             marker.write_bytes(b"0" * 64)
             marker.chmod(0o600)
-        tool = namespace_tool(program[0], control)
         listeners = controls(stack)
         ports = struct.pack("!4H", *(s.getsockname()[1] for s in listeners))
 
@@ -158,8 +208,16 @@ def main():
             assert not select.select(listeners, [], [], 0.1)[0]
 
         # Missing and substituted sockets cannot establish a denial.
-        foreign_landlock_controller(program, cwd, listeners, ports)
+        # The current handshake expects the parent task ID before it accepts
+        # a mode and ports. Neither a foreign parent nor an unsolicited
+        # datagram request may receive an acknowledgement.
+        foreign_landlock_controller(program, cwd, listeners, struct.pack("!i", os.getpid()))
+        foreign_landlock_controller(program, cwd, listeners, bytes([0]) + ports)
         trial([], ports, 1)
+        print("Unrestricted pipe and foreign controller refused. Loopback controls quiet.", flush=True)
+        if ci and not ci_namespace_ready():
+            return
+        tool = namespace_tool(program[0], control)
         trial(tool, ports, 1)
         path = Path(cwd) / "other.sock"
         path.touch()
@@ -221,4 +279,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] not in ([], ["--ci"]):
+        raise SystemExit("Expected no arguments or --ci")
+    main(ci=bool(sys.argv[1:]))

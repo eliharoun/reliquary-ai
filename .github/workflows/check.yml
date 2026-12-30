@@ -21,6 +21,11 @@ jobs:
         run: |
           python3 -B tests/linux_landlock_test.py
           python3 -B tests/linux_landlock.py
+      - name: Check private CLI worker refusals and Linux namespace support
+        run: |
+          python3 -B tests/isolation_linux_test.py
+          cargo build --offline --locked -p rlq-cli --bin rlq
+          python3 -B tests/isolation_linux.py --ci
   workspace:
     strategy:
       fail-fast: false

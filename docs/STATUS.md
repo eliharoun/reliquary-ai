@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.5 • Check Linux worker refusals and namespace prerequisites in CI · 30 December 2026
+
+D778 Seven portable namespace tests and four Landlock tests passed after correcting the util-linux alias parser and closing the parent socket copy before checking for acknowledgements. YAML parse, workspace 738 passed and 73 ignored, formatting, Clippy, schemas, language, policy, deny and diff passed. Finch has no VM and Docker Desktop requires organization login. No native Linux execution on this Mac. Check both new CI steps for warnings. Signed runtime execution and isolation qualification remain pending.
+
 ## 4.6 • Limit local Ask to saved models or selected drive space · 30 December 2026
 
 D777 A signed isolated Qwen3.5 2B terminal trial returned the exact model ID and exact free byte count using one inspection apiece at 4096 tokens. Verified runner, stored weights and service digest. No mapping observed. Unload, runner exit and unchanged snapshots passed. Both gallery adapters and CLI fixtures rejected cross-scope requests and retained the selected grant on retry. Native memory and LM Studio window suite passed with synthetic replies. Workspace 738 passed and 73 ignored, 110 gallery tests, 20 receipt tests, no-default CLI check, format, Clippy, language, policy, schema, deny and diff passed. General intent recognition, real LM Studio testing, CPU qualification and acceptance remain pending.

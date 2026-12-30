@@ -70,10 +70,9 @@ def failure_stage(output):
     return "missing exact evidence"
 
 
-def run(abi):
-    print(f"Landlock ABI {abi}" if abi else "Kernel Landlock unavailable", flush=True)
+def run_cases(abi, cases):
     failed = []
-    for name, minimum in CASES:
+    for name, minimum in cases:
         if abi < minimum:
             print(f"::warning::SKIPPED {name} requires Landlock ABI {minimum}. "
                   "Qualification remains blocked.", flush=True)
@@ -100,6 +99,11 @@ def run(abi):
             print(f"PASS {name}", flush=True)
     if failed:
         raise SystemExit("Landlock failures: " + ", ".join(failed))
+
+
+def run(abi):
+    print(f"Landlock ABI {abi}" if abi else "Kernel Landlock unavailable", flush=True)
+    run_cases(abi, CASES)
     print("Fixture checks only. No runtime isolation rating or release approval.")
 
 
