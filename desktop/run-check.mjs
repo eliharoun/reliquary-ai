@@ -208,6 +208,17 @@ export function providerLoadedMatches(reply, {id, drive, model, engine, context,
     reply.inventory_match === true && reply.execution === false && reply.history === false
 }
 
+function lmstudioEvidence(p, model, mode) {
+  const data = p.lmstudio
+  const sha = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+  if (!isInquiryId(model) || !data || Object.keys(data).length !== 4 ||
+      data.repository !== 'reliquary/' + model || data.mode !== mode || !sha(data.source_sha256)) return false
+  // A library folder without one identifiable weight has no digest to show.
+  if (data.compared_sha256 === null) return p.weight_match !== true
+  return p.weight_match !== null && sha(data.compared_sha256) &&
+    p.weight_match === (data.source_sha256 === data.compared_sha256)
+}
+
 // A library comparison binds one discovery index. An estimate has no match verdict.
 export function providerMatches(result, {drive, model, engine, mode, context, index, offline}) {
   if (!['ollama','lmstudio'].includes(engine) || (mode !== 'copy' && !(mode === 'connected' && engine === 'lmstudio')) ||
@@ -228,6 +239,7 @@ export function providerMatches(result, {drive, model, engine, mode, context, in
   if (status !== 'missing_runtime') return p === null
   if (inputs.weight_files !== 1 || p?.engine !== engine || p.import_approved !== false ||
     (index === undefined ? p.weight_match !== null : typeof p.weight_match !== 'boolean')) return false
+  if (engine === 'lmstudio' ? !lmstudioEvidence(p, model, mode) : 'lmstudio' in p) return false
   const needsCopy = !p.weight_match && mode === 'copy'
   if (p.weight_copy_bytes !== (needsCopy ? inputs.weight_bytes : 0) ||
       p.requires_drive !== (!p.weight_match && mode === 'connected')) return false

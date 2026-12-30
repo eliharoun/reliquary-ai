@@ -1952,7 +1952,7 @@ test('only a tested, local Ollama estimate can offer a separate import', () => {
   assert.ok(!canImportOllama(provider,true))
   assert.ok(!canImportOllama(provider,undefined))
   assert.ok(!canImportOllama(null,false))
-  for (const change of [{engine:'lmstudio'},{weight_match:false},{weight_match:true},{installation_checked:false},
+  for (const change of [{engine:'lmstudio'},{lmstudio:null},{lmstudio:{}},{weight_match:false},{weight_match:true},{installation_checked:false},
     {tested_cli_version:'0.35.2'},{import_approved:true},{weight_copy_bytes:0},{requires_drive:true}])
     assert.ok(!canImportOllama({...provider,...change},false))
 })
@@ -2012,10 +2012,12 @@ test('post-import memory review needs the retained tag, exact estimated inputs a
 test('running app inventory is bound to the matched comparison and exact loopback address', () => {
   const id = '0193a000-1111-7000-8000-1111ccdd1234'
   for (const [engine, address] of [['ollama','127.0.0.1:11434'],['lmstudio','127.0.0.1:1234']]) {
-    const fields = {drive:'vault',model:'model',mode:'copy',index:'0',engine}
+    const fields = {drive:'vault',model:id.replace('1234','abcd'),mode:'copy',index:'0',engine}
     const inputs = {context:512,weight_files:1,weight_bytes:123,inputs_sha256:'a'.repeat(64),template_sha256:'b'.repeat(64)}
     const provider = {engine,weight_match:true,weight_copy_bytes:0,requires_drive:false,
       installation_checked:false,import_approved:false}
+    if (engine === 'lmstudio') provider.lmstudio = {repository:'reliquary/'+fields.model,mode:'copy',
+      source_sha256:'c'.repeat(64),compared_sha256:'c'.repeat(64)}
     const report = {model_id:fields.model,execution:false,history:false,status:'missing_runtime',inputs,provider}
     const result = {engine,mode:'copy',index:'0',vault_id:fields.drive,report}
     const inquiry = {id,address}
@@ -2091,22 +2093,47 @@ test('provider previews bind the selected library entry, mode, copy size and dri
     assert.ok(!providerMatches(result,{...fields,...change}))
   for (const change of [{history:true},{execution:true},{provider:null},{inputs:{...inputs,weight_files:2}}])
     assert.ok(!providerMatches({...result,report:{...report,...change}},fields))
-  for (const change of [{engine:'lmstudio'},{import_approved:true},{requires_drive:true},{weight_copy_bytes:0},
+  for (const change of [{engine:'lmstudio'},{lmstudio:null},{lmstudio:{}},{import_approved:true},{requires_drive:true},{weight_copy_bytes:0},
     {weight_match:false},{weight_match:true},{installation_checked:true},{tested_cli_version:'0.35.1'}])
     assert.ok(!providerMatches({...result,report:{...report,provider:{...provider,...change}}},fields))
   const checked = {...provider,installation_checked:true,tested_cli_version:'0.35.1'}
   assert.ok(providerMatches({...result,report:{...report,provider:checked}},fields))
-  const link = {engine:'lmstudio',mode:'connected'}
-  const connected = {...provider,engine:'lmstudio',weight_copy_bytes:0,requires_drive:true}
-  const compare = (index, changes) => providerMatches({...result,...link,index,
-    report:{...report,provider:{...connected,...changes}}},{...fields,...link,...(index===null?{}:{index})})
-  assert.ok(compare(null,{}))
-  assert.ok(compare('0',{weight_match:false}))
-  assert.ok(compare('0',{weight_match:true,requires_drive:false}))
-  assert.ok(!compare('0',{weight_match:true}))
-  assert.ok(!compare('0',{}))
-  assert.ok(!compare('01',{weight_match:false}))
-  assert.ok(!compare(null,{installation_checked:true,tested_cli_version:'0.35.1'}))
+})
+
+test('LM Studio placement and file hashes bind mode, model and the selected weight comparison', () => {
+  const model = '0193a000-1111-7000-8000-1111ccdd1234'
+  const repository = 'reliquary/'+model, source_sha256 = 'c'.repeat(64), other = 'd'.repeat(64)
+  const engine = 'lmstudio', drive = 'vault'
+  const inputs = {context:512,weight_files:1,weight_bytes:123,inputs_sha256:'a'.repeat(64),template_sha256:'b'.repeat(64)}
+  for (const mode of ['copy','connected']) {
+    const proof = {repository,mode,source_sha256,compared_sha256:null}
+    const compare = (index, weight_match, compared_sha256, changes = {}, selected = model) => {
+      const provider = {engine,weight_match,weight_copy_bytes:mode === 'copy' && !weight_match ? 123 : 0,
+        requires_drive:mode === 'connected' && !weight_match,installation_checked:false,import_approved:false,
+        lmstudio:{...proof,compared_sha256},...changes}
+      const report = {model_id:selected,inputs,provider,execution:false,history:false,status:'missing_runtime'}
+      return providerMatches({engine,mode,index,vault_id:drive,report},
+        {engine,mode,drive,model:selected,context:'512',...(index===null?{}:{index})})
+    }
+    assert.ok(compare(null,null,null))
+    assert.ok(compare('0',false,null))
+    assert.ok(compare('1',false,other))
+    assert.ok(compare('0',true,source_sha256))
+    for (const [index,match,hash] of [[null,null,source_sha256],[null,null,other],['0',true,null],
+      ['0',false,source_sha256],['0',true,other],['0',null,null],['01',false,null]])
+      assert.ok(!compare(index,match,hash))
+    for (const bad of [undefined,0,[],true,'a'.repeat(63),other.toUpperCase(),other+' ']) {
+      assert.ok(!compare('0',false,bad))
+      assert.ok(!compare(null,null,null,{lmstudio:{...proof,source_sha256:bad}}))
+    }
+    for (const lmstudio of [undefined,null,{}, {...proof,mode:mode==='copy'?'connected':'copy'},
+      {...proof,repository:repository+'/extra'},{...proof,repository:repository.replace('1234','5678')},
+      {...proof,path:'/private'},{...proof,route:'extra'}]) assert.ok(!compare(null,null,null,{lmstudio}))
+    assert.ok(!compare(null,null,null,{lmstudio:{...proof,repository:'reliquary/fake'}},'fake'))
+    assert.ok(!compare('0',true,source_sha256,{requires_drive:true}))
+    assert.ok(!compare('0',true,source_sha256,{weight_copy_bytes:123}))
+    assert.ok(!compare(null,null,null,{installation_checked:true,tested_cli_version:'0.35.1'}))
+  }
 })
 
 test('offline readiness only displays results for the selected model, context and runtime', () => {

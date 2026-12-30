@@ -3,7 +3,7 @@ const ollamaAddress = '127.0.0.1:11434'
 const ollamaBuild = '0.35.1'
 
 export function canImportOllama(provider, offline) {
-  return offline === false && provider?.engine === 'ollama' && provider.weight_match === null &&
+  return offline === false && provider?.engine === 'ollama' && !('lmstudio' in provider) && provider.weight_match === null &&
     provider.installation_checked === true && provider.tested_cli_version === ollamaBuild &&
     provider.import_approved === false && provider.requires_drive === false &&
     Number.isSafeInteger(provider.weight_copy_bytes) && provider.weight_copy_bytes > 0
@@ -124,15 +124,29 @@ function providerForm(model) {
   show()
 }
 
+function lmstudioReview(section, p) {
+  const {repository, mode, source_sha256, compared_sha256} = p.lmstudio
+  if (p.weight_match !== true) {
+    section.append(el('section', 'workItem lmstudioPlacement', el('h3', '', w.lmstudioPlacement),
+      fact(w.lmstudioRepository, repository),
+      el('p', '', mode === 'connected' ? w.lmstudioLinked : w.lmstudioSeparate)))
+  }
+  section.append(el('details', 'lmstudioHashes', el('summary', '', w.lmstudioHashes),
+    fact(w.lmstudioSourceHash, source_sha256),
+    fact(w.lmstudioComparedHash, compared_sha256 ??
+      (p.weight_match === null ? w.lmstudioNotCompared : w.lmstudioNoCandidate))))
+}
+
 function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, candidate, edit) {
   const {inputs, provider:p} = report
+  const lm = engine === 'lmstudio'
   const status = !p ? w['drill_' + report.status] : p.weight_match === null ? w.providerEstimateOnly :
-    p.weight_match ? w.providerMatch : w.providerMismatch
+    p.weight_match ? w.providerMatch : lm && p.lmstudio.compared_sha256 === null ? w.lmstudioNoCandidate : w.providerMismatch
   const section = el('div', 'providerResults',
     el('strong', 'providerStatus' + (!candidate || !p ? '' : p.weight_match ? ' providerMatch' : ' providerMismatch'), status),
-    modelInfo(model), fact(w.providerEngine, w[engine]),
-    fact(w.providerMode, mode === 'connected' ? w.providerConnected : w.providerCopy),
-    candidate ? fact(w.source, candidate.folder) : null, candidate?.item ? fact(w.item, candidate.item) : null)
+    lm ? el('h3', '', safe(model.name)) : modelInfo(model), fact(w.providerEngine, w[engine]),
+    lm && p?.weight_match ? null : fact(w.providerMode, mode === 'connected' ? w.providerConnected : w.providerCopy),
+    candidate && !lm ? fact(w.source, candidate.folder) : null, candidate?.item ? fact(w.item, candidate.item) : null)
   if (!p) section.append(el('p', '', w.providerNoCheck))
   else {
     const amount = fact(w.providerCopyBytes, bytes(p.weight_copy_bytes))
@@ -142,6 +156,7 @@ function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, 
     section.append(fact(w.fitContext, inputs.context), fact(w.modelFilesSize, bytes(inputs.weight_bytes)),
       el('p', '', p.installation_checked ?
         format('providerTested', {version:p.tested_cli_version}) : w.providerUnknown))
+    if (lm) lmstudioReview(section, p)
   }
   // Closing or adjusting either sheet must retire the one-use worker selection.
   reviewing = !!inquiry
@@ -157,7 +172,7 @@ function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, 
   const askLM = can_ask_lm === true && engine === 'lmstudio' && candidate && inquiry && !offline
   const review = () => providerInquiry(model, engine, inputs.context, inquiry, adjust, edit, chat ? candidate : null)
   const offer = !candidate && !inquiry && canImportOllama(p, offline)
-  sheet(w.providerCheck, section, warning(w.providerLimit), raw(w.technical, report),
+  sheet(w.providerCheck, section, warning(w.providerLimit), lm ? null : raw(w.technical, report),
     offer ? el('p', 'muted', w.ollamaChooseHint) : null,
     actions(close(), button(w.adjust, adjust, 'providerAdjust'),
       offer ? button(w.ollamaImport, () => planOllama(model, report, edit), 'ollamaImport') : null,

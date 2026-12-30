@@ -121,6 +121,8 @@ help = Reliquary AI · Local model archives
         --verify-key KEY --engine-version TAG [--dry-run]
                                Review a fixed test on a registered vault.
                                No bundled runtime is qualified to run it yet.
+    run MODEL --engine lmstudio --dry-run [--provider-folder PATH]
+        Add --connected-drive to preview a link instead of a copy.
     run MODEL --engine lmstudio --provider-folder PATH --check-loaded
                                Check a publisher/model folder with one GGUF.
                                Ask before reading the service list. No chat.
@@ -525,6 +527,14 @@ provider-unchecked = No provider folder was checked.
 provider-link = A linked import would need the drive to stay connected.
 provider-cost = Estimated additional weight storage
 provider-preview = Preview only. Provider installation and compatibility are unverified. Nothing was imported or run.
+lmstudio-source = Vault GGUF SHA-256
+lmstudio-compared = Selected GGUF SHA-256
+lmstudio-no-unique = The selected folder does not contain a single unambiguous GGUF weight to compare.
+lmstudio-repository = Proposed LM Studio repository
+lmstudio-copy = A copy would use additional storage so LM Studio could read the weights with the drive disconnected. The original stays in the vault.
+lmstudio-connected = A link would leave the weights in the vault. Keep the drive connected and the file in place for LM Studio to read it.
+lmstudio-preview = Preview only. LM Studio compatibility remains unverified. No files were moved, copied or linked.
+lmstudio-invalid = The LM Studio review is incomplete or inconsistent. Check the vault and selected folder again.
 lmstudio-loaded-review = Read the model list from LM Studio at the address above? This sends no model name, files or chat messages. Verify the service independently. Type the address to continue or press Enter to cancel.
 lmstudio-loaded-mismatch = Could not confirm one loaded model. Choose a publisher/model folder containing only the matching GGUF and check the loaded model key, file size and context.
 lmstudio-loaded-result = LM Studio reports one loaded model with the expected key, format, size and context. The service does not confirm the loaded file checksum or whether inference is local. Chat remains disabled.

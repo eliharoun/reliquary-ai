@@ -46,9 +46,9 @@ impl Preview {
         let relative = path.strip_prefix('/')?;
         if !rlq_vault::paths::valid(relative)
             || !relative.ends_with(".gguf")
-            || !relative
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_./-".contains(&b))
+            // LM Studio receives one path argument. Ollama embeds it in a Modelfile.
+            || !relative.chars().all(|c| c.is_ascii_alphanumeric() || "_./-".contains(c)
+                || (!matches!(mode, Mode::Ollama) && (c == ' ' || c.is_alphanumeric())))
         {
             return None;
         }
@@ -84,6 +84,38 @@ impl Preview {
         crate::archive::readback(source, self.size, Some(&self.digest)).is_ok()
     }
 }
+#[test]
+fn lmstudio_preserves_a_spaced_drive_as_one_argument() {
+    let digest = rlq_vault::records::digest(b"payload");
+    let plan = |mode, path| Preview::new(mode, path, "reliquary", "m", 7, &digest);
+    let path = "/Volumes/Travel Drive/資料/chat Model.gguf";
+    assert!(plan(Mode::Ollama, path).is_none());
+    for (mode, flag) in [
+        (Mode::LmCopy, "--copy"),
+        (Mode::LmConnected, "--symbolic-link"),
+    ] {
+        let Some(review) = plan(mode, path) else {
+            panic!()
+        };
+        assert_eq!(
+            review.arguments,
+            ["import", path, flag, "--user-repo", "reliquary/m"]
+        );
+        assert!(review.modelfile.is_none());
+        for bad in [
+            "/tmp/x\ny.gguf",
+            "/tmp/x;rm.gguf",
+            "/tmp/../x.gguf",
+            "/tmp/a\u{202e}.gguf",
+            "/tmp/x$USER.gguf",
+            "/tmp/a /x.gguf",
+            "--copy",
+        ] {
+            assert!(plan(mode, bad).is_none());
+        }
+    }
+}
+
 #[test]
 fn f23_controlled_import() {
     let digest = rlq_vault::records::digest(b"payload");

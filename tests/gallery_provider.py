@@ -42,7 +42,8 @@ def exercise(root):
         return {p: (p.lstat().st_ino, p.lstat().st_mtime_ns) for p in root.rglob("*")}
 
     drive = cli(vault, "vault", "create", "--yes")["vault_id"]
-    other = cli(root / "Travel", "vault", "create", "--yes")["vault_id"]
+    travel = root / "Travel Drive 資料"
+    other = cli(travel, "vault", "create", "--yes")["vault_id"]
     sample = root / "sample"
     sample.mkdir()
     data = weights()
@@ -96,6 +97,12 @@ def exercise(root):
             assert not expected["execution"] and not expected["history"]
             if expected["provider"]:
                 assert not expected["provider"]["import_approved"]
+                if engine == "lmstudio":
+                    assert expected["provider"]["lmstudio"] == dict(
+                        repository="reliquary/" + selected, mode=mode, source_sha256=sha256(data).hexdigest(),
+                        compared_sha256=sha256(weight.read_bytes()).hexdigest() if compare else None)
+                else:
+                    assert "lmstudio" not in expected["provider"]
             subprocess.run(["node", "--input-type=module", "-e", """
                 import {providerMatches} from './desktop/run-check.mjs'
                 import {readFileSync} from 'node:fs'
@@ -167,6 +174,11 @@ def exercise(root):
         send("providercheck", error="PLAN_CHANGED", **base)
         worker.stdin.close()
         assert worker.wait(timeout=10) == 0
+    saved = cli(travel, "add", sample, "--source", "folder-chat", "--yes")["model_id"]
+    before = snapshot()
+    estimate = cli(travel, "run", saved, "--dry-run", "--engine", "lmstudio")
+    assert snapshot() == before and "Travel Drive" not in json.dumps(estimate)
+    assert estimate["provider"]["lmstudio"]["repository"] == "reliquary/" + saved
 
 
 if __name__ == "__main__":

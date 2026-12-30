@@ -43,11 +43,18 @@ rlq run MODEL --dry-run --engine lmstudio --provider-folder /path/to/model
 rlq run MODEL --dry-run --engine ollama --provider-folder /path/to/models --provider-item manifests/registry.example/user/model/latest
 ```
 
-The check reads model bytes and compares SHA-256. A matching weight does
-not qualify the provider, template or settings. LM Studio defaults to a
-copy estimate. Add `--connected-drive` to preview an external link that
-requires the drive to remain attached. The estimate covers weight bytes
-only. On Apple Silicon an Ollama preview also checks the CLI in
+The check reads model bytes and compares SHA-256. A match confirms the
+weight bytes only. Templates, settings and provider versions can still differ.
+
+For LM Studio, expand the checksum details to compare the vault file with
+the selected file. If there is no single GGUF to compare, only the vault
+checksum appears. When a copy might be needed, the preview shows the proposed
+repository `reliquary/<model-id>` and estimates the extra weight storage.
+Add `--connected-drive` to preview a link instead. A link requires the drive
+to stay attached. Both modes are previews. Neither creates a folder, copies
+a file or runs LM Studio.
+
+On Apple Silicon an Ollama preview also checks the CLI in
 `/Applications/Ollama.app` against the exact build tested with an isolated
 import. A match shows `tested_cli_version`. This check never starts Ollama,
 connects to a server or authorizes an import. Use the separate command below to request an import.

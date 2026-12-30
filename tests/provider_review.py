@@ -232,21 +232,28 @@ def trial(root, *, generation=False, pair=False):
             assert not data["execution"] and not data["history"]
             return data["provider"]
     assert review("lmstudio")["weight_copy_bytes"]==len(DATA)
+    placement=dict(repository="reliquary/"+report["model_id"],mode="copy",source_sha256=HASH,compared_sha256=None)
+    assert review("lmstudio")["lmstudio"]==placement
     linked=review("lmstudio","--connected-drive")
+    assert linked["lmstudio"]==dict(placement,mode="connected")
     assert linked["requires_drive"] and linked["weight_copy_bytes"]==0
     review("ollama","--connected-drive",code=2)
     review("lmstudio","--provider-folder",vault,code=2)
     opts=["--provider-folder",lm]
     assert review("lmstudio",*opts)["weight_match"] is True
+    assert review("lmstudio",*opts)["lmstudio"]==dict(placement,compared_sha256=HASH)
     alias=Path("target/debug/reliquary")
     human=subprocess.run([alias,"--vault",vault,"run","sample","--engine","lmstudio",*opts,"--dry-run"],
                          env=env,capture_output=True,timeout=60)
     assert human.returncode==0 and b"matches the saved SHA-256" in human.stdout
     assert str(root).encode() not in human.stdout
+    assert human.stdout.count(HASH.encode())==2
     file.write_bytes(DATA[:-1]+b"x")
+    assert review("lmstudio",*opts)["lmstudio"]==dict(placement,compared_sha256=sha256(file.read_bytes()).hexdigest())
     assert review("lmstudio",*opts)["weight_match"] is False
     assert review("lmstudio",*opts)["weight_copy_bytes"]==len(DATA)
     flags=["--provider-folder",ollama,"--provider-item",item]
+    assert "lmstudio" not in review("ollama",*flags)
     assert review("ollama",*flags)["weight_match"] is True
     assert review("ollama",*flags)["weight_copy_bytes"]==0
     set_manifest(layer,blob(model,b"other"))

@@ -1392,10 +1392,33 @@ impl Context {
         };
         verify_model()?;
         let existing = weight_match == Some(true);
+        let lmstudio = if engine == "lmstudio" {
+            let compared = observation.as_ref().and_then(|o| o.compared_sha256());
+            if existing != (compared == Some(digest)) {
+                return Err(Fault::Changed);
+            }
+            let [_, _, _, _, repository] = plan.arguments.as_slice() else {
+                return Err(Fault::Unsupported);
+            };
+            Some(LmStudioPlacement {
+                repository: repository.clone(),
+                mode: if plan.requires_drive {
+                    "connected"
+                } else {
+                    "copy"
+                }
+                .into(),
+                source_sha256: digest.into(),
+                compared_sha256: compared.map(str::to_owned),
+            })
+        } else {
+            None
+        };
         Ok((
             ProviderReview {
                 run,
                 provider: Some(ProviderCost {
+                    lmstudio,
                     engine: engine.into(),
                     weight_match,
                     weight_copy_bytes: if existing { 0 } else { plan.weight_copy_bytes },

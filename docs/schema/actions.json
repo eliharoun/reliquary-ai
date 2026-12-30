@@ -8250,6 +8250,31 @@
         ],
         "type": "object"
       },
+      "LmStudioPlacement": {
+        "properties": {
+          "compared_sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository",
+          "mode",
+          "source_sha256"
+        ],
+        "type": "object"
+      },
       "PreviousGeneration": {
         "description": "Historical observation only. Never counts toward the current drill.",
         "properties": {
@@ -8290,6 +8315,16 @@
           },
           "installation_checked": {
             "type": "boolean"
+          },
+          "lmstudio": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LmStudioPlacement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "requires_drive": {
             "type": "boolean"

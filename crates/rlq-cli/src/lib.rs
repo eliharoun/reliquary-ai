@@ -550,7 +550,6 @@ enum Setting {
     },
 }
 
-#[cfg(unix)]
 fn canonical_id(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(i, b)| match i {
@@ -1389,7 +1388,166 @@ fn approval_summary(request: &Value) -> Option<String> {
     ))
 }
 
+fn lmstudio_report(data: &Value) -> bool {
+    data.pointer("/provider/engine").and_then(Value::as_str) == Some("lmstudio")
+        || data.pointer("/provider/lmstudio").is_some()
+}
+
+fn lmstudio_text(data: &Value) -> Option<String> {
+    fn digest(value: &Value) -> Option<&str> {
+        value.as_str().filter(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+    }
+    let id = data.get("model_id")?.as_str()?;
+    let provider = data.get("provider")?.as_object()?;
+    let plan = provider.get("lmstudio")?.as_object()?;
+    let repo = plan.get("repository")?.as_str()?;
+    let weight = data.pointer("/inputs/weight_bytes")?.as_u64()?;
+    if !canonical_id(id)
+        || repo != format!("reliquary/{id}")
+        || data.get("execution")?.as_bool()?
+        || data.get("status")?.as_str()? != "missing_runtime"
+        || data.pointer("/inputs/weight_files")?.as_u64()? != 1
+        || weight == 0
+        || provider.len() != 7
+        || provider.get("engine")?.as_str()? != "lmstudio"
+        || provider.get("import_approved")?.as_bool()?
+        || provider.get("installation_checked")?.as_bool()?
+        || plan.len() != 4
+    {
+        return None;
+    }
+    let connected = match plan.get("mode")?.as_str()? {
+        "connected" => true,
+        "copy" => false,
+        _ => return None,
+    };
+    let source = digest(plan.get("source_sha256")?)?;
+    let compared = match plan.get("compared_sha256")? {
+        Value::Null => None,
+        v => Some(digest(v)?),
+    };
+    let (matched, status) = match (provider.get("weight_match")?, compared) {
+        (Value::Bool(true), Some(other)) if other == source => (true, "provider-match"),
+        (Value::Bool(false), Some(other)) if other != source => (false, "provider-mismatch"),
+        (Value::Bool(false), None) => (false, "lmstudio-no-unique"),
+        (Value::Null, None) => (false, "provider-unchecked"),
+        _ => return None,
+    };
+    let copy = provider.get("weight_copy_bytes")?.as_u64()?;
+    let expected = if matched || connected { 0 } else { weight };
+    if copy != expected || provider.get("requires_drive")?.as_bool()? != (!matched && connected) {
+        return None;
+    }
+    let mut rows = vec![t(status), format!("{}  {source}", t("lmstudio-source"))];
+    if let Some(other) = compared {
+        rows.push(format!("{}  {other}", t("lmstudio-compared")));
+    }
+    if !matched {
+        rows.push(format!("{}  {repo}", t("lmstudio-repository")));
+        rows.push(t(if connected {
+            "lmstudio-connected"
+        } else {
+            "lmstudio-copy"
+        }));
+    }
+    rows.push(format!("{}  {}", t("provider-cost"), memory_size(copy)));
+    rows.push(t("lmstudio-preview"));
+    rows.push(history_preference(Some(data.get("history")?.as_bool()?)));
+    Some(rows.join("\n"))
+}
+
+#[test]
+fn lmstudio_review_binds_each_hash_to_the_checked_file_and_mode() {
+    let id = "0193a000-1111-7000-8000-3333ccdd1234";
+    let repo = format!("reliquary/{id}");
+    let source = "a".repeat(64);
+    let other = "b".repeat(64);
+    for (matched, compared, status) in [
+        (Some(true), Some(&source), "provider-match"),
+        (Some(false), Some(&other), "provider-mismatch"),
+        (Some(false), None, "lmstudio-no-unique"),
+        (None, None, "provider-unchecked"),
+    ] {
+        for connected in [true, false] {
+            let needed = matched != Some(true);
+            let mode = if connected { "connected" } else { "copy" };
+            let bytes = if needed && !connected { 42 } else { 0 };
+            let data = json!({
+                "execution":false, "history":false, "status":"missing_runtime",
+                "model_id":id, "inputs":{"weight_files":1,"weight_bytes":42},
+                "provider":{"engine":"lmstudio","weight_match":matched,"weight_copy_bytes":bytes,
+                    "requires_drive":needed && connected,"installation_checked":false,"import_approved":false,
+                    "lmstudio":{"mode":mode,"repository":repo,"source_sha256":source,
+                        "compared_sha256":compared}}
+            });
+            let shown = presentation::render(&data, true);
+            assert!(shown.contains(&t(status)) && shown.contains(&source));
+            assert_eq!(shown.contains(&repo), needed);
+            assert_eq!(
+                shown.contains(&t("lmstudio-connected")),
+                needed && connected
+            );
+            assert_eq!(shown.contains(&t("lmstudio-copy")), needed && !connected);
+            assert_eq!(shown.contains(&t("lmstudio-compared")), compared.is_some());
+            assert_eq!(shown.contains(&other), compared == Some(&other));
+            assert!(shown.contains(&format!("{bytes} B")));
+            assert!(shown.contains(&t("lmstudio-preview")));
+        }
+    }
+}
+
+#[test]
+fn lmstudio_refuses_inconsistent_or_private_review_fields() -> Result<()> {
+    let id = "0193a000-1111-7000-8000-3333ccdd1234";
+    let data = json!({
+        "execution":false,"history":false,"status":"missing_runtime",
+        "model_id":id,"inputs":{"weight_files":1,"weight_bytes":42},
+        "provider":{"engine":"lmstudio","weight_match":false,"weight_copy_bytes":42,
+            "requires_drive":false,"installation_checked":false,"import_approved":false,
+            "lmstudio":{"mode":"copy","repository":format!("reliquary/{id}"),
+                "source_sha256":"a".repeat(64),"compared_sha256":"b".repeat(64)}}
+    });
+    for (field, invalid) in [
+        ("/execution", json!(true)),
+        ("/provider/import_approved", json!(true)),
+        ("/provider/engine", json!("ollama")),
+        ("/provider/weight_match", json!(true)),
+        ("/provider/weight_match", Value::Null),
+        ("/provider/weight_copy_bytes", json!(0)),
+        ("/provider/requires_drive", json!(true)),
+        ("/provider/lmstudio", Value::Null),
+        ("/provider/lmstudio/repository", json!("/private/path")),
+        (
+            "/provider/lmstudio/repository",
+            json!("reliquary/0193a000-1111-7000-8000-3333ccdd1235"),
+        ),
+        ("/provider/lmstudio/mode", json!("move")),
+        ("/provider/lmstudio/source_sha256", json!("a".repeat(63))),
+        ("/provider/lmstudio/compared_sha256", json!("B".repeat(64))),
+        ("/provider/lmstudio/compared_sha256", json!("a".repeat(64))),
+    ] {
+        let mut altered = data.clone();
+        *altered.pointer_mut(field).ok_or(Fault::Invalid)? = invalid;
+        assert_eq!(presentation::render(&altered, true), t("lmstudio-invalid"));
+    }
+    let mut extra = data;
+    extra
+        .pointer_mut("/provider/lmstudio")
+        .and_then(Value::as_object_mut)
+        .ok_or(Fault::Invalid)?
+        .insert("command".into(), json!("lms import /private/path"));
+    assert_eq!(presentation::render(&extra, true), t("lmstudio-invalid"));
+    Ok(())
+}
+
 fn text(data: &Value) -> String {
+    if lmstudio_report(data) {
+        return lmstudio_text(data).unwrap_or_else(|| t("lmstudio-invalid"));
+    }
     if let Some(day) = data.get("utc_day").and_then(Value::as_str) {
         let mut lines = vec![format!("{}  {}", t("agent-usage-day"), safe(day))];
         for (field, label) in [

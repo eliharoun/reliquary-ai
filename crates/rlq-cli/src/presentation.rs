@@ -927,6 +927,10 @@ fn pair_text(data: &Value) -> String {
 }
 
 pub(super) fn render(data: &Value, details: bool) -> String {
+    if lmstudio_report(data) {
+        // Only render validated fields, even when details are requested.
+        return text(data);
+    }
     if data.get("action").and_then(Value::as_str) == Some("serve.pair-v1") {
         // Never append nested single-turn hashes or repeat untrusted answers in details.
         return pair_text(data);

@@ -2106,7 +2106,16 @@ pub struct ProviderReview {
     pub provider: Option<ProviderCost>,
 }
 #[derive(Serialize, JsonSchema)]
+pub struct LmStudioPlacement {
+    pub repository: String,
+    pub mode: String,
+    pub source_sha256: String,
+    pub compared_sha256: Option<String>,
+}
+#[derive(Serialize, JsonSchema)]
 pub struct ProviderCost {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lmstudio: Option<LmStudioPlacement>,
     pub engine: String,
     pub weight_match: Option<bool>,
     pub weight_copy_bytes: u64,

@@ -95,9 +95,16 @@ pub fn weight_match(
 pub struct WeightObservation {
     inventory: Inventory,
     matched: bool,
+    compared_sha256: Option<String>,
 }
 
 impl WeightObservation {
+    /// Digest actually observed for a sole LM Studio GGUF weight, including
+    /// mismatches. Always call checked_match before using this snapshot.
+    pub fn compared_sha256(&self) -> Option<&str> {
+        self.compared_sha256.as_deref()
+    }
+
     pub fn checked_match(&self, root: &Directory) -> Result<bool> {
         self.inventory.verify_source(root)?;
         root.verify()?;
@@ -117,6 +124,7 @@ pub fn observe_weight(
             Ok(WeightObservation {
                 inventory,
                 matched: matches!(models.as_slice(),[one] if one==digest),
+                compared_sha256: None,
             })
         }
         ("lmstudio", None) => {
@@ -125,13 +133,16 @@ pub fn observe_weight(
                 .files
                 .iter()
                 .filter(|(path, _)| rlq_model::role(path, None) == rlq_model::Role::Weights);
-            let matched = files.next().is_some_and(|(path, (_, sum))| {
-                path.to_ascii_lowercase().ends_with(".gguf") && records::hex_digest(*sum) == digest
-            });
-            let matched = matched && files.next().is_none();
+            let compared_sha256 = match (files.next(), files.next()) {
+                (Some((path, (_, sum))), None) if path.to_ascii_lowercase().ends_with(".gguf") => {
+                    Some(records::hex_digest(*sum))
+                }
+                _ => None,
+            };
             Ok(WeightObservation {
                 inventory: inv,
-                matched,
+                matched: compared_sha256.as_deref() == Some(digest),
+                compared_sha256,
             })
         }
         _ => Err(BAD),
@@ -262,6 +273,45 @@ pub fn candidates(root: &Directory, kind: &str) -> Result<Vec<(String, Option<St
 }
 
 #[test]
+fn lmstudio_reports_only_the_single_compared_weight() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = uuid::Uuid::now_v7().to_string();
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    // One F32 tensor, no metadata.
+    let mut bytes = b"GGUF".to_vec();
+    bytes.extend(3u32.to_le_bytes());
+    bytes.extend(1u64.to_le_bytes());
+    bytes.extend(0u64.to_le_bytes());
+    bytes.extend(1u64.to_le_bytes());
+    bytes.push(b'x');
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(1u64.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(0u64.to_le_bytes());
+    bytes.resize(bytes.len().next_multiple_of(32) + 4, 0);
+    root.put_new("model.GGUF", &bytes)?;
+    root.put_new("README.md", b"card")?;
+    let digest = records::digest(&bytes);
+    let observe = |expected| observe_weight(&root, "lmstudio", None, expected);
+    let matching = observe(&digest)?;
+    let wrong = records::digest(b"card");
+    let mismatch = observe(&wrong)?;
+    assert!(matching.checked_match(&root)?);
+    assert!(!mismatch.checked_match(&root)?);
+    for comparison in [&matching, &mismatch] {
+        assert_eq!(comparison.compared_sha256(), Some(digest.as_str()));
+    }
+    root.put_new("second.gguf", &bytes)?;
+    assert!(matching.checked_match(&root).is_err());
+    assert!(mismatch.checked_match(&root).is_err());
+    let ambiguous = observe(&digest)?;
+    assert!(!ambiguous.checked_match(&root)?);
+    assert_eq!(ambiguous.compared_sha256(), None);
+    std::fs::remove_dir_all(tmp.join(name))?;
+    Ok(())
+}
+
+#[test]
 fn ollama_import_requires_service_and_disk_agreement() -> Result<()> {
     use serde_json::json;
     let tmp = std::env::temp_dir().canonicalize()?;
@@ -288,6 +338,10 @@ fn ollama_import_requires_service_and_disk_agreement() -> Result<()> {
     assert!(verified_ollama_import(&root, "manifests/changed", &weight, &expected).is_err());
     let review = observe_weight(&root, "ollama", Some("manifests/latest"), &weight)?;
     assert!(review.checked_match(&root)?);
+    assert_eq!(review.compared_sha256(), None);
+    let other = observe_weight(&root, "ollama", Some("manifests/latest"), &config)?;
+    assert!(!other.checked_match(&root)?);
+    assert_eq!(other.compared_sha256(), None);
     // A byte-identical replacement after hashing must invalidate the comparison.
     let path = tmp.join(&name).join("manifests/latest");
     std::fs::rename(&path, path.with_file_name("prior"))?;

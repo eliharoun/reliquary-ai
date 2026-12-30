@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Show LM Studio placement and verified weight checksums in both previews · 29 December 2026
+
+D694 Updated engine, source inventory, actions, schema, CLI, gallery, strings, guides and tests. Reproduced the spaced path refusal and corrected a Fluent help continuation after the first build. Cleared regenerable build caches after the free space guard stopped a trial. Apple silicon passed 659 workspace tests with 68 ignored, 97 Node tests, native Mac preview and unchanged file checks, gallery and CLI parity, isolated service metadata and consent trials, split weights, formatting, Clippy, dependency, policy, language, schema and diff checks. No installed LM Studio CLI, live import, hardware qualification or gate approval.
+
 ## 1.4 • Check ordered directory flushes and separate refusal from durability · 29 December 2026
 
 D693 Apple silicon passed 655 workspace tests with 68 ignored, four focused promotion tests, two isolated portable checks, four evidence parser test groups, locked build, Clippy, formatting, schema, language, policy, dependency and diff checks. Linux vault and isolated Windows MSVC cross-Clippy passed after simplifying a nested conditional. The Windows test dependency graph passed cargo-deny. No native Windows execution or flush result yet. Production Windows writing, physical durability, hardware trials and gates pending.

@@ -1499,9 +1499,13 @@ func smoke(_ host: Host) {
       click('.providerSubmit')
       await wait(()=>one('.providerResults'))
       if(!one('.providerRequiresDrive'))throw Error('missing connected drive warning')
+      if(!one('.lmstudioPlacement')?.textContent.includes('reliquary/'))throw Error('missing repository')
       await adjust()
       setField('.providerMode','copy')
       await compare('.providerMismatch')
+      const hashes=one('.lmstudioHashes')?.textContent.match(/[a-f0-9]{64}/g)
+      if(hashes?.length!==2||hashes[0]===hashes[1]||one('.providerResults').textContent.includes('lm-library'))
+        throw Error('incorrect LM Studio comparison details')
       """) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
