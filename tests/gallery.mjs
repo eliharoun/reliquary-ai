@@ -2644,7 +2644,33 @@ test('comparison shows only inventory evidence from an explicitly selected runti
   }
 })
 
-import { helperMatches } from '../desktop/helpers.mjs'
+import { helperMatches, helperCopiesMatch, helperCopyAvailable } from '../desktop/helpers.mjs'
+
+test('helper lookup binds the connected drive and exact candidate without conflating duplicate weights', () => {
+  const drive='0193a000-1111-7000-8000-1111ccdd1234', digest='1'.repeat(64)
+  const d={id:drive,free:0,trashed:false,purging:false}
+  const c={sha256:digest,qualified:false,pinned_entry_verified:true,weight_verified_locally:true}
+  assert.ok(helperCopyAvailable(c,d,[d]))
+  for(const patch of [{qualified:true},{pinned_entry_verified:false},{weight_verified_locally:false},{sha256:'bad'}])
+    assert.ok(!helperCopyAvailable({...c,...patch},d,[d]))
+  for(const changed of [{...d,free:null},{...d,trashed:true},{...d,purging:true},{...d,id:'stale'}])
+    assert.ok(!helperCopyAvailable(c,changed,[changed]))
+  assert.ok(!helperCopyAvailable(c,d,[{...d}]))
+  assert.ok(!helperCopyAvailable(c,d,[d,{...d}]))
+  const first={model:drive.replace('1234','5678'),content:'a'.repeat(64)}
+  const second={...first,model:drive.replace('1234','abcd')}
+  const ok=patch=>helperCopiesMatch({drive,digest,copies:[first],...patch},{drive,digest})
+  assert.ok(ok({}))
+  assert.ok(ok({copies:[]}))
+  assert.ok(ok({copies:[first,second]}))
+  const copies=Array.from({length:257},(_,i)=>({...first,model:first.model.slice(0,-4)+String(i).padStart(4,'0')}))
+  assert.ok(ok({copies:copies.slice(0,256)}))
+  assert.ok(!ok({copies}))
+  for(const patch of [{drive:first.model},{digest:first.content},{path:'unexpected'},{copies:null},
+    {copies:[first,first]},{copies:[first,{...first,content:digest}]}]) assert.ok(!ok(patch))
+  for(const patch of [{model:drive},{model:'bad'},{content:'bad'},{content:'A'.repeat(64)},{name:'unexpected'}])
+    assert.ok(!ok({copies:[first,{...second,...patch}]}))
+})
 
 test('helper rankings require signed-review scope and stay separate from local evidence', () => {
   const inventory = JSON.parse(readFileSync(new URL('../data/helpers.json', import.meta.url)))

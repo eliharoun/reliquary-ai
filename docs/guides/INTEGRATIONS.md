@@ -488,6 +488,8 @@ None of these flags grants access to apply, execute or contact a network.
 
 On a Mac, open **Drives → Manage → Local AI helpers** for the drive you want to check. You can see whether the candidate weights match and whether the saved entry also matches the catalog. Expand the technical details for the file size requirements and revision. This works offline without an evaluation.
 
+When both checks pass, choose **Find verified copy** to open the saved model. If the drive holds multiple verified copies, choose one by model ID. Copies can share a content ID. You can inspect the files offline. If a copy disappears, refresh the helper list and check the drive. File verification alone does not qualify a model to answer questions.
+
 To save a missing candidate, choose **Review helper download** while online. Check the drive, filename, revision and SHA-256. You can set a speed limit or download hours here. Choose **Review download** to request metadata from Hugging Face. Review the companion files, licence and space estimate before confirming the download to the named drive. Changed catalog details stop the review. Saving a candidate gives you a local copy. It does not enable automatic answers.
 
 To check an evaluation, prepare the [private evaluation folder](../../evals/ask/README.md#signed-history-review) outside your vault and profile. Obtain the SHA-256 of `evaluation.json` and the observer’s public key through an independent trusted channel. Known vault signers are rejected.

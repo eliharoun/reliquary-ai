@@ -109,11 +109,19 @@ def exercise(root):
                 assert set(reply) == {"result"}, (op, reply.get("error"))
                 return reply["result"]
 
+            candidate = baseline["inventory"]["candidates"][0]["sha256"]
+            lookup = dict(drive=drive, digest=candidate)
+            send("helpercopies", "NOT_FOUND", **lookup)
             send("helpers", "NOT_FOUND", drive=drive)
             send("helperevidence", "NOT_FOUND", **fields)
             listing = send("list", drive=active)
             assert listing["offline"] and listing["collection"]["id"] == active
             assert stable(send("helpers", drive=drive)) == stable(baseline)
+            assert send("helpercopies", **lookup) == dict(lookup, copies=[])
+            send("helpercopies", "INVALID_INPUT", drive=drive)
+            for invalid in (dict(digest="0"*64), dict(digest=candidate.upper()), dict(model=active),
+                            dict(folder=str(folder)), dict(execution=True)):
+                send("helpercopies", "INVALID_INPUT", **dict(lookup, **invalid))
             send("helpers", "INVALID_INPUT")
             send("helpers", "INVALID_INPUT", drive=drive, prompt="prompt-sentinel")
             assert stable(send("helperevidence", **fields)) == stable(signed)
@@ -135,11 +143,15 @@ def exercise(root):
             assert plan["vault_id"] == active
             assert stable(send("helperevidence", **fields)) == stable(signed)
             send("approve", "PLAN_USED", hash=plan["plan_hash"])
+            plan = send("rememberfit")
+            assert send("helpercopies", **lookup) == dict(lookup, copies=[])
+            send("approve", "PLAN_USED", hash=plan["plan_hash"])
             # Never silently inspect the active collection or a same-ID
             # replacement in place of the exact connected row.
             detached = (root/"drive").rename(root/"detached")
             shutil.copytree(detached, root/"drive")
             try:
+                send("helpercopies", "PLAN_CHANGED", **lookup)
                 send("helpers", "PLAN_CHANGED", drive=drive)
                 send("helperevidence", "PLAN_CHANGED", **fields)
                 assert stable(send("helpers", drive=active)) == stable(baseline)

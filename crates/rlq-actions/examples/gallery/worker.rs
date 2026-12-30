@@ -351,6 +351,10 @@ enum Request {
     Helpers {
         drive: String,
     },
+    Helpercopies {
+        drive: String,
+        digest: String,
+    },
     Helperevidence {
         drive: String,
         folder: String,
@@ -1733,6 +1737,11 @@ impl Session {
                 let report = self.connected_context(&drive)?.helper_preview()?;
                 self.connected_context(&drive)?;
                 return Ok(report);
+            }
+            Request::Helpercopies { drive, digest } => {
+                let copies = self.connected_context(&drive)?.helper_copies(&digest)?;
+                self.connected_context(&drive)?;
+                return Ok(json!({"drive":drive,"digest":digest,"copies":copies}));
             }
             Request::Helperevidence {
                 drive,

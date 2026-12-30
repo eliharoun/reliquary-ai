@@ -531,6 +531,8 @@ Warn below 64,000 usable tokens. Verify that requests actually reach the selecte
 
 The Mac gallery can review the bundled candidates and signed CPU histories on a connected drive. The native picker supplies a single evaluation directory. Do not accept a path from the renderer or return the directory, signing keys or raw observations. Reconfirm the connected drive after the shared offline review. A ranked history and a matching runtime inventory confer no execution authority.
 
+The desktop helper lookup accepts a connected vault ID and one exact bundled weight digest. Return only model and content IDs for confirmed, intact pinned entries on that drive. Recheck every supporting scan and the connected drive before returning. Refuse more than 256 matches. Let the user choose among duplicates, then recheck the drive, confirmed model ID and content ID on reload. Opening details grants no inference permission.
+
 Helper downloads require a separate online request. Use the candidate digest to look up the bundled repository, revision and GGUF. Validate the publisher SHA-256, size, licence and any matching model guide pins before showing a standard Hub plan. Display all selected files and the specific connected destination. Reconfirm the drive and recheck the entire plan on approval. No evaluation evidence is sent to the Hub.
 
 The [CPU trial runner](../evals/ask/README.md#automate-a-cpu-trial-on-a-trusted-unix-host)

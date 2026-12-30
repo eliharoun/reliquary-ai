@@ -52,7 +52,24 @@ impl HelperMatches {
 /// Embedded metadata never authorises installation or execution. Match locally
 /// by verified bytes only, without exposing model names or private locations.
 impl Context {
-    fn scan_helpers(&self, v: &Vault, candidates: &[Value]) -> Result<HelperMatches> {
+    fn scan_helpers(
+        &self,
+        v: &Vault,
+        candidates: &[Value],
+        copies: Option<&str>,
+    ) -> Result<HelperMatches> {
+        let candidates = if let Some(digest) = copies {
+            let mut selected = candidates.iter().filter(|candidate| {
+                candidate.get("sha256").and_then(Value::as_str) == Some(digest)
+            });
+            let candidate = selected.next().ok_or(Fault::Invalid)?;
+            if selected.next().is_some() {
+                return Err(Fault::Invalid);
+            }
+            std::slice::from_ref(candidate)
+        } else {
+            candidates
+        };
         let generation = v.generation(&self.vault)?;
         let local = self.local(false)?;
         let mut evidence = Vec::new();
@@ -79,6 +96,10 @@ impl Context {
                     c.get("sha256").and_then(Value::as_str) == Some(hash)
                         && c.get("weight_bytes") == item.get("size")
                 }) {
+                    let entry = pinned_entry(&r.manifest().data, item, candidate);
+                    if copies.is_some() && !entry {
+                        continue;
+                    }
                     if scan.is_none() {
                         let local = local.as_ref().ok_or(Fault::UnknownIdentity)?;
                         let current = disk::inspect(v, local, &dir)?;
@@ -94,13 +115,17 @@ impl Context {
                         scan = Some(current);
                     }
                     contributes |= checked.insert(hash.to_owned());
-                    if pinned_entry(&r.manifest().data, item, candidate) {
-                        contributes |= pinned.insert(hash.to_owned());
+                    if entry {
+                        contributes |= pinned.insert(hash.to_owned()) || copies.is_some();
                     }
                 }
             }
-            // Keep at most two supporting scans per candidate regardless of duplicates.
+            // Presence needs only the first supporting scans. A copy lookup
+            // must retain every reported entry, including identical weights.
             if contributes {
+                if copies.is_some() && evidence.len() >= 256 {
+                    return Err(Fault::Unsupported);
+                }
                 evidence.push((model.location, scan.ok_or(Fault::Changed)?));
             }
         }
@@ -118,6 +143,29 @@ impl Context {
             .map(|(plan, ())| plan)
     }
 
+    /// List only signed ready entries matching one exact bundled candidate.
+    /// Presence grants no authority to run or select a helper.
+    pub fn helper_copies(&self, digest: &str) -> Result<Value> {
+        if !self.offline_desktop() {
+            return Err(Fault::Restricted);
+        }
+        let catalog = records::parse(include_bytes!("../../../../data/helpers.json"))
+            .map_err(|_| Fault::Invalid)?;
+        let candidates = catalog
+            .get("candidates")
+            .and_then(Value::as_array)
+            .ok_or(Fault::Invalid)?;
+        let vault = self.open()?;
+        let matches = self.scan_helpers(&vault, candidates, Some(digest))?;
+        let rows = matches
+            .evidence
+            .iter()
+            .map(|(_, scan)| json!({"model":scan.pin.model.to_string(),"content":scan.pin.content}))
+            .collect();
+        matches.verify(self, &vault)?;
+        Ok(Value::Array(rows))
+    }
+
     pub(super) fn helper_review<T>(
         &self,
         v: &Vault,
@@ -129,7 +177,7 @@ impl Context {
             .get_mut("candidates")
             .and_then(Value::as_array_mut)
             .ok_or(Fault::Invalid)?;
-        let matches = self.scan_helpers(v, candidates)?;
+        let matches = self.scan_helpers(v, candidates, None)?;
         // Inspect the runtime after hashing weights, then recheck the supporting snapshots.
         let runtime = review_runtime()?;
         let free = v.staging.available()?.1;
@@ -431,6 +479,102 @@ fn archive_or_unrelated_entry_cannot_satisfy_helper_pin() -> Result<()> {
 }
 
 #[test]
+fn helper_copies_recheck_each_independently_sealed_duplicate() -> Result<()> {
+    use std::collections::BTreeMap;
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = Uuid::now_v7().to_string();
+    let root = Directory::absolute(&tmp)?.mkdir(&name)?;
+    let home = tmp.join(&name).join("private");
+    let vault = tmp.join(&name).join("vault");
+    let cli = Context::new(home.clone(), vault.clone(), true)?;
+    let input = Input::Create {
+        name: "demo".into(),
+    };
+    let plan = cli.plan(input.clone())?;
+    cli.apply(&input, &plan, crate::Approval::script(&plan), |_| {})?;
+    let cx = Context::desktop(home.clone(), vault)?;
+    let v = cx.open()?;
+    let local = Directory::absolute(&home)?;
+    let source = root.mkdir("source")?;
+    // One inert F32 scalar with an embedded tokenizer and template.
+    let mut bytes = b"GGUF".to_vec();
+    bytes.extend(3u32.to_le_bytes());
+    bytes.extend(1u64.to_le_bytes());
+    bytes.extend(2u64.to_le_bytes());
+    for key in ["tokenizer.ggml.model", "tokenizer.chat_template"] {
+        bytes.extend((key.len() as u64).to_le_bytes());
+        bytes.extend(key.as_bytes());
+        bytes.extend(8u32.to_le_bytes());
+        bytes.extend(1u64.to_le_bytes());
+        bytes.push(b'x');
+    }
+    bytes.extend(1u64.to_le_bytes());
+    bytes.push(b'x');
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(1u64.to_le_bytes());
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(0u64.to_le_bytes());
+    bytes.resize(bytes.len().next_multiple_of(32) + 4, 0);
+    let hash = records::digest(&bytes);
+    let revision = "a".repeat(40);
+    let path = "model.gguf";
+    source.put_new(path, &bytes)?;
+    let candidates = [json!({"repo":"fixture/model","revision":revision,
+        "path":path,"sha256":hash,"weight_bytes":bytes.len()})];
+    let inventory = disk::Inventory::selected(
+        &source,
+        "huggingface",
+        BTreeMap::from([(path.to_owned(), path.to_owned())]),
+    )?
+    .with_origin(disk::OriginInfo {
+        variant: "gguf".into(),
+        missing: vec![],
+        repo: "fixture/model".into(),
+        revision: revision.clone(),
+        requested: revision,
+        licence: None,
+        evidence: BTreeMap::from([(path.to_owned(), ("sha256".into(), hash.clone()))]),
+    })?;
+    for slug in ["first", "second"] {
+        disk::archive(
+            &v,
+            &local,
+            local.local_id(false)?,
+            &source,
+            &inventory,
+            slug,
+        )?;
+    }
+    // The private fixture digest cannot become a public catalogue selector.
+    assert_eq!(cli.helper_copies(&hash), Err(Fault::Restricted));
+    assert_eq!(cx.helper_copies(&hash), Err(Fault::Invalid));
+    let catalog = records::parse(include_bytes!("../../../../data/helpers.json"))
+        .map_err(|_| Fault::Invalid)?;
+    let known = catalog
+        .pointer("/candidates/0/sha256")
+        .and_then(Value::as_str)
+        .ok_or(Fault::Invalid)?;
+    assert_eq!(cx.helper_copies(known)?, json!([]));
+    assert_eq!(cx.scan_helpers(&v, &candidates, None)?.evidence.len(), 1);
+    let selected = cx.scan_helpers(&v, &candidates, Some(&hash))?;
+    selected.verify(&cx, &v)?;
+    let [(_, first), (_, second)] = selected.evidence.as_slice() else {
+        return Err(Fault::Invalid);
+    };
+    assert_eq!(first.pin.content, second.pin.content);
+    assert_ne!(first.pin.model, second.pin.model);
+    std::fs::rename(
+        home.join(format!("{}-{}.pin", v.id, second.pin.model)),
+        tmp.join(&name).join("revoked"),
+    )
+    .map_err(|_| Fault::Storage)?;
+    assert_eq!(selected.verify(&cx, &v), Err(Fault::Changed));
+    std::fs::remove_dir_all(tmp.join(name)).map_err(|_| Fault::Storage)
+}
+
+#[test]
 fn helper_presence_expires_with_local_trust_or_vault_changes() -> Result<()> {
     let root = std::env::temp_dir()
         .canonicalize()
@@ -458,7 +602,7 @@ fn helper_presence_expires_with_local_trust_or_vault_changes() -> Result<()> {
     let hash = records::digest(b"test");
     let candidates = [json!({"sha256":hash,"weight_bytes":4})];
     let v = cx.open()?;
-    let review = cx.scan_helpers(&v, &candidates)?;
+    let review = cx.scan_helpers(&v, &candidates, None)?;
     assert!(review.checked.contains(&hash) && !review.pinned.contains(&hash));
     review.verify(&cx, &v)?;
     let models = cx.list()?;
@@ -488,13 +632,13 @@ fn helper_presence_expires_with_local_trust_or_vault_changes() -> Result<()> {
     let local = cx.local(false)?.ok_or(Fault::Missing)?;
     drop(v.writer(local.local_id(false)?)?);
     assert!(review.verify(&cx, &v).is_err());
-    let fresh = cx.scan_helpers(&v, &candidates)?;
+    let fresh = cx.scan_helpers(&v, &candidates, None)?;
     let weight = root
         .join("vault/models")
         .join(&model.location)
         .join("files/inert.bin");
     std::fs::write(weight, b"edit").map_err(|_| Fault::Storage)?;
     assert!(fresh.verify(&cx, &v).is_err());
-    assert!(cx.scan_helpers(&v, &candidates)?.checked.is_empty());
+    assert!(cx.scan_helpers(&v, &candidates, None)?.checked.is_empty());
     std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }

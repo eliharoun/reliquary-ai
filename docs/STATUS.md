@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Open verified helper copies offline from the Mac gallery · 30 December 2026
+
+D751 Mac gallery downloaded the pinned Qwen3.5 2B and card. Independent SHA-256 and pinned entry verification passed. A fresh offline window reopened and inspected the exact copy and withheld runtime inputs. The CLI reported unsupported at 4096 tokens with unknown cache size. Removing the disposable weight excluded the copy and restoring it verified again. No inference or qualification. The first worker check used a stale build. After rebuilding, both evidence suites, 109 Node tests, Mac bundle checks, portable verification, formatting, Clippy, policy, schema, language and dependency checks passed. Workspace 724 passed and 70 ignored.
+
 ## 2.7 • Find an existing Ollama copy from the storage estimate · 30 December 2026
 
 D750 On Apple silicon the Mac app saved and inspected public SmolLM2 135M and DeepSeek R1 Distill Qwen 1.5B, then imported each into an isolated signed Ollama 0.35.1 store. Separate copies matched their pins. Each answered after import and in two fresh chats with verified unload and no history. DeepSeek ran in two phases using the same disposable vault. SmolLM2 exercised cancellation from the new lookup before reselecting, DeepSeek loaded from it. Fixed a missing test import. Offline lookup, no provider grants, LM Studio mismatch, stalled cancellation, app build, 108 gallery tests and portable checks passed. Shared workspace checks in D749. No gate or built-in inference approval.

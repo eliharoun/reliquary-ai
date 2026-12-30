@@ -68,6 +68,56 @@ function helperLocal(c) {
     fact(w.helperPin, c.pinned_entry_verified ? w.helperVerified : w.helperUnverified))
 }
 
+const helperID = id => typeof id === 'string' &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)
+
+export function helperCopyAvailable(c,d,drives) {
+  return c?.qualified === false && c.weight_verified_locally === true && c.pinned_entry_verified === true &&
+    helperHash(c.sha256) && helperID(d?.id) && d.trashed === false && d.purging === false &&
+    helperCount(d.free) && drives.includes(d) && drives.filter(row => row.id === d.id).length === 1
+}
+
+export function helperCopiesMatch(data,{drive,digest}) {
+  return helperID(drive) && helperHash(digest) && data?.drive === drive && data.digest === digest &&
+    Object.keys(data).length === 3 && Array.isArray(data.copies) && data.copies.length <= 256 &&
+    data.copies.every(row => helperID(row?.model) && row.model !== drive && helperHash(row.content) &&
+      Object.keys(row).length === 2) &&
+    new Set(data.copies.map(row => row.model)).size === data.copies.length
+}
+
+function helperCopyButton(d,c) {
+  if (!helperCopyAvailable(c,d,drives)) return null
+  const fields = {drive:d.id,digest:c.sha256}
+  const current = () => helperCopyAvailable(c,d,drives) && d.id === fields.drive && c.sha256 === fields.digest
+  function open({model,content}) {
+    if (!current()) return problem('PLAN_CHANGED')
+    query = ''
+    filters = {}
+    return reload(d.id,'models',model,content,copy => {
+      if (copy.confirmed !== true || !helperCopyAvailable(c,active,drives)) return problem('PLAN_CHANGED')
+      details(copy)
+    })
+  }
+  const find = button(w.helperCopies, async () => {
+    if (busy || reviewing || !find.isConnected || !dialog.open) return
+    if (!current()) return problem('PLAN_CHANGED')
+    const data = await request('helpercopies',fields,w.helperWorking)
+    if (data === undefined) return
+    if (!current() || !helperCopiesMatch(data,fields)) return problem('CHECK_INCOMPLETE')
+    if (data.copies.length === 1) return open(data.copies[0])
+    const choices = data.copies.map(row => {
+      const choice = button(el('span','',fact(w.identity,row.model),fact(w.content,row.content)), () => {
+        if (!busy && !reviewing && choice.isConnected && dialog.open) return open(row)
+      }, 'candidate helperCopyChoice')
+      return choice
+    })
+    sheet(w.helperCopies, fact(w.drive,driveInfo(d)),fact(w.helperCandidate,c.repo),fact(w.digest,c.sha256),
+      choices.length ? el('p','',w.helperCopyChoose) : el('p','error helperCopyMissing',w.helperCopyMissing),
+      ...choices, actions(close(),button(w.refresh,() => helpers(d),'helperCopyRefresh')))
+  }, 'link helperCopies','arrow')
+  return find
+}
+
 async function helpers(d) {
   const data = await request('helpers', {drive:d.id}, w.helperWorking)
   if (data === undefined) return
@@ -82,6 +132,7 @@ function helperInventory(d, data) {
       fact(w.helperRevision,c.revision), fact(w.digest,c.sha256), fact(w.repairBytes,bytes(c.minimum_repair_bytes)),
       fact(w.helperMinimum,bytes(c.minimum_free_bytes)),
       c.minimum_shortfall_bytes ? fact(w.shortfall,bytes(c.minimum_shortfall_bytes)) : null),
+    helperCopyButton(d,c),
     canDownloadHelper(c,offline) ? button(w.helperDownload, () => helperDownload(d,c,() => helperInventory(d,data)),
       'link helperDownload','arrow') : null))
   sheet(w.helpers, el('div', 'helperInventory', fact(w.drive,driveInfo(d)),
@@ -160,7 +211,7 @@ function helperEvaluation(d, data, again) {
       el('p', 'muted', w.helperRules)),
     ranked ? el('section', 'workItem', el('h3', '', w.helperOnDrive), helperLocal(ranked),
       el('div', 'helperRuntime', fact(w.helperRuntime,w['helper_' + e.local.runtime])),
-      fact(w.helperRuntimeHash,e.ranked_runtime_sha256)) : null,
+      fact(w.helperRuntimeHash,e.ranked_runtime_sha256), helperCopyButton(d,ranked)) : null,
     warning(w.helperBoundary), ...scores),
     actions(close(), button(w.helperReviewAgain, again, 'helperReviewAgain')))
 }

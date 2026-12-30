@@ -661,6 +661,56 @@ func smoke(_ host: Host) {
       next()
     }
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--verified-helper" {
+    guard let drive = UUID(uuidString: CommandLine.arguments[3]),
+          let model = UUID(uuidString: CommandLine.arguments[4]) else { exit(10) }
+    check(
+      """
+      await wait(()=>one('[data-page=drives]'))
+      click('[data-page=drives]')
+      await wait(()=>one('.manageDrive'))
+      click('.manageDrive')
+      click('.helpers')
+      await wait(()=>one('.helperInventory'),3600)
+      const candidate=Array.from(document.querySelectorAll('.helperCandidate'))
+        .find(row=>row.innerText.includes('unsloth/Qwen3.5-2B-GGUF'))
+      if(!candidate?.querySelector('.helperCopies')||candidate.querySelector('.helperDownload'))
+        throw Error('missing verified helper')
+      candidate.querySelector('.helperCopies').click()
+      await wait(()=>one('.inspectSaved'),3600)
+      const identity=one('dialog .identity')?.textContent
+      if(!identity?.includes(expectedModel)||!identity.includes(expectedDrive))
+        throw Error('wrong helper identity')
+      click('.inspectSaved')
+      await wait(()=>one('dialog .success')&&one('.runCheck'),3600)
+      click('dialog details summary')
+      await wait(()=>one('dialog details pre'))
+      const scan=JSON.parse(one('dialog details pre').textContent)
+      if(scan.model.id!==expectedModel||scan.vault_id!==expectedDrive||!scan.intact||!scan.integrity_matches)
+        throw Error('helper inspection failed')
+      click('.runCheck')
+      await wait(()=>one('.runSubmit'))
+      click('.runSubmit')
+      await wait(()=>one('.runResults'),3600)
+      if(!one('.runResults').textContent.includes(expectedModel)||one('.runProvider,.reviewDiagnostic,.reviewServing'))
+        throw Error('unexpected helper runtime offer')
+      click('dialog details summary')
+      await wait(()=>one('dialog details pre'))
+      const report=JSON.parse(one('dialog details pre').textContent)
+      if(!['unsupported','too_large'].includes(report.status)||report.inputs||report.runtime)
+        throw Error('unrated helper acquired runtime inputs')
+      """, arguments: ["expectedDrive": drive.uuidString.lowercased(), "expectedModel": model.uuidString.lowercased()]
+    ) {
+      try? host.input.fileHandleForWriting.close()
+      host.process.waitUntilExit()
+      guard host.process.terminationStatus == 0,
+            observedOperations == ["list", "helpers", "helpercopies", "list", "inspect", "runcheck"]
+      else { print(observedOperations); exit(10) }
+      print("Offline Qwen lookup and exact saved copy inspection passed")
+      exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--download-qwen" {
     guard let drive = UUID(uuidString: CommandLine.arguments[3]) else { exit(10) }
     check(
