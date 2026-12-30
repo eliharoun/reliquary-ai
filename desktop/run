@@ -35,6 +35,7 @@ mkdir -p "$contents/MacOS" "$resources/desktop" "$resources/docs/ui" "$resources
 cp desktop/Info.plist "$contents/"
 cp desktop/*.mjs desktop/gallery.css desktop/Reliquary.png "$resources/desktop/"
 cp docs/ui/tokens.json "$resources/docs/ui/"
+cp locales/en/recovery.txt "$resources/locales/en/"
 mkdir -p "$resources/docs/ui/icons" "$resources/docs/ui/covers"
 cp docs/ui/icons/*.svg "$resources/docs/ui/icons/"
 cp docs/ui/covers/*.png "$resources/docs/ui/covers/"
@@ -61,17 +62,21 @@ RLQ_NATIVE_CONSENT_SHA256=$(shasum -a 256 "$stage/ReliquaryGallery" | cut -d ' '
 # Copy first so Cargo's build aliases cannot become trusted sibling links.
 cargo build --target-dir target --locked -p rlq-cli --bin rlq --features mcp
 cp target/debug/rlq "$stage/rlq"
+# Keep the standalone recovery build separate from HTTPS and MCP features.
+cargo build --target-dir target --locked -p rlq-cli --no-default-features --bin rlq-recover
+cp target/debug/rlq-recover "$stage/rlq-recover"
 RLQ_CLIENT_PROGRAM_SHA256=$(shasum -a 256 "$stage/rlq" | cut -d ' ' -f 1)
 [ "${#RLQ_CLIENT_PROGRAM_SHA256}" -eq 64 ]
 RLQ_CLIENT_PROGRAM_SHA256="$RLQ_CLIENT_PROGRAM_SHA256" RLQ_NATIVE_CONSENT_SHA256="$RLQ_NATIVE_CONSENT_SHA256" cargo build --target-dir target --locked -p rlq-actions --example gallery --features https
 cp target/debug/examples/gallery "$stage/"
-mv -f "$stage/rlq" "$stage/gallery" "$stage/ReliquaryGallery" "$contents/MacOS/"
+mv -f "$stage/rlq" "$stage/rlq-recover" "$stage/gallery" "$stage/ReliquaryGallery" "$contents/MacOS/"
 # Check the bundled worker starts, without requesting any vault operation.
 "$contents/MacOS/gallery" </dev/null
 if [ "${1:-}" = --install ]; then
   "$contents/MacOS/ReliquaryGallery" --check-resources </dev/null
   /usr/bin/plutil -lint "$contents/Info.plist" >/dev/null
   "$contents/MacOS/rlq" --version >/dev/null
+  "$contents/MacOS/rlq-recover" --version >/dev/null
   if [ "$(uname -m)" = arm64 ]; then
     "$contents/MacOS/gallery" --verify-diagnostic-consent </dev/null
   fi

@@ -211,6 +211,23 @@ From a trusted checkout on a healthy computer, build the separate recovery utili
 cargo build --locked -p rlq-cli --bin rlq-recover --no-default-features
 ```
 
+### Keep a copy from the Mac app
+
+If you [installed the Mac app from source](../../desktop/README.md#install-and-update-the-mac-app) with `./desktop/run --install`, you already have `rlq-recover` built for your Mac’s processor architecture. The installer leaves `PATH` unchanged. This local build does not include a signed recovery kit.
+
+From a trusted installation, record the utility’s SHA-256 separately from both copies. Replace `HealthyDrive` with the name of a separate mounted drive. Choose a new folder name each time to preserve older copies.
+
+```sh
+contents="$HOME/Applications/Reliquary AI.app/Contents"
+utility="$contents/MacOS/rlq-recover"
+backup="/Volumes/HealthyDrive/Recovery tools"
+shasum -a 256 "$utility"
+mkdir -m 700 "$backup" &&
+  cp -n "$utility" "$contents/Resources/locales/en/recovery.txt" "$backup/"
+```
+
+This also saves `recovery.txt` for offline use. Before running the copy, use `shasum -a 256 "$backup/rlq-recover"` and check that the full hash matches your trusted record. Use `"$backup/rlq-recover"` in place of `rlq-recover` below. Keep the separate hash of `identity.json` for checking the model records.
+
 ## Recover to a separate folder
 
 For either method, choose a private folder on healthy storage outside all vaults, sealed model folders, exported records and the Reliquary AI profile. A new subfolder under a vault’s `models` folder is still inside that vault. If the destination is refused, choose another location. Keep existing records in place, even if they look damaged.

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -13,6 +14,7 @@ import threading
 
 REPO = Path(__file__).resolve().parents[1]
 APP = "Reliquary AI.app"
+PAYLOAD = b"disposable model" * 1024
 
 
 def snapshot(app):
@@ -43,10 +45,11 @@ def check_bundle(app, work):
     assert (resources / "Reliquary.icns").read_bytes().startswith(b"icns")
     labels = json.loads((resources / "locales/en/gallery.json").read_bytes())
     assert labels["brand"] == "Reliquary AI"
+    assert (resources / "locales/en/recovery.txt").read_bytes() == (REPO / "locales/en/recovery.txt").read_bytes()
     for source in (REPO / "desktop").glob("*.mjs"):
         assert (resources / "desktop" / source.name).read_bytes() == source.read_bytes()
     binaries = contents / "MacOS"
-    assert {p.name for p in binaries.iterdir()} == {"ReliquaryGallery", "gallery", "rlq"}
+    assert {p.name for p in binaries.iterdir()} == {"ReliquaryGallery", "gallery", "rlq", "rlq-recover"}
     for path in binaries.iterdir():
         meta = path.lstat()
         assert stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1
@@ -65,6 +68,7 @@ def check_bundle(app, work):
     if platform.machine() == "arm64":
         assert not offline("gallery", "--verify-diagnostic-consent")
     assert offline("rlq", "--version").decode().strip() == f"Reliquary AI {info['CFBundleShortVersionString']}"
+    assert offline("rlq-recover", "--version") == offline("rlq", "--version")
 
 
 def vault_trial(app, work, saved=None):
@@ -72,7 +76,7 @@ def vault_trial(app, work, saved=None):
     profile = work / "profile"
     source = work / "Local model"
     vault = work / "Offline library"
-    payload = b"disposable model" * 1024
+    payload = PAYLOAD
     env = dict(HOME=str(work), RELIQUARY_HOME=str(profile), RELIQUARY_OFFLINE="1",
                RELIQUARY_LANGUAGE="en", PATH="/usr/bin:/bin")
     with subprocess.Popen(
@@ -130,15 +134,68 @@ def vault_trial(app, work, saved=None):
             assert copy.read_bytes() == payload
             verify("verified")
             if saved is not None:
+                plan = send("evidence", folder=str(work), model=model["id"])
+                proof = Path(plan["destination"])
+                assert proof.parent == work and plan["offline"] and not plan["network"]
+                receipt = send("approve", hash=plan["plan_hash"], confirmation=str(proof))
+                digest = receipt["identity_sha256"]
+                assert digest == hashlib.sha256((proof / "identity.json").read_bytes()).hexdigest()
                 copy.write_bytes(b"X" + payload[1:])
                 verify("damaged")
             worker.stdin.close()
             assert worker.wait() == 0
-            return identity
+            return identity if saved is None else (copy.parent.parent, proof, digest)
         finally:
             timer.cancel()
             if worker.poll() is None:
                 worker.kill()
+
+
+def retain_recovery(home, app):
+    clean = home / "Separate recovery"
+    clean.mkdir(mode=0o700)
+    tool = clean / "rlq-recover"
+    contents = app / "Contents"
+    subprocess.run(
+        ["/bin/cp", "-n", contents / "MacOS/rlq-recover",
+         contents / "Resources/locales/en/recovery.txt", clean], check=True, timeout=20,
+    )
+    assert (clean / "recovery.txt").read_bytes() == (REPO / "locales/en/recovery.txt").read_bytes()
+    return tool
+
+
+def recover_detached(tool, app, work, sealed, proof, digest):
+    clean = tool.parent
+    model = sealed.rename(clean / "Detached")
+    evidence = proof.rename(clean / "Evidence")
+    before = snapshot(model), snapshot(evidence)
+    dest = clean / "Recovered"
+    profile = clean / "unused"
+    policy = """(version 1)(allow default)(deny network*)
+        (deny file-read* file-write* (subpath (param "APP"))
+          (subpath (param "WORK")) (subpath (param "CHECKOUT")))"""
+
+    def run(*args, code=0):
+        result = subprocess.run(
+            ["/usr/bin/sandbox-exec", "-D", f"APP={app}", "-D", f"WORK={work}",
+             "-D", f"CHECKOUT={REPO}", "-p", policy, tool, "--json", *args],
+            cwd=clean, env=dict(HOME=str(clean), RELIQUARY_HOME=str(profile),
+                                RELIQUARY_OFFLINE="1", PATH="/usr/bin:/bin"),
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=45,
+        )
+        assert result.returncode == code, (result.returncode, result.stderr[-300:], result.stdout[:300])
+        return json.loads(result.stdout)["error" if code else "data"]
+
+    restore = ["restore", model, "--to", dest, "--evidence", evidence, "--identity-sha256"]
+    assert run(*restore, "0" * 64, "--yes", code=6)["code"] == "DAMAGED"
+    plan = run(*restore, digest, "--dry-run")
+    assert plan["caller"] == "rlq-recover" and plan["offline"] and not plan["network"]
+    assert not dest.exists()
+    result = run(*restore, digest, "--yes")
+    assert result["intact"] and result["reconstructed_blocks"] == 1
+    assert (dest / "files/weights.bin").read_bytes() == PAYLOAD
+    assert run("verify", dest, "--evidence", evidence, "--identity-sha256", digest)["intact"]
+    assert not profile.exists() and before == (snapshot(model), snapshot(evidence))
 
 
 def trial(home):
@@ -183,7 +240,7 @@ def trial(home):
     moved.parent.mkdir(mode=0o700)
     app.rename(moved)
     check_bundle(moved, work)
-    vault_trial(moved, work, saved)
+    recovery = vault_trial(moved, work, saved)
     app.symlink_to(moved, target_is_directory=True)
     install(refuse=True)
     assert app.is_symlink() and app.readlink() == moved
@@ -211,6 +268,8 @@ def trial(home):
     assert apps.is_symlink() and apps.readlink() == outside
     assert snapshot(outside) == original
 
+    tool = retain_recovery(home, moved)
+
     # A damaged bundle must fail its resource check even when launched
     # from the checkout where the missing resource is available.
     script = moved / "Contents/Resources/desktop/gallery.mjs"
@@ -221,6 +280,9 @@ def trial(home):
         stdin=subprocess.DEVNULL, timeout=20, capture_output=True,
     )
     assert broken.returncode == 1 and not broken.stdout
+    # Remove only the disposable installation before standalone recovery.
+    shutil.rmtree(moved)
+    recover_detached(tool, moved, work, *recovery)
 
 
 if __name__ == "__main__":

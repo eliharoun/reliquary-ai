@@ -13,7 +13,7 @@ mkdir -p ~/Applications
 
 Use your own account’s Applications folder. It must already exist when you run the installer, belong to you and allow only you to write to it. If the folder is shared or you can’t verify its permissions, use `./desktop/run` instead. Don’t run the installer with `sudo`.
 
-The installer builds `~/Applications/Reliquary AI.app` for this Mac and leaves it closed. In Finder, press **Shift-Command-G**, enter `~/Applications`, and double-click **Reliquary AI**. The bundle includes a private command for client integrations. Installation leaves your shell’s `PATH` and any CLI commands unchanged.
+The installer builds `~/Applications/Reliquary AI.app` for this Mac and leaves it closed. In Finder, press **Shift-Command-G**, enter `~/Applications`, and double-click **Reliquary AI**. The bundle includes a private command for client integrations and a standalone recovery utility. [Save a separate copy of the utility](../docs/guides/RECOVERY.md#keep-a-copy-from-the-mac-app) while the Mac is healthy. Installation leaves your shell’s `PATH` and any CLI commands unchanged.
 
 **Updates are manual.** The installer refuses to replace any existing item with the same name.
 
@@ -85,7 +85,7 @@ See the [display name inventory](../docs/DISPLAY-NAME.md) for the macOS app, gal
 
 ## Implementation
 
-The launcher builds the locked worker, MCP command and AppKit host. The development bundle is `target/debug/Reliquary AI.app`. Its internal executable stays separate from the `reliquary` CLI on case-insensitive volumes. Running `./desktop/run` rebuilds the development copy and leaves an installed copy unchanged.
+The launcher builds the locked worker, MCP command, standalone recovery utility and AppKit host. The recovery utility builds separately with default features disabled. The development bundle is `target/debug/Reliquary AI.app`. Its internal executable stays separate from the `reliquary` CLI on case-insensitive volumes. Running `./desktop/run` rebuilds the development copy and leaves an installed copy unchanged.
 
 The [design reference](../docs/ui/HANDOFF.md) supplies both palettes, covers and icons. The host embeds those files, the [English catalogue](../locales/en/gallery.json) and the local styles and modules into a nonpersistent WebKit view. Geometry lives in the CSS. Typography falls back to Georgia and system fonts. The four original covers remain available. The [landscape renderer](artwork.mjs) uses a content-derived seed for the other models. Artwork carries no safety meaning. AppKit sets [the Dock icon](Reliquary.png) at launch.
 

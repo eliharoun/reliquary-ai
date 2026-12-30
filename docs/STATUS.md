@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Bundle standalone offline recovery with the Mac app · 29 December 2026
+
+D707 macOS 26.7.3 arm64 passed tests/mac_app.py after uninstall, wrong digest refusal, one-block reconstruction and verification without changing the detached model or evidence. A concurrent trial stopped at NOT_ENOUGH_SPACE. The serial rerun kept the full storage reserve. Portable verification, diagnostic and client checks, 97 gallery tests, 692 workspace tests with 68 ignored, locked build, formatting, Clippy including Linux vault, dependencies, schema, language, policy and diff checks passed. Intel, clean hosts, independent physical media, signed kits and gates remain pending.
+
 ## 1.12 • Verify offline vault integrity across Mac app relocation · 29 December 2026
 
 D706 Apple silicon python3 -B tests/mac_app.py exited 0 for installation, approved offline save, relocation, independent checksum verification, same-length damage detection and collision refusal. Locked workspace tests passed 692 with 68 ignored. Build, formatting, Clippy including Linux vault cross-check, dependency, schema, policy, language and diff checks exited 0. This exercised the bundled worker directly. Interactive Finder launch, Intel execution, clean-host recovery, physical media and gates remain pending.
