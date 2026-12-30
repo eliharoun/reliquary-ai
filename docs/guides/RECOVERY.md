@@ -215,6 +215,14 @@ cargo build --locked -p rlq-cli --bin rlq-recover --no-default-features
 
 If you [installed the Mac app from source](../../desktop/README.md#install-and-update-the-mac-app) with `./desktop/run --install`, you already have `rlq-recover` built for your Mac’s processor architecture. The installer leaves `PATH` unchanged. This local build does not include a signed recovery kit.
 
+**Using Finder**
+
+1. In a trusted installation, choose **Reliquary AI → Copy Recovery Files…**. Record the full SHA-256 of `rlq-recover` separately from both copies, for example on paper.
+2. Click **Copy Files**. This places two file references on the clipboard. In Finder, open a fresh empty folder on a separate healthy drive and press **Command-V**. Wait for both `rlq-recover` and `recovery.txt` to finish copying.
+3. In Terminal, type `shasum -a 256` followed by a space. Drag the pasted `rlq-recover` from Finder into Terminal and press Return. Compare the entire hash with your record. If it differs, do not run the copy.
+
+**Using Terminal**
+
 From a trusted installation, record the utility’s SHA-256 separately from both copies. Replace `HealthyDrive` with the name of a separate mounted drive. Choose a new folder name each time to preserve older copies.
 
 ```sh

@@ -52,8 +52,19 @@ if [ ! -f "$resources/Reliquary.icns" ] || [ desktop/Reliquary.png -nt "$resourc
   done
   iconutil -c icns "$icons" -o "$resources/Reliquary.icns"
 fi
+# Keep the standalone recovery build separate from HTTPS and MCP features.
+cargo build --target-dir target --locked -p rlq-cli --no-default-features --bin rlq-recover
+cp target/debug/rlq-recover "$stage/rlq-recover"
+# Bind the two Finder references to the bytes from this build.
+tool_hash=$(shasum -a 256 "$stage/rlq-recover" | cut -d ' ' -f 1)
+guide_hash=$(shasum -a 256 "$resources/locales/en/recovery.txt" | cut -d ' ' -f 1)
+for digest in "$tool_hash" "$guide_hash"; do
+  [ "${#digest}" -eq 64 ]
+  case "$digest" in *[!0123456789abcdef]*) exit 1 ;; esac
+done
+printf 'import Foundation\nlet recoveryCopy = RecoveryCopy(bundle: Bundle.main.bundleURL, utilityHash: "%s", guideHash: "%s")\n' "$tool_hash" "$guide_hash" > "$stage/RecoveryPins.swift"
 cp desktop/Host.swift "$stage/main.swift"
-swiftc -module-cache-path target/swift-cache -D RLQ_COMPARISON "$stage/main.swift" desktop/Comparison.swift -o "$stage/ReliquaryGallery"
+swiftc -module-cache-path target/swift-cache -D RLQ_COMPARISON -D RLQ_RECOVERY "$stage/main.swift" "$stage/RecoveryPins.swift" desktop/RecoveryCopy.swift desktop/Comparison.swift -o "$stage/ReliquaryGallery"
 unlink "$stage/main.swift"
 # Only this exact native build can ask for runtime or report approval.
 RLQ_NATIVE_CONSENT_SHA256=$(shasum -a 256 "$stage/ReliquaryGallery" | cut -d ' ' -f 1)
@@ -62,9 +73,6 @@ RLQ_NATIVE_CONSENT_SHA256=$(shasum -a 256 "$stage/ReliquaryGallery" | cut -d ' '
 # Copy first so Cargo's build aliases cannot become trusted sibling links.
 cargo build --target-dir target --locked -p rlq-cli --bin rlq --features mcp
 cp target/debug/rlq "$stage/rlq"
-# Keep the standalone recovery build separate from HTTPS and MCP features.
-cargo build --target-dir target --locked -p rlq-cli --no-default-features --bin rlq-recover
-cp target/debug/rlq-recover "$stage/rlq-recover"
 RLQ_CLIENT_PROGRAM_SHA256=$(shasum -a 256 "$stage/rlq" | cut -d ' ' -f 1)
 [ "${#RLQ_CLIENT_PROGRAM_SHA256}" -eq 64 ]
 RLQ_CLIENT_PROGRAM_SHA256="$RLQ_CLIENT_PROGRAM_SHA256" RLQ_NATIVE_CONSENT_SHA256="$RLQ_NATIVE_CONSENT_SHA256" cargo build --target-dir target --locked -p rlq-actions --example gallery --features https

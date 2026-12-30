@@ -45,6 +45,8 @@ def check_bundle(app, work):
     assert (resources / "Reliquary.icns").read_bytes().startswith(b"icns")
     labels = json.loads((resources / "locales/en/gallery.json").read_bytes())
     assert labels["brand"] == "Reliquary AI"
+    assert labels["recoveryCopyMenu"] == "Copy Recovery Files…"
+    assert labels["recoveryCopyConfirm"] == "Copy Files"
     assert (resources / "locales/en/recovery.txt").read_bytes() == (REPO / "locales/en/recovery.txt").read_bytes()
     for source in (REPO / "desktop").glob("*.mjs"):
         assert (resources / "desktop" / source.name).read_bytes() == source.read_bytes()
@@ -151,6 +153,50 @@ def vault_trial(app, work, saved=None):
                 worker.kill()
 
 
+def check_recovery_resources(app, work):
+    """All refusals must come from the host, even with the checkout available."""
+    contents = app / "Contents"
+
+    def check(expected, case):
+        result = subprocess.run(
+            [contents / "MacOS/ReliquaryGallery", "--check-resources"], cwd=REPO,
+            env={"HOME": str(work), "RELIQUARY_OFFLINE": "1"},
+            stdin=subprocess.DEVNULL, timeout=20, capture_output=True,
+        )
+        assert result.returncode == expected and not result.stdout, (case, result.returncode)
+
+    for path in (contents / "MacOS/rlq-recover", contents / "Resources/locales/en/recovery.txt"):
+        original = path.stat()
+        with tempfile.TemporaryDirectory(dir=work) as scratch:
+            # Keep the original executable inode untouched, including its code signature.
+            saved = path.rename(Path(scratch) / path.name)
+            try:
+                check(1, (path.name, "missing"))
+                shutil.copy2(saved, path)
+                with path.open("r+b") as altered:
+                    first = altered.read(1)
+                    assert first
+                    altered.seek(0)
+                    altered.write(bytes([first[0] ^ 1]))
+                check(1, (path.name, "changed"))
+                path.unlink()
+                shutil.copy2(saved, path)
+                path.chmod(stat.S_IMODE(original.st_mode) | stat.S_IWGRP)
+                check(1, (path.name, "group writable"))
+                path.unlink()
+                path.symlink_to(saved)
+                check(1, (path.name, "symlink"))
+                path.unlink()
+                os.link(saved, path)
+                assert path.stat().st_nlink == 2
+                check(1, (path.name, "hardlink"))
+            finally:
+                path.unlink(missing_ok=True)
+                saved.rename(path)
+        assert path.stat().st_ino == original.st_ino and path.stat().st_nlink == 1
+        check(0, (path.name, "restored"))
+
+
 def retain_recovery(home, app):
     clean = home / "Separate recovery"
     clean.mkdir(mode=0o700)
@@ -199,6 +245,14 @@ def recover_detached(tool, app, work, sealed, proof, digest):
 
 
 def trial(home):
+    # Use a unique private pasteboard, never the user's general clipboard.
+    with tempfile.TemporaryDirectory(dir=home) as tmp:
+        driver = Path(tmp) / "copy-test"
+        subprocess.run(
+            ["swiftc", "-module-cache-path", "target/swift-cache", "desktop/RecoveryCopy.swift",
+             "tests/RecoveryCopyTest.swift", "-o", driver], cwd=REPO, check=True, timeout=180,
+        )
+        subprocess.run([driver, tmp], check=True, timeout=30)
     apps = home / "Applications"
     apps.mkdir(mode=0o700)
     app = apps / APP
@@ -268,6 +322,7 @@ def trial(home):
     assert apps.is_symlink() and apps.readlink() == outside
     assert snapshot(outside) == original
 
+    check_recovery_resources(moved, work)
     tool = retain_recovery(home, moved)
 
     # A damaged bundle must fail its resource check even when launched

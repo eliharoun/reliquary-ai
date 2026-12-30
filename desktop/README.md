@@ -23,6 +23,10 @@ The installer builds `~/Applications/Reliquary AI.app` for this Mac and leaves i
 
 These are local builds without a distribution signature or notarization. Keep macOS security protections enabled.
 
+## Save the recovery files
+
+Choose **Reliquary AI → Copy Recovery Files…** and record the utility’s full SHA-256 somewhere independent, such as on paper. Click **Copy Files** to put references to `rlq-recover` and its offline guide, `recovery.txt`, on the clipboard. In Finder, open a new empty folder on a separate healthy drive and press **Command-V**. Wait for both files to finish copying, then [verify the pasted utility](../docs/guides/RECOVERY.md#keep-a-copy-from-the-mac-app) against the hash you recorded. These files come from your local build and carry no recovery kit signature.
+
 ## Use the gallery
 
 **The preview can change real files after approval.** It reads registrations in the CLI's default home or the absolute physical path in `RELIQUARY_HOME`. Select drives in the window. The preview does not use the CLI's `--vault` flag or `RELIQUARY_VAULT` environment variable.

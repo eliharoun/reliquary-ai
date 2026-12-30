@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Offer verified recovery file references from the Mac app menu · 29 December 2026
+
+D708 Apple silicon passed disposable installation, relocation, ten recovery file refusals, isolated restoration, private pasteboard cancellation, changed permissions and both approved references. The development bundle, client and diagnostic checks, portable verification, 97 gallery tests, 692 workspace tests with 68 ignored, locked build, formatting, Clippy including Linux vault, dependencies, language, policy, schema and diff checks passed. Interactive Finder paste on physical storage, Intel execution, signed kits and gates remain pending.
+
 ## 1.12 • Bundle standalone offline recovery with the Mac app · 29 December 2026
 
 D707 macOS 26.7.3 arm64 passed tests/mac_app.py after uninstall, wrong digest refusal, one-block reconstruction and verification without changing the detached model or evidence. A concurrent trial stopped at NOT_ENOUGH_SPACE. The serial rerun kept the full storage reserve. Portable verification, diagnostic and client checks, 97 gallery tests, 692 workspace tests with 68 ignored, locked build, formatting, Clippy including Linux vault, dependencies, schema, language, policy and diff checks passed. Intel, clean hosts, independent physical media, signed kits and gates remain pending.

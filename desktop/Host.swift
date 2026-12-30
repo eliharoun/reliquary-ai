@@ -1335,6 +1335,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   }
   var web: WKWebView!
   var window: NSWindow!
+  #if RLQ_RECOVERY
+  private var recoveryLabels: RecoveryCopy.Labels?
+  @MainActor @objc private func copyRecoveryFiles(_ sender: NSMenuItem) {
+    if let labels = recoveryLabels { recoveryCopy.present(labels) }
+  }
+  #endif
   func start() throws {
     struct MenuLabels: Decodable {
       let brand, aboutApp, hideApp, quitApp: String
@@ -1361,6 +1367,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     appMenu.addItem(
       withTitle: labels.aboutApp, action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
       keyEquivalent: "")
+    #if RLQ_RECOVERY
+    if bundled {
+      let copyLabels = try JSONDecoder().decode(
+        RecoveryCopy.Labels.self, from: Data(contentsOf: asset("locales/en/gallery.json")))
+      recoveryLabels = copyLabels
+      appMenu.addItem(
+        withTitle: copyLabels.recoveryCopyMenu, action: #selector(copyRecoveryFiles(_:)),
+        keyEquivalent: "").target = self
+    }
+    #endif
     appMenu.addItem(.separator())
     appMenu.addItem(
       withTitle: labels.hideApp, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -2169,6 +2185,11 @@ if CommandLine.arguments.count == 2, let argument = CommandLine.arguments.last,
 // Check the relocated app without creating a window, profile or worker.
 if CommandLine.arguments.dropFirst() == ["--check-resources"] {
   guard bundled, (try? document()) != nil else { exit(1) }
+  #if RLQ_RECOVERY
+  guard recoveryCopy.checkedFiles() != nil,
+        let data = try? Data(contentsOf: asset("locales/en/gallery.json")),
+        (try? JSONDecoder().decode(RecoveryCopy.Labels.self, from: data)) != nil else { exit(1) }
+  #endif
   for name in ["gallery", "diagnostic", "vault-chat", "serving", "comparison", "sizing", "quantize"] {
     guard let data = try? Data(contentsOf: asset("locales/en/\(name).json")),
           let words = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
