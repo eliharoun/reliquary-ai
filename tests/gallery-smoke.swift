@@ -1,5 +1,11 @@
 // Compiled only by gallery-smoke.py with an isolated profile and fixtures.
 var observedOperations = [String]()
+// Only these independent public pins can enable native import in the trial.
+let trialImports: [String: (digest: String, bytes: Int)] = [
+  "--ollama-qwen-import": ("74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db", 491400032),
+  "--ollama-smollm-import": ("5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83", 144811360),
+  "--ollama-deepseek-import": ("f3bdf9cf31dee4b57ae4e455a1cb0d01b5c2c1b50d72d3112141c195506c2840", 1117321312),
+]
 func smoke(_ host: Host) {
   guard host.window.title == "Reliquary AI",
     let menu = NSApp.mainMenu?.items.first?.submenu,
@@ -81,7 +87,7 @@ func smoke(_ host: Host) {
       switch result {
       case .success: next()
       case .failure(let error):
-        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-public", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
+        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
           // WebKit exceptions can include the entire visible transcript.
           print("Public model window check failed", observedOperations)
         } else {
@@ -126,8 +132,10 @@ func smoke(_ host: Host) {
         ]:repo==='Qwen/Qwen2.5-0.5B-Instruct-GGUF'?[
           ['LICENSE','licence',11343,'6634c8cc3133b3848ec74b9f275acaaa1ea618ab'],
           ['README.md','card',4856,'6c5b52e47b307cc84626fe22508f95e1cf617488'],
+        ]:repo==='bartowski/SmolLM2-135M-Instruct-GGUF'?[
+          ['README.md','card',10039,'21ee370e26e197f591ef3e1d288b9d91eb8ce3e7'],
         ]:null
-        if(!companions||plan.remote.selected.length!==3||!companions.every(([path,role,size,hash])=>
+        if(!companions||plan.remote.selected.length!==companions.length+1||!companions.every(([path,role,size,hash])=>
           plan.remote.selected.some(row=>row.path===path&&row.role===role&&row.size===size&&
             row.hash===hash&&row.algorithm==='git-blob-sha1')))
           throw Error('unexpected starter companions')
@@ -1173,11 +1181,12 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-public", "--ollama-qwen-import"].contains(CommandLine.arguments[2]) {
-    let importQwen = CommandLine.arguments[2] == "--ollama-qwen-import"
-    let publicModel = importQwen || ["--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2])
-    let restartTest = CommandLine.arguments[2] == "--ollama-memory" || (publicModel && !importQwen)
-    if importQwen {
+  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
+    let pin = trialImports[CommandLine.arguments[2]]
+    let importing = pin != nil
+    let publicModel = importing || ["--ollama-qwen", "--ollama-public"].contains(CommandLine.arguments[2])
+    let restartTest = CommandLine.arguments[2] == "--ollama-memory" || (publicModel && !importing)
+    if importing {
       // Foundation can shorten /private/tmp to /tmp on macOS.
       func canonical(_ path: String) -> Bool {
         guard let resolved = realpath(path, nil) else { return false }
@@ -1219,11 +1228,17 @@ func smoke(_ host: Host) {
         await wait(()=>one('.providerSubmit'))
         if(one('.providerTokens').value!=='512')throw Error('provider context was not carried forward')
       }else click('.providerCheck')
-      const review=async()=>{
+      const review=async(fromEstimate=false)=>{
         await wait(()=>one('.providerSubmit'))
         if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
         enter('.providerTokens','512')
-        click('.providerFolder')
+        if(fromEstimate){
+          click('.providerSubmit')
+          await wait(()=>one('.providerResults'),deadline)
+          if(!one('.providerFindCopy')||!one('.ollamaImport')||one('.ollamaChat,.ollamaMemoryManage'))
+            throw Error('expected only unapproved copy choices')
+          click('.providerFindCopy')
+        }else click('.providerFolder')
         await wait(()=>one('.providerCandidate'),deadline)
         if(publicModel){
           click('.providerHints')
@@ -1267,7 +1282,7 @@ func smoke(_ host: Host) {
         if(!one('.ollamaChanged')||!one(loaded?'.ollamaLoaded':'.ollamaUnloaded')||
           !one('.ollamaMemoryManage')||!!one('.ollamaChat')!==loaded)throw Error('incorrect memory result')
       }
-      if(importQwen){
+      if(importing){
         if(one('.providerEngine').value!=='ollama'||one('.providerMode').value!=='copy')
           throw Error('expected an Ollama copy estimate')
         click('.providerSubmit')
@@ -1283,12 +1298,11 @@ func smoke(_ host: Host) {
         click('dialog details summary')
         await wait(()=>one('dialog details pre'))
         const plan=JSON.parse(one('dialog details pre').textContent)
-        const digest='74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
         const tag='reliquary/'+plan.plan_id
         if(plan.input.action!=='import_ollama'||plan.input.model!==modelID||plan.input.port!==11434||
           plan.destination!==address+'/'+tag||plan.files.length!==1||plan.files[0].path!=='weights.gguf'||
-          plan.files[0].sha256!==digest||plan.files[0].size!==491400032||plan.copy_bytes!==491400032)
-          throw Error('unexpected Qwen copy plan')
+          plan.files[0].sha256!==digest||plan.files[0].size!==pinnedSize||plan.copy_bytes!==pinnedSize)
+          throw Error('unexpected public model copy plan')
         for(const value of [storePath,modelID,address,digest,tag]){
           if(!one('.ollamaReview').textContent.includes(value))throw Error('incomplete import review')
         }
@@ -1311,7 +1325,7 @@ func smoke(_ host: Host) {
         confirm('LOAD')
         confirm('UNLOAD')
         click('.ollamaMemoryCancel')
-        await review()
+        await review(publicModel)
       }
       confirm('LOAD')
       await expectResult(true)
@@ -1408,21 +1422,22 @@ func smoke(_ host: Host) {
       await wait(()=>!one('dialog[open]'))
       if(!answered)throw Error('unexpected model reply')
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
-        "publicModel": publicModel, "importQwen": importQwen, "restartTest": restartTest,
+        "digest": pin?.digest ?? "", "pinnedSize": pin?.bytes ?? 0,
+        "publicModel": publicModel, "importing": importing, "restartTest": restartTest,
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         let lookup = publicModel ? ["discoverfolder", "ollamahints", "providercheck"] : ["discoverfolder", "providercheck"]
-        let selection = importQwen
+        let selection = importing
           ? ["providercheck", "ollamafolder", "ollamaimport", "approve", "providercheck"]
-          : lookup + ["cancel"] + lookup
+          : lookup + ["cancel"] + (publicModel ? ["providercheck"] : []) + lookup
         let turn = ["ollamachat", "ollamaturn", "ollamaend"]
         let chats = restartTest ? turn + turn : turn
         let expected = (publicModel ? ["list", "runcheck"] : ["list"]) +
           selection + ["ollamamemory"] +
           (publicModel ? [] : ["ollamaask", "ollamaask"]) +
           chats + ["ollamamemory", "cancel"]
-        guard host.process.terminationStatus == 0, picks == (importQwen ? 1 : 2),
+        guard host.process.terminationStatus == 0, picks == (importing ? 1 : 2),
           observedOperations == expected,
           !publicModel || !FileManager.default.fileExists(atPath: history)
         else { print(observedOperations); exit(10) }
@@ -1852,8 +1867,8 @@ func smoke(_ host: Host) {
         click('.providerAdjust')
         await wait(()=>one('.providerSubmit'))
       }
-      const compare=async(expected)=>{
-        click('.providerFolder')
+      const compare=async(expected,selector='.providerFolder')=>{
+        click(selector)
         await wait(()=>one('.providerCandidate'))
         if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('unexpected candidates')
         click('.providerCandidate')
@@ -1870,14 +1885,20 @@ func smoke(_ host: Host) {
       await wait(()=>one('.providerResults'))
       if(!one('.providerCopyBytes')||one('.providerMatch')||one('.providerMismatch'))
         throw Error('estimated bytes confused with a comparison')
+      if(!one('.providerFindCopy')||one('.ollamaImport,.ollamaChat,.ollamaMemoryManage'))
+        throw Error('expected only local copy lookup offline')
+      await compare('.providerMatch','.providerFindCopy')
+      if(one('.providerFindCopy,.ollamaImport,.ollamaChat,.ollamaMemoryManage,.providerLoaded'))
+        throw Error('offline match permitted provider access')
       await adjust()
+      if(one('.providerTokens').value!=='512')throw Error('lost provider context')
       await compare('.providerMatch')
       await adjust()
       setField('.providerEngine','lmstudio')
       setField('.providerMode','connected')
       click('.providerSubmit')
       await wait(()=>one('.providerResults'))
-      if(!one('.providerRequiresDrive'))throw Error('missing connected drive warning')
+      if(!one('.providerRequiresDrive')||one('.providerFindCopy'))throw Error('invalid connected drive options')
       if(!one('.lmstudioPlacement')?.textContent.includes('reliquary/'))throw Error('missing repository')
       await adjust()
       setField('.providerMode','copy')
@@ -1888,9 +1909,9 @@ func smoke(_ host: Host) {
       """) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 2,
+        guard host.process.terminationStatus == 0, picks == 3,
           observedOperations == ["list", "providercheck", "discoverfolder", "providercheck",
-            "providercheck", "discoverfolder", "providercheck"]
+            "discoverfolder", "providercheck", "providercheck", "discoverfolder", "providercheck"]
         else { print(observedOperations); exit(10) }
         print("Offline provider estimates, Ollama match and LM Studio mismatch passed")
         exit(0)
@@ -4422,7 +4443,7 @@ host.pick = {
     let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
     return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path
   }
-  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-qwen-import" {
+  if CommandLine.arguments.count == 5, trialImports[CommandLine.arguments[2]] != nil {
     guard picks == 1 else { return nil }
     return CommandLine.arguments[3]
   }
@@ -4447,8 +4468,8 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {
-    guard picks <= 2 else { return nil }
-    return CommandLine.arguments[2 + picks]
+    guard picks <= 3 else { return nil }
+    return CommandLine.arguments[picks == 3 ? 4 : 3]
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--chat-import" {
     return CommandLine.arguments[picks == 1 ? 3 : 4]

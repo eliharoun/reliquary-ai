@@ -360,6 +360,12 @@ chats and unload it. The test requires Paris in both replies. Model
 answers can vary. The separate loopback test in `tests/gallery_memory.py`
 checks the exact messages sent across a fresh chat boundary.
 
+To exercise the Mac gallery for both download and import, run
+`python3 -B tests/live_smollm.py --save-and-chat`. The test checks
+the exact model card and weights, opens the saved copy and reviews
+the Ollama import before loading, chatting and unloading. It then
+checks discovery and the two fresh chats above.
+
 ### Check the DeepSeek starter
 
 Run `python3 -B tests/live_deepseek.py --save` with the same Mac build.
@@ -369,16 +375,25 @@ The window checks the receipt and inspects the saved copy. The test
 also hashes the archived weights independently. The temporary vault
 is removed when the test exits.
 
-For two native chat sessions, use
+For a native import and chat, run
 `python3 -B tests/live_deepseek.py --save-and-chat`. Keep port 11434
-free. The CLI imports the checked GGUF into the disposable Ollama store
-after reviewing the file and destination. The window selects that copy,
-checks its identity, loads it with a 512-token context and requests a
-separate confirmation for each chat. As in the SmolLM2 test, each
-answer must contain Paris. The test verifies unload and the absence of
-saved history. It does not evaluate general reasoning quality.
+free. The window reviews the weight digest, size and destination,
+imports the checked GGUF into a disposable Ollama store, confirms a
+512-token load, chats and unloads. The test independently checks
+the imported layer and the offline CLI discovery result. It then
+uses the Mac window to find the existing copy from the estimate and
+verify it before loading again. Each of two fresh chats requires its
+own confirmation and must answer the geography question with Paris.
+The test verifies unload and the absence of saved history. It does
+not evaluate general reasoning quality.
 
 ### Desktop inventory consent
+
+An Ollama copy estimate can open a local folder picker on request.
+Carry the effective context, selected vault and model into discovery.
+Compare the new input and template digests, weight count and byte
+count with the estimate before displaying a match. A hint is never
+sufficient evidence for an import, load or conversation.
 
 An offline comparison with matching weights may produce one private, five-minute inventory review when HTTPS support is present and offline mode is off. Bind it to the profile, vault generation, model selection and local trust record, library directory and verified files, provider and effective context. Any intervening worker request consumes the review. Require the exact service address as confirmation. Verify all bindings before the GET and again before returning a match. Fail closed on a changed selection or ambiguous response.
 

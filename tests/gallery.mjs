@@ -1838,7 +1838,7 @@ test('private cache review binds the original, target, signer, action and destin
 })
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
-import {canImportOllama, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
+import {canImportOllama, ollamaCopyLookup, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat} from '../desktop/ollama-chat.mjs'
 
@@ -2205,6 +2205,14 @@ test('provider previews bind the selected library entry, mode, copy size and dri
   const report = {...row,inputs,status:'missing_runtime',provider}
   const result = {vault_id:'vault',engine:'ollama',mode:'copy',index:null,report}
   assert.ok(providerMatches(result,fields))
+  // Local comparison stays available offline, even without a tested CLI.
+  assert.deepEqual(ollamaCopyLookup(result,{...fields,offline:true}),fields)
+  assert.deepEqual(ollamaCopyLookup(result,{...fields,context:undefined,key:'unused'}),fields)
+  for (const change of [{drive:'other'},{model:'other'},{context:'513'},{index:'0'},{mode:'connected'},{engine:'lmstudio'}])
+    assert.equal(ollamaCopyLookup(result,{...fields,...change}),null)
+  for (const change of [{index:'0'},{inquiry:{}},{engine:'lmstudio'},{report:{...report,provider:null}},
+    {report:{...report,inputs:{...inputs,context:0}}},{report:{...report,provider:{...provider,weight_match:false}}}])
+    assert.equal(ollamaCopyLookup({...result,...change},fields),null)
   const archive = {...row,status:'archive_only',provider:null}
   assert.ok(providerMatches({...result,report:archive},fields))
   assert.ok(!providerMatches({...result,report:{...archive,provider}},fields))
@@ -2217,6 +2225,7 @@ test('provider previews bind the selected library entry, mode, copy size and dri
     assert.ok(!providerMatches({...result,report:{...report,provider:{...provider,...change}}},fields))
   const checked = {...provider,installation_checked:true,tested_cli_version:'0.35.1'}
   assert.ok(providerMatches({...result,report:{...report,provider:checked}},fields))
+  assert.deepEqual(ollamaCopyLookup({...result,report:{...report,provider:checked}},fields),fields)
 })
 
 test('LM Studio placement and file hashes bind mode, model and the selected weight comparison', () => {

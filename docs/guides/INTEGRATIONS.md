@@ -37,9 +37,9 @@ its own tag. The separate SmolLM2 Safetensors card is for archiving.
 
 For **DeepSeek R1 Distill · 1.5B · Q4_K_M**, select Unsloth’s
 `DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf`. Steps 3–5 also work with
-that copy. Both models answered the question in two fresh Mac chats
-after a separate CLI import. The 512-token context is for this short
-test. Check memory requirements again for longer conversations.
+that copy. Both models answered the question after import in the Mac
+app and again in two fresh chats using the existing copy. The 512-token
+context is for this short test. Check memory requirements again for longer conversations.
 
 If a check stops, verify the model size, selected tag, context and service
 version. A successful file check alone does not establish compatibility.
@@ -143,8 +143,8 @@ Choose one intact, confirmed single-file chat GGUF that fits the host.
 ### In the Mac app
 
 1. Open the model in **My models** and select **Check Ollama or LM Studio**.
-2. Select **Ollama** and **Estimate space**. Leave the library comparison for checking a copy you already have.
-3. Select **Choose Ollama models folder** and pick the service’s models root. If you can’t see it in Finder, press **Command-Shift-G** and enter its path.
+2. Select **Ollama** and **Estimate space**. If you might already have the model, choose **Find an existing copy…**. Pick the Ollama models folder, select a candidate and wait for the weight check. This works offline and keeps the context length from the estimate. If the weights match, skip the import. To [manage the existing copy](#load-or-unload-an-ollama-import), run the check with offline mode off and review the service address.
+3. For a new copy, select **Choose Ollama models folder** and pick the service’s models root. If you can’t see it in Finder, press **Command-Shift-G** and enter its path.
 4. Check the folder, new tag, weight digest and peak space. Cancel is selected by default. To proceed, type `127.0.0.1:11434` exactly and choose **Import into Ollama**.
 5. Keep the drive connected until verification finishes. On the receipt, choose **Manage Ollama memory** to check the new tag and compare its weights offline. This can take a while for large models. Review the context length before confirming a load. If you close the receipt or the shortcut is unavailable, use the displayed tag to [find the model again](#load-or-unload-an-ollama-import).
 

@@ -2,6 +2,18 @@
 const ollamaAddress = '127.0.0.1:11434'
 const ollamaBuild = '0.35.1'
 
+// A validated estimate can seed a new local check, never a provider grant.
+export function ollamaCopyLookup(data, {drive,model,engine,mode,context,index}) {
+  const {inputs,provider} = data?.report || {}
+  if (engine !== 'ollama' || mode !== 'copy' || index !== undefined ||
+    data?.vault_id !== drive || data?.report?.model_id !== model || !drive || !model ||
+    data.engine !== engine || data.mode !== mode || data.index !== null || 'inquiry' in data ||
+    provider?.engine !== engine || provider.weight_match !== null || provider.import_approved !== false ||
+    inputs?.weight_files !== 1 || !Number.isSafeInteger(inputs.context) || inputs.context < 1 ||
+    inputs.context > 4294967295 || (context !== undefined && context !== String(inputs.context))) return null
+  return {drive,model,engine,mode,context:String(inputs.context)}
+}
+
 export function canImportOllama(provider, offline) {
   return offline === false && provider?.engine === 'ollama' && !('lmstudio' in provider) && provider.weight_match === null &&
     provider.installation_checked === true && provider.tested_cli_version === ollamaBuild &&
@@ -95,8 +107,12 @@ function providerForm(model, bound = null) {
     const fields = {drive:drive.id, model:model.id, engine:engine.value, mode:mode.value}
     if (tokens.value) fields.context = String(tokens.valueAsNumber)
     if (action === 'estimate') return check(fields)
-    const custom = action === 'folder'
+    return discover(fields, action === 'folder')
+  }
+  async function discover(fields, custom, estimate = null) {
+    if (busy || reviewing || active !== drive) return
     if (custom && !(await request('choose', {}, null))) return
+    if (active !== drive) return problem('PLAN_CHANGED')
     const data = await request(custom ? 'discoverfolder' : 'discover', {kind:fields.engine}, w.scanning, failed)
     if (!data) return
     if (active !== drive || !Array.isArray(data.candidates) || !Array.isArray(data.unavailable) ||
@@ -124,13 +140,13 @@ function providerForm(model, bound = null) {
         data.unavailable.length && !custom ? w.providerUnavailable : w.noCandidates),
         suggestions,
         hasModels ? localLibraryPicker(data.candidates, (candidate, index) =>
-          check({...fields, index}, candidate), 'providerCandidate', hints) : null,
+          check({...fields, index}, candidate, estimate), 'providerCandidate', hints) : null,
         actions(close(), button(w.adjust, show, 'providerAdjust'),
-          button(w.customRoot, () => start('folder'), 'providerFolder')))
+          button(w.customRoot, () => discover(fields, true, estimate), 'providerFolder')))
     }
     display()
   }
-  async function check(fields, candidate) {
+  async function check(fields, candidate, estimate = null) {
     if (active !== drive) return problem('PLAN_CHANGED')
     const data = await request('providercheck', fields, w.drillWorking, failed)
     if (!data) return
@@ -138,11 +154,14 @@ function providerForm(model, bound = null) {
       if (data.inquiry) await request('cancel', {}, null)
       return problem('CHECK_INCOMPLETE')
     }
-    if (bound && data.report.inputs && !sameProviderInputs(bound, fields, data.report.inputs)) {
+    if ((bound && data.report.inputs && !sameProviderInputs(bound, fields, data.report.inputs)) ||
+      (estimate && !sameProviderInputs(estimate, fields, data.report.inputs))) {
       if (data.inquiry) await request('cancel', {}, null)
       return problem('PLAN_CHANGED')
     }
-    showProviderReport(model, data, candidate, show)
+    const lookup = ollamaCopyLookup(data, fields)
+    const find = lookup && (() => discover(lookup, true, {...data.report.inputs, ...lookup}))
+    showProviderReport(model, data, candidate, show, find)
   }
   show()
 }
@@ -160,7 +179,7 @@ function lmstudioReview(section, p) {
       (p.weight_match === null ? w.lmstudioNotCompared : w.lmstudioNoCandidate))))
 }
 
-function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, candidate, edit) {
+function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, candidate, edit, find) {
   const {inputs, provider:p} = report
   const lm = engine === 'lmstudio'
   const status = !p ? w['drill_' + report.status] : p.weight_match === null ? w.providerEstimateOnly :
@@ -195,6 +214,12 @@ function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, 
   const askLM = can_ask_lm === true && engine === 'lmstudio' && candidate && inquiry && !offline
   const review = () => providerInquiry(model, engine, inputs.context, inquiry, adjust, edit, chat ? candidate : null)
   const offer = !candidate && !inquiry && canImportOllama(p, offline)
+  if (find) {
+    const lookup = button(w.providerFindCopy, () => {
+      if (lookup.isConnected && dialog.open) return find()
+    }, 'providerFindCopy link')
+    section.append(el('p', 'muted', w.providerFindCopyHint), lookup)
+  }
   sheet(w.providerCheck, section, warning(w.providerLimit), lm ? null : raw(w.technical, report),
     offer ? el('p', 'muted', w.ollamaChooseHint) : null,
     actions(close(), button(w.adjust, adjust, 'providerAdjust'),

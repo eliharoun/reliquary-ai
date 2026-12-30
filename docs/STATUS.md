@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Find an existing Ollama copy from the storage estimate · 30 December 2026
+
+D750 On Apple silicon the Mac app saved and inspected public SmolLM2 135M and DeepSeek R1 Distill Qwen 1.5B, then imported each into an isolated signed Ollama 0.35.1 store. Separate copies matched their pins. Each answered after import and in two fresh chats with verified unload and no history. DeepSeek ran in two phases using the same disposable vault. SmolLM2 exercised cancellation from the new lookup before reselecting, DeepSeek loaded from it. Fixed a missing test import. Offline lookup, no provider grants, LM Studio mismatch, stalled cancellation, app build, 108 gallery tests and portable checks passed. Shared workspace checks in D749. No gate or built-in inference approval.
+
 ## 2.3 • Bound Mac quantizer exit observation after a denied group signal · 30 December 2026
 
 D749 Hosted Apple silicon job 163079431659 failed the overflow assertion without reporting the underlying error. A possible delayed wait status was covered by deterministic tests for interruption, delayed exit, persistent denial and lost ownership. Sixty baseline runs did not reproduce the hosted symptom. Three focused tests and 100 concurrent post-change overflow trials passed. Workspace 723 passed and 70 ignored. Formatting, Clippy, policy, language, schema, dependency and diff checks passed. Hosted recurrence and launch qualification remain pending.

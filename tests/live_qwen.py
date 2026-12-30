@@ -40,14 +40,16 @@ def download(root):
     return cli("--apply-plan", review, "--yes", *save)["model_id"]
 
 
-def import_in_window(root, vault, models, model, source, server):
+def import_in_window(root, vault, models, model, source, server, *, trial="qwen", pin=PIN):
+    if not __debug__ or trial not in {"qwen", "smollm", "deepseek"} or fingerprint(source) != pin:
+        raise RuntimeError("Expected an independently verified public model")
     gallery = SwitchingGallery(root, vault, models, server, own)
     # Ollama binds the port before its startup checks finish.
     assert gallery._inventory("/api/tags", timeout=30) == []
     assert gallery._inventory("/api/ps") == []
     assert not list(models.glob("manifests/**/latest"))
     own(server)
-    subprocess.run([root / "preview", root, "--ollama-qwen-import", models, model],
+    subprocess.run([root / "preview", root, f"--ollama-{trial}-import", models, model],
                    env=dict(HOME=str(root), RELIQUARY_HOME=str(root / "state")),
                    stdin=subprocess.DEVNULL, check=True, timeout=420)
     assert gallery._inventory("/api/ps") == []
@@ -59,11 +61,11 @@ def import_in_window(root, vault, models, model, source, server):
     assert row["digest"] == fingerprint(manifest)[0]
     layer, = [entry for entry in json.loads(manifest.read_bytes())["layers"]
               if entry["mediaType"] == "application/vnd.ollama.image.model"]
-    assert layer["digest"] == "sha256:" + PIN[0] and layer["size"] == PIN[1]
-    blob = models / "blobs" / ("sha256-" + PIN[0])
-    assert not blob.samefile(source) and fingerprint(blob) == PIN
+    assert layer["digest"] == "sha256:" + pin[0] and layer["size"] == pin[1]
+    blob = models / "blobs" / ("sha256-" + pin[0])
+    assert not blob.samefile(source) and fingerprint(blob) == pin
     assert not (root / "state/chat-history").exists()
-    print("Verified separate Qwen copy, native answer, empty memory and no history")
+    print(f"Verified separate {trial} copy, native answer, empty memory and no history", flush=True)
     return manifest.relative_to(models).as_posix()
 
 

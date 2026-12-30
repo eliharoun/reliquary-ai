@@ -34,4 +34,4 @@ if __name__ == "__main__":
         root = Path(folder)
         model = download(root)
         if chat:
-            live_smollm.exercise(root, model, filename=DeepSeek.FILE, pin=DeepSeek.PIN)
+            live_smollm.exercise(root, model, filename=DeepSeek.FILE, pin=DeepSeek.PIN, native_import="deepseek")
