@@ -15,9 +15,7 @@ func smoke(_ host: Host) {
   else { exit(6) }
   let web = host.web!
   let dir = URL(fileURLWithPath: CommandLine.arguments[1])
-  func check(_ body: String, arguments: [String: Any] = [:], _ next: @escaping () -> Void) {
-    web.callAsyncJavaScript(
-      """
+  let smokePrelude = """
       window.onunhandledrejection=e=>window.smokeIssue=String(e.reason)
       window.onerror=m=>window.smokeIssue=m
       const wait=async (f,attempts=500)=>{
@@ -39,6 +37,11 @@ func smoke(_ host: Host) {
       await wait(()=>one('.brand'))
       if(document.title!=='Reliquary AI'||one('.brand').innerText.trim()!=='Reliquary AI')throw Error('app name '+document.title+' '+one('.brand').innerText)
       const click=s=>one(s).click()
+      """
+  func check(_ body: String, arguments: [String: Any] = [:], _ next: @escaping () -> Void) {
+    web.callAsyncJavaScript(
+      """
+      \(smokePrelude)
       const done=async()=>{
         await wait(()=>one('dialog .success'))
         click('dialog .actions button')
@@ -88,9 +91,7 @@ func smoke(_ host: Host) {
       switch result {
       case .success: next()
       case .failure(let error):
-        if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
-          print("Drill scenario did not start")
-        } else if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
+        if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
           // WebKit exceptions can include the entire visible transcript.
           print("Public model window check failed", observedOperations)
         } else {
@@ -443,17 +444,45 @@ func smoke(_ host: Host) {
         exit(0)
       }
     }
-    check("""
-      if(window.pendingDrillScenario)throw Error('overlapping drill scenarios')
-      window.drillScenarioState='pending'
-      window.pendingDrillScenario=(async()=>{
-        \(drillScenario)
-        if(window.pendingDrillReply)throw Error('unfinished drill review')
-      })()
-      window.pendingDrillScenario.then(
-        ()=>{window.drillScenarioState='passed'},
-        ()=>{window.drillScenarioState='failed'})
-      """, arguments: ["vault": CommandLine.arguments[3], "other": CommandLine.arguments[4]], pollDrill)
+    // The initial about:blank can outlive a fixed startup delay on Intel CI.
+    // Poll only for readiness. Once attached to the loaded page, start exactly
+    // once and retain even the first await without a Swift promise callback.
+    let readyBy = DispatchTime.now() + 25
+    guard let paths = try? JSONSerialization.data(withJSONObject: Array(CommandLine.arguments.suffix(2))),
+      let arguments = String(data: paths, encoding: .utf8)
+    else { exit(10) }
+    func startDrill() {
+      guard DispatchTime.now() < readyBy else { print("Drill page not ready"); exit(10) }
+      if web.isLoading {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { startDrill() }
+        return
+      }
+      web.evaluateJavaScript("""
+        (()=>{
+          if(window.pendingDrillScenario)throw Error('overlapping drill scenarios')
+          if(!document.querySelector('.brand'))return false
+          window.drillScenarioState='pending'
+          window.pendingDrillScenario=(async()=>{
+            const [vault,other]=\(arguments)
+            \(smokePrelude)
+            \(drillScenario)
+            if(window.pendingDrillReply)throw Error('unfinished drill review')
+          })()
+          window.pendingDrillScenario.then(
+            ()=>{window.drillScenarioState='passed'},
+            ()=>{window.drillScenarioState='failed'})
+          return true
+        })()
+        """) { value, error in
+          guard error == nil, let started = value as? Bool else {
+            print("Drill startup failed", (error as NSError?)?.code ?? -1)
+            exit(10)
+          }
+          if started { pollDrill() }
+          else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { startDrill() } }
+        }
+    }
+    startDrill()
     return
   }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--disclosure" {
@@ -4659,4 +4688,9 @@ host.pick = {
   return picks <= 2 ? source.path : parent.path
 }
 host.window.setContentSize(NSSize(width: 1440, height: 820))
-DispatchQueue.main.asyncAfter(deadline: .now() + 1) { smoke(host) }
+// Exercise drill startup during navigation rather than relying on a warm page.
+if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
+  DispatchQueue.main.async { smoke(host) }
+} else {
+  DispatchQueue.main.asyncAfter(deadline: .now() + 1) { smoke(host) }
+}

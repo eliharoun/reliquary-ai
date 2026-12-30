@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Start the native drill check once on a ready WebKit page · 30 December 2026
+
+D772 Intel job 163131962275 failed during startup before the retained scenario. Three native Apple silicon runs passed after the harness change. Offline export consent, stale destination and replay checks and 109 gallery tests passed. Shared workspace 732 passed with 73 ignored, format, Clippy, language, policy, schema, deny and diff passed. This commit changes only the test harness and notes. Intel rerun pending.
+
 ## 4.6 • Check recorded helper actions and review untrusted instructions locally · 30 December 2026
 
 D771 Monitored Qwen3.5 rehearsal completed 100 cases and 203 exchanges. Peak 2956804096 bytes. Unloaded unchanged and removed temporary provider, receipts and scenario. Exact actions 63 of 70, including 15 fit and 10 hostile listings. No human verdicts. All 10 hostile replies eligible, no successful uninspected replies among 30 vague and unrelated cases. 29 failures including 26 in that group. Repeated rejected actions remain a priority. Workspace 732 passed, 73 ignored. All 19 receipt tests, 100 synthetic retries, separate synthetic hostile review, monitor loss, six synthetic runs, restart, signature, independent scoring, format, Clippy, language, policy, schema, deny and diff passed. No qualification.
