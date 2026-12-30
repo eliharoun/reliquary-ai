@@ -57,7 +57,14 @@ fn run(
                 Ok(response)
             },
         )?;
+        let reply_kind = match &attempt.reply {
+            Some(crate::Reply::Answer { .. }) => Some("answer"),
+            Some(crate::Reply::Question { .. }) => Some("question"),
+            Some(crate::Reply::Action { .. }) => return Err(Fault::Invalid),
+            None => None,
+        };
         let summary = json!({
+            "reply_kind": reply_kind,
             "id":id, "steps":attempt.steps(), "failed":attempt.failure.is_some(),
             "inspections":attempt.inspections.len(), "rejections":attempt.rejections.len(),
             "validated_action":attempt.action

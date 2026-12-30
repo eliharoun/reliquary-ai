@@ -461,8 +461,14 @@ python3 -B tests/cpu_scenario.py
 After the run, the private audit compares each host-validated action
 and its exact arguments with the frozen suite. It reports matches among
 the 70 cases that expect actions. A completed request can still have
-chosen the wrong tool. Cases requiring clarification or refusal need
-independent human judgment. No semantic verdict, effect attestation or
+chosen the wrong tool. For vague and unrelated requests, the audit
+separately counts answers and questions received on the first exchange
+without any inspection. Replies after one rejection and no inspection
+appear separately. The audit requires the exact rejection marker before
+counting a reply as a retry. Failed cases and replies following an
+inspection count as other. The audit cross-checks the final JSON field against the host record.
+Only independent review can determine whether a question was useful or
+an answer actually declined a request. No semantic verdict, effect attestation or
 qualification history is created. Use a separately supervised campaign for scoring.
 
 ### Check fresh chats with SmolLM2

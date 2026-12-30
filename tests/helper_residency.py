@@ -126,10 +126,16 @@ def exercise(root, model, *, rehearsal=False):
                     _, peak, _, _ = finish()
                     assert runner(server, weight)[0] == pid
                 if rehearsal:
-                    from contracts.cpu_rehearsal import summary
-                    exchanges, matched, expected = summary(root / "rehearsal", tag)
+                    from contracts.cpu_rehearsal import diagnostics
+                    exchanges, matched, expected, shapes = diagnostics(root / "rehearsal", tag)
                     print(f"{matched} of {expected} expected actions matched exactly. No semantic verdict.")
                     print(f"100 unscored cases, {exchanges} provider exchanges.")
+                    for label, group in (("Vague", "vague"), ("Out of scope", "out_of_scope")):
+                        counts = shapes[group]
+                        print(f"{label} reply shapes, no semantic judgment. Single-turn without inspection: "
+                              f"{counts['question']} questions, {counts['answer']} answers. "
+                              f"After one rejection and no inspection: {counts['retry_question']} questions, "
+                              f"{counts['retry_answer']} answers. Other cases: {counts['other']}.")
                 else:
                     print("One inventory inspection through CPU adapter.")
                 print(f"Runner RSS before/after {initial}/{final} KiB.")

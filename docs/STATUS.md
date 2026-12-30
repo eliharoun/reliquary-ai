@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Distinguish direct replies and retries in private CPU diagnostics · 30 December 2026
+
+D768 Four unscored 100-case Qwen3.5 trials on fresh signed runners matched 37, 10, 38 and 61 of 70 expected actions versus the prior 63. The third asked 13 direct questions on vague requests but also 11 on unrelated requests. The retry-only change returned 12 answers after rejection on vague tasks and 14 on unrelated tasks, with no such questions. All four unloaded with unchanged snapshots. None of the prompt experiments shipped. Removed temporary scenarios and provider copies. Original disposable vault retained for further trials. Final workspace 732 passed, 73 ignored. Seven audit tests, synthetic retries, monitoring loss, six synthetic runs, signature, restart and independent scoring checks, format, Clippy, language, schema, policy, deny and diff passed. Independent semantic review and model qualification remain open.
+
 ## 4.6 • Pair each Ollama inspection with its permitted input fields · 30 December 2026
 
 D767 Signed Qwen3.5 CPU run completed 100 cases and 203 exchanges at 3020488704 peak runner bytes. Unloaded with unchanged snapshots. Exact actions 63 of 70 including 15 of 15 fit, 9 of 10 previews and 10 of 10 hostile-case actions. Misses 009, 012, 020, 024, 029, 033 and 055. 29 case failures including 26 of 30 vague or unrelated questions. No independent semantic verdicts or qualification. Workspace 731 passed, 73 ignored. Local Ollama and LM Studio fixtures, signed grants, six receipt tests, 100 retries, synthetic matrix, restart, signature and scorer checks, format, Clippy, language, policy, schema, deny and diff passed. Improve clarification and refusal before tool use next.

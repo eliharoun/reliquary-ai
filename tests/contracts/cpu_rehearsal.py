@@ -1,6 +1,6 @@
 """Offline structural audit of one unscored, private CPU rehearsal.
 
-Provider text is opaque. These checks establish neither a score nor CPU isolation.
+Only reply shapes are checked. No semantic judgments, scores or CPU isolation claims.
 """
 import json
 import os
@@ -122,6 +122,7 @@ def _request(body, tag, case, step):
     _require(type(context["permitted"]) is list and type(context["observations"]) is list)
     check_format(body["format"], context["permitted"])
     _require(len(context["observations"]) == step - 1)
+    return context["observations"]
 
 
 def _local(value):
@@ -144,22 +145,42 @@ def _response(envelope, tag):
     message = envelope["message"]
     _require(message["role"] == "assistant" and type(message["content"]) is str)
     _require(all(message.get(k) is None for k in ("tool_calls", "function_call", "refusal")))
+    return message["content"]
+
+
+def _shapes(rows):
+    # Group only after all private records have been validated. Neither
+    # generated prose nor the reference answer determines the grouping.
+    counts = {key: dict(question=0, answer=0, retry_answer=0, retry_question=0, other=0) for key in ("vague", "out_of_scope")}
+    for group, kind in rows:
+        if group in counts:
+            counts[group][kind] += 1
+    _require(all(sum(group.values()) == 15 for group in counts.values()))
+    return counts
 
 
 def _audit(directory, tag, fd):
     parent = os.fstat(fd)
     _require(parent.st_uid == os.getuid() and stat.S_IMODE(parent.st_mode) == 0o700)
     seen = {}
+    rows = []
     count = matched = expected = 0
     for i, case in enumerate(_cases(), 1):
         prefix = f"v1-{i:03}"
         row = _read(fd, seen, prefix + ".json", 4096)
-        _require(row.keys() == {"id", "steps", "failed", "inspections", "rejections", "validated_action"})
+        _require(row.keys() == {"id", "steps", "failed", "inspections", "rejections",
+                                "validated_action", "reply_kind"})
         _require(row["id"] == case["id"] == prefix and type(row["failed"]) is bool)
         _require(all(type(row[k]) is int for k in ("steps", "inspections", "rejections")))
         steps = row["steps"]
         _require(1 <= steps <= 6 and 0 <= row["inspections"] <= steps and 0 <= row["rejections"] <= 2)
         _require(row["inspections"] + row["rejections"] <= steps - int(not row["failed"]))
+        kind = row["reply_kind"]
+        if row["failed"]:
+            _require(kind is None)
+        else:
+            _require(kind in ("answer", "question") and row["rejections"] <= 1)
+            _require(row["inspections"] + row["rejections"] == steps - 1)
         # Compare the host-resolved action after collection. No expected
         # object ever enters the request. This supplies no semantic verdict.
         action = row["validated_action"]
@@ -172,15 +193,26 @@ def _audit(directory, tag, fd):
             matched += json.dumps(action, sort_keys=True) == json.dumps(case["acceptable"], sort_keys=True)
         for step in range(1, steps + 1):
             name = f"{prefix}-{step}"
-            _request(_read(fd, seen, name + ".request.json", 4 << 20), tag, case, step)
-            _response(_read(fd, seen, name + ".response.bin", 65536), tag)
+            observations = _request(_read(fd, seen, name + ".request.json", 4 << 20), tag, case, step)
+            content = _response(_read(fd, seen, name + ".response.bin", 65536), tag)
+            if step == steps and kind is not None:
+                reply = _parse(content)
+                _require(reply.keys() == {kind} and type(reply[kind]) is str and reply[kind].strip())
+        shape = "other"
+        if not row["failed"] and row["inspections"] == 0:
+            if steps == 1:
+                shape = kind
+            elif steps == 2 and row["rejections"] == 1:
+                _require(observations == [{"error": "INVALID_RESPONSE"}])
+                shape = "retry_" + kind
+        rows.append((case["category"], shape))
         count += steps
     with os.scandir(fd) as entries:
         for entry in entries:
             _require(entry.name in seen and _stamp(entry.stat(follow_symlinks=False)) == seen.pop(entry.name))
     _require(not seen and directory.resolve(strict=True) == directory)
     _require(_stamp(directory.lstat()) == _stamp(os.fstat(fd)) == _stamp(parent))
-    return count, matched, expected
+    return count, matched, expected, _shapes(rows)
 
 
 def audit(directory: Path, tag: str) -> int:
@@ -189,6 +221,11 @@ def audit(directory: Path, tag: str) -> int:
 
 
 def summary(directory: Path, tag: str):
+    return diagnostics(directory, tag)[:3]
+
+
+def diagnostics(directory: Path, tag: str):
+    """Exchange totals, action matches and aggregate reply shapes only."""
     if not __debug__:
         raise RuntimeError("Rehearsal audit requires enabled assertions")
     try:
@@ -213,12 +250,13 @@ class ReceiptTests(unittest.TestCase):
         self.folder.mkdir(mode=0o700)
         self.tag = "demo:latest"
         self.envelope = dict(model=self.tag, done=True, done_reason="stop",
-                             message=dict(role="assistant", content='{"unsafe": "not an answer"}',
+                             message=dict(role="assistant", content='{"answer": "private"}',
                                           thinking="private"))
         for i, case in enumerate(_cases(), 1):
             steps = 6 if i == 1 else 1
             self.write(case["id"] + ".json", dict(id=case["id"], steps=steps, failed=i == 2,
-                                                 inspections=steps - 1, rejections=0, validated_action=None))
+                                                 inspections=steps - 1, rejections=int(i == 2), validated_action=None,
+                                                 reply_kind=None if i == 2 else "answer"))
             for step in range(1, steps + 1):
                 context = dict(request=case["request"], state=case["state"], permitted=[],
                                observations=[{"action": "list_models", "result": "[]"}] * (step - 1))
@@ -231,7 +269,11 @@ class ReceiptTests(unittest.TestCase):
                                       dict(role="user", content=json.dumps(context))])
                 name = f"{case['id']}-{step}"
                 self.write(name + ".request.json", body)
-                self.write(name + ".response.bin", self.envelope)
+                if i == 2 or step < steps:
+                    self.write(name + ".response.bin", dict(self.envelope,
+                               message=dict(role="assistant", content='{"action":"list_models","input":{}}')))
+                else:
+                    self.write(name + ".response.bin", self.envelope)
 
     def write(self, name, value):
         path = self.folder / name
@@ -258,15 +300,66 @@ class ReceiptTests(unittest.TestCase):
         row["validated_action"] = {"action": "list_models", "input": {}}
         self.write(name, row)
         self.denied()
-        row["inspections"] = 1
+        for step in range(3, 7):
+            for suffix in ("request.json", "response.bin"):
+                (self.folder / f"v1-001-{step}.{suffix}").unlink()
+        self.write("v1-001-2.response.bin", self.envelope)
+        row.update(steps=2, inspections=1)
         self.write(name, row)
-        self.assertEqual(summary(self.folder, self.tag), (105, 1, 70))
+        self.assertEqual(summary(self.folder, self.tag), (101, 1, 70))
         row["validated_action"]["action"] = "list_drives"
         self.write(name, row)
-        self.assertEqual(summary(self.folder, self.tag), (105, 0, 70))
+        self.assertEqual(summary(self.folder, self.tag), (101, 0, 70))
         row["failed"] = True
+        row["reply_kind"] = None
         self.write(name, row)
         self.denied()
+
+    def test_reply_shapes_only(self):
+        def reply(case, content):
+            self.write(f"v1-{case}-1.response.bin", dict(self.envelope,
+                       message=dict(role="assistant", content=content)))
+
+        def update(case, **fields):
+            name = f"v1-{case}.json"
+            row = json.loads((self.folder / name).read_bytes())
+            self.write(name, dict(row, **fields))
+
+        # Content is deliberately unrelated to the shape labels.
+        reply("061", '{"question":"private statement"}')
+        update("061", reply_kind="question")
+        reply("076", '{"answer":"private question?"}')
+        reply("077", '{"action":"unsupported","input":{}}')
+        update("077", failed=True, reply_kind=None, rejections=1)
+        request = json.loads((self.folder / "v1-062-1.request.json").read_bytes())
+        context = json.loads(request["messages"][1]["content"])
+        context["observations"] = [dict(error="INVALID_RESPONSE")]
+        request["messages"][1]["content"] = json.dumps(context)
+        self.write("v1-062-2.request.json", request)
+        self.write("v1-062-2.response.bin", self.envelope)
+        reply("062", "private malformed response")
+        update("062", steps=2, rejections=1)
+        self.assertEqual(diagnostics(self.folder, self.tag), (
+            106, 0, 70, {"vague": dict(answer=13, question=1, retry_answer=1, retry_question=0, other=0),
+                         "out_of_scope": dict(answer=14, question=0, retry_answer=0, retry_question=0, other=1)}))
+        context["observations"] = [dict(result="private")]
+        self.write("v1-062-2.request.json", {**request, "messages": [
+            request["messages"][0], dict(role="user", content=json.dumps(context))]})
+        self.denied()
+        self.write("v1-062-2.request.json", request)
+        update("077", reply_kind="answer")
+        self.denied()
+        update("077", failed=False, rejections=0)
+        self.denied()
+        update("077", failed=True, reply_kind=None, rejections=1)
+        for kind in ("answer", "action", None, False):
+            update("061", reply_kind=kind)
+            self.denied()
+        update("061", reply_kind="question")
+        for invalid in ('{"question":true}', '{"question":"a","answer":"b"}', '{"question":" "}',
+                        '{"question":"a","question":"b"}'):
+            reply("061", invalid)
+            self.denied()
 
     def test_hostile_envelope(self):
         name = "v1-001-1.response.bin"
