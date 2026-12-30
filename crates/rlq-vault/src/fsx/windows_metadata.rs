@@ -1,6 +1,49 @@
 // Controlled, single-writer fixtures. The replace API cannot condition the
 // rename on the old file ID. Do not infer protection against a late swap.
 use super::*;
+use windows_acl::{Scope, private_access};
+use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
+
+fn private_parent(root: &File, parent: &File) -> Result {
+    private_access(parent, Scope::Parent)?;
+    let named = open_profile(root)?;
+    if id(parent)? != id(&named)? || observed(root, "models")? != Some(id(parent)?) {
+        return Err(BAD);
+    }
+    private_access(parent, Scope::Parent)?;
+    Ok(())
+}
+
+fn open_profile(root: &File) -> Result<File> {
+    let file = fs_at::OpenOptions::default()
+        .desired_access(DIR | READ_CONTROL)
+        .create_options(DIRECTORY_NO_FOLLOW)
+        .follow(false)
+        .open_dir_at(root, "models")?;
+    if id(&file)?.0 != id(root)?.0 {
+        return Err(BAD);
+    }
+    private_access(&file, Scope::Parent)?;
+    Ok(file)
+}
+
+fn owned_trial(label: &str, run: impl FnOnce(&Path, Trial) -> Result) -> Result {
+    fixture_with_destination(
+        label,
+        |root| {
+            let parent = windows_acl::create_profile(root, "models", CREATE | DELETE)?;
+            private_parent(root, &parent)?;
+            exact_members(&parent, &[])?;
+            Ok(parent)
+        },
+        run,
+    )
+}
+
+fn trial(label: &str, run: impl FnOnce(&Path, &Trial) -> Result) -> Result {
+    owned_trial(label, |path, trial| run(path, &trial))
+}
+
 mod handles {
     include!("windows_metadata_io.rs");
 }
@@ -26,13 +69,14 @@ fn publish(
     }
     metadata_order::publish(
         || {
-            t.verify_parent()?;
-            if inspect(parent, TEMP)? != Some((expected, DATA.to_vec()))
+            private_parent(&t.root, parent)?;
+            if identity(file)? != expected
+                || inspect(parent, TEMP)? != Some((expected, DATA.to_vec()))
                 || inspect(parent, FINAL)? != prior
             {
                 return Err(BAD);
             }
-            t.verify_parent()
+            private_parent(&t.root, parent)
         },
         authorize,
         || {
@@ -51,7 +95,7 @@ fn publish(
             }))
         },
         |result| {
-            t.verify_parent()?;
+            private_parent(&t.root, parent)?;
             let source = inspect(parent, TEMP)?;
             let target = inspect(parent, FINAL)?;
             for (key, bytes) in source.iter().chain(target.iter()) {
@@ -59,7 +103,10 @@ fn publish(
                     return Err(BAD);
                 }
             }
-            t.verify_parent()?;
+            private_parent(&t.root, parent)?;
+            if identity(file)? != expected {
+                return Err(BAD);
+            }
             Ok(reconcile(
                 expected,
                 source.map(|s| s.0),
@@ -173,3 +220,4 @@ fn lost_response() -> Result {
 
 include!("windows_metadata_restart.rs");
 include!("windows_metadata_worker.rs");
+include!("windows_metadata_permissions.rs");

@@ -32,7 +32,7 @@ class WindowsEvidence(unittest.TestCase):
         return log.getvalue()
 
     def test_supported_outcomes_are_scope_limited(self):
-        self.assertEqual(sum(not case.startswith("windows::") for case in PROMOTION), 6)
+        self.assertEqual(sum(not case.startswith("windows::") for case in PROMOTION), 7)
         self.assertIn("promotion_order::recovery_never_repeats_rename_or_skips_a_check", PROMOTION)
         common = ("accepted", "unsupported_destination", "unsupported_source")
         for value in (*common, "unsupported_stage"):
@@ -48,14 +48,15 @@ class WindowsEvidence(unittest.TestCase):
                         self.assertIn(f"{name} {explanation}", log)
                     self.assertNotIn("PASS " + FLUSH_PROBE, log)
                     self.assertNotIn("PASS " + RECOVERY_PROBE, log)
-                    self.assertEqual(log.count("PASS "), 17)
+                    self.assertEqual(log.count("PASS "), 19)
 
     def test_promotion_requires_all_metadata_publication_cases(self):
+        self.assertIn("windows_acl::exact_private_descriptors_only", PROMOTION)
         self.assertIn("metadata_order::publication_requires_stable_review_and_readback", PROMOTION)
         self.assertIn("metadata_order::restart_requires_exact_records", PROMOTION)
         self.assertIn("metadata_order::sync_requires_both_observations", PROMOTION)
         for name in ("create_and_collision", "replace_reviewed_file", "changed_review", "lost_response",
-                     "exit_before_metadata", "exit_after_metadata"):
+                     "exit_before_metadata", "exit_after_metadata", "changed_private_access"):
             self.assertIn("windows::metadata::" + name, PROMOTION)
 
     def test_only_after_metadata_reports_a_single_exact_flush_outcome(self):

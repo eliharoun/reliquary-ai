@@ -17,6 +17,7 @@ path = "../../crates/rlq-vault/src/fsx/windows_promotion.rs"
 arcforge-platform-fs = "=0.3.0"
 fs_at = "=0.2.1"
 uuid = { version = "1", features = ["v7"] }
+windows-permissions = "=0.2.4"
 winapi-util = "=0.1.11"
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 rlq-vault = { path = "../../crates/rlq-vault" }

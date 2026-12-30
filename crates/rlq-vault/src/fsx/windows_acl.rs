@@ -42,6 +42,84 @@ pub(super) fn matches_owner(sid: &str, descriptor: &str, scope: Scope) -> bool {
         .any(|auto| descriptor == format!("O:{sid}D:{flags}{auto}(A;{ace};FA;;;{sid})"))
 }
 
+#[cfg(windows)]
+pub(super) fn private_access(handle: &std::fs::File, scope: Scope) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    use windows_permissions::{
+        constants::{SeObjectType::SE_FILE_OBJECT, SecurityInformation as Security},
+        utilities::current_process_sid,
+        wrappers::{
+            ConvertSecurityDescriptorToStringSecurityDescriptor, ConvertSidToStringSid,
+            GetSecurityInfo,
+        },
+    };
+    let user = current_process_sid()?;
+    let sid = ConvertSidToStringSid(&user)?
+        .into_string()
+        .map_err(|_| ErrorKind::InvalidData)?;
+    let selection = Security::Owner | Security::Dacl;
+    let descriptor = GetSecurityInfo(handle, SE_FILE_OBJECT, selection)?;
+    // Inspect the entire owner and DACL. Never dereference a DACL obtained
+    // from disk, including a descriptor with a present but NULL DACL.
+    let rendered = ConvertSecurityDescriptorToStringSecurityDescriptor(&descriptor, selection)?
+        .into_string()
+        .map_err(|_| ErrorKind::InvalidData)?;
+    if !matches_owner(&sid, &rendered, scope) {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn create_profile(
+    parent: &std::fs::File,
+    name: &str,
+    access: u32,
+) -> std::io::Result<std::fs::File> {
+    use fs_at::os::windows::{OpenOptionsExt as _, SECURITY_DESCRIPTOR};
+    use std::{io::ErrorKind, ptr};
+    use windows_permissions::{
+        LocalBox, SecurityDescriptor,
+        utilities::current_process_sid,
+        wrappers::{ConvertSidToStringSid, GetSecurityDescriptorDacl},
+    };
+    use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
+    const DIRECTORY_NO_FOLLOW: u32 = 1 | 0x0020_0000; // FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT
+    if !crate::paths::component(name) {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let user = current_process_sid()?;
+    let sid = ConvertSidToStringSid(&user)?
+        .into_string()
+        .map_err(|_| ErrorKind::InvalidData)?;
+    let policy = profile_policy(&sid).ok_or(ErrorKind::InvalidData)?;
+    let backing: LocalBox<SecurityDescriptor> = policy.parse()?;
+    // Only parse the locally constructed non-null single-entry ACL.
+    let acl = GetSecurityDescriptorDacl(&backing)?.ok_or(ErrorKind::InvalidData)?;
+    // fs_at copies an absolute descriptor, not the self-relative buffer.
+    // Keep both allocations alive for the entire synchronous call and
+    // never return or store the pointer-bearing options.
+    const DACL_PRESENT: u16 = 0x0004;
+    const DACL_PROTECTED: u16 = 0x1000;
+    let file = fs_at::OpenOptions::default()
+        .desired_access(access | READ_CONTROL)
+        .create_options(DIRECTORY_NO_FOLLOW)
+        .security_descriptor(SECURITY_DESCRIPTOR {
+            Revision: 1,
+            Sbz1: 0,
+            Control: DACL_PRESENT | DACL_PROTECTED,
+            Owner: user.as_ptr().cast(),
+            Group: ptr::null_mut(),
+            Sacl: ptr::null_mut(),
+            Dacl: ptr::from_ref(acl).cast_mut().cast(),
+        })
+        .follow(false)
+        .create_new(true)
+        .open_dir_at(parent, name)?;
+    private_access(&file, Scope::Parent)?;
+    Ok(file)
+}
+
 #[test]
 fn exact_private_descriptors_only() {
     use Scope::{File, Parent};

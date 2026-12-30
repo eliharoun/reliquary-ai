@@ -1,12 +1,6 @@
 //! Disposable NTFS profile creation. No post-creation ACL repair and no keys.
 use super::*;
-use fs_at::os::windows::{OpenOptionsExt as _, SECURITY_DESCRIPTOR};
-use std::ptr;
-use windows_permissions::{
-    LocalBox, SecurityDescriptor,
-    utilities::current_process_sid,
-    wrappers::{ConvertSidToStringSid, GetSecurityDescriptorDacl},
-};
+use fs_at::os::windows::OpenOptionsExt as _;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_TRAVERSE,
     READ_CONTROL,
@@ -41,36 +35,13 @@ fn create(
     if root.present(name)? {
         return Err(BAD);
     }
-    let user = current_process_sid()?;
-    let sid = ConvertSidToStringSid(&user)?
-        .into_string()
-        .map_err(|_| BAD)?;
-    let policy = crate::fsx::windows_acl::profile_policy(&sid).ok_or(BAD)?;
-    let backing: LocalBox<SecurityDescriptor> = policy.parse()?;
-    // Only parse the locally constructed non-null single-entry ACL.
-    let acl = GetSecurityDescriptorDacl(&backing)?.ok_or(BAD)?;
     before_create()?;
     root.check_chain()?;
-    // fs_at copies an absolute descriptor, not the self-relative buffer.
-    // Keep both allocations alive for the entire synchronous call and
-    // never return or store the pointer-bearing options.
-    const DACL_PRESENT: u16 = 0x0004;
-    const DACL_PROTECTED: u16 = 0x1000;
-    let file = fs_at::OpenOptions::default()
-        .desired_access(INSPECT | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY)
-        .create_options(DIRECTORY_NO_FOLLOW)
-        .security_descriptor(SECURITY_DESCRIPTOR {
-            Revision: 1,
-            Sbz1: 0,
-            Control: DACL_PRESENT | DACL_PROTECTED,
-            Owner: user.as_ptr().cast(),
-            Group: ptr::null_mut(),
-            Sacl: ptr::null_mut(),
-            Dacl: ptr::from_ref(acl).cast_mut().cast(),
-        })
-        .follow(false)
-        .create_new(true)
-        .open_dir_at(&root.file, name)?;
+    let file = crate::fsx::windows_acl::create_profile(
+        &root.file,
+        name,
+        INSPECT | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY,
+    )?;
     private_parent(&file)?;
     let mut profile = root.child(name)?;
     if info(&file, true)?.0 != info(&profile.file, true)?.0 {

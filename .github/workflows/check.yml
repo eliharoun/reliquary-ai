@@ -226,11 +226,11 @@ jobs:
       - run: cargo +1.100.1 fetch --locked --manifest-path tests/windows-promotion/Cargo.toml
       - run: cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target x86_64-pc-windows-msvc --locked --config deny.toml check
       - run: cargo +1.100.1 fmt --manifest-path tests/windows-promotion/Cargo.toml -- --check
-      - run: rustfmt +1.100.1 --edition 2024 --check crates/rlq-vault/src/fsx/windows_metadata.rs crates/rlq-vault/src/fsx/windows_metadata_io.rs crates/rlq-vault/src/fsx/windows_metadata_worker.rs crates/rlq-vault/src/fsx/windows_metadata_restart.rs
+      - run: rustfmt +1.100.1 --edition 2024 --check crates/rlq-vault/src/fsx/windows_metadata.rs crates/rlq-vault/src/fsx/windows_metadata_io.rs crates/rlq-vault/src/fsx/windows_metadata_worker.rs crates/rlq-vault/src/fsx/windows_metadata_restart.rs crates/rlq-vault/src/fsx/windows_metadata_permissions.rs
       - run: cargo +1.100.1 clippy --offline --locked --manifest-path tests/windows-promotion/Cargo.toml --tests -- -D warnings
       - name: Test the Windows evidence parser
         run: python -B tests/windows_writer_evidence_test.py
-      - name: Verify six portable tests and fourteen native cases including three flush probes
+      - name: Verify seven portable tests and fifteen native cases including three flush probes
         run: python -B tests/windows_writer_evidence.py --promotion
   dependency-probe:
     runs-on: ubuntu-24.04

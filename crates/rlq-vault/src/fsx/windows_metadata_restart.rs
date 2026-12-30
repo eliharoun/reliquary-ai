@@ -9,6 +9,7 @@ fn metadata_fingerprint(root: &File, parent: &File) -> Result<String> {
     if observed(root, "models")? != Some(id(parent)?) {
         return Err(BAD);
     }
+    private_parent(root, parent)?;
     let fixture = fingerprint(root, parent, &directory(root, "stage", false)?)?;
     let (new, bytes) = inspect(parent, TEMP)?.ok_or(BAD)?;
     if bytes != DATA {
@@ -53,7 +54,7 @@ fn interrupted_metadata(after: bool, replace: bool) -> Result<bool> {
         let verify = || -> Result {
             let root = open_root(path)?;
             exact_members(&root, &["stage", "models"])?;
-            let models = directory(&root, "models", false)?;
+            let models = open_profile(&root)?;
             if id(&root)? != id(&t.root)?
                 || id(&models)? != expected_parent
                 || fingerprint(&root, &models, &directory(&root, "stage", false)?)? != fixture
@@ -80,10 +81,11 @@ fn interrupted_metadata(after: bool, replace: bool) -> Result<bool> {
             return Ok(());
         }
         let writable_parent = writable(&t.root, "models")?;
-        let named = directory(&t.root, "models", false)?;
+        let named = open_profile(&t.root)?;
         if id(&named)? != expected_parent || id(&writable_parent)? != expected_parent {
             return Err(BAD);
         }
+        private_parent(&t.root, &writable_parent)?;
         use report::Directory::Destination;
         let blocked = Cell::new(None);
         metadata_order::sync_checked(verify, || {

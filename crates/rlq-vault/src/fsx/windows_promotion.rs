@@ -7,6 +7,7 @@ mod promotion_order;
 #[cfg(windows)]
 #[path = "../../../../tests/windows-promotion/report.rs"]
 mod report;
+mod windows_acl;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Outcome {
@@ -265,12 +266,20 @@ mod windows {
     }
 
     fn owned_trial(label: &str, run: impl FnOnce(&Path, Trial) -> Result) -> Result {
+        fixture_with_destination(label, |root| directory(root, "models", true), run)
+    }
+
+    fn fixture_with_destination(
+        label: &str,
+        create_destination: impl FnOnce(&File) -> Result<File>,
+        run: impl FnOnce(&Path, Trial) -> Result,
+    ) -> Result {
         let path = std::env::temp_dir().join(format!("rlq-{}-{label}", uuid::Uuid::now_v7()));
         fs::create_dir(&path)?;
         let exercise = || {
             let root = open_root(&path)?;
             let stage = directory(&root, "stage", true)?;
-            let destination = directory(&root, "models", true)?;
+            let destination = create_destination(&root)?;
             payload(&stage, PAYLOAD)?;
             run(
                 &path,

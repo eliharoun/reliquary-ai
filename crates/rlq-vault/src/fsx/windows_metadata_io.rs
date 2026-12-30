@@ -1,5 +1,5 @@
 // Handle-bound metadata I/O for the disposable Windows promotion trial only.
-// No ACL, parent durability, or publication decision is made here.
+// Validate permissions independently of identity, length and timestamps.
 use super::*;
 use std::io::Seek;
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
@@ -19,6 +19,7 @@ struct Snapshot {
 }
 
 fn snapshot(file: &File) -> Result<Snapshot> {
+    private_access(file, Scope::File)?;
     let meta = winapi_util::file::information(file)?;
     let key = (meta.volume_serial_number(), meta.file_index());
     let attributes = meta.file_attributes();
@@ -56,6 +57,7 @@ fn present(parent: &File, name: &str) -> Result<bool> {
         return Err(BAD);
     }
     id(parent)?;
+    private_access(parent, Scope::Parent)?;
     if exact(parent, name)? {
         return Ok(true);
     }
@@ -88,6 +90,7 @@ fn read_exact_bytes(file: &mut File, expected: &Snapshot) -> Result<Vec<u8>> {
 
 pub(super) fn inspect(parent: &File, name: &str) -> Result<Option<(Id, Vec<u8>)>> {
     if !present(parent, name)? {
+        private_access(parent, Scope::Parent)?;
         return Ok(None);
     }
     let mut file = open_read(parent, name)?;
@@ -105,6 +108,7 @@ pub(super) fn inspect(parent: &File, name: &str) -> Result<Option<(Id, Vec<u8>)>
     {
         return Err(BAD);
     }
+    private_access(parent, Scope::Parent)?;
     Ok(Some((before.key, bytes)))
 }
 
@@ -129,6 +133,8 @@ pub(super) fn stage(parent: &File, name: &str, bytes: &[u8]) -> Result<File> {
     {
         return Err(BAD);
     }
+    private_access(parent, Scope::Parent)?;
+    private_access(&file, Scope::File)?;
     file.write_all(bytes)?;
     file.flush()?;
     file.sync_all()?;

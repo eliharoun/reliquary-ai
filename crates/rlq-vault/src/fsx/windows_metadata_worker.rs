@@ -23,7 +23,7 @@ fn metadata_exit_worker() -> Result {
     let root = open_root(&std::env::temp_dir().join(name))?;
     exact_members(&root, &["stage", "models"])?;
     let parent = fs_at::OpenOptions::default()
-        .desired_access(CREATE)
+        .desired_access(CREATE | READ_CONTROL)
         .create_options(DIRECTORY_NO_FOLLOW)
         .follow(false)
         .open_dir_at(&root, "models")?;

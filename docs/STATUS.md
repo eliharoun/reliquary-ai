@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Carry owner-only Windows permissions through metadata publication and recovery · 29 December 2026
+
+D702 Integrated protected staging into the isolated Windows publication and recovery trials. Preserved existing locked dependency versions. Apple silicon passed 683 workspace tests with 68 ignored, seven portable trial cases and ten synthetic evidence groups. Locked build, formatting, Clippy, Linux and Windows MSVC vault and isolated Windows MSVC cross-Clippy, both dependency checks, policy, language, schema and diff checks exited 0. Native Windows permission inheritance and interruption trials, concurrency protection, physical durability and acceptance gates remain pending.
+
 ## 1.4 • Verify metadata across parent sync and interrupted Windows publication · 29 December 2026
 
 D701 Reproduced false success when metadata changed after rename and was restored during parent sync. Apple silicon passed 683 workspace tests with 68 ignored, nine focused cases, six portable trial cases and ten synthetic evidence groups. Locked build, formatting, Clippy, Linux vault and isolated Windows MSVC cross-Clippy, both dependency checks, policy, language, schema and diff checks exited 0. Native Windows child exits and flushes, protection against concurrent replacement, integrated private staging, physical durability and acceptance gates remain pending.
