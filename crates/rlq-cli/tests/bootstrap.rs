@@ -1,5 +1,24 @@
 #![forbid(unsafe_code)]
 use std::process::Command;
+
+#[test]
+fn f36_help_fits_on_every_platform() {
+    for key in ["help", "help-windows"] {
+        let Some(help) = rlq_actions::translate(key) else {
+            panic!("Missing {key}");
+        };
+        assert!(help.contains("Reliquary AI"));
+        for (index, line) in help.lines().enumerate() {
+            assert!(
+                line.len() <= 80,
+                "{key} line {} is {} bytes",
+                index + 1,
+                line.len()
+            );
+        }
+    }
+}
+
 #[test]
 fn f36_r09_r11_r12_aliases_are_private_and_identical() -> std::io::Result<()> {
     for (args, code) in [

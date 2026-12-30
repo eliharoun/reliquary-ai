@@ -281,7 +281,8 @@ help-windows = Reliquary AI · Windows (experimental, read-only)
     rlq save NAME              Search public model metadata only.
     rlq --vault DRIVE list [MODEL]
     rlq --vault DRIVE open [--dry-run]
-    Preview memory needs offline. Without --dry-run, chat is unavailable and returns exit 6.
+    Preview memory needs offline. Chat is unavailable.
+    Without --dry-run, open returns exit code 6.
     rlq --vault DRIVE fit [MODEL] [--context TOKENS] [--on DESCRIPTION]
     rlq fit --list-devices-stdin
     Fit estimates use unconfirmed headers and never run a model.

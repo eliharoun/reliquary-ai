@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.8 • Check Windows and Unix help width on every host · 30 December 2026
+
+D813 Reproduced Windows CI job 163585942736 locally with the new all-platform test. Wrapped the 88-byte line. All three bootstrap tests, Windows cross and native Clippy, language, format, policy, schema and diff passed. Native Windows rerun pending.
+
 ## 4.6 • Limit helper inspections to visible model IDs and explicit budgets · 30 December 2026
 
 D812 After fixing a test unwrap and Windows-only unused function, native and Windows cross Clippy, policy, format, language, schema, deny and diff passed. Workspace 769 passed and 74 ignored. CLI and gallery Ollama and LM Studio fixtures, 29 replay tests, 100 synthetic retries and six synthetic CPU runs passed. Real Qwen download and independent hash passed. Trial results and qualification pending.
