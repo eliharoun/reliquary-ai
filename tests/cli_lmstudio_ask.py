@@ -1,0 +1,141 @@
+"""LM Studio terminal consent with a disposable GGUF and test-owned listener."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from cli_ollama_ask import terminal_review
+from gallery_ask import SCOPES, check_narrow
+from gallery_lm_ask import ADDRESS
+from gallery_loaded import ENDPOINTS, LM_CHAT, inventory_server, lm_row
+from local_chat import weights
+
+
+def exercise(root):
+    vault, state = root / "vault", root / "state"
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(state), TERM="dumb", NO_COLOR="1")
+    cli = ["target/debug/rlq", "--vault", vault]
+
+    def offline(*args):
+        result = subprocess.run([*cli, "--offline", "--json", *args], env=env,
+                                stdin=subprocess.DEVNULL, check=True, capture_output=True, timeout=45)
+        return json.loads(result.stdout)
+
+    drive = offline("vault", "create", "--yes")["data"]["vault_id"]
+    source = root / "sample"
+    source.mkdir()
+    data = weights()
+    (source / "model.gguf").write_bytes(data)
+    model = offline("add", source, "--source", "folder-chat", "--yes")["data"]["model_id"]
+    folder = root / "library" / "publisher" / "sample"
+    for path in (folder.parent.parent, folder.parent, folder):
+        path.mkdir(mode=0o700)
+    weight = folder / "sample.gguf"
+    weight.write_bytes(data)
+    row = lm_row(folder, 512)
+    instance, = row["loaded_instances"]
+    prompt = "private-studio-prompt"
+    args = ["lmstudio-ask", model, prompt, "--provider-folder", folder, "--context", "512"]
+    endpoint = ENDPOINTS["lmstudio"][1]
+
+    def snapshot():
+        return {p: (s.st_ino, s.st_size, s.st_mode, s.st_mtime_ns)
+                for p in root.rglob("*") for s in [p.lstat()]}
+
+    # An occupied port must abort the fixture before any provider request.
+    with inventory_server("lmstudio", row, lm_ask=True) as studio:
+        before = snapshot()
+        preview = offline(*args, "--allow-models", "--dry-run")
+        assert preview["action"] == "lmstudio-ask"
+        assert all(value not in json.dumps(preview) for value in (str(root), prompt, instance["id"]))
+        report = preview["data"]
+        assert report["model_id"] == model and report["inputs"]["context"] == 512
+        assert report["provider"]["weight_match"] and report["provider"]["lmstudio"]["mode"] == "copy"
+        assert not report["execution"] and not report["history"]
+        for bad in (" ", "bad\nASK " + ADDRESS, "bad\u202e", "x" * 2001):
+            result = subprocess.run([*cli, "--offline", "--dry-run", *args[:2], bad, *args[3:]],
+                                    env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            assert result.returncode == 2
+        for flags, extra, code in [
+            ([], [], 10), (["--json"], [], 10), (["--offline"], [], 5),
+            (["--yes"], [], 2), (["--permanently"], [], 2), (["--apply-plan", root / "absent"], [], 2),
+            ([], ["--find-copy"], 2), ([], ["--provider-item", "sample.gguf"], 2),
+            ([], ["--allow-models", "--allow-drives"], 2), ([], ["--allow-inventory", "--allow-drives"], 2),
+        ]:
+            result = subprocess.run([*cli, *flags, *args, *extra], env=env, capture_output=True,
+                                    input=f"ASK {ADDRESS}\n".encode(), timeout=30)
+            assert result.returncode == code, (result.returncode, code)
+        assert not studio.calls and snapshot() == before
+
+        def session(scope, replies=(), *, response=None, code=0, change=None, inspections=(), unloaded=False):
+            assert not studio.answers
+            studio.answers.extend(replies)
+            start, sent = len(studio.calls), len(studio.asks)
+
+            def confirm():
+                assert len(studio.calls) == start
+                if change:
+                    change()
+
+            flags = [] if scope == "question" else ["--allow-" + scope]
+            phrase = ("ASK" if scope == "question" else scope.upper()) + " " + ADDRESS
+            terminal_review(root, [*cli, *args, *flags], (model, "publisher/sample", "512", "LM Link"),
+                            prompt, confirm, phrase, scope, "AB", response, code, inspections,
+                            forbidden=(instance["id"], "replacement-instance"))
+            assert not studio.answers and len(studio.asks) == sent + len(replies)
+            expected = [endpoint] if unloaded else [endpoint, LM_CHAT, endpoint] * len(replies)
+            assert studio.calls[start:] == expected
+            turns = []
+            for body in studio.asks[sent:]:
+                assert all(value not in str(body) for value in
+                           (str(root), "publisher/sample", "hidden-sentinel", "plan_id", "plan_hash"))
+                if scope == "question":
+                    assert drive not in str(body) and model not in str(body)
+                system, user = body["messages"]
+                assert system["role"] == "system" and user["role"] == "user"
+                turn = json.loads(user["content"])
+                assert turn["request"] == prompt
+                assert sorted(tool["action"] for tool in turn["permitted"]) == sorted(SCOPES[scope])
+                turns.append(turn)
+            if turns:
+                assert not turns[0]["observations"]
+            return turns
+
+        for scope, wrong in (("question", ""), ("question", "ASK 127.0.0.1:11434"),
+                             ("models", "DRIVES " + ADDRESS), ("drives", "INVENTORY " + ADDRESS),
+                             ("inventory", "ASK " + ADDRESS)):
+            session(scope, response=wrong, code=130)
+        studio.rows = [dict(row, loaded_instances=[])]
+        session("question", code=None, unloaded=True)
+        studio.rows = [row]
+        answer = dict(answer="A\u202e\x1b\nB")
+        models = dict(action="list_models", input={})
+        drives = dict(action="list_drives", input={})
+        session("question", [answer])
+        turns = session("question", [models, answer])
+        assert turns[1]["observations"] == [dict(error="INVALID_RESPONSE")]
+        for scope, denied, allowed in (("models", drives, models), ("drives", models, drives)):
+            turns = session(scope, [denied, allowed, answer], inspections=[allowed["action"]])
+            check_narrow(scope, turns, model)
+        session("inventory", [models, answer], inspections=["list_models"])
+
+        def replace_instance():
+            studio.rows = [dict(row, loaded_instances=[dict(instance, id="replacement-instance")])]
+
+        studio.after_post = replace_instance
+        session("question", [answer], code=None)
+        studio.after_post = None
+        studio.rows = [row]
+        assert snapshot() == before and not (state / "chat-history").exists()
+        replacement = root / "replacement"
+        replacement.write_bytes(data)
+        session("question", code=None, change=lambda: replacement.replace(weight))
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Assertions are required")
+    with tempfile.TemporaryDirectory() as temp:
+        exercise(Path(temp).resolve())
+    print("Terminal LM Studio Ask scopes, consent, loaded instance and stale evidence passed")

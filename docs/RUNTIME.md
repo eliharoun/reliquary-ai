@@ -660,6 +660,20 @@ Use the confirmed vault model ID, private Ollama store and exact loaded context.
 
 Recheck both tested executables, the vault and provider files, tag, manifest digest and reported loaded context throughout the exchange. A mismatch invalidates the review. The local file checks cannot authenticate the listener. Apply the gallery’s six-step limit and reply checks. Do not save the exchange or carry approval into another question.
 
+### Ask LM Studio from the terminal
+
+The [LM Studio terminal command](guides/INTEGRATIONS.md#ask-lm-studio-from-the-terminal) uses the same one-question review as the Mac gallery on Apple silicon with HTTPS support. Live LM Studio qualification remains pending.
+
+```text
+rlq lmstudio-ask MODEL PROMPT --provider-folder DIR --context N [--allow-models | --allow-drives | --allow-inventory]
+```
+
+Require a confirmed vault model ID, one question of up to 2,000 Unicode scalar values, the private `publisher/model` folder with a single matching GGUF and the loaded context. Reject `--find-copy` and `--provider-item`. A local `--dry-run` supports `--offline` and `--json` without contacting the service. Live use requires terminal input, output and diagnostics. Refuse JSON, offline mode, stored approvals and `--yes`.
+
+Use the same four scopes, six-step limit, reply checks and terminal output as `ollama-ask`. Require exactly `ASK 127.0.0.1:1234`, `MODELS 127.0.0.1:1234`, `DRIVES 127.0.0.1:1234` or `INVENTORY 127.0.0.1:1234` for the selected scope. The general `rlq ask` command grants no access here.
+
+After approval, check `GET /api/v1/models` on that address before and after each exchange, including retries. Require one matching loaded instance with the expected publisher, model key, format, size and context. Recheck local evidence and reject a changed instance even if the model key still matches. Discard the routing identity and approval at the end of the question. Save no chat history. The comparison cannot authenticate the listener, establish the loaded bytes or rule out remote execution through LM Link.
+
 ### Terminal and browser chat with a loaded Ollama tag
 
 On Apple silicon with HTTPS enabled and both tested Ollama executables installed, use an interactive terminal. Replace MODEL, STORE and ID with the confirmed model selector, absolute private Ollama models directory and import operation UUID. Check that the service already has this exact local tag loaded with the requested context. Verify the service and store independently.

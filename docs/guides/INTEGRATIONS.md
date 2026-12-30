@@ -13,6 +13,7 @@ These optional integrations are separate from archiving. A local provider can lo
 - [Chat with an already loaded Ollama import](#chat-with-an-already-loaded-ollama-import)
 - [Ask a local provider](#ask-a-local-provider)
   - [Ask a verified Ollama import from the terminal](#ask-a-verified-ollama-import-from-the-terminal)
+  - [Ask LM Studio from the terminal](#ask-lm-studio-from-the-terminal)
   - [Ask by provider model name](#ask-from-the-terminal)
 - [Local MCP inspection and offline jobs](#local-mcp-inspection-and-offline-jobs)
 - [Optional MCP inspection permissions](#optional-mcp-inspection-permissions)
@@ -330,7 +331,7 @@ and goals in the result before relying on it.
 
 Choose the least access that answers your question. These options work with both local providers. Each applies to one question, including any follow-up checks within that exchange. Changing the option clears the confirmation.
 
-| Mac app | Terminal flag | What the service can request | Confirmation prefix for the app and `ollama-ask` |
+| Mac app | Terminal flag | What the service can request | Confirmation prefix for the app, `ollama-ask` and `lmstudio-ask` |
 | --- | --- | --- | --- |
 | **Question only** (default) | None | No vault checks | `ASK` |
 | **Saved models only** | `--allow-models` | Confirmed model IDs and sizes on this drive | `MODELS` |
@@ -409,10 +410,55 @@ The [same permissions as the Mac app](#ask-one-question-in-the-mac-gallery)
 apply for one question. Reliquary AI saves no chat history. Ollama can keep
 or forward what it receives. Each live request needs fresh terminal approval.
 
+### Ask LM Studio from the terminal
+
+On Apple silicon with the HTTPS build, `rlq lmstudio-ask` compares a local
+GGUF with your vault copy before sending one question. **Live LM Studio
+qualification is still pending.** Test with a non-sensitive question.
+Shell history and process listings can expose command arguments.
+
+Use the confirmed model ID from `rlq list` for `MODEL`. Set `DIR` to the
+absolute path of your private `publisher/model` folder containing just the
+matching GGUF. Only your user should have access. Supply this folder
+directly. The Ollama options `--find-copy` and `--provider-item` do not apply.
+
+First preview the comparison and permissions without contacting LM Studio.
+
+```sh
+rlq lmstudio-ask MODEL "How many models are saved?" \
+  --provider-folder "$DIR" --context 4096 --allow-models --offline --dry-run --json
+```
+
+For a live request, start LM Studio and load the model yourself. Substitute
+its loaded context length for `4096`. Check the service at `127.0.0.1:1234`
+independently. A local address cannot identify the listener, and LM Link
+can forward a request to another computer.
+
+```sh
+rlq lmstudio-ask MODEL "How many models are saved?" \
+  --provider-folder "$DIR" --context 4096 --allow-models
+```
+
+Review the model, context, address and [permissions](#ask-one-question-in-the-mac-gallery)
+in a private terminal. Choose at most one flag. For this example, type
+`MODELS 127.0.0.1:1234` to share confirmed model IDs and sizes.
+
+| Permission | Type to confirm |
+| --- | --- |
+| Question only, no flag | `ASK 127.0.0.1:1234` |
+| `--allow-models` | `MODELS 127.0.0.1:1234` |
+| `--allow-drives` | `DRIVES 127.0.0.1:1234` |
+| `--allow-inventory` | `INVENTORY 127.0.0.1:1234` |
+
+Reliquary AI checks the reported loaded instance before and after each
+exchange. A change discards the reply. Review any inspections separately
+from the model’s answer. Each question needs a fresh comparison and approval.
+Reliquary AI saves no chat history. LM Studio can keep or forward what it receives.
+
 ### Ask from the terminal
 
 The general `rlq ask` command selects a model by provider name. It works
-independently of `ollama-ask` and its vault-to-import comparison.
+independently of the vault comparisons in `ollama-ask` and `lmstudio-ask`.
 
 Use an already loaded model and a service you trust. Check the exact model identifier and port in your local service. Run a preview first.
 

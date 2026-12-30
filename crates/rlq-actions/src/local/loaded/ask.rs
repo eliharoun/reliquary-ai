@@ -38,13 +38,28 @@ fn terminal_ask_requires_the_exact_question_and_disclosure_choice() {
         ("drives", "DRIVES"),
         ("inventory", "INVENTORY"),
     ] {
-        let address = "127.0.0.1:11434";
-        let confirmation = format!("{phrase} {address}");
-        assert!(validate("Hello", scope, &confirmation, address).is_ok());
-        for bad in [" ", "text\nINVENTORY 127.0.0.1:11434", "bad\u{202e}"] {
-            assert!(validate(bad, scope, &confirmation, address).is_err());
+        for (address, other) in [
+            ("127.0.0.1:11434", "127.0.0.1:1234"),
+            ("127.0.0.1:1234", "127.0.0.1:11434"),
+        ] {
+            let confirmation = format!("{phrase} {address}");
+            assert!(validate("Hello", scope, &confirmation, address).is_ok());
+            assert!(validate("Hello", scope, &confirmation, other).is_err());
+            for bad in [" ", "text\nINVENTORY 127.0.0.1:11434", "bad\u{202e}"] {
+                assert!(validate(bad, scope, &confirmation, address).is_err());
+            }
         }
     }
+}
+
+fn terminal_prompt(prompt: &str, scope: &str) -> Result<()> {
+    if prompt.trim().is_empty()
+        || clean_field(prompt) != prompt
+        || !matches!(scope, "question" | "models" | "drives" | "inventory")
+    {
+        return Err(Fault::Invalid);
+    }
+    Ok(())
 }
 
 impl Context {
@@ -58,29 +73,65 @@ impl Context {
         scope: &str,
         approve: impl FnOnce(&str, &str, &str) -> Result<String>,
     ) -> Result<Value> {
-        if prompt.trim().is_empty()
-            || clean_field(prompt) != prompt
-            || !matches!(scope, "question" | "models" | "drives" | "inventory")
-        {
-            return Err(Fault::Invalid);
-        }
-        let (review, _) = self.terminal_ollama_review(model, context, folder, item)?;
+        terminal_prompt(prompt, scope)?;
+        let review =
+            self.terminal_provider_review(model, context, folder, TerminalProvider::Ollama(item))?;
         let Target::Ollama { tag, manifest } = &review.target else {
             return Err(Fault::Restricted);
         };
-        review.verify(self)?;
-        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        review.before_approval(self)?;
         let confirmation = approve(tag, manifest, review.address())?;
-        let result = review.question(
-            self,
-            (&review.id, &review.drive, model),
+        review.terminal_question(self, prompt, scope, &confirmation)
+    }
+
+    /// Match the private GGUF before disclosing anything to LM Studio.
+    pub fn lmstudio_ask(
+        &self,
+        model: &str,
+        context: u64,
+        folder: &Path,
+        prompt: &str,
+        scope: &str,
+        approve: impl FnOnce(&str, &str) -> Result<String>,
+    ) -> Result<Value> {
+        terminal_prompt(prompt, scope)?;
+        let review =
+            self.terminal_provider_review(model, context, folder, TerminalProvider::LmStudio)?;
+        let Target::Lm { key, .. } = &review.target else {
+            return Err(Fault::Restricted);
+        };
+        if !review.can_ask_lm() {
+            return Err(Fault::Restricted);
+        }
+        review.before_approval(self)?;
+        let confirmation = approve(key, review.address())?;
+        review.terminal_question(self, prompt, scope, &confirmation)
+    }
+}
+
+impl DesktopLoaded {
+    fn before_approval(&self, cx: &Context) -> Result<()> {
+        self.verify(cx)?;
+        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
+    }
+
+    fn terminal_question(
+        self,
+        cx: &Context,
+        prompt: &str,
+        scope: &str,
+        confirmation: &str,
+    ) -> Result<Value> {
+        let result = self.question(
+            cx,
+            (&self.id, &self.drive, &self.model),
             prompt,
             scope,
-            &confirmation,
+            confirmation,
         );
         rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
         let report = result?;
-        review.verify(self)?;
+        self.verify(cx)?;
         Ok(json!({"kind": report.get("kind").ok_or(Fault::Invalid)?,
                   "inspections": report.get("inspections").ok_or(Fault::Invalid)?,
                   "text": report.get("text").ok_or(Fault::Invalid)?}))

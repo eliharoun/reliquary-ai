@@ -658,6 +658,96 @@ fn ollama_details(model: &str, tag: &str, digest: &str, context: u64, address: &
     Ok(())
 }
 
+impl ProviderQuestion {
+    fn run(self, cx: &Context, ollama_item: Option<&str>, dry_run: bool) -> Result<(u8, Value)> {
+        let Self {
+            model,
+            prompt,
+            context,
+            provider_folder,
+            allow_models,
+            allow_drives,
+            allow_inventory,
+        } = self;
+        let (action, engine, preview) = if ollama_item.is_some() {
+            ("ollama-ask", "ollama", "ollama-ask-preview")
+        } else {
+            ("lmstudio-ask", "lmstudio", "lmstudio-ask-preview")
+        };
+        let (scope, keyword, notice) = match (allow_models, allow_drives, allow_inventory) {
+            (false, false, false) => ("question", "ASK", "provider-ask-question"),
+            (true, false, false) => ("models", "MODELS", "provider-ask-models"),
+            (false, true, false) => ("drives", "DRIVES", "provider-ask-drives"),
+            (false, false, true) => ("inventory", "INVENTORY", "provider-ask-inventory"),
+            _ => return Err(Fault::Invalid),
+        };
+        if dry_run {
+            let review = cx.provider_review(
+                &model,
+                Some(context),
+                engine,
+                false,
+                Some(&provider_folder),
+                ollama_item,
+            )?;
+            return Ok((0, success(action, json!(review), &[t(preview), t(notice)])));
+        }
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64", feature = "https")))]
+        {
+            let _ = (scope, keyword, prompt);
+            Err(Fault::Unsupported)
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        {
+            let confirm = |address: &str, disclosure: &str| {
+                emit(true, &t(disclosure))?;
+                emit(true, &t(notice))?;
+                let expected = format!("{keyword} {address}");
+                emit(true, &safe(&expected))?;
+                let typed = exact_line("ollama-memory-type")?;
+                if typed != expected {
+                    return Err(Fault::Cancelled);
+                }
+                install_interrupt()?;
+                Ok(typed)
+            };
+            let reply = if let Some(item) = ollama_item {
+                cx.ollama_ask(
+                    &model,
+                    context,
+                    (&provider_folder, item),
+                    &prompt,
+                    scope,
+                    |tag, digest, address| {
+                        ollama_details(&model, tag, digest, context, address)?;
+                        confirm(address, "ollama-ask-disclosure")
+                    },
+                )?
+            } else {
+                cx.lmstudio_ask(
+                    &model,
+                    context,
+                    &provider_folder,
+                    &prompt,
+                    scope,
+                    |publisher_key, address| {
+                        for (label, value) in [
+                            ("ollama-import-model", model.as_str()),
+                            ("lmstudio-ask-key", publisher_key),
+                            ("fit-context", &context.to_string()),
+                            ("lmstudio-ask-address", address),
+                        ] {
+                            emit(true, &format!("{}  {}", t(label), safe(value)))?;
+                        }
+                        confirm(address, "lmstudio-ask-disclosure")
+                    },
+                )?
+            };
+            Ok((0, success(action, reply, &[])))
+        }
+    }
+}
+
 fn unresolved_copy(action: &str) -> (u8, Value) {
     (
         4,
@@ -677,14 +767,20 @@ fn comparison_unavailable() -> (u8, Value) {
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
     // No stored approval may substitute for consent at the local terminal.
-    if let Some(Cmd::OllamaMemory { model, .. } | Cmd::OllamaAsk { model, .. }) = &o.command {
-        if let Some(Cmd::OllamaAsk { prompt, .. }) = &o.command {
-            *action = "ollama-ask";
-            if prompt.trim().is_empty() || clean_field(prompt) != prompt.as_str() {
-                return Err(Fault::Invalid);
-            }
-        } else {
-            *action = "ollama-memory";
+    let terminal_provider = match &o.command {
+        Some(Cmd::OllamaMemory { model, .. }) => Some(("ollama-memory", model, None)),
+        Some(Cmd::OllamaAsk { question, .. }) => {
+            Some(("ollama-ask", &question.model, Some(&question.prompt)))
+        }
+        Some(Cmd::LmstudioAsk(question)) => {
+            Some(("lmstudio-ask", &question.model, Some(&question.prompt)))
+        }
+        _ => None,
+    };
+    if let Some((name, model, prompt)) = terminal_provider {
+        *action = name;
+        if prompt.is_some_and(|p| p.trim().is_empty() || clean_field(p) != p.as_str()) {
+            return Err(Fault::Invalid);
         }
         if o.apply_plan.is_some()
             || o.yes
@@ -1666,71 +1762,23 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             ));
         }
         Some(Cmd::OllamaAsk {
-            model,
-            prompt,
-            provider_folder,
+            question,
             provider_item,
             find_copy,
-            context,
-            allow_models,
-            allow_drives,
-            allow_inventory,
         }) => {
-            let Some(item) = ollama_item(&cx, &model, &provider_folder, provider_item, find_copy)?
+            let Some(item) = ollama_item(
+                &cx,
+                &question.model,
+                &question.provider_folder,
+                provider_item,
+                find_copy,
+            )?
             else {
                 return Ok(unresolved_copy(action));
             };
-            let (scope, keyword, notice) = match (allow_models, allow_drives, allow_inventory) {
-                (false, false, false) => ("question", "ASK", "ollama-ask-question"),
-                (true, false, false) => ("models", "MODELS", "ollama-ask-models"),
-                (false, true, false) => ("drives", "DRIVES", "ollama-ask-drives"),
-                (false, false, true) => ("inventory", "INVENTORY", "ollama-ask-inventory"),
-                _ => return Err(Fault::Invalid),
-            };
-            if o.dry_run {
-                let review = cx.provider_review(
-                    &model,
-                    Some(context),
-                    "ollama",
-                    false,
-                    Some(&provider_folder),
-                    Some(&item),
-                )?;
-                return Ok((
-                    0,
-                    success(action, json!(review), &[t("ollama-ask-preview"), t(notice)]),
-                ));
-            }
-            #[cfg(not(all(target_os = "macos", target_arch = "aarch64", feature = "https")))]
-            {
-                let _ = (scope, keyword, prompt);
-                return Err(Fault::Unsupported);
-            }
-            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
-            {
-                let reply = cx.ollama_ask(
-                    &model,
-                    context,
-                    (&provider_folder, &item),
-                    &prompt,
-                    scope,
-                    |tag, digest, address| {
-                        ollama_details(&model, tag, digest, context, address)?;
-                        emit(true, &t("ollama-ask-disclosure"))?;
-                        emit(true, &t(notice))?;
-                        let expected = format!("{keyword} {address}");
-                        emit(true, &safe(&expected))?;
-                        let typed = exact_line("ollama-memory-type")?;
-                        if typed != expected {
-                            return Err(Fault::Cancelled);
-                        }
-                        install_interrupt()?;
-                        Ok(typed)
-                    },
-                )?;
-                return Ok((0, success(action, reply, &[])));
-            }
+            return question.run(&cx, Some(&item), o.dry_run);
         }
+        Some(Cmd::LmstudioAsk(question)) => return question.run(&cx, None, o.dry_run),
         Some(Cmd::OllamaMemory {
             operation,
             model,
@@ -3003,51 +3051,58 @@ fn install_interrupt() -> Result<()> {
 #[cfg(test)]
 mod confirmation {
     #[test]
-    fn ollama_ask_requires_a_live_owner_before_opening_the_vault() -> super::Result<()> {
+    fn provider_ask_requires_a_live_owner_before_opening_the_vault() -> super::Result<()> {
         use super::{Fault, Options, Parser, dispatch};
         let model = "0193a000-1111-7000-8000-1111ccdd1234";
-        let parse = |model: &str, prompt: &str, flags: &[&str]| {
-            Options::try_parse_from(["rlq"].into_iter().chain(flags.iter().copied()).chain([
-                "ollama-ask",
-                model,
-                prompt,
-                "--context",
-                "512",
-                "--provider-folder",
-                "folder",
-                "--find-copy",
-            ]))
-            .map_err(|_| Fault::Invalid)
-        };
-        parse(model, "question", &["--offline", "--json", "--dry-run"])?;
-        for (flags, expected) in [
-            (&["--yes"][..], Fault::Invalid),
-            (&["--apply-plan", "-", "--yes"][..], Fault::Invalid),
-            (&["--permanently"][..], Fault::Invalid),
-            (&["--json"][..], Fault::Restricted),
-            (&["--offline"][..], Fault::Offline),
-        ] {
-            let mut action = "";
-            assert_eq!(
-                dispatch(parse(model, "question", flags)?, &mut action),
-                Err(expected)
-            );
-            assert_eq!(action, "ollama-ask");
-        }
-        let too_long = "a".repeat(2001);
-        for (id, prompt) in [
-            ("sample", "question"),
-            (model, " "),
-            (model, "q\nother"),
-            (model, "q\u{202e}x"),
-            (model, too_long.as_str()),
-        ] {
-            let mut action = "";
-            assert_eq!(
-                dispatch(parse(id, prompt, &["--dry-run"])?, &mut action),
-                Err(Fault::Invalid)
-            );
-            assert_eq!(action, "ollama-ask");
+        for command in ["ollama-ask", "lmstudio-ask"] {
+            let parse = |model: &str, prompt: &str, flags: &[&str]| {
+                Options::try_parse_from(
+                    ["rlq"]
+                        .into_iter()
+                        .chain(flags.iter().copied())
+                        .chain([
+                            command,
+                            model,
+                            prompt,
+                            "--context",
+                            "512",
+                            "--provider-folder",
+                            "folder",
+                        ])
+                        .chain((command == "ollama-ask").then_some("--find-copy")),
+                )
+                .map_err(|_| Fault::Invalid)
+            };
+            parse(model, "question", &["--offline", "--json", "--dry-run"])?;
+            for (flags, expected) in [
+                (&["--yes"][..], Fault::Invalid),
+                (&["--apply-plan", "-", "--yes"][..], Fault::Invalid),
+                (&["--permanently"][..], Fault::Invalid),
+                (&["--json"][..], Fault::Restricted),
+                (&["--offline"][..], Fault::Offline),
+            ] {
+                let mut action = "";
+                assert_eq!(
+                    dispatch(parse(model, "question", flags)?, &mut action),
+                    Err(expected)
+                );
+                assert_eq!(action, command);
+            }
+            let too_long = "a".repeat(2001);
+            for (id, prompt) in [
+                ("sample", "question"),
+                (model, " "),
+                (model, "q\nother"),
+                (model, "q\u{202e}x"),
+                (model, too_long.as_str()),
+            ] {
+                let mut action = "";
+                assert_eq!(
+                    dispatch(parse(id, prompt, &["--dry-run"])?, &mut action),
+                    Err(Fault::Invalid)
+                );
+                assert_eq!(action, command);
+            }
         }
         Ok(())
     }

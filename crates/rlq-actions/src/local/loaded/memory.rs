@@ -228,7 +228,9 @@ impl Context {
         approve: impl FnOnce(&str, &str, &str) -> Result<()>,
     ) -> Result<Value> {
         let load = loading(action)?;
-        let (review, key) = self.terminal_ollama_review(model, context, folder, item)?;
+        let review =
+            self.terminal_provider_review(model, context, folder, TerminalProvider::Ollama(item))?;
+        let key = import_key(item)?;
         let Target::Ollama { tag, manifest } = &review.target else {
             return Err(Fault::Restricted);
         };

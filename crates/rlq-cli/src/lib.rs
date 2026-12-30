@@ -69,6 +69,23 @@ enum ReportCommand {
     Purge { id: String },
 }
 
+#[cfg(unix)]
+#[derive(clap::Args)]
+struct ProviderQuestion {
+    model: String,
+    prompt: String,
+    #[arg(long)]
+    provider_folder: PathBuf,
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+    context: u64,
+    #[arg(long, group = "inspection")]
+    allow_models: bool,
+    #[arg(long, group = "inspection")]
+    allow_drives: bool,
+    #[arg(long, group = "inspection")]
+    allow_inventory: bool,
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     ClearHistory,
@@ -280,10 +297,8 @@ enum Cmd {
     },
     #[cfg(unix)]
     OllamaAsk {
-        model: String,
-        prompt: String,
-        #[arg(long)]
-        provider_folder: PathBuf,
+        #[command(flatten)]
+        question: ProviderQuestion,
         #[arg(
             long,
             required_unless_present = "find_copy",
@@ -292,15 +307,9 @@ enum Cmd {
         provider_item: Option<String>,
         #[arg(long)]
         find_copy: bool,
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
-        context: u64,
-        #[arg(long, group = "inspection")]
-        allow_models: bool,
-        #[arg(long, group = "inspection")]
-        allow_drives: bool,
-        #[arg(long, group = "inspection")]
-        allow_inventory: bool,
     },
+    #[cfg(unix)]
+    LmstudioAsk(ProviderQuestion),
     Run {
         model: String,
         #[arg(long, group = "browser_source", requires_all = ["verify_key", "engine_version", "context"],
@@ -3606,7 +3615,7 @@ fn client_change_text(data: &Value) -> String {
     rows.join("\n")
 }
 
-fn ollama_answer(report: &Value) -> String {
+fn provider_answer(report: &Value) -> String {
     let mut lines = Vec::new();
     if let Some(actions) = report.get("inspections").and_then(Value::as_array) {
         for action in actions.iter().filter_map(Value::as_str) {
@@ -3644,10 +3653,12 @@ fn output(value: &Value, json: bool, details: bool) -> String {
                     sizing_text(v)
                 } else if value.get("action").and_then(Value::as_str) == Some("shrink.convert") {
                     conversion_text(v)
-                } else if value.get("action").and_then(Value::as_str) == Some("ollama-ask")
-                    && v.get("kind").is_some()
+                } else if matches!(
+                    value.get("action").and_then(Value::as_str),
+                    Some("ollama-ask" | "lmstudio-ask")
+                ) && v.get("kind").is_some()
                 {
-                    ollama_answer(v)
+                    provider_answer(v)
                 } else {
                     presentation::render(v, details)
                 },
@@ -3754,23 +3765,74 @@ fn ollama_copy_choice_is_exclusive() {
     );
 }
 
+#[cfg(unix)]
 #[test]
-fn ollama_ask_escapes_generated_text_even_with_details() {
-    for kind in ["question", "answer"] {
-        let data =
-            json!({"kind":kind,"text":"visible\u{1b}\u{202e}","inspections":["list_models"]});
-        let shown = output(&success("ollama-ask", data, &[]), false, true);
-        assert_eq!(
-            shown,
-            format!(
-                "{}  list_models\n{}  visible\\u001b\\u202e",
-                t("ask-read"),
-                t("ask-generated")
+fn lmstudio_ask_accepts_only_a_folder_and_one_optional_scope() {
+    let parse = |extra: &[&str]| {
+        Options::try_parse_from(
+            [
+                "rlq",
+                "lmstudio-ask",
+                "id",
+                "question",
+                "--provider-folder",
+                "/publisher/model",
+                "--context",
+                "512",
+            ]
+            .into_iter()
+            .chain(extra.iter().copied()),
+        )
+    };
+    assert!(parse(&[]).is_ok());
+    for scope in ["--allow-models", "--allow-drives", "--allow-inventory"] {
+        assert!(parse(&[scope]).is_ok());
+        for other in [
+            "--allow-models",
+            "--allow-drives",
+            "--allow-inventory",
+            "--allow-log",
+        ] {
+            assert!(parse(&[scope, other]).is_err());
+        }
+    }
+    assert!(parse(&["--find-copy"]).is_err());
+    assert!(parse(&["--provider-item", "exact"]).is_err());
+    assert!(parse(&["--connected-drive"]).is_err());
+    for missing in [
+        &["--context", "512"][..],
+        &["--provider-folder", "/publisher/model"][..],
+    ] {
+        assert!(
+            Options::try_parse_from(
+                ["rlq", "lmstudio-ask", "id", "question"]
+                    .into_iter()
+                    .chain(missing.iter().copied())
             )
+            .is_err()
         );
     }
+}
+
+#[test]
+fn provider_ask_escapes_generated_text_even_with_details() {
+    for action in ["ollama-ask", "lmstudio-ask"] {
+        for kind in ["question", "answer"] {
+            let data =
+                json!({"kind":kind,"text":"visible\u{1b}\u{202e}","inspections":["list_models"]});
+            let shown = output(&success(action, data, &[]), false, true);
+            assert_eq!(
+                shown,
+                format!(
+                    "{}  list_models\n{}  visible\\u001b\\u202e",
+                    t("ask-read"),
+                    t("ask-generated")
+                )
+            );
+        }
+    }
     assert_eq!(
-        ollama_answer(&json!({"kind":"limit","text":"","inspections":[]})),
+        provider_answer(&json!({"kind":"limit","text":"","inspections":[]})),
         t("ask-limit")
     );
 }

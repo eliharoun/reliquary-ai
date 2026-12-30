@@ -129,8 +129,10 @@ help = Reliquary AI · Local model archives
                                Live requests need typed terminal approval.
     ollama-ask MODEL_ID PROMPT --provider-folder DIR
         (--provider-item ITEM | --find-copy) --context N
-        Optional scope (--allow-models | --allow-drives | --allow-inventory)
-                               Ask one question of a verified, loaded copy.
+    lmstudio-ask MODEL_ID PROMPT --provider-folder DIR --context N
+        Optional scope for either command
+        --allow-models | --allow-drives | --allow-inventory
+                               Compare a copy and ask one question.
                                Use --dry-run to compare without sending.
                                Live requests need typed terminal approval.
                                Your shell may save the prompt in history.
@@ -1306,15 +1308,23 @@ ollama-save = Save the completed conversation in private local history? [y/N]
 ollama-chat-review = Verify the local Ollama service and store independently. The service can log or forward your prompts and earlier turns even with history off. It must already have this model loaded. Type the address above to allow this session or press Enter to cancel.
 ollama-chat-end = Chat stopped. Any prompts already sent may remain with the service. Check the model, context and service. If Ollama changed, repeat the file comparison and start a new session.
 ollama-chat-closed = Chat closed.
+lmstudio-ask-preview = Local comparison only. No question was sent to LM Studio.
+lmstudio-ask-key = LM Studio publisher and model key
+lmstudio-ask-address = Local LM Studio address
+lmstudio-ask-disclosure = Verify the service and library independently. LM Studio
+    receives your question and permitted inspection results. It may keep
+    them or forward them through LM Link. Matching service metadata cannot
+    prove where the model runs or which weights are loaded. Reliquary AI
+    saves no chat history. Your shell may retain the prompt.
 ollama-ask-preview = Local comparison only. No question was sent to Ollama.
 ollama-ask-disclosure = Verify the local service and store independently. Ollama
     receives your question and any permitted inspection results. It may keep
     or forward them. Reliquary AI checks the loaded model for each exchange
     and saves no chat history. Your shell may retain the prompt.
-ollama-ask-question = Question only. No vault inspections are permitted.
-ollama-ask-models = Share confirmed model IDs and sizes only (list_models).
-ollama-ask-drives = Share free space on this drive only (list_drives).
-ollama-ask-inventory = Allow model and drive listings, fit and integrity checks,
+provider-ask-question = Question only. No vault inspections are permitted.
+provider-ask-models = Share confirmed model IDs and sizes only (list_models).
+provider-ask-drives = Share free space on this drive only (list_drives).
+provider-ask-inventory = Allow model and drive listings, fit and integrity checks,
     and previews of removal, collection planning and shrinking. No changes.
     list_models, list_drives, check_fit, plan_check, plan_remove, plan_set,
     plan_shrink

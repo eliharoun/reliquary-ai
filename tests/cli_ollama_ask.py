@@ -21,13 +21,21 @@ def terminal(root, vault, store, model, item, row, prompt, before_approval, *,
     """Confirm one request only after its exact disclosure. Keep terminal output private."""
     if not __debug__ or scope not in SCOPES:
         raise RuntimeError("Expected a known Ask scope and enabled assertions")
-    env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"), TERM="dumb", NO_COLOR="1")
     selection = ["--find-copy"] if find_copy else ["--provider-item", item]
     flags = [] if scope == "question" else ["--allow-" + scope]
     phrase = ("ASK" if scope == "question" else scope.upper()) + " " + ADDRESS
     context = str(row["context_length"])
     command = ["target/debug/rlq", "--vault", vault, "ollama-ask", model, prompt,
                "--provider-folder", store, *selection, "--context", context, *flags]
+    terminal_review(root, command, (model, row["name"], row["digest"], context), prompt,
+                    before_approval, phrase, scope, expected_reply, answer, status, inspections, timeout)
+
+
+def terminal_review(root, command, disclosure, prompt, before_approval, phrase, scope,
+                    expected_reply, answer, status, inspections, timeout=45, *, forbidden=()):
+    if not __debug__ or scope not in SCOPES:
+        raise RuntimeError("Expected a known Ask scope and enabled assertions")
+    env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"), TERM="dumb", NO_COLOR="1")
     master, slave = pty.openpty()
     try:
         mode = termios.tcgetattr(slave)
@@ -47,8 +55,7 @@ def terminal(root, vault, store, model, item, row, prompt, before_approval, *,
                     assert chunk and len(output) + len(chunk) <= 65536
                     output.extend(chunk)
                     if not approved and b"Type the exact line above or press Enter to cancel." in output:
-                        assert all(value.encode() in output for value in
-                                   (phrase, model, row["name"], row["digest"], context))
+                        assert all(value.encode() in output for value in (phrase, *disclosure))
                         assert {tool for tool in PERMITTED if tool.encode() in output} == SCOPES[scope]
                         assert prompt.encode() not in output
                         before_approval()
@@ -64,7 +71,8 @@ def terminal(root, vault, store, model, item, row, prompt, before_approval, *,
     finally:
         os.close(master)
         os.close(slave)
-    assert all(value.encode() not in output for value in (str(root), "hidden-sentinel", "plan_hash", "plan_id"))
+    assert all(value.encode() not in output for value in
+               (str(root), "hidden-sentinel", "plan_hash", "plan_id", *forbidden))
     assert output.count(b"Completed inspection  ") == len(inspections)
     for name in inspections:
         assert ("Completed inspection  " + name).encode() in output

@@ -27,11 +27,24 @@ enum Target {
     },
 }
 
+fn import_key(item: &str) -> Result<Uuid> {
+    let id = item
+        .strip_prefix("manifests/registry.ollama.ai/reliquary/")
+        .and_then(|s| s.strip_suffix("/latest"))
+        .ok_or(Fault::Invalid)?;
+    records::id(id).map_err(|_| Fault::Invalid)
+}
+
 impl Target {
-    fn selected(candidate: &LocalCandidate, root: &Directory, size: u64) -> Result<Self> {
-        match (candidate.source.as_str(), candidate.item.as_deref()) {
+    fn selected(
+        engine: &str,
+        item: Option<&str>,
+        path: &Path,
+        root: &Directory,
+        size: u64,
+    ) -> Result<Self> {
+        match (engine, item) {
             ("lmstudio", None) => {
-                let path = Path::new(&candidate.folder);
                 let publisher = lmstudio::component(path.parent().ok_or(Fault::Invalid)?)?;
                 let key = format!("{publisher}/{}", lmstudio::component(path)?);
                 let entries = root.entries()?;
@@ -50,11 +63,7 @@ impl Target {
                 })
             }
             ("ollama", Some(item)) => {
-                let id = item
-                    .strip_prefix("manifests/registry.ollama.ai/reliquary/")
-                    .and_then(|s| s.strip_suffix("/latest"))
-                    .ok_or(Fault::Unsupported)?;
-                records::id(id).map_err(|_| Fault::Unsupported)?;
+                let id = import_key(item).map_err(|_| Fault::Unsupported)?;
                 let (doc, manifest) = ollama::inventory::document(root, item)?;
                 ollama::inventory::checked_config(root, &doc)?;
                 Ok(Self::Ollama {
@@ -141,7 +150,13 @@ impl Context {
         }
         let inputs = report.run.inputs.as_ref().ok_or(Fault::Changed)?;
         let root = choice.checked_folder()?;
-        let target = match Target::selected(choice, &root, inputs.weight_bytes) {
+        let target = match Target::selected(
+            &choice.source,
+            choice.item.as_deref(),
+            Path::new(&choice.folder),
+            &root,
+            inputs.weight_bytes,
+        ) {
             Ok(target) => target,
             Err(Fault::Unsupported | Fault::Invalid | Fault::Restricted | Fault::Damage) => {
                 return Ok((report, None));
@@ -233,7 +248,9 @@ impl DesktopLoaded {
         if let ReviewOrigin::Terminal(original) = &self.origin {
             cx.verify_input(original, &self.input)?;
             self.root.require_local_write()?;
-            self.verify_installation()?;
+            if matches!(self.target, Target::Ollama { .. }) {
+                self.verify_installation()?;
+            }
         }
         let local = cx.local(false)?.ok_or(Fault::Changed)?;
         if Stamp::read(&local.read(&format!("{}-{}.pin", self.drive, self.model))?)? != self.pin
@@ -328,30 +345,39 @@ impl DesktopLoaded {
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+enum TerminalProvider<'a> {
+    Ollama(&'a str),
+    LmStudio,
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 impl Context {
-    fn terminal_ollama_review(
+    fn terminal_provider_review(
         &self,
         model: &str,
         context: u64,
         folder: &Path,
-        item: &str,
-    ) -> Result<(DesktopLoaded, Uuid)> {
+        choice: TerminalProvider<'_>,
+    ) -> Result<DesktopLoaded> {
         if self.offline || disabled() {
             return Err(Fault::Offline);
         }
-        if self.caller != "cli" || ollama::port() != 11434 || self.kit.is_some() {
+        if self.caller != "cli" || self.kit.is_some() {
             return Err(Fault::Restricted);
         }
         records::id(model).map_err(|_| Fault::Invalid)?;
-        let key = records::id(
-            item.strip_prefix("manifests/registry.ollama.ai/reliquary/")
-                .and_then(|s| s.strip_suffix("/latest"))
-                .ok_or(Fault::Invalid)?,
-        )
-        .map_err(|_| Fault::Invalid)?;
-        let tag = format!("reliquary/{key}:latest");
-        let installation =
-            rlq_engine::provider::OllamaInstallation::capture().ok_or(Fault::Unsupported)?;
+        let (engine, item, installation) = match choice {
+            TerminalProvider::Ollama(item) => {
+                if ollama::port() != 11434 {
+                    return Err(Fault::Restricted);
+                }
+                import_key(item)?;
+                let build = rlq_engine::provider::OllamaInstallation::capture()
+                    .ok_or(Fault::Unsupported)?;
+                ("ollama", Some(item), Some(build))
+            }
+            TerminalProvider::LmStudio => ("lmstudio", None, None),
+        };
         let profile = Profile::capture(self)?;
         let binding = profile.binding(self)?;
         let vault = self.open()?;
@@ -368,26 +394,27 @@ impl Context {
         let (report, input, weights) = self.observe_provider(
             model,
             Some(context),
-            "ollama",
+            engine,
             false,
             Some((&folder, Some(root.identity()))),
-            Some(item),
+            item,
         )?;
         let provider = report.provider.ok_or(Fault::Unsupported)?;
         if report.run.model_id != model
             || provider.weight_match != Some(true)
-            || provider.tested_cli_version.as_deref() != Some("0.35.1")
+            || provider.engine != engine
+            || (installation.is_some() && provider.tested_cli_version.as_deref() != Some("0.35.1"))
         {
             return Err(Fault::Unsupported);
         }
-        let ctx = report.run.inputs.ok_or(Fault::Unsupported)?.context;
+        let inputs = report.run.inputs.ok_or(Fault::Unsupported)?;
+        let ctx = inputs.context;
         if u64::from(ctx) != context {
             return Err(Fault::Changed);
         }
         let input = input.ok_or(Fault::Changed)?;
         let weights = weights.ok_or(Fault::Changed)?;
-        let (doc, manifest) = ollama::inventory::document(&root, item)?;
-        ollama::inventory::checked_config(&root, &doc)?;
+        let target = Target::selected(engine, item, &folder, &root, inputs.weight_bytes)?;
         let review = DesktopLoaded {
             id: Uuid::now_v7().to_string(),
             created: Instant::now(),
@@ -402,11 +429,11 @@ impl Context {
             root,
             path: folder,
             weights,
-            target: Target::Ollama { tag, manifest },
+            target,
             inventory_used: false,
-            installation: Some(installation),
+            installation,
             origin: ReviewOrigin::Terminal(Box::new(vault)),
         };
-        Ok((review, key))
+        Ok(review)
     }
 }
