@@ -21,6 +21,69 @@ The owner may authorise a separate weekly public-contract job using only bounded
 
 Useful upstream references for these checks include [Hugging Face Hub](https://github.com/huggingface/huggingface_hub), [HTTP range semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.7.3), [reed-solomon-simd 3.1.0](https://docs.rs/crate/reed-solomon-simd/3.1.0), [llama.cpp server](https://github.com/ggml-org/llama.cpp/tree/master/tools/server), [releases](https://github.com/ggml-org/llama.cpp/releases), [Ollama](https://github.com/ollama/ollama), [LM Studio import](https://lmstudio.ai/docs/cli/local-models/import), [Claude Code MCP](https://code.claude.com/docs/en/mcp), [Codex MCP](https://developers.openai.com/codex/mcp), [ZipNN](https://github.com/zipnn/zipnn), [trusted distribution metadata](https://theupdateframework.io/docs/metadata/) and [Linux sandboxing](https://docs.kernel.org/userspace-api/landlock.html).
 
+## Prepare an unsigned runtime inventory offline
+
+On macOS or Linux, build the maintainer tool from the repository root.
+
+```sh
+cargo build --offline --locked -p rlq-engine --example prepare_inventory
+```
+
+Prepare one JSON review request for each archive. Obtain the stable tag,
+full commit, asset name, compressed byte count and SHA-256 independently of
+the copy being examined. For a binary, check the target and minimum OS against
+release evidence. Include `publisher_sha256` only when the publisher supplied
+that digest. A local checksum alone cannot establish publication history.
+
+This example describes the inert [Mac test archive](../crates/rlq-engine/src/archive/stored/stage/tar.bin).
+It cannot run a model.
+
+```json
+{
+  "release": "v1.2.3",
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "asset": "llama-v1.2.3-bin-macos-arm64.tar.gz",
+  "asset_bytes": 389,
+  "asset_sha256": "b9e6d43c39c4b85a0b790d8ce2717f3e637584c955f6ec0fedde93e98797d0e2",
+  "target": "macos-arm64-metal",
+  "minimum_os": "13.3"
+}
+```
+
+Use the exact archive filename in a physical directory with no links in
+the path. For the source archive use `source.tar.gz`, omit `target` and
+`minimum_os`, and use the independently verified source size and digest.
+The source must have the matching `llama.cpp-<commit>/` root.
+
+With a fresh private review directory, run the following from the repository
+root. Replace the paths and use `source.json` for the source request.
+
+```sh
+(
+  umask 077
+  set -C
+  target/debug/examples/prepare_inventory /absolute/archive-directory \
+    < /absolute/review/request.json > /absolute/review/engine.json
+)
+```
+
+Require exit 0 and compare the SHA-256 printed on stderr with the saved
+file. Discard incomplete output on failure. Exit 2 means the tool could
+not read, validate or emit the inventory. Check the request (maximum 4 KiB),
+the file identity and the supported archive format. No member is extracted.
+
+Review every member, digest, role and target before any separate signing
+decision. Preserve the exact bytes, including the absence of a trailing
+newline. The inventory cannot establish whether a binary was built from
+the stated source. Signing, installation, capability approval and live
+qualification remain separate. Never add generated entries directly to
+the compiled approval lists.
+
+Run `python3 -B tests/prepare_inventory.py` to check the three inert archives.
+With the debug CLI and Python cryptography installed, add `--matrix` to
+test independent disposable signing, offline installation and readback of
+the source and all 17 targets. The test uses no production signing material.
+
 ## Stage 1 emergency kit
 
 Ship a minimal, versioned, offline-capable `rlq-recover` utility using the same least-privilege verification and recovery actions. It must not require the main program, catalogue, online registry, existing user account with a service or original signing key. Keep the codec boundary documented and reproducible. Offer the kit at creation and copy, identify missing targets and include storage cost in the plan. Supply through offline installation media or explicit approved acquisition. Never fetch automatically when opening a vault.

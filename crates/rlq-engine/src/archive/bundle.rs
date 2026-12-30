@@ -13,6 +13,121 @@ use tar::{EntryType, Header};
 pub(super) mod conversion;
 mod zip;
 
+#[cfg(all(test, unix))]
+mod discovery_tests;
+
+/// Preliminary names and expanded lengths only. The caller must assign
+/// roles independently and audit the complete archive before using them.
+#[cfg(unix)]
+pub(super) fn discover(asset: &Asset, input: impl Read) -> Result<BTreeMap<String, u64>, Error> {
+    if asset.size == 0 || asset.size > 8 << 30 {
+        return Err(Error::Limit);
+    }
+    let input = input.take(asset.size);
+    let mut scan = Discovery::default();
+    if asset.name.ends_with(".tar.gz") {
+        scan.tar_gz(input)?;
+    } else if asset.name.ends_with(".zip") && asset.size < u64::from(u32::MAX) {
+        zip::discover(input, &mut scan)?;
+    } else {
+        return Err(Error::Limit);
+    }
+    // An explicit directory must also be the exact parent of a file.
+    if scan.inventory.files.is_empty()
+        || scan
+            .dirs
+            .iter()
+            .any(|(key, name)| scan.inventory.directories.get(key) != Some(name))
+    {
+        return Err(Error::Unsafe);
+    }
+    Ok(scan.inventory.files)
+}
+
+#[cfg(unix)]
+#[derive(Default)]
+struct Discovery {
+    inventory: Inventory,
+    dirs: BTreeMap<String, String>,
+}
+
+#[cfg(unix)]
+impl Discovery {
+    fn member(&mut self, path: &str, size: u64, directory: bool) -> Result<(), Error> {
+        if self.inventory.files.len() + self.dirs.len() >= 4096 {
+            return Err(Error::Limit);
+        }
+        if directory {
+            let dir = path.strip_suffix('/').unwrap_or(path);
+            let key = dir.to_ascii_lowercase();
+            if size != 0
+                || dir.len() > 512
+                || dir.split('/').count() >= 12
+                || !dir.is_ascii()
+                || !paths::valid(dir)
+                || self.inventory.folded.contains(&key)
+                || self.dirs.insert(key, dir.to_owned()).is_some()
+            {
+                return Err(Error::Unsafe);
+            }
+            return Ok(());
+        }
+        if self.dirs.contains_key(&path.to_ascii_lowercase()) {
+            return Err(Error::Unsafe);
+        }
+        // Match the permitted program names solely to apply the same
+        // collision and size rules. Never retain the inferred program set.
+        let leaf = path.rsplit('/').next().ok_or(Error::Unsafe)?;
+        let tool = matches!(leaf, "llama-quantize" | "llama-quantize.exe");
+        let kind = if tool
+            || matches!(
+                leaf,
+                "llama-server" | "llama-server.exe" | "llama-cli" | "llama-cli.exe"
+            ) {
+            Kind::Executable
+        } else {
+            Kind::File
+        };
+        self.inventory
+            .insert_member(path, kind, size, tool.then_some(path))
+    }
+
+    fn tar_gz(&mut self, input: impl Read) -> Result<(), Error> {
+        let mut gz = GzDecoder::new(BufReader::new(input));
+        loop {
+            let mut header = Header::new_ustar();
+            gz.read_exact(header.as_mut_bytes())
+                .map_err(|_| Error::Content)?;
+            if zeros(header.as_bytes()) {
+                return Ok(());
+            }
+            check_header(&mut header)?;
+            let name = header.path_bytes();
+            let path = std::str::from_utf8(&name).map_err(|_| Error::Unsafe)?;
+            let size = header.entry_size().map_err(|_| Error::Content)?;
+            let directory = match header.entry_type() {
+                EntryType::Regular => false,
+                EntryType::Directory => true,
+                _ => return Err(Error::Unsafe),
+            };
+            if header.mode().map_err(|_| Error::Content)? & !0o777 != 0 {
+                return Err(Error::Unsafe);
+            }
+            self.member(path, size, directory)?;
+            skip(&mut gz, size)?;
+            read_zero(&mut gz, ((512 - size % 512) % 512) as usize)?;
+        }
+    }
+}
+
+#[cfg(unix)]
+fn skip(input: &mut impl Read, size: u64) -> Result<(), Error> {
+    if io::copy(&mut input.take(size), &mut io::sink()).map_err(|_| Error::Content)? != size {
+        return Err(Error::Content);
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct Report {
     pub sha256: String,

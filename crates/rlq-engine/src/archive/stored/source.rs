@@ -43,6 +43,12 @@ pub struct SourcePlan<'a> {
     manifest: Source,
     pub(super) requirements: BTreeMap<String, Vec<u8>>,
 }
+pub(super) fn validate_unsigned(raw: &[u8], release: &str) -> Result<Inventory, Failure> {
+    let source: Source =
+        serde_json::from_value(records::parse(raw).map_err(|_| Payload)?).map_err(|_| Payload)?;
+    source.inventory(release)
+}
+
 impl Source {
     fn assets(&self) -> Result<Assets, Failure> {
         Ok(Assets::source_archive(
@@ -156,8 +162,8 @@ impl<'a> SourcePlan<'a> {
         collect: bool,
     ) -> Result<Self, Failure> {
         let inventory = [
-            Stamp::read(&input.read("source.json")?)?,
-            Stamp::read(&input.read("source.json.sig")?)?,
+            inventory_stamp(input, "source.json")?,
+            inventory_stamp(input, "source.json.sig")?,
         ];
         let raw = bounded(input, "source.json", 4 << 20)?;
         let sig = bounded(input, "source.json.sig", 88)?;

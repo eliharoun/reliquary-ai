@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Prepare unsigned runtime inventories from independently pinned archives · 29 December 2026
+
+D720 Added engine preparation, maintainer example, CI fixtures and release instructions. Apple silicon passed 710 workspace tests with 68 ignored before the missing credential adjustment. The existing inventory test exposed exit 6 instead of 4. After correction, both CLI aliases, engine installation, 45 focused archive tests with one ignored, repeated deterministic preparation and independent disposable signing plus offline storage for all 17 inert targets passed. Locked build, Clippy, format, schema, policy, language, dependencies and diff checks passed. Live runtime_release.py exited 0 resolving v1.2.0 to 7b923e60af99239b876f33c192b736623ab573cf with all five standard and 17 extended assets missing. Recheck before acquisition. Production materials, signing, execution, remote CI and gates pending.
+
 ## 1.4 • Reopen Windows promotion handles and report private trial failures safely · 29 December 2026
 
 D719 GitHub job 163030830077 on b33508d lacked passing evidence for 13 native cases. The restart path used narrower reopened handles. This is a candidate correction, not a confirmed diagnosis. Moved fixed markers into the test reporter after policy caught inline printing. Seven portable tests, 13 parser tests, Windows MSVC cross-target Clippy, isolated dependency review, formatting, policy, language, schema and diff checks exited 0. Only the separate trial and evidence harness changed since the 705-test workspace run. Native rerun and durability pending.

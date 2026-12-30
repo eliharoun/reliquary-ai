@@ -166,6 +166,8 @@ jobs:
           python3 -B tests/helper_evidence.py --smoke
           python3 -B tests/local_ask.py
           python3 -B tests/runtime_inventory.py
+          cargo build --offline --locked -p rlq-engine --example prepare_inventory
+          python3 -B tests/prepare_inventory.py
           python3 -B tests/compare.py
           python3 -B tests/engine_add.py
           if [[ "$RUNNER_OS" == macOS ]]; then

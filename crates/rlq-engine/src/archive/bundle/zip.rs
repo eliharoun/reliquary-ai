@@ -229,6 +229,27 @@ impl Inventory {
     }
 }
 
+/// Scan only local records. Deflate expansion and central record checks
+/// belong to the subsequent full audit against the reviewed candidate list.
+#[cfg(unix)]
+pub(super) fn discover(mut input: impl Read, scan: &mut Discovery) -> Result<(), Error> {
+    loop {
+        match long(&mut input)? {
+            0x02014b50 => return Ok(()),
+            0x04034b50 => (),
+            _ => return Err(Error::Unsafe),
+        }
+        let header = Entry::read(&mut input)?;
+        let path = header.filename(&mut input)?;
+        let directory = path.ends_with('/');
+        if directory && (header.packed != 0 || header.crc != 0 || header.method != 0) {
+            return Err(Error::Unsafe);
+        }
+        scan.member(&path, u64::from(header.size), directory)?;
+        skip(&mut input, u64::from(header.packed))?;
+    }
+}
+
 /// Discover only bounded local entries. The complete stream verifier must
 /// recheck the central directory, expanded bytes, CRC and signed outer hash.
 #[cfg(unix)]

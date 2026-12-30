@@ -2,6 +2,8 @@
 //! reusable launch token or evidence of which libraries the OS will load.
 use super::*;
 mod cache;
+mod prepare;
+pub use prepare::unsigned_inventory;
 mod conversion;
 pub use conversion::{ConversionEvidence, ConversionPlan, verify_conversion};
 mod fetch;
@@ -117,6 +119,16 @@ impl From<rlq_vault::fsx::Failure> for Failure {
 }
 use Failure::{Authentication, Payload};
 type StageGuard<'a> = &'a dyn Fn() -> Result<(), rlq_vault::fsx::Failure>;
+
+// Missing trust material at first inspection cannot authenticate an
+// inventory. A later change to an observed file still invalidates the plan.
+fn inventory_stamp(dir: &Directory, name: &str) -> Result<Stamp, Failure> {
+    let file = dir.read(name).map_err(|error| match error.0 {
+        std::io::ErrorKind::NotFound => Authentication,
+        _ => Failure::from(error),
+    })?;
+    Ok(Stamp::read(&file)?)
+}
 
 fn bounded(d: &Directory, name: &str, max: u64) -> Result<Vec<u8>, Failure> {
     let file = d.read(name).map_err(|_| Authentication)?;
@@ -400,7 +412,7 @@ struct Checked {
 fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<Checked, Failure> {
     let mut stamps = BTreeMap::new();
     for name in ["engine.json", "engine.json.sig"] {
-        stamps.insert(name.to_owned(), Stamp::read(&root.read(name)?)?);
+        stamps.insert(name.to_owned(), inventory_stamp(root, name)?);
     }
     let raw = bounded(root, "engine.json", 4 << 20)?;
     let sig = bounded(root, "engine.json.sig", 88)?;

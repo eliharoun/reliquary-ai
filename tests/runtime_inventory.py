@@ -31,7 +31,10 @@ def exercise(root):
                          env=env,capture_output=True,timeout=30)
         assert r.returncode==status,(args,r.returncode,r.stdout[:500],r.stderr[:250])
         assert str(root).encode() not in r.stdout and KEY.encode() not in r.stdout
-        return json.loads(r.stdout).get("data")
+        reply = json.loads(r.stdout)
+        if status == 4 and args[:3] == ("engines", "list", "--verify-key"):
+            assert reply["error"]["code"] == "IDENTITY_UNCONFIRMED"
+        return reply.get("data")
     run("rlq","vault","create","--yes")
     files,raw=fixture()
     target=vault/"engines"/"llama.cpp"/"v1.2.3"/"macos-arm64-metal"
@@ -61,7 +64,16 @@ def exercise(root):
         item=run(binary,"engines","list")["engine_versions"][0]
         assert item["source_present"] and item["directories"]==["macos-arm64-metal"]
         check(4)  # Source inventory and detached signature are absent.
+        source_record = target.parent / "source.json"
+        source_record.write_bytes(b"{}")
+        check(4)  # No detached source signature.
+        source_record.unlink()
         incomplete.rmdir()
+        for missing in (record, signature):
+            saved = missing.read_bytes()
+            missing.unlink()
+            check(4)
+            missing.write_bytes(saved)
         item,=check()["engine_versions"][0]["inventories"]
         assert item["manifest_sha256"]==sha(raw) and item["files"]==3
         assert item["static_dependencies"]=="unresolved"
