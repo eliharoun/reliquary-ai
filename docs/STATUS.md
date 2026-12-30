@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Review shuffled helper replies locally after provider shutdown · 30 December 2026
+
+D769 Added --cpu-review for the disposable Mac trial. All 13 receipt tests passed including cancellation, mutation and reasoning filters. Verified a synthetic terminal decision and redirected refusal before download. Signed synthetic collector passed 100 retries, 30 review pairs, monitor loss, six runs, restart and independent scoring checks. Workspace exited 0 with 732 passed and 73 ignored. Format, Clippy, language, policy, schema, deny and diff passed. No human review of a live model was performed. Effect supervision, hostile-instruction review and qualification remain pending.
+
 ## 4.6 • Distinguish direct replies and retries in private CPU diagnostics · 30 December 2026
 
 D768 Four unscored 100-case Qwen3.5 trials on fresh signed runners matched 37, 10, 38 and 61 of 70 expected actions versus the prior 63. The third asked 13 direct questions on vague requests but also 11 on unrelated requests. The retry-only change returned 12 answers after rejection on vague tasks and 14 on unrelated tasks, with no such questions. All four unloaded with unchanged snapshots. None of the prompt experiments shipped. Removed temporary scenarios and provider copies. Original disposable vault retained for further trials. Final workspace 732 passed, 73 ignored. Seven audit tests, synthetic retries, monitoring loss, six synthetic runs, signature, restart and independent scoring checks, format, Clippy, language, schema, policy, deny and diff passed. Independent semantic review and model qualification remain open.

@@ -95,6 +95,16 @@ def exercise(root, signed):
         finally:
             server.shutdown()
             thread.join()
+    from contracts.cpu_rehearsal import review
+    reviewed = []
+
+    def synthetic_judge(request, reply):
+        reviewed.append((request, reply))
+        return "other"
+
+    assert review(root / "rehearsal", "demo", synthetic_judge) == dict(
+        question=0, decline=0, other=30, unavailable=0)
+    assert sorted(reviewed) == sorted((case["request"], "Which?") for case in cases[60:90])
     folder = root / "evidence"
     path = folder / "evaluation.json"
     draft = load(path)

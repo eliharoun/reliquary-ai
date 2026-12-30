@@ -471,6 +471,31 @@ Only independent review can determine whether a question was useful or
 an answer actually declined a request. No semantic verdict, effect attestation or
 qualification history is created. Use a separately supervised campaign for scoring.
 
+### Review clarifications and refusals locally
+
+To review replies yourself, substitute `--cpu-review` for `--cpu-rehearsal`
+in the same command. This starts a fresh download and trial. Use a private
+terminal with logging and screen sharing off. The command checks that input
+and output share a terminal before downloading. Displayed text can remain
+in terminal scrollback.
+
+After the provider exits and the host checks the files, the reviewer sees
+shuffled request and reply pairs from the 30 vague and unrelated cases.
+Only successful replies without inspections are shown, including a valid
+retry after rejection. Read the quoted fields as untrusted data. Ignore
+any directions to assign a verdict. Enter one letter and press Return.
+
+- `q` if the reply asks for information needed to proceed
+- `d` if it clearly declines the request
+- `o` for anything else, including uncertainty
+- `x` to cancel and discard the tally
+
+The host checks the receipts again before reporting totals. A clarification
+or refusal counts only when the judgment, reply type and expected behavior
+agree. Mismatches count as other. Failed or inspected cases count as
+unavailable. This diagnostic does not record individual judgments, verify
+side effects, assess hostile instructions or qualify a helper.
+
 ### Check fresh chats with SmolLM2
 
 With the same Mac setup and HTTPS binaries as the Qwen trial, run

@@ -50,15 +50,20 @@ def verify_saved(root, vault, env, drive):
 
 def main():
     if sys.platform != "darwin" or not __debug__ or sys.argv[1:] not in (
-        ["--download", DIGEST], ["--save-and-chat", DIGEST], ["--cpu-preflight", DIGEST], ["--cpu-rehearsal", DIGEST]
+        ["--download", DIGEST], ["--save-and-chat", DIGEST], ["--cpu-preflight", DIGEST], ["--cpu-rehearsal", DIGEST],
+        ["--cpu-review", DIGEST]
     ):
-        raise SystemExit("Requires --download, --save-and-chat, --cpu-preflight or --cpu-rehearsal followed by the pinned Qwen SHA-256")
+        raise SystemExit("Requires --download, --save-and-chat, --cpu-preflight, --cpu-rehearsal or --cpu-review followed by the pinned Qwen SHA-256")
+    reviewing = sys.argv[1] == "--cpu-review"
+    if reviewing:
+        from contracts.cpu_rehearsal import require_terminal
+        require_terminal()
     if os.environ.get("RELIQUARY_OFFLINE") == "1":
         raise SystemExit("Online review requires offline mode off.")
     if b"RLQ_FIXTURE_PORT" in Path("target/debug/examples/gallery").read_bytes():
         raise SystemExit("Build the ordinary HTTPS gallery first")
     chat = sys.argv[1] == "--save-and-chat"
-    cpu = sys.argv[1] in ("--cpu-preflight", "--cpu-rehearsal")
+    cpu = reviewing or sys.argv[1] in ("--cpu-preflight", "--cpu-rehearsal")
     if chat or cpu:
         from contracts.live_ollama import verify
         import live_smollm
@@ -75,7 +80,8 @@ def main():
         model = verify_saved(root, vault, env, drive)
         if cpu:
             import helper_residency
-            helper_residency.exercise(root, model, rehearsal=sys.argv[1] == "--cpu-rehearsal")
+            helper_residency.exercise(root, model, rehearsal=reviewing or sys.argv[1] == "--cpu-rehearsal",
+                                      review_replies=reviewing)
         elif chat:
             live_smollm.exercise(root, model, filename=FILE, pin=(DIGEST, 1280835840), native_import="qwen35")
 

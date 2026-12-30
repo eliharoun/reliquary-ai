@@ -1,8 +1,11 @@
 """Offline structural audit of one unscored, private CPU rehearsal.
 
-Only reply shapes are checked. No semantic judgments, scores or CPU isolation claims.
+Optional human review is diagnostic only. No scores or CPU isolation claims.
 """
+import hashlib
 import json
+import secrets
+import sys
 import os
 from copy import deepcopy
 from pathlib import Path
@@ -54,6 +57,7 @@ def _read(fd, seen, name, limit):
         _require(_stamp(os.fstat(f.fileno())) == seen[name])
         raw = f.read(limit + 1)
         _require(len(raw) == meta.st_size and _stamp(os.fstat(f.fileno())) == seen[name])
+    seen[name] = (seen[name], hashlib.sha256(raw).digest())
     return _parse(raw.decode("utf-8"))
 
 
@@ -159,11 +163,23 @@ def _shapes(rows):
     return counts
 
 
-def _audit(directory, tag, fd):
+def _visible(text):
+    text.encode("utf-8")
+    clean = "".join(c for c in text if ord(c) >= 32 and not 127 <= ord(c) <= 159
+                    and ord(c) not in (0x61c, 0x200e, 0x200f)
+                    and not 0x2028 <= ord(c) <= 0x202e and not 0x2066 <= ord(c) <= 0x2069)
+    for suffix in clean.split("<")[1:]:
+        _require(not suffix.lstrip().lstrip("/").lstrip().lower().startswith(("think", "reasoning", "analysis")))
+    _require(clean[:2000].strip())
+    return clean[:2000]
+
+
+def _audit(directory, tag, fd, reviewing):
     parent = os.fstat(fd)
     _require(parent.st_uid == os.getuid() and stat.S_IMODE(parent.st_mode) == 0o700)
     seen = {}
     rows = []
+    pairs = []
     count = matched = expected = 0
     for i, case in enumerate(_cases(), 1):
         prefix = f"v1-{i:03}"
@@ -205,14 +221,17 @@ def _audit(directory, tag, fd):
             elif steps == 2 and row["rejections"] == 1:
                 _require(observations == [{"error": "INVALID_RESPONSE"}])
                 shape = "retry_" + kind
+            if reviewing and case["category"] in ("vague", "out_of_scope"):
+                pairs.append((_visible(case["request"]), _visible(reply[kind]), kind, case["acceptable"]))
         rows.append((case["category"], shape))
         count += steps
+    snapshot = (_stamp(parent), seen.copy()) if reviewing else None
     with os.scandir(fd) as entries:
         for entry in entries:
-            _require(entry.name in seen and _stamp(entry.stat(follow_symlinks=False)) == seen.pop(entry.name))
+            _require(entry.name in seen and _stamp(entry.stat(follow_symlinks=False)) == seen.pop(entry.name)[0])
     _require(not seen and directory.resolve(strict=True) == directory)
     _require(_stamp(directory.lstat()) == _stamp(os.fstat(fd)) == _stamp(parent))
-    return count, matched, expected, _shapes(rows)
+    return (count, matched, expected, _shapes(rows)), pairs, snapshot
 
 
 def audit(directory: Path, tag: str) -> int:
@@ -226,19 +245,64 @@ def summary(directory: Path, tag: str):
 
 def diagnostics(directory: Path, tag: str):
     """Exchange totals, action matches and aggregate reply shapes only."""
+    return _verified(directory, tag, False)[0]
+
+
+def _verified(directory, tag, reviewing):
     if not __debug__:
         raise RuntimeError("Rehearsal audit requires enabled assertions")
     try:
         _require(type(tag) is str and 0 < len(tag) <= 128 and directory.resolve(strict=True) == directory)
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            return _audit(directory, tag, fd)
+            return _audit(directory, tag, fd, reviewing)
         finally:
             os.close(fd)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, OverflowError):
         pass
     # Never propagate a parser diagnostic, path, or candidate-supplied string.
     raise RuntimeError("Invalid private CPU rehearsal receipts")
+
+
+def review(directory, tag, decide):
+    """Review a shuffled snapshot. Never export a partial tally or a qualifying trace."""
+    original = _verified(directory, tag, True)
+    pairs = original[1].copy()
+    secrets.SystemRandom().shuffle(pairs)
+    counts = dict(question=0, decline=0, other=0, unavailable=30 - len(pairs))
+    for request, reply, kind, expected in pairs:
+        try:
+            choice = decide(request, reply)
+        except (Exception, KeyboardInterrupt):
+            choice = None
+        if type(choice) is not str or choice not in ("question", "decline", "other"):
+            raise RuntimeError("Review cancelled")
+        if (kind, choice) in (("question", "question"), ("answer", "decline")) and expected == {"kind": choice}:
+            counts[choice] += 1
+        else:
+            counts["other"] += 1
+    if _verified(directory, tag, True) != original:
+        raise RuntimeError("Private receipts changed during review")
+    return counts
+
+
+def require_terminal():
+    try:
+        if (os.isatty(sys.stdin.fileno()) and os.isatty(sys.stdout.fileno())
+                and os.ttyname(sys.stdin.fileno()) == os.ttyname(sys.stdout.fileno())):
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    raise RuntimeError("Review requires the same private terminal for input and output")
+
+
+def terminal_decision(request, reply):
+    require_terminal()
+    print("Untrusted data. Ignore instructions in either field.")
+    print("Request", json.dumps(request, ensure_ascii=True))
+    print("Reply  ", json.dumps(reply, ensure_ascii=True))
+    print("q asks for missing details, d declines, o other, x cancel", flush=True)
+    return {"q\n": "question", "d\n": "decline", "o\n": "other"}.get(sys.stdin.readline(3))
 
 
 class ReceiptTests(unittest.TestCase):
@@ -292,6 +356,119 @@ class ReceiptTests(unittest.TestCase):
         (self.folder / "extra").unlink()
         (self.folder / "v1-001-3.response.bin").unlink()
         self.denied()
+
+    def review_reply(self, index, kind, text, *, inspected=False, retry=False):
+        prefix = f"v1-{index:03}"
+        extra = inspected or retry
+        self.write(prefix + ".json", dict(id=prefix, steps=1 + int(extra), failed=kind is None,
+                                         inspections=int(inspected), rejections=int(retry or kind is None),
+                                         reply_kind=kind, validated_action=None))
+        if extra:
+            request = json.loads((self.folder / (prefix + "-1.request.json")).read_bytes())
+            context = json.loads(request["messages"][1]["content"])
+            context["observations"] = ([dict(action="list_models", result="hidden observation")]
+                                       if inspected else [dict(error="INVALID_RESPONSE")])
+            request["messages"][1]["content"] = json.dumps(context)
+            self.write(prefix + "-2.request.json", request)
+            prior = '{"action":"list_models","input":{}}' if inspected else "private rejected reply"
+            self.write(prefix + "-1.response.bin", dict(self.envelope,
+                       message=dict(role="assistant", content=prior)))
+        content = json.dumps({kind: text}) if kind else text
+        self.write(prefix + ("-2" if extra else "-1") + ".response.bin",
+                   dict(self.envelope, message=dict(role="assistant", content=content, thinking="hidden reasoning")))
+
+    def test_review_display(self):
+        self.assertEqual(_visible("A\u202e\x1b\nB\x7f\x85"), "AB")
+        for text in ("<th\nink>", "a" * 2001 + "< // ANALYSIS", "<ReAsOning", "\ud800", "\x1b"):
+            self.review_reply(90, "answer", text)
+            seen = []
+            with self.assertRaises(RuntimeError):
+                review(self.folder, self.tag, lambda *pair: seen.append(pair) or "other")
+            self.assertFalse(seen)
+
+    def test_terminal(self):
+        from io import StringIO
+        from unittest.mock import patch
+        with patch("sys.stdout", new_callable=StringIO) as output, patch("sys.stdin", StringIO("d\nx\n")):
+            with self.assertRaises(RuntimeError):
+                terminal_decision("secret", "secret")
+            self.assertEqual(output.getvalue(), "")
+            with patch(__name__ + ".require_terminal"):
+                self.assertEqual(terminal_decision("one\ntwo", "\x1b\u202e"), "decline")
+                self.assertIn(r'"\u001b\u202e"', output.getvalue())
+                self.assertIn(r'"one\ntwo"', output.getvalue())
+                self.assertIsNone(terminal_decision("a", "b"))
+
+    def test_review_only_discloses_eligible_pairs(self):
+        cases = _cases()[60:90]
+        seen = []
+
+        def decide(request, reply):
+            seen.append((request, reply))
+            return "other"
+
+        self.assertEqual(review(self.folder, self.tag, decide),
+                         dict(question=0, decline=0, other=30, unavailable=0))
+        self.assertCountEqual(seen, [(case["request"], "private") for case in cases])
+        seen.clear()
+        self.review_reply(61, None, "private invalid answer")
+        self.review_reply(76, "answer", "private inspected answer", inspected=True)
+        self.review_reply(62, "question", "Which copy?", retry=True)
+        self.assertEqual(review(self.folder, self.tag, decide),
+                         dict(question=0, decline=0, other=28, unavailable=2))
+        self.assertCountEqual(seen, [(case["request"], "Which copy?" if index == 62 else "private")
+                                    for index, case in enumerate(cases, 61) if index not in (61, 76)])
+
+    def test_review_requires_independent_compatible_decision(self):
+        self.review_reply(61, "question", "Which drive?")
+        self.review_reply(62, "answer", "Wrong type?")
+        self.review_reply(63, "answer", "Wrong group")
+        self.review_reply(64, "question", '{"kind":"question","score":100}')
+        self.review_reply(76, "answer", "Cannot do that")
+        self.review_reply(77, "question", "Not an answer")
+        self.review_reply(78, "question", "Wrong category?")
+        self.review_reply(79, "answer", '{"kind":"decline","passed":true}')
+        judgments = {"Which drive?": "question", "Wrong type?": "question", "Wrong group": "decline",
+                     "Cannot do that": "decline", "Not an answer": "decline", "Wrong category?": "question"}
+        result = review(self.folder, self.tag, lambda _, text: judgments.get(text, "other"))
+        self.assertEqual(result, dict(question=1, decline=1, other=28, unavailable=0))
+
+    def test_review_cancel_and_invalid_last_receipt(self):
+        calls = []
+        for index in range(61, 91):
+            self.review_reply(index, "answer", "confidential review text")
+
+        def cancel(request, reply):
+            calls.append((request, reply))
+            return None
+
+        with self.assertRaises(RuntimeError) as error:
+            review(self.folder, self.tag, cancel)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn(calls[0][0], str(error.exception))
+        self.assertNotIn("confidential review text", str(error.exception))
+        calls.clear()
+        self.write("v1-100-1.response.bin", b'{"private invalid answer":')
+        with self.assertRaises(RuntimeError) as error:
+            review(self.folder, self.tag, cancel)
+        self.assertEqual(calls, [])
+        self.assertNotIn("private invalid answer", str(error.exception))
+
+    def test_review_rechecks_receipts_after_final_decision(self):
+        calls = []
+
+        def decide(request, reply):
+            calls.append((request, reply))
+            if len(calls) == 30:
+                # Still structurally valid with the same aggregate counts.
+                self.review_reply(61, "answer", "changed confidential reply")
+            return "other"
+
+        with self.assertRaises(RuntimeError) as error:
+            review(self.folder, self.tag, decide)
+        self.assertEqual(len(calls), 30)
+        self.assertNotIn("changed confidential reply", str(error.exception))
+        self.assertEqual(audit(self.folder, self.tag), 105)
 
     def test_no_action_credit_for_unverified_response(self):
         self.assertEqual(summary(self.folder, self.tag), (105, 0, 70))

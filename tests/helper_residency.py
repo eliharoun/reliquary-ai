@@ -68,7 +68,11 @@ def test_binary():
     return binary
 
 
-def exercise(root, model, *, rehearsal=False):
+def exercise(root, model, *, rehearsal=False, review_replies=False):
+    if review_replies:
+        from contracts.cpu_rehearsal import require_terminal, review, terminal_decision
+        require_terminal()
+        assert rehearsal
     if not __debug__ or root.resolve(strict=True) != root or root.stat().st_mode & 0o077:
         raise RuntimeError("A private disposable trial root and assertions are required")
     vault = root / "vault"
@@ -125,7 +129,7 @@ def exercise(root, model, *, rehearsal=False):
                     assert pid == current and snapshot() == before
                     _, peak, _, _ = finish()
                     assert runner(server, weight)[0] == pid
-                if rehearsal:
+                if rehearsal and not review_replies:
                     from contracts.cpu_rehearsal import diagnostics
                     exchanges, matched, expected, shapes = diagnostics(root / "rehearsal", tag)
                     print(f"{matched} of {expected} expected actions matched exactly. No semantic verdict.")
@@ -136,7 +140,7 @@ def exercise(root, model, *, rehearsal=False):
                               f"{counts['question']} questions, {counts['answer']} answers. "
                               f"After one rejection and no inspection: {counts['retry_question']} questions, "
                               f"{counts['retry_answer']} answers. Other cases: {counts['other']}.")
-                else:
+                elif not rehearsal:
                     print("One inventory inspection through CPU adapter.")
                 print(f"Runner RSS before/after {initial}/{final} KiB.")
             finally:
@@ -158,3 +162,7 @@ def exercise(root, model, *, rehearsal=False):
             print(f"Trial {trial} runner lifetime peak {peak} bytes including preload ({before_task[1]} before case).", flush=True)
     assert fingerprint(source) == pin
     print("Unloaded. Files unchanged. No CPU qualification.")
+    if review_replies:
+        require_terminal()
+        counts = review(root / "rehearsal", tag, terminal_decision)
+        print("Independent review, unscored.", counts)
