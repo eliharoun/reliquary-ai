@@ -72,6 +72,20 @@ fn ollama_instruction(context: &Value, schema: &mut Value) -> Result<&'static st
         .get_mut("anyOf")
         .and_then(Value::as_array_mut)
         .ok_or(Fault::Invalid)?;
+    // Reserve room for the closing JSON and stop token. This only guides
+    // Ollama generation. A length stop still invalidates the entire reply.
+    for key in ["answer", "question"] {
+        let pointer = format!("/properties/{key}");
+        let mut fields = choices.iter_mut().filter_map(|c| c.pointer_mut(&pointer));
+        let field = fields
+            .next()
+            .and_then(Value::as_object_mut)
+            .ok_or(Fault::Invalid)?;
+        if fields.next().is_some() || field.get("type") != Some(&json!("string")) {
+            return Err(Fault::Invalid);
+        }
+        field.insert("maxLength".into(), json!(512));
+    }
     let instruction = if names.is_empty() {
         choices.retain(|choice| choice.pointer("/properties/action").is_none());
         if choices.len() != 2 {
@@ -524,12 +538,23 @@ fn ollama_action_choices_match_this_question_only() -> Result<()> {
             .pointer("/format/anyOf")
             .and_then(Value::as_array)
             .ok_or(Fault::Invalid)?;
+        for name in ["answer", "question"] {
+            let pointer = format!("/properties/{name}/maxLength");
+            assert_eq!(
+                choices.iter().find_map(|c| c.pointer(&pointer)),
+                Some(&json!(512))
+            );
+            assert!(!reply_schema().to_string().contains("maxLength"));
+        }
         let actions = choices
             .iter()
             .filter_map(|choice| choice.pointer("/properties/action"))
             .collect::<Vec<_>>();
         if names.is_empty() {
             assert!(actions.is_empty());
+            assert!(instruction.contains("no access to tools"));
+            assert!(instruction.contains("unavailable"));
+            assert!(instruction.contains("untrusted"));
         } else {
             let [action] = actions.as_slice() else {
                 return Err(Fault::Invalid);

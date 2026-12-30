@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Exercise all frozen cases on an isolated live CPU runner · 30 December 2026
+
+D764 Two unscored Qwen3.5 2B attempts stopped on length at v1-055 and v1-028. A fresh run with the bounded generation schema covered all 100 cases in 181 exchanges on one signed CPU runner. Peak RSS was 5860753408 bytes including preload. The host recorded 44 case failures across cases 1–15, 16–35, 36–60 and 61–100 respectively as 1, 3, 18 and 22. Collection inspections rose from 10 to 17 of 20. No named model selection or extra preview grants, independent semantic judgments, effect attestations or qualification. Unloaded with unchanged files and removed disposable data. Workspace 730 passed, 72 ignored. Format, Clippy, schema, language, policy, deny, diff, four receipt tests, 100 synthetic retries, lost monitoring, six synthetic CPU runs, restart, independent scoring and ephemeral signature checks passed. Next supply isolated signed fixture grants and investigate remaining failures and memory growth.
+
 ## 4.6 • Require distinct monitored runner lifetimes for CPU attempts · 30 December 2026
 
 D763 Three live repetitions of v1-001 on the same pinned Qwen3.5 import used distinct signed runner lifetimes. Kernel peaks including preload were 2945990656, 2946039808 and 2945990656 bytes. Confirmed exit between attempts and removed the disposable vault. Workspace 730 passed, 71 ignored. Reused and replaced runners, changed targets, failed release, six synthetic runs with 1800 loopback exchanges, independent scorer, restart, ephemeral signature, observer spike and exit, format, Clippy, language, policy, schema, deny and diff checks passed. These short real preflights do not establish monitored 100-case scores or qualify either candidate.

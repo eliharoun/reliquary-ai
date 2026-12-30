@@ -405,6 +405,31 @@ task. This needs no model or service. The live preflight produces no
 scores, signature or approval. Follow the [CPU campaign instructions](../evals/ask/README.md#automate-a-cpu-trial-on-a-trusted-unix-host)
 for independent monitoring and the full two-candidate evaluation.
 
+### Exercise all 100 helper cases on one live runner
+
+For a longer diagnostic with the same download, isolation and memory checks,
+replace `--cpu-preflight` with `--cpu-rehearsal`. Allow up to an hour for
+inference. The test uses one fresh Qwen process for the entire frozen suite.
+It holds the offline vault and profile binding across cases. A lost monitor,
+changed scope or interrupted exchange stops the run.
+
+The provider cannot read the trial directory outside its private home.
+The host saves the prepared request and original response for each step
+in a separate disposable directory. A second reader checks all 100 case
+IDs, prompts, states, step counts, CPU settings and response identities
+before cleanup. Only aggregate counts and memory measurements are reported.
+The normal test command removes those private files with the temporary vault.
+
+Ollama receives a 512-character generation hint for each answer or question.
+The parser still rejects a length stop even if the text looks complete.
+This hint applies to structured Ask requests, leaving ordinary chat and
+the portable reply schema unchanged.
+
+This measures transport coverage. Ordinary case failures count toward
+coverage. The one-model vault has no named selection or additional fixture
+grants. No semantic verdict, effect attestation or qualification history
+is created. Use a separately supervised campaign for scoring.
+
 ### Check fresh chats with SmolLM2
 
 With the same Mac setup and HTTPS binaries as the Qwen trial, run

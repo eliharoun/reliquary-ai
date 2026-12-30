@@ -51,13 +51,26 @@ def load(server, tag, active):
     own(server)
 
 
-def exercise(root, model):
+def test_binary():
+    # Run the harness directly so its timeout always reaps the process that
+    # owns the dialogue. Finish compilation before loading the private model.
+    messages = subprocess.check_output(
+        ["cargo", "test", "--offline", "--locked", "-p", "rlq-actions", "--features", "https",
+         "--lib", "--no-run", "--message-format=json"], text=True, timeout=600)
+    binary, = [m["executable"] for m in map(json.loads, messages.splitlines())
+               if m["reason"] == "compiler-artifact" and m["target"]["name"] == "rlq_actions"
+               and m["profile"]["test"] and m.get("executable")]
+    return binary
+
+
+def exercise(root, model, *, rehearsal=False):
     if not __debug__ or root.resolve(strict=True) != root or root.stat().st_mode & 0o077:
         raise RuntimeError("A private disposable trial root and assertions are required")
     vault = root / "vault"
     source, = vault.glob("models/*/*/files/" + FILE)
     pin = (DIGEST, 1280835840)
     assert fingerprint(source) == pin
+    harness = test_binary()
     observer = build(root)
     with isolated_server(root / f"cpu-provider-{uuid4()}", cpu_trial=True) as (models, server):
         item = import_copy(root, vault, models, model, source, server, by_id=True)
@@ -73,7 +86,7 @@ def exercise(root, model):
 
         before = snapshot()
         seen = set()
-        for trial in range(1, 4):
+        for trial in range(1, 2 if rehearsal else 4):
             assert gallery._inventory("/api/ps") == []
             load(server, tag, True)
             try:
@@ -86,21 +99,30 @@ def exercise(root, model):
                 env = dict(os.environ, RLQ_RESIDENCY_HOME=str(root), RLQ_RESIDENCY_PID=str(server.pid),
                            RLQ_RESIDENCY_RUNNER=str(pid), RLQ_RESIDENCY_WEIGHT=str(weight),
                            RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
+                env.pop("RLQ_CPU_REHEARSAL", None)
+                if rehearsal:
+                    env["RLQ_CPU_REHEARSAL"] = "1"
                 with observe(observer, pid) as (before_task, finish):
                     assert runner(server, weight)[0] == pid
                     identity = sha256(f"{RUNNER_HASH}:{pid}:{before_task[2]}:{before_task[3]}".encode()).digest()
                     assert identity not in seen
                     seen.add(identity)
-                    result = subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "rlq-actions",
-                        "--features", "https", "--lib", "brain::evaluation::provider::live_cpu_preflight",
-                        "--", "--exact", "--ignored"], env=env, text=True, capture_output=True, timeout=240)
+                    result = subprocess.run(
+                        [harness, "brain::evaluation::provider::live_cpu_preflight", "--exact", "--ignored"],
+                        env=env, text=True, capture_output=True, timeout=3600 if rehearsal else 240)
                     if result.returncode or "1 passed" not in result.stdout:
                         raise RuntimeError("CPU preflight failed. Check service identity, mapped weights and case outcome.")
                     current, final = runner(server, weight)
                     assert pid == current and snapshot() == before
                     _, peak, _, _ = finish()
                     assert runner(server, weight)[0] == pid
-                print(f"One inventory inspection through CPU adapter. Runner RSS before/after {initial}/{final} KiB.")
+                if rehearsal:
+                    from contracts.cpu_rehearsal import audit
+                    exchanges = audit(root / "rehearsal", tag)
+                    print(f"100 unscored cases, {exchanges} provider exchanges.")
+                else:
+                    print("One inventory inspection through CPU adapter.")
+                print(f"Runner RSS before/after {initial}/{final} KiB.")
             finally:
                 load(server, tag, False)
             deadline = time.monotonic() + 15

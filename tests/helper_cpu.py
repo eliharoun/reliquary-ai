@@ -20,6 +20,7 @@ def exercise(root, signed):
     manifest = secrets.token_hex(32)
     cases = load("evals/ask/v1.yaml")["cases"]
     calls = []
+    rehearsal = False
 
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -48,12 +49,15 @@ def exercise(root, signed):
             assert request["options"] == dict(num_gpu=0, num_ctx=4096, temperature=0, use_mmap=True)
             assert request["model"] == "demo" and request["stream"] is False
             data = json.loads(request["messages"][1]["content"])
-            case = cases[len(calls) // 3 % 100]
+            case = cases[len(calls) // (6 if rehearsal else 3) % 100]
             assert data["request"] == case["request"] and data["state"] == case["state"]
             assert set(data) == {"request", "state", "permitted", "observations"}
+            for tool in data["permitted"]:
+                if tool["action"] == "plan_set":
+                    assert "without spaces" in tool["description"] and "64GB" in tool["description"]
             calls.append("chat")
             self.send(dict(model="demo", done=True, message=dict(
-                role="assistant", content=json.dumps({"question": "Which?"}))))
+                role="assistant", content="invalid" if rehearsal and len(calls) % 6 == 2 else json.dumps({"question": "Which?"}))))
 
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "home"), RELIQUARY_OFFLINE="1")
     command = ["target/debug/rlq", "--json", "--vault", root / "drive"]
@@ -63,9 +67,10 @@ def exercise(root, signed):
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
+            campaign = "brain::evaluation::campaign::tests::loopback_campaign"
             collector = [
                 "cargo", "test", "--offline", "--locked", "-p", "rlq-actions", "--features",
-                "https", "--lib", "brain::evaluation::campaign::tests::loopback_campaign",
+                "https", "--lib", campaign,
                 "--", "--exact", "--ignored"]
             fixture = dict(os.environ, RLQ_CPU_FIXTURE=str(root), RLQ_CPU_MANIFEST=manifest)
             fixture.pop("RLQ_CPU_RESTART_CHECK", None)
@@ -74,10 +79,22 @@ def exercise(root, signed):
             restarted = subprocess.check_output(collector, timeout=120, text=True,
                 env=dict(fixture, RLQ_CPU_RESTART_CHECK="1"))
             assert "1 passed" in restarted and len(calls) == 1800
+            assert calls == ["inventory", "chat", "inventory"] * 600
+            rehearsal = True
+            calls.clear()
+            collector[collector.index(campaign)] = "brain::evaluation::provider::rehearsal::synthetic_rehearsal"
+            output = subprocess.check_output(collector, timeout=300, text=True, env=fixture)
+            assert "1 passed" in output
+            # Two rounds per case. Losing observation after inventory prevents the next POST.
+            assert calls == ["inventory", "chat", "inventory"] * 200 + ["inventory"]
+            from contracts.cpu_rehearsal import audit
+            assert audit(root / "rehearsal", "demo") == 200
+            assert all(load(root / "rehearsal" / f"v1-{index:03}.json")["rejections"] == 1
+                       for index in range(1, 101))
+            print("All 100 synthetic retries audited. Monitor loss stopped disclosure.")
         finally:
             server.shutdown()
             thread.join()
-    assert calls == ["inventory", "chat", "inventory"] * 600
     folder = root / "evidence"
     path = folder / "evaluation.json"
     draft = load(path)
