@@ -422,6 +422,15 @@ export function hubReviewSummary(p,fields,drive,files) {
   return {count:r.excluded.length,bytes:omitted,groups:[...groups.values()]}
 }
 
+// Only the local picker can be reused. A new lookup, plan and approval
+// are required even when the interrupted plan has not yet expired.
+export function canReopenHub(p, fields, drive, files, active, offline, error) {
+  return (error === 'CANCELLED' || error === 'TRANSFER_PAUSED') && offline === false && active === drive &&
+    typeof fields?.repo === 'string' && !!fields.repo &&
+    typeof fields.variant === 'string' && !!fields.variant &&
+    hubReviewSummary(p, fields, drive, files) !== null && !('reuse' in p.remote)
+}
+
 const hubPageSize = 16
 export function hubOmissionPage(rows,index) {
   return rows.slice(index*hubPageSize,(index+1)*hubPageSize)
@@ -457,8 +466,12 @@ function hubSelection(p,summary) {
 }
 
 async function repository({ repo, revision, file, preferred }) {
+  const drive = active
+  const current = () => active === drive && offline === false
+  if (!current()) return problem('SOURCE_UNAVAILABLE')
   const info = await request('repository', { repo, revision }, w.fetchFiles)
   if (!info) return
+  if (!current()) return problem('PLAN_CHANGED')
   const options = modelOptions(info.files)
   const picker = el('select', 'rename variant')
   const initial = initialOption(options, file, preferred)
@@ -479,13 +492,16 @@ async function repository({ repo, revision, file, preferred }) {
   const settings = transferSettings()
   const filters = hubFilters()
   const review = primary(w.reviewDownload, () => {
+    if (busy || reviewing || !dialog.open || !review.isConnected || review.disabled ||
+        !picker.isConnected || !picker.value) return
+    if (!drive || !current()) return problem('PLAN_CHANGED')
     const limits = settings.read()
     if (!limits) return
     const patterns = filters.read()
-    if (!patterns || !active) return
+    if (!patterns) return
     return plan(
       'hub',
-      { drive: active.id, repo: info.repo, revision: info.revision, variant: picker.value, ...limits, ...patterns },
+      { drive: drive.id, repo: info.repo, revision: info.revision, variant: picker.value, ...limits, ...patterns },
       null,
       null,
       null,
@@ -504,7 +520,8 @@ async function repository({ repo, revision, file, preferred }) {
         : w.variantNote
   }
   picker.onchange()
-  const show = () =>
+  const show = () => {
+    if (!current()) return problem('PLAN_CHANGED')
     sheet(
       w.selectFiles,
       fact(w.repository, info.repo),
@@ -522,15 +539,16 @@ async function repository({ repo, revision, file, preferred }) {
         ...info.files.slice(0, 100).map((f) => fact(safe(f.path), bytes(f.size))),
         raw(w.technical, info.files),
       ),
-      active && !collection.wishes.includes(info.repo)
+      drive && !collection.wishes.includes(info.repo)
         ? button(
             w.addWish,
-            () => managementReview('wish', active, null, { repo: info.repo }),
+            () => managementReview('wish', drive, null, { repo: info.repo }),
             'link',
           )
         : null,
-      actions(close(), active ? review : primary(w.drives, pickDestination)),
+      actions(close(), drive ? review : primary(w.drives, pickDestination)),
     )
+  }
   show()
 }
 function directForm(url = '') {

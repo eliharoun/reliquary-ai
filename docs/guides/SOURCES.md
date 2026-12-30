@@ -132,6 +132,14 @@ On Mac, choose [**Reliquary AI → Work Offline…**](../../desktop/README.md#wo
 
 ## Retry a download
 
+If a Hugging Face download stops or pauses in the Mac gallery, choose
+**Review interrupted download** before closing the message. This reopens
+the same revision, variant, filters, speed limit and hours without contacting
+the source. Check the settings, then choose **Review download** to check
+the pinned revision online. Review the files and destination before approving
+the new download. Keep the staging files so Reliquary AI can recheck saved
+progress. If you closed the message, select the same revision again.
+
 When the Hub returns an already expired delivery link with a clear expiry
 time, signature and key ID, the CLI can request the same pinned file once
 more. Both the Hub date and local clock must indicate expiry. A denial,

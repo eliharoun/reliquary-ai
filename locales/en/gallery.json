@@ -1901,6 +1901,9 @@
   "stopRequest": "Cancel transfer",
   "stopping": "Stopping…",
   "CANCELLED": "The request stopped. Review the same selection to reuse verified progress.",
+  "interruptedHub": "Download interrupted",
+  "reviewInterruptedHub": "Review interrupted download",
+  "interruptedHubHint": "Reopen your file choices and download settings without contacting Hugging Face. Review the download again to check this revision. Nothing downloads until you approve.",
   "TRANSFER_PAUSED": "The transfer paused. Check your connection and review the same selection to retry.",
   "SOURCE_UNAVAILABLE": "The source is unavailable. Check your connection and offline settings."
 }

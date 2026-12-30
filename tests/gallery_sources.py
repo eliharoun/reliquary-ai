@@ -217,7 +217,10 @@ class Source(BaseHTTPRequestHandler):
                             rfilename="other.bin" if other else "file.bin",
                             size=len(body),
                             lfs=dict(size=len(body), sha256=sha),
-                        )
+                        ),
+                        *([dict(rfilename="skip.bin", size=4, lfs=dict(
+                            size=4, sha256=hashlib.sha256(b"skip").hexdigest()
+                        ))] if self.server.native_selection and not other else []),
                     ],
                 )
             ).encode()
@@ -478,6 +481,9 @@ def trial(root, server):
             stop.cancel()
             stop.join()
         assert not payloads
+        before = len(requests)
+        approve(waiting, error="PLAN_USED")
+        assert len(requests) == before
         plan = send("hub", **choice)
         changed = True
         approve(plan, error="PLAN_CHANGED")
@@ -486,7 +492,8 @@ def trial(root, server):
         send("hub", **choice, error="SOURCE_RESTRICTED")
         denied = False
         assert not payloads
-        plan = send("hub", **choice)
+        pinned = dict(choice, drive=active)
+        plan = send("hub", **pinned)
         interrupted = plan["plan_id"]
         stall = True
 
@@ -505,7 +512,27 @@ def trial(root, server):
         (paused,) = (root / "Travel" / ".reliquary" / "staging").glob("transfer-*")
         assert list(paused.rglob("data.part"))
         stall = False
-        plan = send("hub", **choice, **controls)
+        # The interrupted transfer retained staging, not authority. Only a
+        # fresh review can contact the pinned metadata endpoint again.
+        before, attempts = len(requests), list(payloads)
+        approve(plan, error="PLAN_USED")
+        send("hub", **dict(pinned, drive=other), error="PLAN_CHANGED")
+        assert len(requests) == before
+        retry = send("hub", **pinned)
+        metadata = (f"/api/models/{REPO}/revision/{REV}?blobs=true", None)
+        assert requests[before:] == [metadata] and payloads == attempts
+        assert retry["vault_id"] == active and retry["input"] == plan["input"]
+        assert retry["remote"]["selected"] == plan["remote"]["selected"]
+        assert retry["plan_id"] != interrupted and retry["plan_hash"] != plan["plan_hash"]
+        approve(plan, error="PLAN_CHANGED")
+        approve(retry, error="PLAN_USED")
+        assert requests[before:] == [metadata] and payloads == attempts
+        assert list(paused.rglob("data.part"))
+        # A fresh review can also change the speed limit and time window.
+        plan = send("hub", **pinned, **controls)
+        assert requests[before:] == [metadata, metadata] and payloads == attempts
+        assert all(plan["input"][k] == v for k, v in controls.items())
+        assert plan["plan_id"] not in (interrupted, retry["plan_id"])
         staging = root / "Travel" / ".reliquary" / "staging"
         untouched = staging / "transfer-unrelated"
         untouched.mkdir(mode=0o700)
@@ -629,12 +656,18 @@ def trial(root, server):
     if "--native" in sys.argv:
         requests.clear()
         payloads.clear()
+        server.native_selection = True
         focused = "--source-checks" in sys.argv
+        # Keep the first approved Hub transfer outside its allowed hours
+        # until WebKit stops it, even if this trial crosses midnight.
+        start = datetime.datetime.now() + datetime.timedelta(hours=5)
+        closed = start.strftime("%H:%M-") + (start + datetime.timedelta(hours=1)).strftime("%H:%M")
         subprocess.run(
             [sys.executable, "-B", "tests/gallery-smoke.py", str(root / "screens")],
             env={
                 **os.environ,
                 "RLQ_SOURCE_FOCUS": "1" if focused else "0",
+                "RLQ_TEST_CLOSED_WINDOW": closed,
                 "RLQ_FIXTURE_PORT": env["RLQ_FIXTURE_PORT"],
                 "RLQ_FIXTURE_CA": env["RLQ_FIXTURE_CA"],
             },
@@ -658,6 +691,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
 ) as server:
     root = Path(tmp).resolve()
     server.socket = tls(root).wrap_socket(server.socket, server_side=True)
+    server.native_selection = False
     server.changed_role = None
     server.selection_changed = False
     server.helper_drift = None

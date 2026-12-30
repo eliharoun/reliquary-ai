@@ -180,6 +180,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
       if (op === 'transferusage') return null
+      if (op === 'approve' && !reply.result && operation?.reopenHub?.(reply.error)) return
       if (['reports','reportreview','reportapply','reportlocation'].includes(op)) return null
       if ((op === 'installclient' && edit === clientSetupFailure) ||
           (op === 'changeclient' && edit === clientChangeFailure) ||
@@ -1350,6 +1351,23 @@ async function plan(op, fields, m, d, donors, edit, folder, helper, listedFiles)
     operation = {
       id: p.plan_id,
       online: p.network,
+      // Keep only a route back to the local form. The old approval is spent.
+      reopenHub: op === 'hub' && edit ? error => {
+        const valid = () => canReopenHub(p, fields, drive, listedFiles, active, offline, error)
+        if (!valid()) return false
+        const reopen = primary(w.reviewInterruptedHub, () => {
+          if (busy || reviewing || !dialog.open || !reopen.isConnected || reopen.disabled) return
+          reopen.disabled = true
+          if (!valid()) return problem('PLAN_CHANGED')
+          edit()
+        })
+        reopen.classList.add('reviewInterruptedHub')
+        sheet(w.interruptedHub, el('p', '', w[error]),
+          fact(w.repository, safe(fields.repo)), fact(w.revision, fields.revision),
+          fact(w.destination, label(drive)), el('p', 'muted', w.interruptedHubHint),
+          actions(close(), reopen))
+        return true
+      } : null,
       summary: el('div', '',
         el('p', '', title, ' · ', safe(fields.name || m?.name), ' · ', safe(p.destination)),
         p.input.limit ? fact(w.speedLimit, p.input.limit) : null,

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.4 • Restore interrupted Hub download settings for a fresh review · 30 December 2026
+
+D811 The first native test used an exclusion with no matching file. Added a real excluded fixture file. Focused and full native Mac runs against disposable HTTPS passed with restored settings, no automatic contact, distinct review IDs and hashes and one payload. Worker replay, stale drive, staging and cancellation checks passed. Workspace 766 passed and 74 ignored. All 121 Node tests, locked gallery builds, format, Clippy, language, policy, schema, deny and diff passed. Physical interruptions and gates pending.
+
 ## 2.8 • Preserve Windows vault paths and open read-only memory previews · 30 December 2026
 
 D810 Fixed the unit test placement of the global apply-plan option after its initial failure. Guard test, native Mac and simulated Linux launcher tests, Windows static checks, portable recovery, program signature and fit checks passed. Workspace 766 passed and 74 ignored. Locked builds, native and Windows cross Clippy, format, policy, language, schema, deny and diff passed. Added checks for both aliases and raw launcher arguments for Windows CI. Native Windows, hardware and gates pending.

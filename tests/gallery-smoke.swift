@@ -1095,6 +1095,8 @@ func smoke(_ host: Host) {
     return
   }
   if ProcessInfo.processInfo.environment["RLQ_FIXTURE_PORT"] != nil {
+    guard let closedWindow = ProcessInfo.processInfo.environment["RLQ_TEST_CLOSED_WINDOW"]
+    else { exit(10) }
     check(
       """
       await wait(()=>document.querySelectorAll('.tile').length===4)
@@ -1231,8 +1233,52 @@ func smoke(_ host: Host) {
       await wait(()=>one('dialog[open] .hubInclude'))
       if(one('.hubInclude').value!=='file.bin')throw Error('lost selection on edit')
       one('.hubInclude').value='*.bin'
+      one('.hubExclude').value='skip.bin'
+      const [startTime,endTime]=closedWindow.split('-')
+      one('.speedLimit').value='5'
+      one('.windowStart').value=startTime
+      one('.windowEnd').value=endTime
+      const readHub=async()=>{
+        await wait(()=>one('.hubSelection')?.textContent.includes('*.bin'))
+        click('dialog details details summary')
+        await wait(()=>one('dialog details pre'))
+        const plan=JSON.parse(one('dialog details pre').textContent)
+        const input=plan.input
+        if(!plan.plan_id||!plan.plan_hash||input.repo!=='synthetic/input'||input.variant!=='archive'||
+           input.include.join()!=='*.bin'||input.exclude.join()!=='skip.bin'||input.limit!=='5MB/s'||
+           plan.remote.selected.length!==1||plan.remote.selected[0].path!=='file.bin')
+          throw Error('incorrect filtered selection')
+        return plan
+      }
       click('dialog .primary')
-      await wait(()=>one('.hubSelection')?.textContent.includes('*.bin'))
+      const interrupted=await readHub()
+      if(interrupted.input.between!==closedWindow)throw Error('missing closed schedule')
+      const spent=one('dialog .primary')
+      spent.click()
+      // The worker emits determinate progress only after consuming the
+      // approval. The closed hours prevent any payload race with SIGUSR1.
+      await wait(()=>one('dialog .progress progress[value]'))
+      if(one('dialog .progress progress').value!==0)throw Error('scheduled transfer started early')
+      click('dialog .actions button')
+      await wait(()=>one('.reviewInterruptedHub')||one('dialog .error'))
+      if(!one('.reviewInterruptedHub')||!one('dialog').textContent.includes(interrupted.input.revision)||
+         !one('dialog').textContent.includes('synthetic/input')||!spent.disabled||spent.isConnected)
+        throw Error('missing interrupted Hub review')
+      click('.reviewInterruptedHub')
+      await wait(()=>one('dialog[open] .variant'))
+      if(one('.variant').value!==interrupted.input.variant||one('.hubInclude').value!=='*.bin'||
+         one('.hubExclude').value!=='skip.bin'||one('.speedLimit').value!=='5'||
+         one('.windowStart').value!==startTime||one('.windowEnd').value!==endTime||
+         !one('dialog').textContent.includes(interrupted.input.revision))
+        throw Error('interrupted settings changed')
+      one('.windowStart').value=''
+      one('.windowEnd').value=''
+      click('dialog .primary')
+      const fresh=await readHub()
+      if(fresh.plan_id===interrupted.plan_id||fresh.plan_hash===interrupted.plan_hash||
+         fresh.vault_id!==interrupted.vault_id||fresh.input.revision!==interrupted.input.revision||
+         fresh.input.between!==undefined)throw Error('interrupted approval reused')
+      spent.click()
       click('dialog .primary')
       await inspectReceipt(5)
       click('[data-page=sources]')
@@ -1326,11 +1372,15 @@ func smoke(_ host: Host) {
       click('dialog .primary')
       await wait(()=>one('.noBudget'))
       if(one('dialog .primary'))throw Error('unexpected conversion action')
-      """, arguments: ["largePreviews": ProcessInfo.processInfo.environment["RLQ_SOURCE_FOCUS"] != "1"]
+      """, arguments: ["largePreviews": ProcessInfo.processInfo.environment["RLQ_SOURCE_FOCUS"] != "1",
+                       "closedWindow": closedWindow]
     ) {
       try? host.input.fileHandleForWriting.close()
       host.process.waitUntilExit()
       guard host.process.terminationStatus == 0 else { exit(4) }
+      guard let retry = observedOperations.lastIndex(of: "hub"), retry >= 2,
+        Array(observedOperations[(retry - 2)...retry]) == ["hub", "approve", "hub"]
+      else { print(observedOperations); exit(10) }
       for op in ["hub", "direct"] {
         guard let start = observedOperations.lastIndex(of: op),
           Array(observedOperations[start...].prefix(5)) == [op, "approve", "list", "inspect", "runcheck"]

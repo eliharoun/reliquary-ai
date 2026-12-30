@@ -3073,7 +3073,7 @@ test('conversion requires separate writer approval and space for both copies', (
     assert.equal(conversionReceiptMatches({...receipt,...bad},plan),false)
 })
 
-import { hubPatterns, hubReviewSummary, hubOmissionPage } from '../desktop/sources.mjs'
+import { canReopenHub, hubPatterns, hubReviewSummary, hubOmissionPage } from '../desktop/sources.mjs'
 
 test('Hub filters enforce raw UTF-8 and line bounds before trimming or dropping blanks', () => {
   assert.equal(hubPatterns('   \n\t\n'), '')
@@ -3085,7 +3085,7 @@ test('Hub filters enforce raw UTF-8 and line bounds before trimming or dropping 
     assert.equal(hubPatterns(bad),null)
 })
 
-test('Hub review covers the pinned inventory once and binds drive, filters, schedule and byte totals', () => {
+function hubReviewFixture() {
   const drive = {id:'0193a000-1111-7000-8000-1111ccdd1234',path:'/vault'}
   const request = {drive:drive.id,repo:'sample/model',revision:'1'.repeat(40),variant:'archive',
     include:'*.bin\n*.txt',exclude:'note*.txt',limit:'1MB/s',between:'10:00-13:00'}
@@ -3100,6 +3100,40 @@ test('Hub review covers the pinned inventory once and binds drive, filters, sche
   const plan = {version:1,caller:'desktop',vault_id:drive.id,plan_id:drive.id.replace('1234','abcd'),
     plan_hash:'a'.repeat(64),input,destination:drive.path,remote,copy_bytes:8,download_bytes:8,files:[],
     network:true,execution:false,permanent:false,offline:false,disclosure:false,trust_change:false,effect:'costly'}
+  return {drive, request, plan, input, remote, selected, excluded, files}
+}
+
+test('only an interrupted Hub download can reopen its local selection on the same active drive', () => {
+  const {drive, request, plan, input, remote, files} = hubReviewFixture()
+  const fields = {...request, name:input.name}
+  const reopen = (patch = {}, selected = fields) =>
+    canReopenHub({...plan,...patch},selected,drive,files,drive,false,'CANCELLED')
+  assert.equal(reopen(),true)
+  assert.equal(canReopenHub(plan,fields,drive,files,drive,false,'TRANSFER_PAUSED'),true)
+  assert.equal(canReopenHub(plan,fields,drive,files,drive,true,'TRANSFER_PAUSED'),false)
+  // Reopening the form cannot renew this plan or approve a transfer.
+  assert.equal(reopen({created_at:1,expires_at:1801}),true)
+  for (const error of [null,undefined,'cancelled','PLAN_CHANGED','CHECK_INCOMPLETE','SOURCE_UNAVAILABLE',
+    {error:'CANCELLED'}])
+    assert.equal(canReopenHub(plan,fields,drive,files,drive,false,error),false)
+  for (const active of [null,undefined,{...drive},{...drive,path:'/other'}])
+    assert.equal(canReopenHub(plan,fields,drive,files,active,false,'CANCELLED'),false)
+  for (const offline of [true,null,undefined,0])
+    assert.equal(canReopenHub(plan,fields,drive,files,drive,offline,'CANCELLED'),false)
+  for (const patch of [{include:undefined},{exclude:'other'},{limit:'5MB/s'},{between:undefined},
+    {revision:'2'.repeat(40)},{variant:'original'},{repo:'other/model'},{drive:plan.plan_id}])
+    assert.equal(reopen({}, {...fields,...patch}),false)
+  const reuse = {remote:{...remote,reuse:{model_id:plan.plan_id}},copy_bytes:0,download_bytes:0}
+  assert.ok(hubReviewSummary({...plan,...reuse},fields,drive,files))
+  for (const patch of [reuse,{remote:{...remote,reuse:null}},{remote:null},{input:{...input,action:'web'}},
+    {input:{...input,use_hf_token:true}},{destination:'/other'},{execution:true}])
+    assert.equal(reopen(patch),false)
+  assert.equal(reopen({},null),false)
+  assert.equal(canReopenHub(plan,fields,drive,files.slice(1),drive,false,'CANCELLED'),false)
+})
+
+test('Hub review covers the pinned inventory once and binds drive, filters, schedule and byte totals', () => {
+  const {drive, request, plan, input, remote, selected, excluded, files} = hubReviewFixture()
   const check = patch => hubReviewSummary({...plan,...patch},request,drive,files)
   assert.deepEqual(check({}),{count:18,bytes:34,groups:[{reason:'excluded',count:17,bytes:34},
     {reason:'unselected',count:1,bytes:0}]})
