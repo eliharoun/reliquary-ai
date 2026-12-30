@@ -1,6 +1,7 @@
-"""Explicitly opted-in, disposable Mac gallery download. No model execution."""
+"""Disposable Mac helper trial. Only --save-and-chat opts into isolated local inference."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import tempfile
 from gallery_host import compile_host
 
 DIGEST = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+FILE = "Qwen3.5-2B-Q4_K_M.gguf"
 
 
 def offline(vault, env, *args):
@@ -19,8 +21,17 @@ def offline(vault, env, *args):
     return json.loads(result.stdout)["data"]
 
 
+def verify_cache(vault, env, model):
+    for tokens, cache in [(512, 26492928), (513, 29638656), (8192, 120864768)]:
+        row, = offline(vault, env, "fit", model, "--context", str(tokens), "--on", "16GB Mac")["estimates"]
+        estimate = row["estimate"]
+        assert not estimate["qualified"] and estimate["kv_bytes"] == cache
+        assert estimate["minimum_bytes"] == 1280835840 + 2**30 + cache
+    print("Offline single-sequence hybrid cache estimates passed")
+
+
 def verify_saved(root, vault, env, drive):
-    weight, = (vault / "models").rglob("Qwen3.5-2B-Q4_K_M.gguf")
+    weight, = (vault / "models").rglob(FILE)
     assert weight.stat().st_size == 1280835840
     with weight.open("rb") as stream:
         assert hashlib.file_digest(stream, "sha256").hexdigest() == DIGEST
@@ -31,25 +42,38 @@ def verify_saved(root, vault, env, drive):
     print("Independent weight hash and offline pinned entry passed. No inference.")
     model, = offline(vault, env, "list")["models"]
     assert model["confirmed"]
+    verify_cache(vault, env, model["id"])
     subprocess.run([root / "preview", root, "--verified-helper", drive, model["id"]],
                    env=dict(env, RELIQUARY_OFFLINE="1"), check=True, timeout=360)
+    return model["id"]
 
 
 def main():
-    if sys.platform != "darwin" or sys.argv[1:] != ["--download", DIGEST] or not __debug__:
-        raise SystemExit("Requires explicit Mac download consent for the pinned Qwen weight")
+    if sys.platform != "darwin" or not __debug__ or sys.argv[1:] not in (
+        ["--download", DIGEST], ["--save-and-chat", DIGEST]
+    ):
+        raise SystemExit("Requires --download or --save-and-chat followed by the pinned Qwen SHA-256")
+    if os.environ.get("RELIQUARY_OFFLINE") == "1":
+        raise SystemExit("Online review requires offline mode off.")
     if b"RLQ_FIXTURE_PORT" in Path("target/debug/examples/gallery").read_bytes():
         raise SystemExit("Build the ordinary HTTPS gallery first")
-    with tempfile.TemporaryDirectory() as tmp:
+    chat = sys.argv[1] == "--save-and-chat"
+    if chat:
+        from contracts.live_ollama import verify
+        import live_smollm
+        verify()
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as tmp:
         root = Path(tmp).resolve()
-        vault = root / "Travel"
-        env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "profile"))
+        vault = root / "vault"
+        env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"))
         compile_host(root, env)
 
         drive = offline(vault, env, "vault", "create", "--yes")["vault_id"]
         subprocess.run([root / "preview", root, "--download-qwen", drive],
                        env=env, check=True, timeout=1500)
-        verify_saved(root, vault, env, drive)
+        model = verify_saved(root, vault, env, drive)
+        if chat:
+            live_smollm.exercise(root, model, filename=FILE, pin=(DIGEST, 1280835840), native_import="qwen35")
 
 
 if __name__ == "__main__":

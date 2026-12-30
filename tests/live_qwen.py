@@ -41,7 +41,7 @@ def download(root):
 
 
 def import_in_window(root, vault, models, model, source, server, *, trial="qwen", pin=PIN):
-    if not __debug__ or trial not in {"qwen", "smollm", "deepseek"} or fingerprint(source) != pin:
+    if not __debug__ or trial not in {"qwen", "smollm", "deepseek", "qwen35"} or fingerprint(source) != pin:
         raise RuntimeError("Expected an independently verified public model")
     gallery = SwitchingGallery(root, vault, models, server, own)
     # Ollama binds the port before its startup checks finish.

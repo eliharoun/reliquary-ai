@@ -5,6 +5,7 @@ let trialImports: [String: (digest: String, bytes: Int)] = [
   "--ollama-qwen-import": ("74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db", 491400032),
   "--ollama-smollm-import": ("5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83", 144811360),
   "--ollama-deepseek-import": ("f3bdf9cf31dee4b57ae4e455a1cb0d01b5c2c1b50d72d3112141c195506c2840", 1117321312),
+  "--ollama-qwen35-import": ("aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", 1280835840),
 ]
 func smoke(_ host: Host) {
   guard host.window.title == "Reliquary AI",
@@ -690,15 +691,23 @@ func smoke(_ host: Host) {
         throw Error('helper inspection failed')
       click('.runCheck')
       await wait(()=>one('.runSubmit'))
+      one('.runTokens').value='512'
+      one('.runTokens').dispatchEvent(new Event('input'))
       click('.runSubmit')
       await wait(()=>one('.runResults'),3600)
-      if(!one('.runResults').textContent.includes(expectedModel)||one('.runProvider,.reviewDiagnostic,.reviewServing'))
+      if(!one('.runResults').textContent.includes(expectedModel)||one('.reviewDiagnostic,.reviewServing,.reviewVaultChat'))
         throw Error('unexpected helper runtime offer')
       click('dialog details summary')
       await wait(()=>one('dialog details pre'))
       const report=JSON.parse(one('dialog details pre').textContent)
-      if(!['unsupported','too_large'].includes(report.status)||report.inputs||report.runtime)
-        throw Error('unrated helper acquired runtime inputs')
+      if(report.model_id!==expectedModel||report.execution!==false||report.history!==false||report.runtime)
+        throw Error('unexpected helper run report')
+      if(report.status==='missing_runtime'){
+        if(!one('.runProvider')||report.inputs?.context!==512||report.inputs.weight_files!==1||
+          report.inputs.weight_bytes!==1280835840)throw Error('incorrect hybrid readiness estimate')
+      }else if(report.status!=='too_large'||report.inputs||one('.runProvider')){
+        throw Error('unexpected hybrid readiness status')
+      }
       """, arguments: ["expectedDrive": drive.uuidString.lowercased(), "expectedModel": model.uuidString.lowercased()]
     ) {
       try? host.input.fileHandleForWriting.close()

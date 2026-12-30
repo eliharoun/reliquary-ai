@@ -222,3 +222,55 @@ fn shrink_ceiling_is_the_last_fitting_byte() -> Result<(), Error> {
     assert_eq!(estimate(100, 0, None, None, &host)?.shrink_ceiling(), None);
     Ok(())
 }
+
+#[test]
+fn hybrid_profile_requires_exact_pin_and_reserves_recurrent_state() -> Result<(), Error> {
+    let mut f = Facts {
+        architecture: Some("qwen35".into()),
+        nonstandard_attention: true,
+        layers: Some(24),
+        context: Some(262144),
+        ..Default::default()
+    };
+    for (key, value) in [
+        ("embedding_length", 2048),
+        ("attention.head_count", 8),
+        ("attention.head_count_kv", 2),
+        ("attention.key_length", 256),
+        ("attention.value_length", 256),
+    ] {
+        f.dimensions.insert(key.into(), vec![value]);
+    }
+    let mut host = Hardware::parse("16GB Mac")?;
+    let bytes = 1_280_835_840;
+    let pin = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223";
+    let check = |facts: &Facts, n, digest, ctx, machine: &Hardware| {
+        estimate_entry(n, 0, facts, Some(ctx), machine, digest)
+    };
+    assert!(estimate(bytes, 0, Some(&f), None, &host)?.qualified);
+    assert!(check(&f, bytes, "unknown", 512, &host)?.qualified);
+    assert!(check(&f, bytes - 1, pin, 512, &host)?.qualified);
+    let small = check(&f, bytes, pin, 512, &host)?;
+    assert_eq!(small.kv_bytes, Some(26_492_928));
+    assert_eq!(small.minimum_bytes, bytes + GIB + 26_492_928);
+    assert_eq!(
+        check(&f, bytes, pin, 513, &host)?.kv_bytes,
+        Some(29_638_656)
+    );
+    assert_eq!(
+        check(&f, bytes, pin, 8192, &host)?.kv_bytes,
+        Some(120_864_768)
+    );
+    host.available_bytes = Some(small.minimum_bytes);
+    let over = check(&f, bytes, pin, 513, &host)?;
+    assert_eq!(over.rating, Rating::TooLarge);
+    assert_eq!(over.shorter_context, Some(512));
+    host.available_bytes = Some(bytes + GIB + 20_201_472);
+    assert_eq!(check(&f, bytes, pin, 512, &host)?.shorter_context, None);
+    f.split = Some((0, 2));
+    assert!(check(&f, bytes, pin, 512, &host)?.qualified);
+    f.split = None;
+    f.dimensions.remove("attention.value_length");
+    assert!(check(&f, bytes, pin, 512, &host)?.qualified);
+    Ok(())
+}

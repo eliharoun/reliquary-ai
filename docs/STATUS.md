@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.2 • Estimate the pinned Qwen3.5 hybrid cache and verify isolated Mac chats · 30 December 2026
+
+D753 The initial profile test failed before implementation. Verified the 24-layer GGUF structure against llama.cpp b11232 and exact public SHA-256. Native gallery download and offline review, CLI estimates at 512, 513 and 8192 tokens, signed sandboxed Ollama 0.35.1 import and correct answer at 512 tokens, two fresh chats, separate copy verification, unload and no-history checks passed. The test vault was removed. Workspace 726 passed and 70 ignored. Fit integration, Mac build, 109 Node tests, portable verification, policy, language, schema, Clippy, formatting, dependency and diff checks passed. No automatic helper qualification or gate claimed. Both prior Ubuntu jobs failed their native Landlock step and need investigation.
+
 ## 2.2 • Avoid promising a fit when the context cache is unknown · 30 December 2026
 
 D752 Reproduced a misleading graphics fit for pinned Qwen3.5 2B and a failing unit regression before correction. The same 4096-token preview now reports unknown cache and unconfirmed fit. The disposable vault was removed. All 63 CLI tests, mixed-shard integration with both memory budgets and a known control, offline fit checks, formatting, Clippy, policy, language, schema and diff checks passed. Shared workspace results in D751.

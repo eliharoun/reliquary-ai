@@ -131,7 +131,12 @@ pub(crate) fn append_rows(
                 if let Some(facts) = facts {
                     sizes.insert(
                         relative,
-                        (len, candidates.len(), facts.nonstandard_attention),
+                        (
+                            len,
+                            candidates.len(),
+                            facts.nonstandard_attention,
+                            item.get("sha256").and_then(|s| s.as_str()),
+                        ),
                     );
                     candidates.push(Candidate {
                         path: relative,
@@ -156,12 +161,12 @@ pub(crate) fn append_rows(
             .paths
             .iter()
             .try_fold((0u64, false), |(sum, flag), path| {
-                let (len, _, unusual) = sizes.get(path)?;
+                let (len, _, unusual, _) = sizes.get(path)?;
                 Some((sum.checked_add(*len)?, flag || *unusual))
             })
             .ok_or(Fault::Invalid)?;
         let primary = variant.paths.first().ok_or(Fault::Invalid)?;
-        let index = sizes.get(primary).ok_or(Fault::Damage)?.1;
+        let &(_, index, _, digest) = sizes.get(primary).ok_or(Fault::Damage)?;
         let facts = &mut candidates.get_mut(index).ok_or(Fault::Damage)?.facts;
         facts.nonstandard_attention |= nonstandard;
         let context_exceeded = context
@@ -171,7 +176,13 @@ pub(crate) fn append_rows(
         let result = if context_exceeded.is_some() {
             None
         } else {
-            Some(estimate(bytes, aux, Some(facts), context, host).map_err(|_| Fault::Invalid)?)
+            let sizing = match digest {
+                Some(pin) if model.confirmed && variant.paths.len() == 1 => {
+                    rlq_fit::estimate_entry(bytes, aux, facts, context, host, pin)
+                }
+                _ => estimate(bytes, aux, Some(facts), context, host),
+            };
+            Some(sizing.map_err(|_| Fault::Invalid)?)
         };
         estimates.push(FitRow {
             smaller_model: None,

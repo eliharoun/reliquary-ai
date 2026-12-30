@@ -146,14 +146,73 @@ pub fn estimate(
     requested: Option<u64>,
     host: &Hardware,
 ) -> Result<Estimate, Error> {
+    estimate_with_profile(weights, aux, facts, requested, host, false)
+}
+
+/// A confirmed single-file manifest can identify an exact hybrid layout.
+/// A digest declaration is descriptive only. Execution still requires a
+/// fresh check of all signed bytes and the selected runtime.
+pub fn estimate_entry(
+    weights: u64,
+    aux: u64,
+    facts: &Facts,
+    requested: Option<u64>,
+    host: &Hardware,
+    digest: &str,
+) -> Result<Estimate, Error> {
+    let pinned = digest == "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+        && weights == 1_280_835_840
+        && facts.architecture.as_deref() == Some("qwen35")
+        && facts.nonstandard_attention
+        && facts.split.is_none()
+        && facts.layers == Some(24)
+        && facts.context == Some(262144)
+        && [
+            ("embedding_length", 2048),
+            ("attention.head_count", 8),
+            ("attention.head_count_kv", 2),
+            ("attention.key_length", 256),
+            ("attention.value_length", 256),
+        ]
+        .iter()
+        .all(|(k, n)| {
+            facts
+                .dimensions
+                .get(*k)
+                .is_some_and(|d| d.as_slice() == [*n])
+        });
+    estimate_with_profile(weights, aux, Some(facts), requested, host, pinned)
+}
+
+fn estimate_with_profile(
+    weights: u64,
+    aux: u64,
+    facts: Option<&Facts>,
+    requested: Option<u64>,
+    host: &Hardware,
+    qwen35_2b: bool,
+) -> Result<Estimate, Error> {
     let max = facts.and_then(|f| f.context).unwrap_or(u64::MAX);
     let context = requested.unwrap_or(max.min(8192));
     if weights == 0 || context == 0 || context > max || host.total_bytes == 0 {
         return Err(Error::Invalid);
     }
-    let rate = facts.map(cache).transpose()?.flatten();
+    // llama.cpp b11232, one sequence. Every fourth block uses F16 K/V.
+    // The other blocks keep FP32 convolution history and delta-rule state.
+    let (rate, fixed, alignment) = if qwen35_2b {
+        let state = 18 * 4 * ((4 - 1) * (2048 + 2 * 16 * 128) + 128 * 2048);
+        (Some(6 * 2 * 256 * 4), state, 256)
+    } else {
+        (facts.map(cache).transpose()?.flatten(), 0, 1)
+    };
     let kv_bytes = rate
-        .map(|n| n.checked_mul(context).ok_or(Error::Overflow))
+        .map(|n| {
+            context
+                .checked_next_multiple_of(alignment)
+                .and_then(|tokens| n.checked_mul(tokens))
+                .and_then(|bytes| bytes.checked_add(fixed))
+                .ok_or(Error::Overflow)
+        })
         .transpose()?;
     let floor = weights
         .checked_add(weights.div_ceil(5))
@@ -191,7 +250,13 @@ pub fn estimate(
         Rating::TooLarge
     };
     let shorter_context = rate
-        .and_then(|n| capacity.saturating_sub(base).checked_div(n))
+        .and_then(|n| {
+            capacity
+                .saturating_sub(base)
+                .saturating_sub(fixed)
+                .checked_div(n)
+        })
+        .map(|n| n - n % alignment)
         .filter(|&n| n > 0 && n < context && floor <= capacity);
     Ok(Estimate {
         weights_bytes: weights,
