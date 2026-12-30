@@ -170,3 +170,6 @@ fn lost_response() -> Result {
     }
     Ok(())
 }
+
+include!("windows_metadata_restart.rs");
+include!("windows_metadata_worker.rs");

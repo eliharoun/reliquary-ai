@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Verify metadata across parent sync and interrupted Windows publication · 29 December 2026
+
+D701 Reproduced false success when metadata changed after rename and was restored during parent sync. Apple silicon passed 683 workspace tests with 68 ignored, nine focused cases, six portable trial cases and ten synthetic evidence groups. Locked build, formatting, Clippy, Linux vault and isolated Windows MSVC cross-Clippy, both dependency checks, policy, language, schema and diff checks exited 0. Native Windows child exits and flushes, protection against concurrent replacement, integrated private staging, physical durability and acceptance gates remain pending.
+
 ## 1.4 • Recheck metadata destinations and exercise Windows file publication · 29 December 2026
 
 D700 Reproduced stale destination authorization and false success on temporary name reuse. Apple silicon passed six focused cases, 680 workspace tests with 68 ignored, four portable publication cases and nine synthetic evidence groups. Locked build, formatting, Clippy, Linux vault and isolated Windows MSVC cross-Clippy, both dependency checks, policy, language, schema and diff checks exited 0. Added Windows create, collision, replacement, changed review and lost acknowledgement scenarios to CI. Native Windows execution, concurrent replacement protection, protected staging integration, parent durability, physical trials and gates remain pending.

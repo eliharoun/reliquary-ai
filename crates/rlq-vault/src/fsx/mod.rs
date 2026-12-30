@@ -223,18 +223,25 @@ fn install_guarded(
             },
             |()| {
                 observe(Step::Renamed);
-                parent.sync_all()?;
-                observe(Step::ParentSynced);
-                verify_metadata(&dir, name, &file, data)?;
-                // A reused temporary name after publication is ambiguous,
-                // never report it as an ordinary destination collision.
-                absent(&tmp).map_err(|e| {
-                    if e.0 == io::ErrorKind::AlreadyExists {
-                        Failure::io(io::ErrorKind::InvalidData)
-                    } else {
-                        e
-                    }
-                })
+                metadata_order::sync_checked(
+                    || {
+                        verify_metadata(&dir, name, &file, data)?;
+                        // A reused temporary name after publication is ambiguous,
+                        // never report it as an ordinary destination collision.
+                        absent(&tmp).map_err(|e| {
+                            if e.0 == io::ErrorKind::AlreadyExists {
+                                Failure::io(io::ErrorKind::InvalidData)
+                            } else {
+                                e
+                            }
+                        })
+                    },
+                    || {
+                        parent.sync_all()?;
+                        observe(Step::ParentSynced);
+                        Ok(())
+                    },
+                )
             },
         )
     })();

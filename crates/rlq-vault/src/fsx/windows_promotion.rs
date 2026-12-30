@@ -396,11 +396,49 @@ mod windows {
         std::process::exit(AFTER);
     }
 
-    fn exit_trial(after: bool) -> Result {
+    fn exit_child(path: &Path, worker: &str, original: &str, after: bool) -> Result {
         use std::{
             process::{Command, Stdio},
             time::{Duration, Instant},
         };
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["--ignored", "--exact", worker])
+            .env(ROOT_NAME, path.file_name().ok_or(BAD)?)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut wait = || -> Result {
+            let position = if after { "after" } else { "before" };
+            child
+                .stdin
+                .take()
+                .ok_or(BAD)?
+                .write_all(format!("{position} {original}").as_bytes())?;
+            let start = Instant::now();
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    return if status.code() == Some(if after { AFTER } else { BEFORE }) {
+                        Ok(())
+                    } else {
+                        Err(BAD)
+                    };
+                }
+                if start.elapsed() > Duration::from_secs(30) {
+                    return Err(Failure::io(io::ErrorKind::TimedOut));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        if let Err(e) = wait() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn exit_trial(after: bool) -> Result {
         owned_trial("exit", |path, t| {
             t.ready()?;
             let expected = id(&t.stage)?;
@@ -408,39 +446,7 @@ mod windows {
             let original = fingerprint(&t.root, &t.destination, &t.stage)?;
             drop(t.stage);
             drop(t.destination);
-            let mut child = Command::new(std::env::current_exe()?)
-                .args(["--ignored", "--exact", "windows::promotion_exit_worker"])
-                .env(ROOT_NAME, path.file_name().ok_or(BAD)?)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .spawn()?;
-            let mut wait = || -> Result {
-                let position = if after { "after" } else { "before" };
-                child
-                    .stdin
-                    .take()
-                    .ok_or(BAD)?
-                    .write_all(format!("{position} {original}").as_bytes())?;
-                let start = Instant::now();
-                loop {
-                    if let Some(status) = child.try_wait()? {
-                        return if status.code() == Some(if after { AFTER } else { BEFORE }) {
-                            Ok(())
-                        } else {
-                            Err(BAD)
-                        };
-                    }
-                    if start.elapsed() > Duration::from_secs(30) {
-                        return Err(Failure::io(io::ErrorKind::TimedOut));
-                    }
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-            };
-            if let Err(e) = wait() {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(e);
-            }
+            exit_child(path, "windows::promotion_exit_worker", &original, after)?;
             let verify = || -> Result {
                 let root = open_root(path)?;
                 if id(&root)? != id(&t.root)? || observed(&root, "models")? != Some(models) {

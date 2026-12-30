@@ -25,3 +25,12 @@ pub fn recovery_observation(blocked: Option<Directory>) {
     };
     println!("RLQ_RECOVERY_FLUSH={status}");
 }
+
+pub fn metadata_observation(unsupported: bool) {
+    let status = if unsupported {
+        "unsupported"
+    } else {
+        "accepted"
+    };
+    println!("RLQ_METADATA_FLUSH={status}");
+}

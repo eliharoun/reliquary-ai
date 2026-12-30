@@ -25,15 +25,20 @@ CASES = tuple("fsx::windows_read::writer_tests::" + name for name in (
 JOURNAL_PROBE = "fsx::windows_read::writer_tests::profile::journal::windows_locked_append"
 FLUSH_PROBE = "windows::directory_flush_probe"
 RECOVERY_PROBE = "windows::exit_after_promotion"
+METADATA_PROBE = "windows::metadata::exit_after_metadata"
 PROMOTION = (
     "promotion_requires_the_exact_transition",
     "promotion_order::all_stops_preserve_the_first_error",
     "promotion_order::recovery_never_repeats_rename_or_skips_a_check",
     "metadata_order::publication_requires_stable_review_and_readback",
+    "metadata_order::restart_requires_exact_records",
+    "metadata_order::sync_requires_both_observations",
     "windows::metadata::create_and_collision",
     "windows::metadata::replace_reviewed_file",
     "windows::metadata::changed_review",
     "windows::metadata::lost_response",
+    "windows::metadata::exit_before_metadata",
+    METADATA_PROBE,
     "windows::published_identity_and_payload",
     "windows::collision_after_review",
     "windows::source_replaced_after_review",
@@ -49,6 +54,7 @@ PROBES = {
     JOURNAL_PROBE: b"RLQ_JOURNAL_FLUSH",
     FLUSH_PROBE: b"RLQ_DIRECTORY_FLUSH",
     RECOVERY_PROBE: b"RLQ_RECOVERY_FLUSH",
+    METADATA_PROBE: b"RLQ_METADATA_FLUSH",
 }
 
 
@@ -65,6 +71,8 @@ def flush_outcome(lines, case):
     }
     if case == JOURNAL_PROBE:
         outcomes[name + b"=unsupported"] = "Qualification blocked. Journal flush unsupported."
+    elif case == METADATA_PROBE:
+        outcomes[name + b"=unsupported"] = "Qualification blocked. Metadata flush unsupported."
     else:
         outcomes[name + b"=unsupported_destination"] = "Qualification blocked. Destination directory flush unsupported."
         outcomes[name + b"=unsupported_source"] = "Qualification blocked. Source directory flush unsupported."

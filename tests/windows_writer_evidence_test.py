@@ -3,13 +3,18 @@ from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 
-from windows_writer_evidence import CASES, FLUSH_PROBE, JOURNAL_PROBE, PROMOTION, RECOVERY_PROBE, check
+from windows_writer_evidence import (
+    CASES, FLUSH_PROBE, JOURNAL_PROBE, METADATA_PROBE, PROMOTION, RECOVERY_PROBE, check,
+)
 
 
 HEADER = f"---- {FLUSH_PROBE} stdout ----"
 MARKER = "RLQ_DIRECTORY_FLUSH=accepted"
 RESTART = f"---- {RECOVERY_PROBE} stdout ----"
 RECOVERED = "RLQ_RECOVERY_FLUSH=accepted"
+METADATA = f"---- {METADATA_PROBE} stdout ----"
+SYNCED = "RLQ_METADATA_FLUSH=accepted"
+BLOCKED = "RLQ_METADATA_FLUSH=unsupported"
 JOURNAL = f"---- {JOURNAL_PROBE} stdout ----"
 APPENDED = "RLQ_JOURNAL_FLUSH=accepted"
 UNSUPPORTED = "RLQ_JOURNAL_FLUSH=unsupported"
@@ -27,7 +32,7 @@ class WindowsEvidence(unittest.TestCase):
         return log.getvalue()
 
     def test_supported_outcomes_are_scope_limited(self):
-        self.assertEqual(sum(not case.startswith("windows::") for case in PROMOTION), 4)
+        self.assertEqual(sum(not case.startswith("windows::") for case in PROMOTION), 6)
         self.assertIn("promotion_order::recovery_never_repeats_rename_or_skips_a_check", PROMOTION)
         common = ("accepted", "unsupported_destination", "unsupported_source")
         for value in (*common, "unsupported_stage"):
@@ -35,18 +40,39 @@ class WindowsEvidence(unittest.TestCase):
                 with self.subTest(value=value, recovery=recovery):
                     marker = f"RLQ_DIRECTORY_FLUSH={value}"
                     restart = f"RLQ_RECOVERY_FLUSH={recovery}"
-                    log = self.parse(results(PROMOTION) + ["successes:", "", RESTART, restart, "", HEADER, marker])
+                    log = self.parse(results(PROMOTION) + [
+                        "successes:", "", RESTART, restart, "", HEADER, marker, "", METADATA, SYNCED,
+                    ])
                     for name, outcome in ((marker, value), (restart, recovery)):
                         explanation = "OS acknowledgement only" if outcome == "accepted" else "Qualification blocked"
                         self.assertIn(f"{name} {explanation}", log)
                     self.assertNotIn("PASS " + FLUSH_PROBE, log)
                     self.assertNotIn("PASS " + RECOVERY_PROBE, log)
-                    self.assertEqual(log.count("PASS "), 14)
+                    self.assertEqual(log.count("PASS "), 17)
 
     def test_promotion_requires_all_metadata_publication_cases(self):
         self.assertIn("metadata_order::publication_requires_stable_review_and_readback", PROMOTION)
-        for name in ("create_and_collision", "replace_reviewed_file", "changed_review", "lost_response"):
+        self.assertIn("metadata_order::restart_requires_exact_records", PROMOTION)
+        self.assertIn("metadata_order::sync_requires_both_observations", PROMOTION)
+        for name in ("create_and_collision", "replace_reviewed_file", "changed_review", "lost_response",
+                     "exit_before_metadata", "exit_after_metadata"):
             self.assertIn("windows::metadata::" + name, PROMOTION)
+
+    def test_only_after_metadata_reports_a_single_exact_flush_outcome(self):
+        self.assertEqual(METADATA_PROBE, "windows::metadata::exit_after_metadata")
+        other = METADATA.replace("exit_after_metadata", "exit_before_metadata")
+        base = results(PROMOTION) + [HEADER, MARKER, RESTART, RECOVERED]
+        for marker, scope in [(SYNCED, "OS acknowledgement only"), (BLOCKED, "Qualification blocked")]:
+            log = self.parse(base + [METADATA, marker])
+            self.assertIn(marker + " " + scope, log)
+            self.assertNotIn("PASS " + METADATA_PROBE, log)
+        for evidence in ([], [METADATA], [SYNCED], [other, SYNCED], [METADATA, other, SYNCED],
+                         [METADATA, SYNCED, METADATA], [METADATA, SYNCED, SYNCED],
+                         [METADATA, BLOCKED, other, SYNCED], [METADATA, SYNCED + " "],
+                         [METADATA, "x" + SYNCED], [METADATA, "RLQ_METADATA_FLUSH=ACCEPTED"],
+                         [METADATA, BLOCKED + "_destination"], [METADATA, APPENDED]):
+            with self.subTest(evidence=evidence), self.assertRaises(SystemExit):
+                self.parse(base + evidence)
 
     def test_missing_duplicate_malformed_or_misattributed_marker(self):
         for evidence in ([], [HEADER], [MARKER], [HEADER, MARKER, MARKER],
@@ -55,7 +81,7 @@ class WindowsEvidence(unittest.TestCase):
                          [HEADER, MARKER + " "], [HEADER, "RLQ_DIRECTORY_FLUSH=unsupported"],
                          [HEADER, "x" + MARKER], [HEADER, "RLQ_DIRECTORY_FLUSH=ACCEPTED"]):
             with self.subTest(evidence=evidence), self.assertRaises(SystemExit):
-                self.parse(results(PROMOTION) + evidence + [RESTART, RECOVERED])
+                self.parse(results(PROMOTION) + evidence + [RESTART, RECOVERED, METADATA, SYNCED])
 
     def test_restart_requires_its_own_unique_exact_marker(self):
         for evidence in ([], [RESTART], [RECOVERED], [RESTART, RECOVERED, RECOVERED],
@@ -64,15 +90,15 @@ class WindowsEvidence(unittest.TestCase):
                          [RESTART, "RLQ_RECOVERY_FLUSH=unsupported_stage"], [RESTART, "x" + RECOVERED],
                          [RESTART, "RLQ_RECOVERY_FLUSH=ACCEPTED"]):
             with self.subTest(evidence=evidence), self.assertRaises(SystemExit):
-                self.parse(results(PROMOTION) + [HEADER, MARKER] + evidence)
+                self.parse(results(PROMOTION) + [HEADER, MARKER, METADATA, SYNCED] + evidence)
         with self.assertRaises(SystemExit):
-            self.parse(results(PROMOTION) + [HEADER, RECOVERED, RESTART, MARKER])
+            self.parse(results(PROMOTION) + [HEADER, RECOVERED, RESTART, MARKER, METADATA, SYNCED])
 
     def test_all_named_cases_and_exit_status_are_required(self):
         for cases in (CASES, PROMOTION):
             lines = results(cases)
             if cases == PROMOTION:
-                lines += [HEADER, MARKER, RESTART, RECOVERED]
+                lines += [HEADER, MARKER, RESTART, RECOVERED, METADATA, SYNCED]
             else:
                 lines += [JOURNAL, APPENDED]
             for case in cases:

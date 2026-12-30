@@ -48,3 +48,87 @@ fn publication_requires_stable_review_and_readback() {
         );
     }
 }
+
+/// The rename already happened. Still attempt the required parent sync
+/// if the first observation fails, and never lose that earlier failure.
+pub(super) fn sync_checked<E>(
+    mut check: impl FnMut() -> Result<(), E>,
+    sync: impl FnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    let before = check();
+    let flushed = sync();
+    before.and(flushed)?;
+    check()
+}
+
+#[test]
+fn sync_requires_both_observations() {
+    use std::cell::Cell;
+    for mask in 0..8 {
+        let calls = Cell::new(0);
+        let step = |n| {
+            assert_eq!(calls.get(), n);
+            calls.set(n + 1);
+            if mask & (1 << n) != 0 { Err(n) } else { Ok(()) }
+        };
+        let actual = sync_checked(|| step(calls.get()), || step(1));
+        assert_eq!(actual.err(), (0..3).find(|n| mask & (1 << n) != 0));
+        assert_eq!(calls.get(), if mask & 3 == 0 { 3 } else { 2 });
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Restart {
+    Staged,
+    Published,
+    Uncertain,
+}
+
+/// The arguments represent independent, complete observations including
+/// file identities and bytes. A failed inspection must never become None.
+#[cfg(test)]
+pub(super) fn restart<T: Eq>(
+    new: &T,
+    old: Option<&T>,
+    pending: Option<&T>,
+    current: Option<&T>,
+) -> Restart {
+    if old == Some(new) {
+        Restart::Uncertain
+    } else if pending == Some(new) && current == old {
+        Restart::Staged
+    } else if pending.is_none() && current == Some(new) {
+        Restart::Published
+    } else {
+        Restart::Uncertain
+    }
+}
+
+#[test]
+fn restart_requires_exact_records() {
+    let new = (1, b"new");
+    let old = (2, b"old");
+    let options = [
+        None,
+        Some(&new),
+        Some(&old),
+        Some(&(3, b"new")),
+        Some(&(1, b"bad")),
+        Some(&(2, b"bad")),
+    ];
+    for prior in [None, Some(&old), Some(&new)] {
+        for pending in options {
+            for current in options {
+                let expected = match (prior, pending, current) {
+                    (Some((1, _)), _, _) => Restart::Uncertain,
+                    (_, None, Some((1, b"new"))) => Restart::Published,
+                    (None, Some((1, b"new")), None)
+                    | (Some((2, _)), Some((1, b"new")), Some((2, b"old"))) => Restart::Staged,
+                    _ => Restart::Uncertain,
+                };
+                assert_eq!(restart(&new, prior, pending, current), expected);
+            }
+        }
+    }
+}

@@ -867,3 +867,27 @@ fn worker_profile_loss_is_permanent_for_the_active_lease() -> Result<(), Box<dyn
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn metadata_change_before_parent_sync_invalidates_receipt() -> Result<(), Failure> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = std::env::temp_dir().join(temporary()?);
+    fs::DirBuilder::new().mode(0o700).create(&root)?;
+    let dir = File::open(&root)?;
+    let path = root.join("state.json");
+    let mut synced = false;
+    let result = install(&dir, Record::State, b"new", false, |step| match step {
+        Step::Renamed => assert!(fs::write(&path, b"bad").is_ok()),
+        Step::ParentSynced => {
+            synced = true;
+            assert!(fs::write(&path, b"new").is_ok());
+        }
+        _ => (),
+    });
+    assert!(synced);
+    assert_eq!(fs::read(&path)?, b"new");
+    fs::remove_dir_all(root)?;
+    assert!(result.is_err());
+    Ok(())
+}

@@ -54,7 +54,7 @@ cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target 
 python -B tests/windows_writer_evidence.py --promotion
 ```
 
-Record the OS and filesystem, exit codes, four portable results and twelve named native checks including two directory flush observations. The portable tests cover destination review on both sides of authorization, the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.
+Record the OS and filesystem, exit codes, six portable results and fourteen named native checks including three directory flush observations. The portable tests cover destination review on both sides of authorization, the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.
 
 For disposable metadata files, use the same isolated manifest with a single writer. No personal or signing data is permitted.
 
@@ -62,7 +62,10 @@ For disposable metadata files, use the same isolated manifest with a single writ
 - Replace a reviewed record and check the final identity and contents. Substitute a byte-identical file at either name during authorization and require refusal with both entries retained.
 - Simulate a lost response after successful creation and replacement. A fresh read must identify the original staged file at the destination, with the old name absent. Record an unacknowledged operation without retrying.
 
-These cases qualify rename behavior only. The replacement API cannot require the destination to match a specific file ID at the instant it replaces it. Keep production Windows writes disabled until concurrent changes are controlled, protected staging is integrated and parent sync and restart behavior are qualified.
+- For both creation and replacement, terminate the child immediately before rename and in a separate trial immediately after the OS reports success. Require the expected child exit code. Reopen the parent and files with new handles. Before rename, require the original staged file and unchanged prior destination or confirmed absence. After rename, require the staged identity and bytes under the final name alone. Never repeat a rename to recover an acknowledgement.
+- On recovery after rename, verify the exact result before and after a fresh parent sync. Require one `RLQ_METADATA_FLUSH` marker from `exit_after_metadata`. Only `accepted` records OS acknowledgement for both create and replace. An `unsupported` result on either operation blocks qualification, even if the controller verified the files and exited successfully. Unexpected sync failures, changed files or missing observations fail the trial.
+
+These cases measure rename behavior and process interruption on disposable data. They do not measure physical power loss. The replacement API cannot require the destination to match a specific file ID at the instant it replaces it. Keep production Windows writes disabled until concurrent changes are controlled, protected staging is integrated and parent sync and restart behavior are qualified.
 
 For directory promotion, require the following outcomes.
 
