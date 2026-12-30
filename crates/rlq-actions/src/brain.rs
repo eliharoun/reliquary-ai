@@ -402,6 +402,7 @@ fn run_dialogue(
         .filter(|s| trace.fixture.as_ref().is_none_or(|b| b.permits(s.name)))
         .map(|s| json!({"action":s.name,"description":translate(s.description),"input":s.schema}))
         .collect::<Vec<_>>();
+    let original = prompt;
     let prompt = clean_field(prompt);
     if prompt.trim().is_empty() {
         return Err(Fault::Invalid);
@@ -429,6 +430,15 @@ fn run_dialogue(
                 if !tools
                     .iter()
                     .any(|t| t.get("action").and_then(Value::as_str) == Some(&action))
+                {
+                    return Err(Fault::Restricted);
+                }
+                if action == "plan_set"
+                    && (prompt != original
+                        || !input
+                            .get("size")
+                            .and_then(Value::as_str)
+                            .is_some_and(|size| arguments::requested_capacity(&prompt, size)))
                 {
                     return Err(Fault::Restricted);
                 }

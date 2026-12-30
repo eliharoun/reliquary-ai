@@ -265,6 +265,14 @@ discards the reply. Ask can retry once without passing the rejected text
 back to the model. If this keeps happening, try a model that returns a
 plain answer separately from its reasoning.
 
+For a collection estimate, allow inventory access and give a storage
+budget and goals in the same question. For example, “What could I save
+for coding and writing in 64 GB?” Use whole numbers from 1 to 4,096 GB.
+You can also write 1 TB through 4 TB, with 1 TB equal to 1,000 GB.
+If the model supplies a size missing from your question, Ask rejects the
+estimate before it reads the vault for that calculation. Check the size
+and goals in the result before relying on it.
+
 ### Ask one question in the Mac gallery
 
 #### Ask LM Studio on Apple silicon

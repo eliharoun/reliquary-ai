@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Bind Ask collection estimates to an explicit storage budget · 30 December 2026
+
+D775 Initial grammar trial matched 66 of 70 actions but also ran eight estimates with invented budgets. With the host check, a fresh signed Qwen rehearsal kept 66 of 70 including 19 of 20 collection estimates versus 16 previously. Misses 009, 012, 033 and 055. No collection inspections on 30 vague or unrelated requests. Four inventory listings and 26 failures in that group remain unresolved. 100 cases, 203 exchanges and 3020292096 peak runner bytes. Unloaded unchanged and cleaned both trial copies and receipts. Workspace 734 passed and 73 ignored. Three argument tests, 20 receipt tests, all capacities and 3905 goal sequences, both local provider fixtures, synthetic histories, signature, scorer, restart, monitor loss, format, Clippy, language, schema, policy, deny and diff passed. No qualification.
+
 ## 4.6 • Bind disposable gallery and CPU trials to either pinned helper · 30 December 2026
 
 D774 Checked public revision metadata for Gemma. Did not fetch its card or weights. Both pin selections and wrong-weight refusals passed offline. A fresh authorized Qwen gallery download passed receipt, independent hash, offline inventory, cache and native copy inspection. Signed scenario checks, 25 offline inspections, swapped grants, native drill, 109 gallery tests and diff passed. Shared workspace 733 passed, 73 ignored, format, Clippy, language, policy, schema and deny passed. Gemma live transfer and inference remain pending separate approval.

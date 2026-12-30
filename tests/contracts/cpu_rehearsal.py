@@ -100,7 +100,11 @@ def check_format(schema, tools):
             if field == "context":
                 _require(rule == {"type": "integer", "minimum": 1} and type(rule["minimum"]) is int)
             elif field == "size":
-                _require(rule == {"type": "string", "pattern": "^[1-9][0-9]{0,3}GB$"})
+                _require(rule == {"type": "string", "pattern":
+                                  "^([1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-6])GB$"})
+            elif field == "uses":
+                goals = "(coding|small-laptop|translation|vision|writing)"
+                _require(rule == {"type": "string", "pattern": "^" + goals + "(," + goals + "){0,4}$"})
             elif field in {"job", "repo", "variant"}:
                 pinned = tool["input"]["properties"][field]["const"]
                 _require(type(pinned) is str and pinned and rule == {"type": "string", "const": pinned})
@@ -804,6 +808,10 @@ class ReceiptTests(unittest.TestCase):
         self.denied()
 
     def test_bound_actions(self):
+        from itertools import product
+        import re
+        import tomllib
+
         name = "v1-001-1.request.json"
         request = json.loads((self.folder / name).read_bytes())
         context = json.loads(request["messages"][1]["content"])
@@ -811,13 +819,41 @@ class ReceiptTests(unittest.TestCase):
         inputs = ["size", "uses"]
         spec = dict(type="object", additionalProperties=False, required=inputs,
                     properties={k: dict(type="string") for k in inputs})
-        spec["properties"]["size"]["pattern"] = "^[1-9][0-9]{0,3}GB$"
-        context["permitted"].append(dict(action="plan_set", input=spec))
+        context["permitted"].append(dict(action="plan_set", input=deepcopy(spec)))
+        catalog = Path(__file__).resolve().parents[2] / "data/models.toml"
+        goals = sorted(tomllib.loads(catalog.read_text(encoding="utf-8"))["uses"])
+        self.assertEqual(goals, ["coding", "small-laptop", "translation", "vision", "writing"])
+        group = "(" + "|".join(goals) + ")"
+        size = re.compile("^([1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-6])GB$")
+        uses = re.compile(f"^{group}(,{group}){{0,{len(goals)-1}}}$")
+        spec["properties"]["size"]["pattern"] = size.pattern
+        spec["properties"]["uses"]["pattern"] = uses.pattern
+        for capacity in range(10000):
+            self.assertEqual(bool(size.fullmatch(f"{capacity}GB")), 1 <= capacity <= 4096)
+        for bad in ("", "10000GB", "01GB", "1 GB", "1.5GB", "1GiB", "24gb", "1GB\n"):
+            self.assertIsNone(size.fullmatch(bad))
+        for length in range(1, len(goals) + 1):
+            for combination in product(goals, repeat=length):
+                self.assertIsNotNone(uses.fullmatch(",".join(combination)))
+        for bad in ("", "coding,", "coding,,writing", "coding, writing", "code", "laptop",
+                    "coding,execute", ",".join(goals + ["vision"])):
+            self.assertIsNone(uses.fullmatch(bad))
         choices.append(dict(type="object", additionalProperties=False, required=["action", "input"],
                             properties=dict(action=dict(type="string", const="plan_set"), input=spec)))
         request["messages"][1]["content"] = json.dumps(context)
         self.write(name, request)
         self.assertEqual(audit(self.folder, self.tag), 105)
+        for field, pattern in (("size", "^[1-9][0-9]{0,3}GB$"), ("size", "^.*$"),
+                               ("uses", uses.pattern.replace("coding", "coding|execute")),
+                               ("uses", uses.pattern.replace("{0,4}", "{0,5}")), ("uses", None)):
+            tampered = deepcopy(choices)
+            rule = tampered[-1]["properties"]["input"]["properties"][field]
+            if pattern is None:
+                del rule["pattern"]
+            else:
+                rule["pattern"] = pattern
+            self.write(name, dict(request, format={"anyOf": tampered}))
+            self.denied()
         swapped = deepcopy(choices)
         first, second = (option["properties"] for option in swapped[2:])
         first["input"], second["input"] = second["input"], first["input"]

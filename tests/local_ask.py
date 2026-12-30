@@ -108,6 +108,13 @@ def trial(root,provider,port,inventory,chat):
                 self.send({"data":"x"*66000})
                 return
             reply={"answer":"o\u061c\u200ek\u001b\u202e\u2028\u2029"}
+            if mode == "invented-capacity":
+                if ctx["observations"]:
+                    assert ctx["observations"] == [{"error": "INVALID_RESPONSE"}]
+                    reply = {"question": "How much space is available?"}
+                else:
+                    assert "plan_set" in [tool["action"] for tool in ctx["permitted"]]
+                    reply = {"action": "plan_set", "input": {"size": "64GB", "uses": "coding"}}
             if mode == "rejected-target":
                 assert "private-rejected-target" not in json.dumps(doc)
                 if ctx["observations"]:
@@ -274,6 +281,9 @@ def trial(root,provider,port,inventory,chat):
         mode="malformed-reply"
         assert run()["reply"]=={"answer":"ok"}
         assert [r[0] for r in requests]==[inventory,chat,inventory]*2
+        mode = "invented-capacity"
+        assert run("--allow-inventory")["reply"] == {"question": "How much space is available?"}
+        assert [r[0] for r in requests] == [inventory, chat, inventory] * 2
         if provider=="ollama":
             mode = "rejected-target"
             assert run("--allow-inventory")["reply"] == {"question": "Which model?"}
