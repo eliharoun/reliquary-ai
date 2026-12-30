@@ -689,6 +689,13 @@ display controls in model output before rendering or reusing the text.
 
 Accept a nonblank prompt of at most 8,192 UTF-8 bytes. Permit tab and line feed but reject other controls. Limit the session to one hour, 16 turns and at most 512 KiB of serialized previous turns before submitting another message. Display only bounded plain text through ordered WebKit callbacks. Never save drafts or transcripts. The local service may retain or forward messages.
 
+Closing or stopping an Ollama chat clears the draft and transcript immediately.
+After any outstanding turn and interrupt settle, send one cancellation without
+replaying a turn ticket. Require exactly `{"result":null}` from the worker.
+If that acknowledgement is missing, mixed or malformed, show an unconfirmed
+shutdown warning even when the user requested a close. Cancellation does
+not unload the provider or erase messages it already received.
+
 After a completed reply the Mac window can end the idle conversation and offer a fresh chat review. Both this option and memory management consume the last chat ticket and discard the draft, turns and gateway. Recheck local evidence before returning a new review. Never forward a prompt, draft or approval to the new conversation. Require fresh address confirmation and recheck the loaded model before accepting another prompt. A new review requests no change to model residency.
 
 With both tested Ollama executables present and port 11434 unused, run `python3 -B tests/gallery_chat.py` against the ordinary HTTPS gallery worker. Run `python3 -B tests/gallery-smoke.py target/chat-trial --chat-only` with a new output directory for the focused native window test, or set `RLQ_CHAT_SMOKE=1` to include it in the full window suite. Both use test-owned listeners and synthetic replies. Neither qualifies actual generation.

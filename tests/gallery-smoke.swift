@@ -1,5 +1,6 @@
 // Compiled only by gallery-smoke.py with an isolated profile and fixtures.
 var observedOperations = [String]()
+var lostChatAcknowledgement = false
 // Only these independent public pins can enable native import in the trial.
 let trialImports: [String: (digest: String, bytes: Int)] = [
   "--ollama-qwen-import": ("74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db", 491400032),
@@ -1760,8 +1761,14 @@ func smoke(_ host: Host) {
       await start()
       enter('.ollamaPrompt','draft never submitted')
       const draft=one('.ollamaPrompt')
+      const draftLog=one('.ollamaTranscript')
+      click('.ollamaClose')
+      await wait(()=>one('dialog[open] .ollamaChatUncertain')&&one('.ollamaClose'))
+      if(draft.value||draftLog.textContent||one('.ollamaPrompt,.ollamaTranscript,.ollamaChatEnded')||
+         one('dialog').textContent.includes('draft never submitted')||
+         !one('.ollamaChatUncertain').getClientRects().length)
+        throw Error('unconfirmed cancellation hid the warning or retained chat text')
       await closeChat()
-      if(draft.value)throw Error('draft not cleared')
       await openForm()
       await start()
       if(one('.ollamaEndMemory').hidden)throw Error('idle chat cannot end before first turn')
@@ -1793,12 +1800,13 @@ func smoke(_ host: Host) {
       if(!one('.ollamaEndMemory').hidden)throw Error('cannot manage memory during stalled turn')
       click('.ollamaStop')
       await wait(()=>one('.ollamaChatEnded'),100)
+      if(one('.ollamaChatUncertain'))throw Error('confirmed stop was reported as uncertain')
       if(transcript.textContent||one('.ollamaPrompt'))throw Error('stopped conversation retained turns')
       await closeChat()
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 4,
+        guard host.process.terminationStatus == 0, picks == 4, lostChatAcknowledgement,
           observedOperations == ["list", "discoverfolder", "providercheck", "providerloaded", "cancel",
             "discoverfolder", "providercheck", "providerloaded", "ollamachat", "cancel",
             "discoverfolder", "providercheck", "ollamachat", "ollamaend", "cancel",

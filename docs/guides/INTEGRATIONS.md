@@ -290,6 +290,8 @@ and earlier turns even when Reliquary AI history is off. The [Qwen walkthrough](
 
 The Mac app keeps this conversation in memory only, even if history is enabled. Sessions last up to an hour or 16 turns. Each message can use up to 8,192 UTF-8 bytes. A long conversation can reach the size limit sooner. If the session expires or the model changes, compare it again before reconnecting. Clearing the window cannot remove data already sent to Ollama.
 
+If you see a warning that Reliquary AI couldn't confirm the session ended, quit and reopen the app before starting another chat. Check Ollama separately if you also want to unload the model.
+
 If you don’t see **Chat with Ollama**, confirm you have the tested Apple silicon build, offline mode is off and you selected a matching Reliquary AI import. If the connection fails, check that the models root is private to your user, the drive is connected and the tag and loaded context still match. Starting chat does not start Ollama or load the model.
 
 ### Chat in a terminal or browser

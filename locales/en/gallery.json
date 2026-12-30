@@ -1251,6 +1251,7 @@
   "ollamaTurns": "{turn} of 16 turns",
   "ollamaLimit": "16 turns complete",
   "ollamaStopped": "Chat stopped. The conversation has been cleared from this window.",
+  "ollamaChatUncertain": "This window was cleared, but the app couldn’t confirm that the chat session ended. Quit and reopen Reliquary AI before starting another chat. Ollama may still have the model loaded.",
   "ollamaExpired": "The session ended and this window was cleared. Compare the model again to start a new chat.",
   "ollamaChatFailed": "Chat ended and this window was cleared. Check the drive, loaded model and context. If Ollama changed, repeat the file comparison and start a new chat.",
   "runSubmit": "Check this model",

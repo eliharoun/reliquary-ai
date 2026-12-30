@@ -55,6 +55,17 @@ export function vaultSessionMatches(data, fields, seen) {
   return ollamaSessionMatches(session, fields, seen)
 }
 
+// A resolved bridge promise can still contain a worker error. Cancel drops
+// the worker's conversation without a ticket, even after a turn rotated it.
+export async function retireOllamaChat(post) {
+  try {
+    const receipt = await post({op:'cancel'})
+    return receipt?.result === null && Object.keys(receipt).length === 1 && Object.hasOwn(receipt,'result')
+  } catch {
+    return false
+  }
+}
+
 // An interrupted turn can race a ticket rotation. Retire the session without
 // replaying that ticket, and only claim success on a positive vaultend receipt.
 export async function retireVaultChat(post, {drive, model}, id) {
@@ -614,17 +625,15 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
       }
       return sheet(title, el('p', stopped ? 'vaultChatEnded' : 'error vaultChatUncertain', ending), actions(close()))
     }
-    try {
-      await bridge.postMessage({op:'cancel'})
-    } catch {
-      ending = w.ollamaChatFailed
-    }
+    const cleared = await retireOllamaChat(message => bridge.postMessage(message))
     currentChat = null
     busy = false
-    if (closing) {
+    if (closing && cleared) {
       dialog.replaceChildren()
       return dismiss()
     }
-    sheet(w.ollamaChatTitle, el('p', 'ollamaChatEnded', ending), actions(button(w.close, dismiss, 'ollamaClose')))
+    const notice = cleared ? el('p', 'ollamaChatEnded', ending) :
+      el('p', 'error ollamaChatUncertain', w.ollamaChatUncertain)
+    sheet(w.ollamaChatTitle, notice, actions(button(w.close, dismiss, 'ollamaClose')))
   }
 }

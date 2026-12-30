@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Show an unconfirmed shutdown when Ollama chat cancellation loses its receipt · 30 December 2026
+
+D805 The native test substituted an error after the real worker acknowledged one idle cancellation. The warning remained visible with no transcript or draft. A stalled turn then stopped normally. Worker cancellation, replay refusal, native comparison and import, 117 Node tests, locked HTTPS build, workspace 760 passed and 74 ignored, format, Clippy, schema, language, policy, deny and diff passed. Synthetic service only. Hardware and gates pending.
+
 ## 2.7 • Retire Ollama browser and terminal sessions on observed store changes · 30 December 2026
 
 D804 The synthetic moved-store case reproduced a post-change metadata lookup before the fix. Movement, permission loss, interrupted reply, restored store refusal, terminal and browser save controls passed afterwards. The initial Chrome run stopped on unavailable Playwright module resolution. Retried with the installed module path. Signed Ollama 0.35.1 and generated two-layer test weights passed disposable Chrome invalid draft, two history modes, approved save, reset, closure, CLI, Ask, native gallery and unload checks. Source and executable unchanged. Workspace 760 passed and 74 ignored. Locked builds, Clippy, format, language, policy, schema, deny and diff passed. Bundled execution, hardware and gates remain pending.

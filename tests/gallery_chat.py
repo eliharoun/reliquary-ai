@@ -206,6 +206,8 @@ def exercise(root):
                 assert not parts
                 return
             assert "result" in reply, (op, reply.get("error"))
+            if op == "cancel":
+                assert reply == {"result": None}
             if post:
                 assert "".join(parts) == ANSWER
             return reply["result"]

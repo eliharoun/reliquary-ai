@@ -1882,7 +1882,7 @@ test('private cache review binds the original, target, signer, action and destin
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
-  ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat} from '../desktop/ollama-chat.mjs'
+  ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireOllamaChat} from '../desktop/ollama-chat.mjs'
 
 test('private vault chat accepts only fresh offline runtime tickets and bounded prompts', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234', model = drive.replace('1234','aaaa')
@@ -1923,6 +1923,24 @@ test('vault shutdown requires a positive receipt and interrupt never reuses a sp
   sent.length = 0
   assert.ok(!await retireVaultChat(async m => { sent.push(m); return {result:true} },fields,null))
   assert.deepEqual(sent,[cancel])
+})
+
+test('Ollama shutdown sends one cancel and requires an exact null acknowledgement', async () => {
+  async function check(reply, expected) {
+    const sent = []
+    const result = await retireOllamaChat(message => {
+      sent.push(message)
+      return reply()
+    })
+    assert.deepEqual(sent, [{op:'cancel'}])
+    assert.equal(result, expected)
+  }
+  await check(async () => ({result:null}), true)
+  for (const bad of [null, undefined, {}, [null], {result:undefined}, {result:false}, {result:true},
+    {result:0}, {result:'null'}, {error:'busy'}, {result:null,error:'busy'}, {result:null,extra:null}])
+    await check(async () => bad, false)
+  await check(() => { throw Error('bridge unavailable') }, false)
+  await check(async () => { throw Error('worker disconnected') }, false)
 })
 
 test('Ask requires scope-specific approval and a bounded single-line question', () => {

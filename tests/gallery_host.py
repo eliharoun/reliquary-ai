@@ -79,6 +79,20 @@ def compile_host(root, env):
         interrupt = '      stop == ["op": "interrupt"], process.isRunning\n    {'
         assert host.count(interrupt) == 1
         host = host.replace(interrupt, interrupt + '\n      observedOperations.append("interrupt")')
+        # Drop only the first idle chat's successful acknowledgement, after
+        # the real worker has already consumed the cancellation and replied.
+        dispatch_reply = '                if let sizingRequest, response["error"] == nil {'
+        assert host.count(dispatch_reply) == 1
+        host = host.replace(dispatch_reply, '''
+                if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-chat",
+                  op == "cancel", observedOperations.suffix(2).elementsEqual(["ollamachat", "cancel"]),
+                  !lostChatAcknowledgement {
+                  guard response.count == 1, response["result"] is NSNull else { exit(10) }
+                  lostChatAcknowledgement = true
+                  replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                  return
+                }
+''' + dispatch_reply)
     if "RLQ_FIXTURE_PORT" in env:
         host = host.replace("target/debug/examples/gallery", "target/fixture-gallery")
     elif "RLQ_SMOKE_BUNDLE" in env:
