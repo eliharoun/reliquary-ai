@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.8 • Distinguish donor replacement failures from fixture setup errors · 29 December 2026
+
+D722 Focused donor checks passed twice on macOS including RUNNER_TEMP set to /private/tmp. Pinned Windows cross-Clippy and diff checks passed. The Windows failure cause and native rerun remain unconfirmed. No reader behavior changed.
+
 ## 1.4 • Compare complete Windows trial descriptors using the native renderer · 29 December 2026
 
 D721 Updated disposable trial checks after Windows permission refusals on b33508d. Portable tests, isolated promotion checks, pinned workspace Windows cross-Clippy, formatting, policy and diff checks passed. Rust 1.100.1 reported existing workspace lints outside its isolated promotion scope. Native Windows results pending.

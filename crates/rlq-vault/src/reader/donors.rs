@@ -167,18 +167,23 @@ fn verify_group(
 
 #[test]
 fn donor_review_rechecks_all_named_inputs() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    use std::fs;
-    let base = std::env::temp_dir();
+    use std::{fs, path::PathBuf};
+    // Like the standalone reader fixtures, prefer the runner's long path.
+    // Windows TEMP can contain short aliases that exact-name checks reject.
+    let base = std::env::var_os("RUNNER_TEMP")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
     #[cfg(unix)]
     let base = base.canonicalize()?;
     let root = base.join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&root)?;
     let source = root.join("primary");
     let donor = root.join("donor");
     let proof = root.join("proof");
     let raw: serde_json::Value =
         serde_json::from_str(include_str!("../../../../tests/contracts/recovery-v1.json"))?;
     let field = |name: &str| raw.get(name).and_then(|v| v.as_str()).ok_or("fixture");
-    fs::create_dir_all(&proof)?;
+    fs::create_dir(&proof)?;
     for name in [
         "identity.json",
         "model.json",
@@ -207,28 +212,32 @@ fn donor_review_rechecks_all_named_inputs() -> std::result::Result<(), Box<dyn s
         }
     }
     let digest = records::digest(field("identity.json")?.as_bytes());
+    let intact = || verify_with_donors(&source, &proof, &digest, &[&donor]);
+    assert!(intact()?.2.is_empty());
     for file in [
         source.join("files/payload"),
         donor.join("files/payload"),
         donor.join("repair/model.json.copy"),
         proof.join("identity.json"),
     ] {
-        let mut reached = false;
+        let member = file.strip_prefix(&root)?;
+        let mut replaced = false;
         let result = verify_group(&source, &proof, &digest, &[&donor], || {
-            reached = true;
             let old = root.join("previous");
             fs::rename(&file, &old)?;
             fs::copy(&old, &file)?;
+            replaced = true;
             Ok(())
         });
-        assert!(reached && result.is_err());
+        assert!(
+            replaced,
+            "replacement did not complete for {member:?}: {:?}",
+            result.as_ref().err()
+        );
+        assert!(result.is_err(), "accepted replaced {member:?}");
         fs::remove_file(root.join("previous"))?;
     }
-    assert!(
-        verify_with_donors(&source, &proof, &digest, &[&donor])?
-            .2
-            .is_empty()
-    );
+    assert!(intact()?.2.is_empty());
     fs::remove_dir_all(root)?;
     Ok(())
 }
