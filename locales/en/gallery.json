@@ -1032,6 +1032,8 @@
   "providerEstimate": "Estimate space",
   "providerCompare": "Compare with an existing model",
   "providerLibrary": "Search this app’s local model library or choose its library folder. Select a model to check its weight file against the saved SHA-256.",
+  "providerQuickVerify": "Find and verify my Ollama copy…",
+  "providerQuickScope": "Choose your Ollama models folder. If one Reliquary AI import looks like a match, we’ll check its actual weights. Otherwise you can choose a copy. No app contact or model loading.",
   "providerHints": "Find likely copies of this model",
   "providerHintScope": "Compare the listed size and fingerprint in up to 256 local Reliquary AI imports. No prompts or network requests.",
   "providerHint": "Possible copy · Select to verify",

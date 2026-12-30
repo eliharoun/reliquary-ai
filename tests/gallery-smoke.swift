@@ -1463,7 +1463,16 @@ func smoke(_ host: Host) {
         confirm('LOAD')
         confirm('UNLOAD')
         click('.ollamaMemoryCancel')
-        await review(publicModel)
+        if(inventoryTrial){
+          await wait(()=>one('.providerQuickVerify'),deadline)
+          if(one('.providerTokens').value!==tokens)throw Error('lost inventory context')
+          click('.providerQuickVerify')
+          await wait(()=>one('.providerResults'),deadline)
+          if(!one('.providerMatch')||!one('.ollamaMemoryManage')||one('.ollamaMemoryReview,.ollamaAskReview'))
+            throw Error('quick verification did not stop for separate approval')
+          click('.ollamaMemoryManage')
+          await checkMemory()
+        }else await review(publicModel)
       }
       confirm('LOAD')
       await expectResult(true)
@@ -1655,7 +1664,7 @@ func smoke(_ host: Host) {
         let lookup = publicModel ? ["discoverfolder", "ollamahints", "providercheck"] : ["discoverfolder", "providercheck"]
         let selection = importing
           ? ["providercheck", "ollamafolder", "ollamaimport", "approve", "providercheck"]
-          : lookup + ["cancel"] + (publicModel ? ["providercheck"] : []) + lookup
+          : lookup + ["cancel"] + (publicModel && !inventoryTrial ? ["providercheck"] : []) + lookup
         let turn = ["ollamachat", "ollamaturn", "ollamaend"]
         let chats = inventoryTrial ? [] : (restartTest ? turn + turn : turn)
         let asks = askQwen35 ? ["ollamaask"] : (publicModel && !inventoryTrial ? [] : ["ollamaask", "ollamaask"])
@@ -1994,6 +2003,33 @@ func smoke(_ host: Host) {
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--provider-search" {
     guard ProcessInfo.processInfo.environment["RELIQUARY_OFFLINE"] == "1" else { exit(10) }
+    let expected = CommandLine.arguments[5]
+    if ["partial", "ambiguous"].contains(expected) {
+      check("""
+        await wait(()=>one('.tile'))
+        const tile=Array.from(document.querySelectorAll('.tile')).find(t=>t.dataset.id===modelID)
+        tile.querySelector('.cover').click()
+        click('.providerCheck')
+        await wait(()=>one('.providerQuickVerify'))
+        click('.providerQuickVerify')
+        await wait(()=>one('.providerHint'))
+        if(document.querySelectorAll('.providerCandidate').length!==2||
+           document.querySelectorAll('.providerHint').length!==count||
+           one('.providerResults,.providerMatch,.ollamaChat,.ollamaMemoryManage'))
+          throw Error('incomplete or ambiguous search did not preserve manual selection')
+        click('dialog .actions button')
+        await wait(()=>!one('dialog').open)
+        """, arguments: ["modelID": CommandLine.arguments[4], "count": expected == "partial" ? 1 : 2]) {
+          try? host.input.fileHandleForWriting.close()
+          host.process.waitUntilExit()
+          guard host.process.terminationStatus == 0, picks == 1,
+            observedOperations == ["list", "discoverfolder", "ollamahints"]
+          else { print(observedOperations); exit(10) }
+          print("Manual selection required for \(expected) Ollama search")
+          exit(0)
+      }
+      return
+    }
     check("""
       await wait(()=>one('.tile'))
       const tiles=Array.from(document.querySelectorAll('.tile')).filter(tile=>tile.dataset.id===modelID)
@@ -2002,13 +2038,35 @@ func smoke(_ host: Host) {
       click('.providerCheck')
       await wait(()=>one('.providerEngine'))
       if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
+      const name=tag.split(':')[0]
+      const path='manifests/registry.ollama.ai/'+name+'/latest'
+      const quickVisible=()=>!!one('.providerQuickVerify')?.getClientRects().length
+      const chooseEngine=value=>{
+        const field=one('.providerEngine')
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+        field.dispatchEvent(new Event('change'))
+      }
+      if(!quickVisible())throw Error('missing Ollama copy verification')
+      chooseEngine('lmstudio')
+      if(quickVisible())throw Error('Ollama shortcut visible for LM Studio')
+      chooseEngine('ollama')
+      if(!quickVisible())throw Error('Ollama shortcut not restored')
       one('.providerTokens').value='512'
       one('.providerTokens').dispatchEvent(new Event('input'))
+      click('.providerQuickVerify')
+      await wait(()=>one('.providerResults'))
+      const quick=one('.providerResults').textContent
+      if(!one('.providerMatch')||!quick.includes(modelID)||!quick.includes(storePath)||!quick.includes(path)||
+        one('.providerLoaded,.ollamaImport,.ollamaChat,.ollamaMemoryManage,.ollamaAsk,.lmstudioAsk'))
+        throw Error('incorrect offline verification of the sole matching import')
+      click('.providerAdjust')
+      await wait(()=>one('.providerFolder'))
+      if(!quickVisible()||one('.providerEngine').value!=='ollama'||one('.providerTokens').value!=='512')
+        throw Error('lost provider settings after quick verification')
       click('.providerFolder')
       const candidates=()=>Array.from(document.querySelectorAll('.providerCandidate'))
       await wait(()=>one('.providerSearch')&&candidates().length===2)
-      const name=tag.split(':')[0]
-      const path='manifests/registry.ollama.ai/'+name+'/latest'
       if(candidates()[0].textContent.includes(name)||!candidates()[1].textContent.includes(name))
         throw Error('matching provider must be the second candidate')
       if(one('.providerHint'))throw Error('provider hint shown before request')
@@ -2069,8 +2127,9 @@ func smoke(_ host: Host) {
                        "storePath": CommandLine.arguments[3]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 2,
-          observedOperations == ["list", "discoverfolder", "ollamahints", "providercheck", "discoverfolder", "import", "cancel"]
+        guard host.process.terminationStatus == 0, picks == 3,
+          observedOperations == ["list", "discoverfolder", "ollamahints", "providercheck",
+            "discoverfolder", "ollamahints", "providercheck", "discoverfolder", "import", "cancel"]
         else { print(observedOperations); exit(10) }
         print("Offline provider search retained the selected manifest and original index")
         exit(0)
@@ -4689,7 +4748,7 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--provider-search" {
-    guard picks <= 2 else { return nil }
+    guard picks <= 3 else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {

@@ -606,6 +606,18 @@ export function providerHintOrder(reply, fields, candidates) {
   return [...suggested, ...Array.from(candidates.keys()).filter(i => !suggested.has(i))]
 }
 
+// The index is only a request for a full local comparison. A receipt never
+// establishes that the provider still has the same bytes.
+export function providerHintSelection(reply, fields, {candidates, unavailable}) {
+  if (fields.engine !== 'ollama' || fields.mode !== 'copy' || fields.index !== undefined ||
+      !Array.isArray(unavailable) || unavailable.length || !Array.isArray(candidates) ||
+      !candidates[0]?.folder || !candidates.every(row => row?.source === 'ollama' &&
+        row.verified === false && row.folder === candidates[0].folder) ||
+      !providerHintOrder(reply, fields, candidates) || reply.partial || reply.indices.length !== 1)
+    return null
+  return String(reply.indices[0])
+}
+
 export function localLibraryPage(candidates, query, page = 0, order = null) {
   const term = query.trim().normalize('NFC').toLowerCase()
   const name = term.replace(/:latest$/, '')

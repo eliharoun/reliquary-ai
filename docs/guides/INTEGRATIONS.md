@@ -74,11 +74,13 @@ Use a confirmed model with one GGUF weight file that fits this computer. If you 
 2. Choose the app and, optionally, a context length. For LM Studio, choose **Copy to this Mac** or **Use the connected drive**.
 3. Choose **Estimate space** to check storage without searching the library. To compare existing files instead, choose **Find models** for the standard library or **Choose folder** for a custom location. Search by model or folder and select the entry to compare.
 
-**Already imported into Ollama?** Choose **Find likely copies of this model** to bring possible copies to the top. This option appears when the library contains a Reliquary AI tag. If you kept the receipt, you can also paste the full tag with or without `:latest`.
+**Already imported into Ollama?** Choose **Find and verify my Ollama copy…** and select the models folder containing `manifests` and `blobs`. If the search completes and finds one likely copy, Reliquary AI checks its weights against the vault. With multiple possible copies, no match or an incomplete search, choose an entry yourself. Verification works offline and leaves Ollama’s memory unchanged.
+
+To choose manually from the start, use **Find models** or **Choose folder**, then **Find likely copies of this model** to bring possible copies to the top. This option appears when the library contains a Reliquary AI tag. If you kept the receipt, you can also paste the full tag with or without `:latest`.
 
 The lookup compares the size and SHA-256 listed in up to 256 local Reliquary AI manifests. It skips unreadable manifests and those larger than 64 KiB. A **Possible copy** label is only a suggestion. Select an entry to check the actual files. If the search is incomplete, the other entries remain available for manual selection.
 
-For Ollama, choose the models folder containing `manifests` and `blobs`. For LM Studio, choose the library root above `publisher/model`. For example, if your file is `Models/Publisher/Model/model.gguf`, pick `Models`. If you move the library, scan it again.
+For LM Studio, choose the library root above `publisher/model`. For example, if your file is `Models/Publisher/Model/model.gguf`, pick `Models`. If you move the library, scan it again.
 
 **A match means the selected weights have the same SHA-256.** The app checks the files offline. It cannot tell whether that model is loaded or whether chat works. A mismatch leaves both copies intact. The connected-drive estimate assumes you keep the vault attached when a separate copy is absent. This check creates no links, imports no files and sends no prompts.
 

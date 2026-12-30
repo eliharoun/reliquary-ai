@@ -67,6 +67,11 @@ function providerForm(model, bound = null) {
   tokens.step = '1'
   tokens.placeholder = w.autoContext
   if (bound) tokens.value = String(bound.context)
+  const quick = button(w.providerQuickVerify, () => {
+    if (quick.isConnected && dialog.open && !busy && !reviewing && engine.value === 'ollama')
+      return start('verify')
+  }, 'providerQuickVerify')
+  const shortcut = el('div', 'workItem', quick, el('p', 'muted', w.providerQuickScope))
   const error = el('p', 'error providerError')
   error.role = 'alert'
   function refresh() {
@@ -75,6 +80,7 @@ function providerForm(model, bound = null) {
     connected.disabled = mode.disabled = engine.value !== 'lmstudio'
     if (connected.disabled) mode.value = 'copy'
     hint.hidden = mode.value !== 'connected'
+    shortcut.hidden = engine.value !== 'ollama'
   }
   engine.onchange = mode.onchange = tokens.oninput = refresh
   refresh()
@@ -83,7 +89,7 @@ function providerForm(model, bound = null) {
   const show = () => sheet(w.providerCheck, modelInfo(model), el('p', '', w.providerScope),
     el('label', '', w.providerEngine, engine), el('label', '', w.providerMode, mode), hint,
     el('label', '', w.fitContext, tokens), error, actions(close(), estimate),
-    el('h3', '', w.providerCompare), el('p', 'muted', w.providerLibrary),
+    el('h3', '', w.providerCompare), shortcut, el('p', 'muted', w.providerLibrary),
     actions(button(w.scanLocal, () => start('local'), 'providerLocal'),
       button(w.customRoot, () => start('folder'), 'providerFolder')))
   function invalid(text) {
@@ -107,9 +113,9 @@ function providerForm(model, bound = null) {
     const fields = {drive:drive.id, model:model.id, engine:engine.value, mode:mode.value}
     if (tokens.value) fields.context = String(tokens.valueAsNumber)
     if (action === 'estimate') return check(fields)
-    return discover(fields, action === 'folder')
+    return discover(fields, action === 'folder' || action === 'verify', null, action === 'verify')
   }
-  async function discover(fields, custom, estimate = null) {
+  async function discover(fields, custom, estimate = null, verify = false) {
     if (busy || reviewing || active !== drive) return
     if (custom && !(await request('choose', {}, null))) return
     if (active !== drive) return problem('PLAN_CHANGED')
@@ -121,12 +127,16 @@ function providerForm(model, bound = null) {
           ? typeof c.item === 'string' && c.item : c.item === null))) return problem('CHECK_INCOMPLETE')
     const hasModels = data.candidates.length > 0
     const canSuggest = fields.engine === 'ollama' && data.candidates.some(receiptTag)
-    const suggest = async () => {
+    const suggest = async (compare = false) => {
       if (busy || active !== drive) return
       const reply = await request('ollamahints', {drive:drive.id, model:model.id}, w.scanning, failed)
       if (!reply) return
       const order = providerHintOrder(reply,fields,data.candidates)
       if (active !== drive || !order) return problem('CHECK_INCOMPLETE')
+      if (compare === true) {
+        const index = providerHintSelection(reply, fields, data)
+        if (index !== null) return check({...fields, index}, data.candidates[index], estimate)
+      }
       display({order,indices:new Set(reply.indices),partial:reply.partial})
     }
     function display(hints = null) {
@@ -134,7 +144,7 @@ function providerForm(model, bound = null) {
         ? el('div', '', el('p', '', hints.indices.size
             ? format('providerHintCount',{count:hints.indices.size}) : w.providerHintNone),
           hints.partial ? el('p', 'muted', w.providerHintPartial) : null)
-        : el('div', '', button(w.providerHints, suggest, 'providerHints link'),
+        : el('div', '', button(w.providerHints, () => suggest(), 'providerHints link'),
           el('p', 'muted', w.providerHintScope))
       sheet(w[fields.engine], el('p', '', hasModels ? w.providerSelect :
         data.unavailable.length && !custom ? w.providerUnavailable : w.noCandidates),
@@ -144,6 +154,7 @@ function providerForm(model, bound = null) {
         actions(close(), button(w.adjust, show, 'providerAdjust'),
           button(w.customRoot, () => discover(fields, true, estimate), 'providerFolder')))
     }
+    if (verify && canSuggest) return suggest(true)
     display()
   }
   async function check(fields, candidate, estimate = null) {

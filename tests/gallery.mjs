@@ -3095,7 +3095,7 @@ test('small chat cards select only the exact file from the tested revision', () 
   }
 })
 
-import { providerHintOrder } from '../desktop/library.mjs'
+import { providerHintOrder, providerHintSelection } from '../desktop/library.mjs'
 
 test('provider hints promote exact unverified receipt rows without replacing worker indices', () => {
   const prefix = 'manifests/registry.ollama.ai/reliquary/'
@@ -3120,4 +3120,25 @@ test('provider hints promote exact unverified receipt rows without replacing wor
     const changed = rows.with(2,{...rows[2],...patch})
     assert.equal(providerHintOrder(reply,fields,changed),null)
   }
+})
+
+
+test('a requested Ollama comparison needs a single complete receipt hint and preserves the worker index', () => {
+  const fields = {drive:evidenceVault, model:evidencePin.model, engine:'ollama', mode:'copy'}
+  const rows = [evidenceVault,evidencePin.model].map(id => ({
+    source:'ollama', folder:'/models', verified:false, item:'manifests/registry.ollama.ai/reliquary/'+id+'/latest'
+  }))
+  const data = {candidates:rows, unavailable:[]}
+  const hint = {drive:fields.drive, model:fields.model, count:2, indices:[1], partial:false}
+  const select = (patch={}, library=data, request=fields) =>
+    providerHintSelection({...hint,...patch}, request, library)
+  assert.equal(select(), '1')
+  assert.equal(select({indices:[0]}), '0')
+  for (const patch of [{partial:true},{indices:[]},{indices:[0,1]},{indices:[1,1]},{indices:[2]},
+    {count:1},{model:evidenceVault},{drive:evidencePin.model}]) assert.equal(select(patch), null)
+  assert.equal(select({}, {...data,unavailable:['unreadable']}), null)
+  for (const patch of [{mode:'connected'}, {engine:'lmstudio'}, {index:'0'}])
+    assert.equal(select({},data,{...fields,...patch}),null)
+  for (const patch of [{source:'lmstudio'},{folder:'/other'},{verified:true},{item:'unrecognized'}])
+    assert.equal(select({}, {...data,candidates:[rows[0],{...rows[1],...patch}]}),null)
 })

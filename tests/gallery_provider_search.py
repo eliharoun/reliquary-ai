@@ -29,10 +29,21 @@ def exercise(root):
     def snapshot():
         return {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in fixture.rglob("*")}
 
-    before = snapshot()
-    subprocess.run([root / "preview", root, "--provider-search", store, model, target["name"]],
-                   env=environment(fixture), stdin=subprocess.DEVNULL, check=True, timeout=90)
-    assert snapshot() == before
+    def check(expected):
+        before = snapshot()
+        subprocess.run([root / "preview", root, "--provider-search", store, model, expected],
+                       env=environment(fixture), stdin=subprocess.DEVNULL, check=True, timeout=90)
+        assert snapshot() == before
+
+    check(target["name"])
+    # Two claims to the same blob require selection. A damaged second
+    # manifest must not turn the remaining hint into an automatic choice.
+    other = store / "manifests/registry.ollama.ai/reliquary/0193a000-1111-7000-8000-1111ccdd1234/latest"
+    candidate = store / "manifests/registry.ollama.ai" / target["name"].removesuffix(":latest") / "latest"
+    other.write_bytes(candidate.read_bytes())
+    check("ambiguous")
+    other.write_bytes(b"{}")
+    check("partial")
 
 
 if __name__ == "__main__":

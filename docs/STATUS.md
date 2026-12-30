@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Find and verify a single existing Ollama copy from the Mac gallery · 30 December 2026
+
+D784 Initial gallery regression failed before implementation. All 111 gallery tests and native single, ambiguous and partial searches passed offline. A fresh disposable Qwen3.5 2B gallery download matched the independent weight hash. Signed isolated Ollama import, shortcut verification with fresh consent, native and CLI answers, private browser reset, scoped Ask, two fresh chats, unload and unchanged snapshots passed. No history and temporary files removed. Workspace 738 passed, 73 ignored. Format, Clippy, policy, language, schema, dependency and diff passed. Separately run 52771586828 confirmed matching UID mapping refusals on both Ubuntu 26.04 architectures. Namespace qualification remains blocked. The Mac strict Security framework probe returned -67061 under confinement with no nested error. Production runtime approval and gates remain pending.
+
 ## 2.5 • Require a matching private worker refusal on hosts denying UID mapping · 30 December 2026
 
 D783 Run 52770169614 reported uid_map EPERM on both Ubuntu 26.04 architectures. Both 24.04 baseline jobs passed without namespace coverage. Two new tests failed before implementation. Ten portable namespace tests and four Landlock tests passed. Shared D782 workspace and static checks passed. Native denial confirmation and successful namespace qualification are separate pending results.
