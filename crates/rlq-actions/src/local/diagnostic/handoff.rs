@@ -788,7 +788,13 @@ pub fn diagnostic_worker(desktop: bool) -> u8 {
     }
 }
 
-#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[cfg(all(
+    test,
+    any(
+        target_arch = "aarch64",
+        all(target_os = "linux", target_arch = "x86_64")
+    )
+))]
 pub(super) fn exercise(local: &Directory, original: &Consent, mut second: Consent) -> Result<()> {
     let p = &original.plan;
     second.match_original(&p.plan_id, p.created_at, &p.plan_hash)?;
@@ -799,11 +805,14 @@ pub(super) fn exercise(local: &Directory, original: &Consent, mut second: Consen
     let expected = local.identity_key(false)?.public_key();
     local.verify_diagnostic(&expected, &bound, &proof)?;
     for different in [
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         Purpose::Conversion.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Serving.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Relay.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Chat.binding(5, 6, &nonce, hash, "first")?,
-        #[cfg(feature = "https")]
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        Purpose::DesktopComparison.binding(5, 6, &nonce, hash, "first")?,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
         Purpose::DesktopChat.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Comparison.binding(5, 6, &nonce, hash, "first")?,
         Purpose::Diagnostic.binding(4, 6, &nonce, hash, "first")?,

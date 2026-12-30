@@ -230,7 +230,6 @@ jobs:
           python3 -B tests/provider_review.py --split
           python3 -B tests/provider_review.py --read-sample
           if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]; then
-            python3 -B tests/compare_execution.py
             RLQ_QUANTIZER_STAGE=1 RLQ_GALLERY_SHRINK=1 python3 -B tests/provider_review.py --runtime-selection
           fi
           python3 -B tests/alerts.py --gallery
@@ -255,18 +254,21 @@ jobs:
           python3 -B tests/alternative.py
           python3 -B tests/alternative.py --gallery
           if [[ "$RUNNER_OS" == Linux || ( "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ) ]]; then
-            handoff=supervision::generation::tests::signed_generation_handoff
-            cargo test --offline --locked -p rlq-engine --features gateway-http --lib -- --ignored --exact "$handoff" --color=never > target/handoff.log || { cat target/handoff.log; exit 1; }
-            cat target/handoff.log
-            grep -Fxq "test $handoff ... ok" target/handoff.log
+            check_handoff() {
+              local test_name="$1" package="$2" features="$3"
+              cargo test --offline --locked -p "$package" --features "$features" --lib -- --ignored --exact "$test_name" --color=never | tee target/handoff.log
+              grep -Fxq "test $test_name ... ok" target/handoff.log
+            }
+            check_handoff supervision::generation::tests::signed_generation_handoff rlq-engine gateway-http
+            check_handoff local::diagnostic::diagnostic_consent_binding rlq-actions https
+            python3 -B tests/compare_execution.py
+            check_handoff local::compare::handoff::comparison_sealed_handoff rlq-actions https
           fi
           if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]; then
-            cargo test --offline --locked -p rlq-actions --features https --lib diagnostic_consent_binding -- --ignored
             python3 -B tests/gallery_run.py --runtime
             CARGO_NET_OFFLINE=true sh desktop/run --build-only
             python3 -B tests/diagnostic_bundle.py
             python3 -B tests/gallery_clients.py
-            cargo test --offline --locked -p rlq-actions --features https --lib comparison_sealed_handoff -- --ignored
           fi
   windows-promotion:
     runs-on: windows-2022

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.5 • Verify signed diagnostic and comparison consent on both Ubuntu architectures · 30 December 2026
+
+D782 Apple silicon passed all three signed handoffs and refused the unqualified comparison before consent with no writes or prompts. Offline cross-Clippy passed for Intel Mac and both Linux targets. Linux HTTPS cross-check stopped at missing aarch64-linux-gnu-gcc in aws-lc-sys. Workspace 738 passed and 73 ignored. Workflow parsing, formatting, Clippy, policy, language, schemas, dependency checks and diff passed. Native Linux HTTPS and approved live runtime trials remain pending.
+
 ## 2.5 • Exercise signed runtime handoff on Linux x64 and arm64 · 30 December 2026
 
 D781 Both ELF architectures passed static inventory, install and cache checks on Mac. No fixture execution. Apple silicon handoff passed twice including the workflow command. Provider fixtures, YAML and cross-Clippy for Linux x64, Linux arm64 and Intel Mac passed. Shared D780 workspace and static checks passed. Native Linux validation, approved releases and isolation qualification remain pending.

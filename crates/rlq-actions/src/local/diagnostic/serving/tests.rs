@@ -30,7 +30,10 @@ fn serving_rejects_untrusted_callers_before_inspecting_storage() -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(any(
+    target_arch = "aarch64",
+    all(target_os = "linux", target_arch = "x86_64")
+))]
 pub(in crate::local::diagnostic) fn signed_scope(
     cx: &Context,
     model: &Model,

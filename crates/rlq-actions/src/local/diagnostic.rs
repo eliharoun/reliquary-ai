@@ -438,7 +438,13 @@ fn diagnostic_requires_a_human_offline_selection() -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[cfg(all(
+    test,
+    any(
+        target_arch = "aarch64",
+        all(target_os = "linux", target_arch = "x86_64")
+    )
+))]
 #[test]
 #[ignore = "requires fixture CLI, disposable signed runtime and private loopback TLS"]
 fn diagnostic_consent_binding() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -501,6 +507,12 @@ print(trial(Path(sys.argv[1]),generation=True)[0])
         serving::tests::signed_scope(&cx, &model, key, &prepare()?)?;
         let mut consent = prepare()?;
         handoff::exercise(&local, &consent, prepare()?)?;
+        let expected = if cfg!(target_os = "linux") {
+            "namespace"
+        } else {
+            "mac_sandbox"
+        };
+        assert_eq!(consent.plan.isolation, expected);
         let hash = consent.plan.plan_hash.clone();
         let time = consent.plan.created_at;
         let presentation = serde_json::to_string(&consent.plan).map_err(|_| Fault::Invalid)?;

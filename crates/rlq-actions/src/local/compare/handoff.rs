@@ -211,7 +211,7 @@ fn revoked_reply_never_reaches_judge() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires Apple Silicon, rebuilt fixture CLI and private TLS loopback"]
+#[ignore = "requires Apple silicon or Ubuntu x64/arm64, rebuilt fixture CLI and private TLS loopback"]
 fn comparison_sealed_handoff() -> Result<()> {
     let root = std::env::temp_dir()
         .canonicalize()
@@ -272,7 +272,16 @@ print(*fixture.trial(Path(sys.argv[1]),pair=True))
         cx.comparison(&tasks, &models, 2, false, (key, "v1.11.0")),
         Err(Fault::Unsupported)
     ));
-    let manifest = root.join("vault/engines/llama.cpp/v1.10.0/macos-arm64-metal/engine.json");
+    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "macos-arm64-metal",
+        ("linux", "aarch64") => "linux-arm64-cpu",
+        ("linux", "x86_64") => "linux-x64-cpu",
+        _ => return Err(Fault::Unsupported),
+    };
+    let manifest = root
+        .join("vault/engines/llama.cpp/v1.10.0")
+        .join(target)
+        .join("engine.json");
     let digest = records::digest(&fs::read(&manifest).map_err(|_| Fault::Storage)?);
     let matching = || Probe {
         manifest: Some(digest.clone()),
