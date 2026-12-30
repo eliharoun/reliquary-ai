@@ -70,7 +70,7 @@ impl Context {
         input: impl std::io::Read,
     ) -> Result<FitReport> {
         let host = crate::fit::listing_host(on, device, placement, input)?;
-        let mut report = self.fit_on(selector, context, host, true)?;
+        let (mut report, _) = self.fit_on(selector, context, host, true)?;
         if on.is_none() {
             report.supplied_device = Some(device.to_owned());
         }
@@ -84,6 +84,7 @@ impl Context {
     ) -> Result<FitReport> {
         let host = crate::fit::host(on)?;
         self.fit_on(selector, context, host, on.is_some())
+            .map(|(report, _)| report)
     }
     fn fit_on(
         &self,
@@ -91,7 +92,7 @@ impl Context {
         context: Option<u64>,
         host: Hardware,
         hypothetical: bool,
-    ) -> Result<FitReport> {
+    ) -> Result<(FitReport, Vec<Model>)> {
         if context == Some(0) {
             return Err(Fault::Invalid);
         }
@@ -168,7 +169,10 @@ impl Context {
         }
         v.unchanged()?;
         generation.verify_vault(&v, &self.vault)?;
-        crate::fit::report(estimates, selector.is_none(), host, hypothetical)
+        Ok((
+            crate::fit::report(estimates, selector.is_none(), host, hypothetical)?,
+            models,
+        ))
     }
 }
 
@@ -1442,7 +1446,7 @@ pub(super) struct Snapshot {
     pub generation: rlq_vault::layout::Generation,
     pub baseline: String,
     pub state: Capacity,
-    pub notices: BTreeMap<String, String>,
+    notices: Vec<Model>,
 }
 fn changes(previous: Option<&Capacity>, current: &Capacity) -> Vec<String> {
     if previous.is_some_and(|p| p.fingerprint == current.fingerprint) {
@@ -1455,6 +1459,127 @@ fn changes(previous: Option<&Capacity>, current: &Capacity) -> Vec<String> {
         .cloned()
         .collect()
 }
+#[test]
+fn capacity_notices_bind_same_name_copies_in_id_order() -> Result<()> {
+    let copy = |id: &str| Model {
+        id: id.into(),
+        name: "same".into(),
+        content_id: "a".repeat(64),
+        location: format!("same/{id}"),
+        total_bytes: 512,
+        confirmed: true,
+    };
+    let large = Capacity {
+        fingerprint: "new".into(),
+        eligible: ["a".into(), "b".into()].into(),
+    };
+    let small = Capacity {
+        fingerprint: "old".into(),
+        eligible: ["b".into()].into(),
+    };
+    let models = || vec![copy("b"), copy("a")];
+    assert_eq!(
+        capacity_notices(None, &large, models())?,
+        [copy("a"), copy("b")]
+    );
+    assert_eq!(
+        capacity_notices(Some(&small), &large, models())?,
+        [copy("a")]
+    );
+    assert!(capacity_notices(Some(&large), &large, models())?.is_empty());
+    let mut unconfirmed = copy("a");
+    unconfirmed.confirmed = false;
+    for bad in [
+        vec![copy("b")],
+        vec![unconfirmed, copy("b")],
+        vec![copy("a"), copy("a"), copy("b")],
+    ] {
+        assert!(matches!(
+            capacity_notices(None, &large, bad),
+            Err(Fault::Changed)
+        ));
+    }
+    Ok(())
+}
+
+fn capacity_notices(
+    previous: Option<&Capacity>,
+    state: &Capacity,
+    models: Vec<Model>,
+) -> Result<Vec<Model>> {
+    let mut copies = BTreeMap::new();
+    for model in models {
+        if copies.insert(model.id.clone(), model).is_some() {
+            return Err(Fault::Changed);
+        }
+    }
+    changes(previous, state)
+        .into_iter()
+        .map(|id| {
+            copies
+                .remove(&id)
+                .filter(|m| m.confirmed)
+                .ok_or(Fault::Changed)
+        })
+        .collect()
+}
+
+impl Snapshot {
+    pub(super) fn verify_notices(
+        &self,
+        cx: &Context,
+        local: &Directory,
+    ) -> Result<Vec<FittingModel>> {
+        let vault = cx.open()?;
+        self.generation
+            .verify_vault(&vault, &cx.vault)
+            .map_err(|_| Fault::Changed)?;
+        let mut observations = Vec::new();
+        let mut fitting = Vec::new();
+        for model in &self.notices {
+            let (group, leaf) = model.location.split_once('/').ok_or(Fault::Changed)?;
+            let dir = vault.models.child(group)?.child(leaf)?;
+            let prior = disk::inspection_snapshot(&dir)?;
+            let pin_name = format!("{}-{}.pin", self.vault, model.id);
+            let pin = inspect_all::stamp(Some(local), &pin_name)?.ok_or(Fault::Changed)?;
+            let check = disk::inspect(&vault, local, &dir)?;
+            if check.pin.model.to_string() != model.id
+                || check.pin.content != model.content_id
+                || check.pin.vault != self.vault
+                || !check.intact()
+                || !check.matches_snapshot(&prior)
+            {
+                return Err(Fault::Changed);
+            }
+            let status = cx.assess(&vault, &dir, model.clone(), check, None)?.status;
+            // A temporary shortage of free memory does not change installed capacity.
+            if !matches!(status, RunStatus::MissingRuntime | RunStatus::TooLarge) {
+                return Err(Fault::Changed);
+            }
+            fitting.push(FittingModel {
+                model_id: model.id.clone(),
+                name: model.name.clone(),
+                content_id: model.content_id.clone(),
+            });
+            observations.push((group, leaf, prior, pin_name, pin));
+        }
+        // Later full scans may take minutes. Reopen earlier named copies
+        // before advancing the local baseline and consuming their notices.
+        for (group, leaf, prior, pin_name, pin) in observations {
+            let dir = vault.models.child(group)?.child(leaf)?;
+            if prior != disk::inspection_snapshot(&dir)?
+                || Some(pin) != inspect_all::stamp(Some(local), &pin_name)?
+            {
+                return Err(Fault::Changed);
+            }
+        }
+        self.generation
+            .verify_vault(&vault, &cx.vault)
+            .map_err(|_| Fault::Changed)?;
+        Ok(fitting)
+    }
+}
+
 impl Context {
     fn capacity_vault(&self, catalogue: &Catalogue) -> Result<Vault> {
         if !matches!(self.caller.as_str(), "cli" | "desktop")
@@ -1500,7 +1625,7 @@ impl Context {
         let mut host = Hardware::detect().map_err(|_| Fault::Unsupported)?;
         host.available_bytes = None;
         let fingerprint = digest(&(std::env::consts::OS, std::env::consts::ARCH, &host))?;
-        let report = self.fit_on(None, None, host, false)?;
+        let (report, models) = self.fit_on(None, None, host, false)?;
         let eligible = report
             .estimates
             .iter()
@@ -1511,16 +1636,13 @@ impl Context {
                         .as_ref()
                         .is_some_and(|e| !e.qualified && e.rating != rlq_fit::Rating::TooLarge)
             })
-            .map(|row| (row.model_id.clone(), row.name.clone()))
-            .collect::<BTreeMap<_, _>>();
+            .map(|row| row.model_id.clone())
+            .collect();
         let state = Capacity {
             fingerprint,
-            eligible: eligible.keys().cloned().collect(),
+            eligible,
         };
-        let notices = changes(catalogue.capacity.get(&id), &state)
-            .into_iter()
-            .map(|id| Ok((id.clone(), eligible.get(&id).ok_or(Fault::Changed)?.clone())))
-            .collect::<Result<_>>()?;
+        let notices = capacity_notices(catalogue.capacity.get(&id), &state, models)?;
         let root = v.root.identity();
         let baseline = digest(&(
             v.descriptor_digest(),
@@ -1528,6 +1650,7 @@ impl Context {
             root.inode,
             &state,
             &report,
+            &notices,
         ))?;
         generation.verify().map_err(|_| Fault::Changed)?;
         Ok(Snapshot {

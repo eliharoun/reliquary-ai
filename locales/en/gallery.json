@@ -1615,6 +1615,7 @@
   "fitRemembered": "Memory fit saved",
   "fitCleared": "Remembered fit cleared",
   "fitNew": "Newly fitting models",
+  "fitNewReview": "These models may now fit in memory. Choose one to review an offline check of its files and chat requirements. The check won’t start the model.",
   "fitNoNew": "No newly fitting models to report.",
   "fitAll": "Estimate memory for all models",
   "estimateFit": "Calculate estimate",

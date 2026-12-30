@@ -242,6 +242,8 @@ to that model. These estimates cannot establish that a model will run.
 
 In the macOS app, open **Drives → Manage → Memory fit settings** on the active vault. Choose **Remember which models fit** and review the local change. After upgrading memory, choose **Update memory fit** to check for newly fitting models. This is a manual check. Estimates cannot guarantee that a model will run.
 
+For each new match, choose **Check offline chat readiness** to review that exact copy. The app checks the connected vault and the model ID again before opening the form. If two copies have the same name, use the ID shown below each name to tell them apart. The check does not start a model or save a chat.
+
 Choose **Clear remembered fit** and confirm to remove the fingerprint and eligible IDs for this vault. This keeps the vault connected and leaves model files, backups, other vaults and the local activity log intact. The next approved check starts fresh.
 
 For the CLI, the following commands use the current vault. Review each dry run before approving a change.
@@ -250,6 +252,8 @@ For the CLI, the following commands use the current vault. Review each dry run b
 rlq fit --remember --dry-run
 rlq fit --remember --yes
 ```
+
+For each new match, the CLI prints a readiness command with the exact model ID. Replace `PATH` with the same vault folder, in quotes if it contains spaces. The command uses `--offline`, `--dry-run` and `--no-history`. In JSON, `newly_fitting` lists the names and `fitting_models` gives their corresponding IDs and content digests. An empty update omits `fitting_models`.
 
 To remove that comparison later, run
 

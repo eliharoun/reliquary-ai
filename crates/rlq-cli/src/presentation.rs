@@ -926,6 +926,47 @@ fn pair_text(data: &Value) -> String {
     rows.join("\n")
 }
 
+// Validate the complete ordered receipt before offering any command.
+fn fitting_ids<'a>(data: &'a Value, names: &[Value]) -> Option<Vec<&'a str>> {
+    let operation = data.get("operation_id")?.as_str()?;
+    let vault = data.get("vault_id")?.as_str()?;
+    let models = data.get("fitting_models")?.as_array()?;
+    if !canonical_id(operation)
+        || !canonical_id(vault)
+        || operation == vault
+        || data.get("model_id").is_some_and(|v| !v.is_null())
+        || names.is_empty()
+        || models.len() != names.len()
+    {
+        return None;
+    }
+    let mut previous = "";
+    let mut ids = Vec::new();
+    for (name, model) in names.iter().zip(models) {
+        let name = name.as_str()?;
+        let id = model.get("model_id")?.as_str()?;
+        let digest = model.get("content_id")?.as_str()?;
+        if model.as_object()?.len() != 3
+            || model.get("name")?.as_str()? != name
+            || name.trim().is_empty()
+            || name.chars().any(is_display_control)
+            || !canonical_id(id)
+            || id <= previous
+            || id == vault
+            || id == operation
+            || digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return None;
+        }
+        ids.push(id);
+        previous = id;
+    }
+    Some(ids)
+}
+
 pub(super) fn render(data: &Value, details: bool) -> String {
     if lmstudio_report(data) {
         // Only render validated fields, even when details are requested.
@@ -1207,7 +1248,17 @@ pub(super) fn render(data: &Value, details: bool) -> String {
             } else {
                 "fit-new"
             }));
-            rows.extend(items.iter().filter_map(Value::as_str).map(safe));
+            if let Some(ids) = fitting_ids(data, items) {
+                rows.push(t("fit-check-new"));
+                for (name, id) in items.iter().filter_map(Value::as_str).zip(ids) {
+                    field(&mut rows, "model-name", name);
+                    rows.push(format!(
+                        "rlq --offline --vault PATH run {id} --dry-run --no-history"
+                    ));
+                }
+            } else {
+                rows.extend(items.iter().filter_map(Value::as_str).map(safe));
+            }
         }
         if let Some(model) = data.get("model_id").and_then(Value::as_str) {
             field(&mut rows, "model-name", model)
@@ -1229,6 +1280,52 @@ pub(super) fn render(data: &Value, details: bool) -> String {
         out.push_str(&safe_json(data));
     }
     out
+}
+
+#[test]
+fn newly_fitting_commands_require_a_complete_ordered_receipt() -> Result<()> {
+    let one = "019246fc-8dd0-7a40-8c0e-878580cd0801";
+    let two = "019246fc-8dd0-7a40-8c0e-878580cd0802";
+    let data = json!({
+        "operation_id":"019246fc-8dd0-7a40-8c0e-878580cd0803",
+        "vault_id":"019246fc-8dd0-7a40-8c0e-878580cd0804",
+        "model_id":null,"newly_fitting":["sample","sample"],
+        "fitting_models":[
+            {"name":"sample","model_id":one,"content_id":"a".repeat(64)},
+            {"name":"sample","model_id":two,"content_id":"a".repeat(64)}
+        ]
+    });
+    let receipt = render(&data, false);
+    assert!(receipt.contains(&t("fit-check-new")));
+    for id in [one, two] {
+        let command = format!("rlq --offline --vault PATH run {id} --dry-run --no-history");
+        assert_eq!(receipt.matches(&command).count(), 1);
+        let options =
+            Options::try_parse_from(command.split_whitespace()).map_err(|_| Fault::Invalid)?;
+        assert!(options.offline && options.dry_run);
+        assert!(
+            matches!(options.command, Some(Cmd::Run { model, no_history:true, .. }) if model == id)
+        );
+    }
+    for (pointer, value) in [
+        ("/operation_id", json!("bad")),
+        ("/vault_id", json!(one)),
+        ("/fitting_models", Value::Null),
+        ("/newly_fitting", json!(["sample"])),
+        ("/fitting_models/1/name", json!("old")),
+        ("/fitting_models/1/content_id", json!("A".repeat(64))),
+        ("/fitting_models/1/model_id", json!(one)),
+        ("/fitting_models/1/model_id", json!(format!("{two};echo"))),
+        (
+            "/fitting_models/0/model_id",
+            json!("019246fc-8dd0-7a40-8c0e-878580cd0805"),
+        ),
+    ] {
+        let mut changed = data.clone();
+        *changed.pointer_mut(pointer).ok_or(Fault::Invalid)? = value;
+        assert!(!render(&changed, false).contains("rlq --offline"));
+    }
+    Ok(())
 }
 
 #[test]

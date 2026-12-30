@@ -274,12 +274,18 @@ def trial(root, *, generation=False, pair=False):
     run("fit","--remember",code=4)
     preview=run("fit","--remember","--dry-run")
     assert not preview["network"] and not preview["execution"] and prior==snapshot()
+    assert "fitting_models" not in preview and report["model_id"] not in json.dumps(preview)
     plan=root/"private-plan"
     plan.write_text(json.dumps(preview))
     result=run("--apply-plan",plan,"--yes")
     assert result["newly_fitting"]==["sample"]
+    saved,=(m for m in run("list")["models"] if m["id"]==report["model_id"])
+    assert result["fitting_models"]==[dict(model_id=saved["id"],name="sample",content_id=saved["content_id"])]
+    assert result["operation_id"]==preview["plan_id"] and result["vault_id"]==preview["vault_id"]
+    assert str(root) not in json.dumps(result) and "rlq --offline" not in json.dumps(result)
     run("--apply-plan",plan,"--yes",code=4)
-    assert run("fit","--remember","--yes")["newly_fitting"]==[]
+    unchanged=run("fit","--remember","--yes")
+    assert unchanged["newly_fitting"]==[] and "fitting_models" not in unchanged
     private=root/"state/drives.json"
     state=json.loads(private.read_bytes())
     entry,=state["capacity"].values()
@@ -310,7 +316,19 @@ def trial(root, *, generation=False, pair=False):
     prior=snapshot()
     run("--apply-plan",plan,"--yes",code=4)
     assert prior==snapshot()
-    assert run("fit","--remember","--yes")["newly_fitting"]==["sample"]
+    human=subprocess.run([alias,"--vault",vault,"--plain","fit","--remember","--yes"],
+                         env=env,capture_output=True,check=True,timeout=30)
+    command=f'rlq --offline --vault PATH run {saved["id"]} --dry-run --no-history'
+    assert human.stdout.splitlines().count(command.encode())==1
+    assert b"does not confirm that chat works" in human.stdout
+    for private_value in [str(root).encode(),*private_fingerprints]:
+        assert private_value not in human.stdout+human.stderr
+    prior=snapshot()
+    followup=subprocess.run([BIN,"--json",*(vault if arg=="PATH" else arg for arg in command.split()[1:])],
+                            env=env,capture_output=True,check=True,timeout=60)
+    checked=json.loads(followup.stdout)["data"]
+    assert checked["model_id"]==saved["id"] and not checked["history"] and not checked["execution"]
+    assert snapshot()==prior
     assert json.loads(private.read_bytes())["capacity"]=={vault_id:entry}
     assert run("fit","--remember","--yes")["newly_fitting"]==[]
     # A direct clear must also invalidate an earlier pending remember.

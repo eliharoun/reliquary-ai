@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.9 • Open exact newly fitting copies for offline readiness checks · 29 December 2026
+
+D717 Apple silicon passed 702 workspace tests with 68 ignored, 102 gallery tests, native Mac duplicate-copy, second-session and damaged-copy trials, provider review after rebuilding the stale fixture, CLI dry run, fit and gallery integration, bundle and standalone checks. Locked build, format, Clippy including Linux vault, schema, policy, language, dependency and diff checks passed. Cross-platform CI, live inference, hardware and gates remain pending.
+
 ## 2.9 • Export measured chat drill results with separate approval in the CLI and Mac gallery · 29 December 2026
 
 D716 Apple silicon passed 700 workspace tests with 68 ignored and 101 gallery tests. Synthetic measured reports verified exact JSON and text for passed, failed and untested rows at both destinations, wrong approval refusal and writer invalidation. Corrected a test lifetime and matched table rows by model ID. Both CLI aliases and native Mac inspection trials passed including cancellation, external and vault saves, fresh-profile readiness, signed fixture rejection, bundle and standalone checks. Locked build, format, Clippy including Linux vault, schema, policy, language, dependencies and diff checks passed. No production release approval, real inference, hardware, Intel CI or acceptance gate result.

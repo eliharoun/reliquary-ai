@@ -799,28 +799,94 @@ function fitSettings() {
     actions(close()))
 }
 
+export function fitPlanMatches(plan, id, clear, now) {
+  return shrinkID(id) && plan?.vault_id === id && shrinkID(plan.plan_id) && plan.plan_id !== id &&
+    shrinkHash(plan.plan_hash) && plan.caller === 'desktop' && plan.offline === true &&
+    plan.destination === 'RELIQUARY_HOME/drives.json' && plan.network === false &&
+    plan.execution === false && plan.permanent === false && plan.disclosure === false &&
+    plan.input?.action === (clear ? 'clear_fit' : 'remember_fit') && Object.keys(plan.input).length === 1 &&
+    Number.isSafeInteger(plan.created_at) && Number.isSafeInteger(plan.expires_at) &&
+    plan.created_at <= now && plan.expires_at > now
+}
+
+// A display name may be a private organizer alias. Bind the receipt to the
+// original name and exact copy, even when several rows share the same bytes.
+export function fitReceiptModels(receipt, plan, held, clear) {
+  if (!shrinkID(held?.id) || plan?.vault_id !== held.id || receipt?.vault_id !== held.id ||
+      !shrinkID(plan.plan_id) || receipt.operation_id !== plan.plan_id || receipt.model_id !== null ||
+      plan.input?.action !== (clear ? 'clear_fit' : 'remember_fit')) return null
+  if (clear) return 'newly_fitting' in receipt || 'fitting_models' in receipt ? null : []
+  const names = receipt.newly_fitting, items = receipt.fitting_models
+  if (!Array.isArray(names)) return null
+  if (!names.length) return 'fitting_models' in receipt ? null : []
+  if (!Array.isArray(items) || names.length !== items.length || !Array.isArray(held.models)) return null
+  const copies = new Map()
+  for (const m of held.models) if (m) copies.set(m.id, copies.has(m.id) ? null : m)
+  const models = []
+  for (const [index,item] of items.entries()) {
+    const m = copies.get(item?.model_id)
+    if (!m || !shrinkID(m.id) || m.id === held.id || m.confirmed !== true ||
+        !shrinkHash(item.content_id) || item.content_id !== m.content_id ||
+        typeof item.name !== 'string' || !item.name || item.name !== names[index] ||
+        item.name !== (m.originalName ?? m.name) || Object.keys(item).length !== 3 ||
+        typeof m.location !== 'string' || !m.location) return null
+    models.push(m)
+    copies.delete(m.id)
+  }
+  return models
+}
+
+export function fitCopyMatches(drive, model, refreshed, copy) {
+  return shrinkID(drive?.id) && refreshed?.id === drive.id && refreshed.path === drive.path &&
+    shrinkID(model?.id) && copy?.id === model.id && model.confirmed === true && copy.confirmed === true &&
+    shrinkHash(model.content_id) && copy.content_id === model.content_id &&
+    copy.location === model.location && (copy.originalName ?? copy.name) === (model.originalName ?? model.name)
+}
+
 async function fitReview(clear) {
   const drive = active
+  const held = collection
+  const current = () => active === drive && collection === held && held.id === drive.id
   const title = clear ? w.fitClear : collection.capacity_saved ? w.fitUpdate : w.fitRemember
   const plan = await request(clear ? 'clearfit' : 'rememberfit', {}, w.pending)
   if (!plan) return
+  const matches = () => current() && fitPlanMatches(plan,drive.id,clear,Date.now()/1000)
+  async function reject() {
+    reviewing = false
+    await request('cancel', {}, null)
+    problem(plan.expires_at <= Date.now()/1000 ? 'PLAN_EXPIRED' : 'PLAN_CHANGED')
+  }
+  if (!matches()) return reject()
   reviewing = true
   const confirm = button(title, async () => {
-    if (busy || !confirm.isConnected) return
+    if (!reviewing || busy || confirm.disabled || !confirm.isConnected) return
+    if (!matches()) return reject()
     reviewing = false
     const receipt = await request('approve', { hash: plan.plan_hash })
     if (!receipt) return
-    const names = receipt.newly_fitting ?? []
+    const models = fitReceiptModels(receipt,plan,held,clear)
+    if (!current() || !models) return problem('CHECK_INCOMPLETE')
+    const finish = () => reload(drive.id, 'drives')
+    function notice(model) {
+      const check = receiptNext(w.runCheck, 'fitRunCheck', finish, () => {
+        if (!current()) return problem('PLAN_CHANGED')
+        return reload(drive.id, 'models', model.id, model.content_id, copy =>
+          fitCopyMatches(drive,model,active,copy) ? runCheckForm(copy) : problem('PLAN_CHANGED'))
+      })
+      check.setAttribute('aria-label', [w.runCheck,safe(model.name),model.id].join(' · '))
+      return el('section', 'workItem fitNewModel', el('h4', '', safe(model.name)),
+        fact(w.identity, model.id), actions(check))
+    }
     sheet(w.managementDone,
       el('section', 'fitReceipt',
         success(clear ? w.fitCleared : w.fitRemembered),
-        clear ? null : names.length
+        clear ? null : models.length
           ? el('div', '', el('h3', '', w.fitNew),
-            ...names.map((name) => el('p', 'workItem', safe(name))), el('p', 'muted', w.estimateOnly))
+            el('p', 'muted', w.fitNewReview), ...models.map(notice))
           : el('p', '', w.fitNoNew),
         fact(w.receipt, receipt.operation_id)),
       actions(button(w.done, dismiss)))
-    afterReceipt = () => reload(drive.id, 'drives')
+    afterReceipt = finish
   }, clear ? 'danger confirmAction fitConfirm' : 'primary confirmAction fitConfirm')
   sheet(title, fact(w.drive, driveInfo(drive)), fact(w.destination, plan.destination),
     clear ? warning(w.fitClearNote) : el('p', '', w.fitLocal),

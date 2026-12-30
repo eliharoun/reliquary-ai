@@ -2345,6 +2345,7 @@ impl Context {
         #[cfg(not(feature = "https"))]
         let model_ids = Vec::new();
         let mut newly_fitting = None;
+        let mut fitting_models = Vec::new();
         let mut devices = None;
         let mut fit = None;
         let mut rescue = None;
@@ -3149,28 +3150,20 @@ impl Context {
             }
             Input::RememberFit => {
                 let snapshot = self.capacity(&catalogue)?;
-                if bound(snapshot.baseline)? != p.baseline
+                if bound(snapshot.baseline.clone())? != p.baseline
                     || p.directory != local.identity().inode
                     || p.device != local.identity().device
                     || p.vault_id != Some(snapshot.vault.to_string())
                 {
                     return Err(Fault::Changed);
                 }
-                let mut names = Vec::new();
-                for (id, name) in snapshot.notices {
-                    let (v, dir, model, check) = self.scan(&id)?;
-                    if v.id != snapshot.vault || model.name != name || !check.intact() {
-                        return Err(Fault::Changed);
-                    }
-                    let status = self.assess(&v, &dir, model, check, None)?.status;
-                    if matches!(status, RunStatus::MissingRuntime | RunStatus::TooLarge) {
-                        names.push(name);
-                    } else {
-                        return Err(Fault::Changed);
-                    }
-                }
-                snapshot.generation.verify().map_err(|_| Fault::Changed)?;
-                newly_fitting = Some(names);
+                fitting_models = snapshot.verify_notices(self, &local)?;
+                newly_fitting = Some(
+                    fitting_models
+                        .iter()
+                        .map(|model| model.name.clone())
+                        .collect(),
+                );
                 catalogue
                     .capacity
                     .insert(snapshot.vault.to_string(), snapshot.state);
@@ -3770,6 +3763,7 @@ impl Context {
             devices,
             fit,
             newly_fitting,
+            fitting_models,
             observations,
             reused_bytes,
             operation_id: p.plan_id.clone(),

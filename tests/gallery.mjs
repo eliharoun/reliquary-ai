@@ -8,7 +8,7 @@ import { validRecordReport, recordDrive } from '../desktop/library.mjs'
 import { approvalPageMatches, clientInstallMatches, clientInstallPhrase, clientInstallReceipt } from '../desktop/jobs.mjs'
 import { clientChangeMatches, clientChangePhrase, clientChangeReceipt, transferUsageMatches } from '../desktop/jobs.mjs'
 import { sourceAlertState, alertPlanMatches, alertReceiptMatches } from '../desktop/sources.mjs'
-import { drillExportMatches, drillSavedMatches } from '../desktop/readiness.mjs'
+import { drillExportMatches, drillSavedMatches, fitPlanMatches, fitReceiptModels, fitCopyMatches } from '../desktop/readiness.mjs'
 
 const evidenceVault = '0193a000-1111-7000-8000-1111ccdd1234'
 const evidenceDigest = 'a'.repeat(64)
@@ -81,6 +81,47 @@ test('only a matched reference selects one connected registered evidence vault',
   assert.ok(!recordDrive(evidenceReport,'',[d]))
   assert.ok(!recordDrive(matchedEvidence,'',[d]))
   assert.ok(!recordDrive(matchedEvidence,'d'.repeat(64),[d]))
+})
+
+test('remembered fit opens only the exact confirmed copy after a fresh vault lookup', () => {
+  const drive = {id:evidenceVault,path:'/vault'}
+  const plan = {plan_id:evidenceVault.replace('1234','abcd'),vault_id:drive.id,plan_hash:evidenceDigest,
+    input:{action:'remember_fit'},destination:'RELIQUARY_HOME/drives.json',caller:'desktop',offline:true,
+    network:false,execution:false,disclosure:false,permanent:false,created_at:100,expires_at:400}
+  assert.ok(fitPlanMatches(plan,drive.id,false,100))
+  for (const now of [99,400,401]) assert.ok(!fitPlanMatches(plan,drive.id,false,now))
+  for (const invalid of [{caller:'cli'},{offline:false},{network:true},{execution:true},{disclosure:true},
+    {permanent:true},{destination:'/vault'},{vault_id:plan.plan_id},{input:{action:'clear_fit'}},
+    {input:{...plan.input,model:evidencePin.model}},{plan_hash:'bad'}])
+    assert.ok(!fitPlanMatches({...plan,...invalid},drive.id,false,200))
+  const m = {id:evidencePin.model,content_id:evidenceDigest,name:'Alias',originalName:'Same',location:'a',confirmed:true}
+  const another = {...m,id:m.id.replace('5678','9876'),location:'b'}
+  const held = {id:drive.id,models:[another,m],groups:[]}
+  const item = copy => ({name:copy.originalName,model_id:copy.id,content_id:copy.content_id})
+  const base = {operation_id:plan.plan_id,vault_id:drive.id,model_id:null}
+  const receipt = {...base,newly_fitting:['Same'],fitting_models:[item(m)]}
+  const selected = (patch, collection = held) => fitReceiptModels({...receipt,...patch},plan,collection,false)
+  assert.deepEqual(selected({}),[m])
+  assert.deepEqual(selected({newly_fitting:['Same','Same'],fitting_models:[item(m),item(another)]}),[m,another])
+  assert.deepEqual(fitReceiptModels({...base,newly_fitting:[]},plan,held,false),[])
+  const clear = {...plan,input:{action:'clear_fit'}}
+  assert.ok(fitPlanMatches(clear,drive.id,true,200))
+  assert.deepEqual(fitReceiptModels(base,clear,held,true),[])
+  assert.equal(fitReceiptModels(receipt,clear,held,true),null)
+  for (const patch of [{operation_id:m.id},{vault_id:m.id},{model_id:m.id},{newly_fitting:[]},
+    {newly_fitting:['Alias']},{fitting_models:null},{fitting_models:[]},
+    {newly_fitting:['Same','Same'],fitting_models:[item(m),item(m)]},
+    {fitting_models:[{...item(m),content_id:'b'.repeat(64)}]},{fitting_models:[{...item(m),extra:true}]}])
+    assert.equal(selected(patch),null)
+  for (const models of [[another],[m,m],[{...m,confirmed:false}],[{...m,location:null}]])
+    assert.equal(selected({},{...held,models}),null)
+  const copy = savedModel(inventory(held),m.id)
+  assert.ok(fitCopyMatches(drive,m,{...drive},copy))
+  assert.equal(savedModel(inventory({...held,models:[m,m]}),m.id),null)
+  for (const patch of [{id:another.id},{location:'b'},{confirmed:false},{content_id:'b'.repeat(64)},
+    {originalName:'changed'}]) assert.ok(!fitCopyMatches(drive,m,drive,{...copy,...patch}))
+  for (const changed of [null,{...drive,path:'/elsewhere'},{...drive,id:m.id}])
+    assert.ok(!fitCopyMatches(drive,m,changed,copy))
 })
 
 test('drill export binds the displayed result and a fresh folder in the selected destination', () => {

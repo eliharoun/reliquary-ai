@@ -4885,6 +4885,25 @@
         ],
         "type": "object"
       },
+      "FittingModel": {
+        "properties": {
+          "content_id": {
+            "type": "string"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id",
+          "name",
+          "content_id"
+        ],
+        "type": "object"
+      },
       "GraphicsProfile": {
         "enum": [
           "desktop",
@@ -5081,6 +5100,12 @@
             "type": "null"
           }
         ]
+      },
+      "fitting_models": {
+        "items": {
+          "$ref": "#/$defs/FittingModel"
+        },
+        "type": "array"
       },
       "identity_sha256": {
         "type": [

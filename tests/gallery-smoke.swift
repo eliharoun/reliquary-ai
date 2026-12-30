@@ -86,6 +86,53 @@ func smoke(_ host: Host) {
       }
     }
   }
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--fit-notice" {
+    let first = CommandLine.arguments[3] == "first"
+    check("""
+      await wait(()=>one('.tile'))
+      if(document.querySelectorAll('.tile').length!==1)throw Error('expected grouped copies')
+      click('[data-page=drives]')
+      await wait(()=>one('.manageDrive'))
+      click('.manageDrive')
+      click('.fitSettings')
+      if(!!one('.clearFit')===first)throw Error('wrong prior memory fit state')
+      click('.rememberFit')
+      await wait(()=>one('.fitConfirm'))
+      click('.fitConfirm')
+      await wait(()=>one('.fitReceipt'))
+      const rows=document.querySelectorAll('.fitReceipt .fitNewModel')
+      const empty=one('.fitReceipt').textContent.includes('No newly fitting models')
+      if(first){
+        if(empty||rows.length!==1||!rows[0].textContent.includes('sample')||
+          !rows[0].textContent.includes(modelID)||one('.fitReceipt').textContent.includes(archiveID)||
+          document.querySelectorAll('.fitRunCheck').length!==1)
+          throw Error('expected only the eligible chat copy')
+        click('.fitRunCheck')
+        await wait(()=>one('.runSubmit'))
+        const text=one('dialog').textContent
+        if(!text.includes(modelID)||text.includes(archiveID)||one('.runKey').value||
+          one('.runTokens').value||one('.runVersion').value||one('.runResults'))
+          throw Error('wrong or prefilled readiness form')
+        click('.runSubmit')
+        await wait(()=>one('.runStatus'))
+        if(!one('.runResults').textContent.includes(modelID)||
+          one('.runStatus').textContent!=='No runtime has been verified for this model.'||
+          one('.reviewVaultChat'))throw Error('unexpected readiness result')
+      }else if(!empty||rows.length||one('.fitRunCheck')||one('.runSubmit')){
+        throw Error('repeated fit notice on the same computer')
+      }
+      """, arguments: ["first": first, "modelID": CommandLine.arguments[4],
+                        "archiveID": CommandLine.arguments[5]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        let expected = ["list", "rememberfit", "approve"] + (first ? ["list", "runcheck"] : [])
+        guard host.process.terminationStatus == 0, observedOperations == expected
+        else { print(observedOperations); exit(10) }
+        print("Offline memory fit notice and explicit readiness check passed", CommandLine.arguments[3])
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--reports" {
     let environment = ProcessInfo.processInfo.environment
     let root = dir.resolvingSymlinksInPath().path

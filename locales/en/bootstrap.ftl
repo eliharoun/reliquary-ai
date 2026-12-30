@@ -836,7 +836,10 @@ plan-fit-clear = Clear remembered capacity for this vault
 fit-clear-local = Remove this vault’s saved hardware fingerprint and fitting model IDs from this computer. The vault stays unchanged.
 fit-local = Store a hardware fingerprint and fitting model IDs on this computer only.
 fit-no-change = No newly fitting chat models were found.
-fit-new = These chat models now appear to fit the installed memory. Check current free memory with rlq fit before starting.
+fit-new = These models now appear to fit the installed memory. This estimate
+    does not confirm that chat works or that enough memory is free right now.
+fit-check-new = To check readiness without running a model or saving chat history,
+    replace PATH with the path to this vault.
 
 space-available = Free on the selected volume
 space-budget = Usable after the safety reserve

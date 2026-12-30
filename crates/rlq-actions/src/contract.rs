@@ -1580,6 +1580,13 @@ pub struct Event {
     pub message_key: String,
 }
 #[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FittingModel {
+    pub model_id: String,
+    pub name: String,
+    pub content_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Output {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub devices: Option<Vec<rlq_fit::DeviceMemory>>,
@@ -1599,6 +1606,8 @@ pub struct Output {
     pub model_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub newly_fitting: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fitting_models: Vec<FittingModel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observations: Vec<SourceNotice>,
     #[serde(skip_serializing_if = "Option::is_none")]
