@@ -107,6 +107,19 @@ class NamespaceTests(unittest.TestCase):
             with self.subTest(first=first), self.assertRaises(RuntimeError):
                 self.probe(4, first)
 
+    def test_failed_preflight_reports_only_fixed_labels(self):
+        for diagnostic, label in (
+            (b"unshare: write failed /proc/self/uid_map: Operation not permitted\n", "uid_map EPERM"),
+            (b"unshare: unshare failed: Permission denied\n", "unshare EACCES"),
+            (b"unshare: private/path: Permission denied\n", "unknown"),
+            (DENIED + b"::warning::private\n", "unknown"),
+            (b"", "silent"),
+        ):
+            with self.assertRaises(RuntimeError) as failure:
+                self.probe(4, result(), result(b"private", 1, diagnostic))
+            self.assertEqual(str(failure.exception),
+                             f"Namespace preflight failed (exit 1, stdout changed, {label})")
+
     def test_only_exact_policy_denial_can_skip(self):
         for second in (
             result(b""), result(HELP.rstrip()), result(BASE), result(stderr=b"warning\n"),

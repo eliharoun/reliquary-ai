@@ -23,6 +23,22 @@ def trusted_tool(name):
     return str(tool)
 
 
+def namespace_diagnostic(stderr):
+    """Only fixed labels may reach CI. Diagnostic matches never authorize a skip."""
+    if not stderr:
+        return "silent"
+    stages = {b"unshare: unshare failed": "unshare"}
+    for leaf in ("uid_map", "gid_map", "setgroups"):
+        for action in ("write failed", "cannot open", "cannot write", "failed to write"):
+            stages[f"unshare: {action} /proc/self/{leaf}".encode()] = leaf
+    prefix, _, reason = stderr.rpartition(b": ")
+    errors = {b"Operation not permitted\n": "EPERM", b"Permission denied\n": "EACCES",
+              b"Invalid argument\n": "EINVAL", b"No space left on device\n": "ENOSPC"}
+    if prefix in stages and reason in errors:
+        return f"{stages[prefix]} {errors[reason]}"
+    return "unknown"
+
+
 def namespace_blocker(abi):
     """CI capability selection only. A failed worker is never an unsupported host."""
     if abi < 3:
@@ -49,7 +65,9 @@ def namespace_blocker(abi):
             and trial.stderr == b"unshare: unshare failed: Operation not permitted\n"):
         return "user and network namespace creation denied"
     if trial.returncode or trial.stderr or trial.stdout != result.stdout:
-        raise RuntimeError("Cannot establish namespace helper support")
+        output = "empty" if not trial.stdout else "matched" if trial.stdout == result.stdout else "changed"
+        label = namespace_diagnostic(trial.stderr)
+        raise RuntimeError(f"Namespace preflight failed (exit {trial.returncode}, stdout {output}, {label})")
     return None
 
 

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.5 • Label failed Linux namespace preflights without printing helper output · 30 December 2026
+
+D780 Both Ubuntu 26.04 jobs on 290edcb failed during namespace preflight after refusing the pipe and foreign controller. Redaction test failed before implementation. Eight namespace tests and four Landlock tests passed locally. Workspace 738 passed, 73 ignored. Policy, language, formatting, Clippy, schemas, deny and diff passed. Native diagnosis pending.
+
 ## 2.5 • Exercise Linux isolation checks on newer Ubuntu runners · 30 December 2026
 
 D779 Both Ubuntu 24.04 jobs in run 52766984532 passed ABI 8 filesystem replacement, limited launch and private worker refusal. Both skipped namespace coverage because setpriv lacks Landlock options. Checked four-target YAML expansion and unprivileged invocation. Eleven portable tests, workspace 738 passed and 73 ignored, Clippy, formatting, schema, language, policy, deny and diff passed. New image results and strict qualification pending.
