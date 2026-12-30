@@ -118,6 +118,11 @@ help = Reliquary AI · Local model archives
                                plan hash approval in a terminal.
     import-ollama MODEL --provider-folder PATH --dry-run
                                Review an import to local Ollama.
+    ollama-memory load|unload MODEL_ID --provider-folder DIR
+        --provider-item ITEM --context N
+                               Manage a local Ollama copy on Apple silicon.
+                               Use --dry-run for a local comparison only.
+                               Live requests need typed terminal approval.
     run MODEL --dry-run        Verify the model and inspect launch eligibility.
     run MODEL --chat --offline --vault PATH --context N
         --verify-key KEY --engine-version TAG [--browser] [--no-history]
@@ -1282,6 +1287,19 @@ ollama-save = Save the completed conversation in private local history? [y/N]
 ollama-chat-review = Verify the local Ollama service and store independently. The service can log or forward your prompts and earlier turns even with history off. It must already have this model loaded. Type the address above to allow this session or press Enter to cancel.
 ollama-chat-end = Chat stopped. Any prompts already sent may remain with the service. Check the local model, context and service before retrying.
 ollama-chat-closed = Chat closed.
+ollama-memory-load-preview = Local comparison only. No load request was sent to Ollama.
+ollama-memory-unload-preview = Local comparison only. No unload request was sent to Ollama.
+ollama-memory-load = Load this model into Ollama memory? This can evict other models. Ollama will be asked to keep this model loaded for five minutes after use.
+ollama-memory-unload = Unload this model from Ollama memory? This can interrupt other people or apps using it.
+ollama-memory-tag = Ollama tag
+ollama-memory-manifest = Ollama manifest digest
+ollama-memory-service = Local Ollama address
+ollama-memory-disclosure = Verify the local service and store independently. Ollama receives the tag and settings and may retain or forward them. This sends no chat prompt and deletes no model files. If interrupted, check Ollama before trying again. The change may already have taken effect.
+ollama-memory-type = Type the exact line above or press Enter to cancel.
+ollama-memory-loaded = Ollama loaded the model.
+ollama-memory-unloaded = Ollama unloaded the model.
+ollama-memory-already-loaded = The model was already loaded.
+ollama-memory-already-unloaded = The model was already unloaded.
 chat-request-save = Request a local save
 chat-review-save = Review the save request in the terminal.
 chat-save-uncertain = Save unconfirmed. Check local history before trying again.

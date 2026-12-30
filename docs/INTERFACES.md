@@ -82,6 +82,7 @@ Expose only working stages. Preserve the command order below for everyday help, 
 | 2 | `serve <model> [--port <n>]` | Change plus program and local listener. Stage 4 adds --for. Stage 5 adds explicitly approved --share. |
 | 4 | `compare <tasks.yaml> [--blind] [--repeat <n>]` | Costly execution with local reports. |
 | 2 | `import-ollama MODEL --provider-folder PATH` | CLI-only costly import to the approved local service. Preview separately. Applying discloses the weights, runs the verified CLI and can leave provider files. |
+| 2 | `ollama-memory <action> MODEL_ID --provider-folder PATH --provider-item ITEM --context N` | Compare locally with `--dry-run`. Using load or unload requires a private terminal, an exact imported tag, typed consent and the tested Apple silicon provider. |
 | 1 | `add <folder> or add --discover` | Costly import or local inventory Look. Selection may specify --source ollama, lmstudio, hf_cache or folder. |
 | 1 | `remove <model> [--now]` | Change to trash or Permanent. Warn on last checked independent copy. |
 | 4 | `ask <request> [--with <brain>]` | Typed action loop, each effect independently authorised. |

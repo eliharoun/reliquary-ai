@@ -631,6 +631,30 @@ fn comparison_unavailable() -> (u8, Value) {
 
 pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8, Value)> {
     let interactive = !o.json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    // No stored approval may substitute for consent at the local terminal.
+    if let Some(Cmd::OllamaMemory { model, .. }) = &o.command {
+        *action = "ollama-memory";
+        if o.apply_plan.is_some()
+            || o.yes
+            || o.permanently
+            || o.kit.is_some()
+            || !canonical_id(model)
+        {
+            return Err(Fault::Invalid);
+        }
+        if o.dry_run {
+            o.offline = true;
+        } else {
+            if offline_mode(o.offline) {
+                return Err(Fault::Offline);
+            }
+            if !interactive || !io::stdout().is_terminal() {
+                return Err(Fault::Restricted);
+            }
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64", feature = "https")))]
+            return Err(Fault::Unsupported);
+        }
+    }
     if matches!(o.command, Some(Cmd::Reports { .. })) {
         *action = "reports";
         return reports::run(o, interactive && io::stdout().is_terminal(), action);
@@ -1572,6 +1596,68 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                 6,
                 json!({"schema":1,"action":"open","ok":false,"error":{"code":"NO_VERIFIED_RUNTIME","message":t("open-unavailable"),"inspection":report,"safe":t("safe"),"next":["rlq engines list"]},"warnings":alerts(&cx)}),
             ));
+        }
+        Some(Cmd::OllamaMemory {
+            operation,
+            model,
+            provider_folder,
+            provider_item,
+            context,
+        }) => {
+            if o.dry_run {
+                let review = cx.provider_review(
+                    &model,
+                    Some(context),
+                    "ollama",
+                    false,
+                    Some(&provider_folder),
+                    Some(&provider_item),
+                )?;
+                let note = if operation == "load" {
+                    "ollama-memory-load-preview"
+                } else {
+                    "ollama-memory-unload-preview"
+                };
+                return Ok((0, success(action, json!(review), &[t(note)])));
+            }
+            #[cfg(not(all(target_os = "macos", target_arch = "aarch64", feature = "https")))]
+            return Err(Fault::Unsupported);
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            {
+                let result = cx.ollama_memory(
+                    &model,
+                    context,
+                    (&provider_folder, &provider_item),
+                    &operation,
+                    |tag, digest, address| {
+                        emit(
+                            true,
+                            &t(if operation == "load" {
+                                "ollama-memory-load"
+                            } else {
+                                "ollama-memory-unload"
+                            }),
+                        )?;
+                        for (label, value) in [
+                            ("ollama-import-model", model.as_str()),
+                            ("ollama-memory-tag", tag),
+                            ("ollama-memory-manifest", digest),
+                            ("fit-context", &context.to_string()),
+                            ("ollama-memory-service", address),
+                        ] {
+                            emit(true, &format!("{}  {}", t(label), safe(value)))?;
+                        }
+                        emit(true, &t("ollama-memory-disclosure"))?;
+                        let phrase = format!("{} {address}", operation.to_ascii_uppercase());
+                        emit(true, &safe(&phrase))?;
+                        if exact_line("ollama-memory-type")? != phrase {
+                            return Err(Fault::Cancelled);
+                        }
+                        install_interrupt()
+                    },
+                )?;
+                return Ok((0, success(action, result, &[])));
+            }
         }
         Some(Cmd::ImportOllama {
             model,
@@ -2766,6 +2852,63 @@ fn install_interrupt() -> Result<()> {
 
 #[cfg(test)]
 mod confirmation {
+    #[test]
+    fn ollama_memory_requires_an_exact_target_and_rejects_scripts_before_vault_access()
+    -> super::Result<()> {
+        use super::{Fault, Options, Parser, dispatch};
+        let args = [
+            "ollama-memory",
+            "load",
+            "0193a000-1111-7000-8000-1111ccdd1234",
+            "--provider-folder",
+            "folder",
+            "--provider-item",
+            "item",
+            "--context",
+            "512",
+        ];
+        let parse = |flags: &[&str]| {
+            Options::try_parse_from(["rlq"].into_iter().chain(flags.iter().copied()).chain(args))
+        };
+        assert!(parse(&["--offline", "--json", "--dry-run"]).is_ok());
+        for (flags, expected) in [
+            (&["--yes"][..], Fault::Invalid),
+            (&["--apply-plan", "-", "--yes"][..], Fault::Invalid),
+            (&["--permanently"][..], Fault::Invalid),
+            (&["--offline"][..], Fault::Offline),
+        ] {
+            let mut action = "";
+            assert_eq!(
+                dispatch(parse(flags).map_err(|_| Fault::Invalid)?, &mut action),
+                Err(expected)
+            );
+            assert_eq!(action, "ollama-memory");
+        }
+        for invalid in ["Load", "restart", "chat"] {
+            assert!(
+                Options::try_parse_from(
+                    ["rlq", "ollama-memory", invalid]
+                        .into_iter()
+                        .chain(args.iter().skip(2).copied())
+                )
+                .is_err()
+            );
+        }
+        for missing in ["--provider-folder", "--provider-item", "--context"] {
+            let mut options = vec!["rlq"];
+            let mut fields = args.into_iter();
+            while let Some(field) = fields.next() {
+                if field == missing {
+                    fields.next();
+                } else {
+                    options.push(field);
+                }
+            }
+            assert!(Options::try_parse_from(options).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn conversion_stops_scripts_before_opening_saved_plans_or_the_vault() -> super::Result<()> {
         use super::{Fault, Options, Parser, dispatch};

@@ -199,6 +199,8 @@ fresh plan. Offline mode disables importing into Ollama. No inference runs.
 
 On Apple silicon, start the trusted Ollama 0.35.1 service separately with cloud forwarding disabled. Check that it uses your private models folder and listens at `127.0.0.1:11434`. Keep the vault connected. This action contacts the service, so offline mode must be off.
 
+### In the gallery
+
 1. In **My models**, open the saved GGUF and choose **Check Ollama or LM Studio**.
 2. Choose **Ollama** and enter the context length in tokens. To unload, use the current loaded context.
 3. Under **Compare with an existing model**, choose **Choose folder** and select the Ollama models root. Select the entry for your imported `reliquary/<plan-id>` tag.
@@ -212,6 +214,37 @@ On Apple silicon, start the trusted Ollama 0.35.1 service separately with cloud 
 5. Select **Apply memory change**. After a verified load, choose **Chat with Ollama** to review chat access separately.
 
 The app checks what Ollama reports before making a change. If the model is already in the requested state, the app skips the change. No prompt is sent. **Stop request** stops waiting but cannot undo a change the service already made. Check Ollama before retrying. A loaded status does not establish that the model can generate text.
+
+### Manage memory from the terminal
+
+Use the vault model ID for `MODEL` and the plan ID from the import tag for
+`PLAN_ID`. These are different IDs. Set `STORE` to the absolute path of
+Ollama’s models folder. Use the same context length for loading, chatting
+and unloading. The example uses 4096 tokens.
+
+```sh
+ITEM="manifests/registry.ollama.ai/reliquary/PLAN_ID/latest"
+rlq ollama-memory load MODEL --provider-folder "$STORE" --provider-item "$ITEM" --context 4096 --dry-run
+rlq ollama-memory load MODEL --provider-folder "$STORE" --provider-item "$ITEM" --context 4096
+```
+
+The dry run compares local files without contacting Ollama. For the live
+command, review the model ID, tag, manifest digest, context and service
+address. Type `LOAD 127.0.0.1:11434` to proceed or press Enter to cancel.
+Loading can evict another model. [Start a chat](#chat-in-a-terminal-or-browser)
+while the model is loaded.
+
+To free memory after chatting, run the following command and type
+`UNLOAD 127.0.0.1:11434` when prompted. Unloading can interrupt other
+sessions. Both copies remain on disk.
+
+```sh
+rlq ollama-memory unload MODEL --provider-folder "$STORE" --provider-item "$ITEM" --context 4096
+```
+
+Each live action needs its own terminal confirmation. If you interrupt a
+request or lose the connection, check the model in Ollama before trying
+again. The service may already have made the change.
 
 ## Chat with an already loaded Ollama import
 

@@ -161,6 +161,45 @@ def isolated_server(home, *, cpu_trial=False):
     verify()
 
 
+def cli_memory(root, vault, models, model, item, server, *, context=512):
+    """Check one verified import inside the caller's disposable isolated_server."""
+    from cli_memory import terminal
+    from contracts.live_switch import children, exited, runner, snapshot
+    from contracts.switch_gallery import LIMIT, SwitchingGallery, identifier
+
+    observer = SwitchingGallery(root, vault, models, server, own)
+    operation = identifier(item.split("/")[-2])
+    assert identifier(model) != operation
+    assert item == f"manifests/registry.ollama.ai/reliquary/{operation}/latest"
+    manifest = models / item
+    assert manifest.resolve(strict=True).is_relative_to(models.resolve(strict=True))
+    roots = (observer.state, vault, models)
+    before = snapshot(roots)
+    with manifest.open("rb") as source:
+        data = source.read(LIMIT + 1)
+    assert 0 < len(data) <= LIMIT
+    tag = f"reliquary/{operation}:latest"
+    row = dict(name=tag, digest=sha256(data).hexdigest(), context_length=context)
+
+    def idle():
+        assert observer._inventory("/api/ps") == [] and not children(server)
+
+    def loaded():
+        current, = observer._inventory("/api/ps")
+        assert current["model"] == current["name"] == tag
+        assert current["digest"] == row["digest"] and current["context_length"] == context
+
+    idle()
+    terminal(root, vault, models, model, item, row, "load", idle, timeout=180)
+    loaded()
+    pid = runner(server)
+    terminal(root, vault, models, model, item, row, "unload", loaded, timeout=180)
+    exited(server, pid)
+    idle()
+    assert snapshot(roots) == before
+    print("Terminal load, exact residency and runner exit verified with unchanged files", flush=True)
+
+
 def exercise(root, vault, model, name, data):
     if sha256(data).hexdigest() != "1d1bb7c3399aa31f54284aa4d68bba1ffe42f5e924e1e49d2841bbf3c90f3d42":
         raise RuntimeError("Expected only the deterministic test model")
@@ -174,6 +213,7 @@ def exercise(root, vault, model, name, data):
     assert source.read_bytes() == data
     with isolated_server(root / "private-provider") as (models, server):
         item = import_copy(root, vault, models, model, data, server)
+        cli_memory(root, vault, models, model, item, server)
         from contracts.live_gallery import exercise as gallery
         own(server)
         gallery(root, vault, models, PORT, model, item, server, own)

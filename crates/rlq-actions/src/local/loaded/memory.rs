@@ -122,11 +122,7 @@ impl DesktopLoaded {
         action: &str,
         confirmation: &str,
     ) -> Result<(Self, Value)> {
-        let load = match action {
-            "load" => true,
-            "unload" => false,
-            _ => return Err(Fault::Invalid),
-        };
+        let load = loading(action)?;
         if self.id != id
             || self.drive != drive
             || self.model != model
@@ -148,50 +144,166 @@ impl DesktopLoaded {
             self.root.require_local_write()?;
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
         };
-        let status = || -> Result<bool> {
-            local()?;
-            if tested_cli(Mode::Ollama) != Some("0.35.1") {
-                return Err(Fault::Unsupported);
-            }
-            if ollama::native::service(key, true)?.as_deref() != Some(manifest) {
-                return Err(Fault::Changed);
-            }
-            let bytes = local_chat::ollama_running().map_err(|_| Fault::Offline)?;
-            let doc = records::parse(&bytes).map_err(|_| Fault::Invalid)?;
-            let loaded = present(&doc, tag, manifest, self.context)?;
-            local()?;
-            Ok(loaded)
-        };
-        let changed = status()? != load;
-        if changed {
-            let context = if load {
-                Some(std::num::NonZeroU32::new(self.context).ok_or(Fault::Invalid)?)
-            } else {
-                None
-            };
-            let bytes = local_chat::ollama_memory(key, context).map_err(|_| Fault::Offline)?;
-            let doc = records::parse(&bytes).map_err(|_| Fault::Invalid)?;
-            if !acknowledged(&doc, tag, action) {
-                return Err(Fault::Changed);
-            }
-            // Expiring a runner may be asynchronous. Poll only the inventory,
-            // never repeat the state-changing request.
-            let mut actual = status()?;
-            for delay in [100, 250, 500, 1000] {
-                if load || !actual {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(delay));
-                actual = status()?;
-            }
-            if actual != load {
-                return Err(Fault::Changed);
-            }
-        }
+        let changed = transition(key, tag, manifest, self.context, load, local)?;
         self.id = Uuid::now_v7().to_string();
         self.created = Instant::now();
         let report = json!({"id":id,"vault_id":drive,"model_id":model,"context":self.context,
             "loaded":load,"changed":changed,"history":false,"inquiry":{"id":self.id,"address":self.address()}});
         Ok((self, report))
+    }
+}
+
+fn loading(action: &str) -> Result<bool> {
+    match action {
+        "load" => Ok(true),
+        "unload" => Ok(false),
+        _ => Err(Fault::Invalid),
+    }
+}
+
+fn transition(
+    key: Uuid,
+    tag: &str,
+    manifest: &str,
+    context: u32,
+    load: bool,
+    local: impl Fn() -> Result<()>,
+) -> Result<bool> {
+    let action = if load { "load" } else { "unload" };
+    let status = || -> Result<bool> {
+        local()?;
+        if tested_cli(Mode::Ollama) != Some("0.35.1") {
+            return Err(Fault::Unsupported);
+        }
+        if ollama::native::service(key, true)?.as_deref() != Some(manifest) {
+            return Err(Fault::Changed);
+        }
+        let bytes = local_chat::ollama_running().map_err(|_| Fault::Offline)?;
+        let doc = records::parse(&bytes).map_err(|_| Fault::Invalid)?;
+        let loaded = present(&doc, tag, manifest, context)?;
+        local()?;
+        Ok(loaded)
+    };
+    let changed = status()? != load;
+    if changed {
+        let context = if load {
+            Some(std::num::NonZeroU32::new(context).ok_or(Fault::Invalid)?)
+        } else {
+            None
+        };
+        let bytes = local_chat::ollama_memory(key, context).map_err(|_| Fault::Offline)?;
+        let doc = records::parse(&bytes).map_err(|_| Fault::Invalid)?;
+        if !acknowledged(&doc, tag, action) {
+            return Err(Fault::Changed);
+        }
+        // Expiring a runner may be asynchronous. Poll only the inventory,
+        // never repeat the state-changing request.
+        let mut actual = status()?;
+        for delay in [100, 250, 500, 1000] {
+            if load || !actual {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(delay));
+            actual = status()?;
+        }
+        if actual != load {
+            return Err(Fault::Changed);
+        }
+    }
+
+    Ok(changed)
+}
+
+impl Context {
+    /// Hold the exact local comparison across a single terminal decision.
+    /// Only the reviewed tag can cross loopback, after approval.
+    pub fn ollama_memory(
+        &self,
+        model: &str,
+        context: u64,
+        (folder, item): (&Path, &str),
+        action: &str,
+        approve: impl FnOnce(&str, &str, &str) -> Result<()>,
+    ) -> Result<Value> {
+        let load = loading(action)?;
+        if self.offline || disabled() {
+            return Err(Fault::Offline);
+        }
+        if self.caller != "cli" || ollama::port() != 11434 || self.kit.is_some() {
+            return Err(Fault::Restricted);
+        }
+        records::id(model).map_err(|_| Fault::Invalid)?;
+        let key = records::id(
+            item.strip_prefix("manifests/registry.ollama.ai/reliquary/")
+                .and_then(|s| s.strip_suffix("/latest"))
+                .ok_or(Fault::Invalid)?,
+        )
+        .map_err(|_| Fault::Invalid)?;
+        let tag = format!("reliquary/{key}:latest");
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let vault = self.open()?;
+        let generation = vault.generation(&self.vault)?;
+        let pin_path = format!("{}-{model}.pin", vault.id);
+        let read_pin = || -> Result<Stamp> {
+            Ok(Stamp::read(
+                &self.local(false)?.ok_or(Fault::Changed)?.read(&pin_path)?,
+            )?)
+        };
+        let pin = read_pin()?;
+        let folder = host_path(folder.to_owned())?;
+        let root = Directory::absolute(&folder)?;
+        let (report, input, weights) = self.observe_provider(
+            model,
+            Some(context),
+            "ollama",
+            false,
+            Some((&folder, Some(root.identity()))),
+            Some(item),
+        )?;
+        let provider = report.provider.ok_or(Fault::Unsupported)?;
+        if report.run.model_id != model
+            || provider.weight_match != Some(true)
+            || provider.tested_cli_version.as_deref() != Some("0.35.1")
+        {
+            return Err(Fault::Unsupported);
+        }
+        let ctx = report.run.inputs.ok_or(Fault::Unsupported)?.context;
+        if u64::from(ctx) != context {
+            return Err(Fault::Changed);
+        }
+        let input = input.ok_or(Fault::Changed)?;
+        let weights = weights.ok_or(Fault::Changed)?;
+        let (doc, manifest) = ollama::inventory::document(&root, item)?;
+        ollama::inventory::checked_config(&root, &doc)?;
+        let created = Instant::now();
+        let local = || -> Result<()> {
+            if created.elapsed() >= Duration::from_secs(300) {
+                return Err(Fault::Expired);
+            }
+            profile.verify(self, &binding)?;
+            generation
+                .verify_vault(&self.open()?, &self.vault)
+                .map_err(|_| Fault::Changed)?;
+            self.verify_input(&vault, &input)?;
+            root.require_local_write()?;
+            if read_pin()? != pin
+                || Directory::absolute(&folder)?.identity() != root.identity()
+                || !weights.checked_match(&root).map_err(|_| Fault::Changed)?
+            {
+                return Err(Fault::Changed);
+            }
+            generation.verify().map_err(|_| Fault::Changed)?;
+            rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
+        };
+        local()?;
+        approve(&tag, &manifest, "127.0.0.1:11434")?;
+        // The provider adapters report transport failures as offline. If
+        // the terminal cancelled during a request, preserve its exit status
+        // even when the service may have already changed residency.
+        let result = transition(key, &tag, &manifest, ctx, load, local);
+        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        let changed = result?;
+        Ok(json!({"model_id":model,"context":ctx,"loaded":load,"changed":changed,"history":false}))
     }
 }

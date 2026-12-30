@@ -254,6 +254,18 @@ enum Cmd {
         #[arg(long)]
         provider_folder: PathBuf,
     },
+    #[cfg(unix)]
+    OllamaMemory {
+        #[arg(value_parser = ["load", "unload"])]
+        operation: String,
+        model: String,
+        #[arg(long)]
+        provider_folder: PathBuf,
+        #[arg(long)]
+        provider_item: String,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        context: u64,
+    },
     Run {
         model: String,
         #[arg(long, group = "browser_source", requires_all = ["verify_key", "engine_version", "context"],
@@ -1688,6 +1700,18 @@ fn text(data: &Value) -> String {
     }
     if data.get("chat_closed") == Some(&Value::Bool(true)) {
         return t("ollama-chat-closed");
+    }
+    if let (Some(loaded), Some(changed), Some(_)) = (
+        data.get("loaded").and_then(Value::as_bool),
+        data.get("changed").and_then(Value::as_bool),
+        data.get("model_id").and_then(Value::as_str),
+    ) {
+        return t(match (loaded, changed) {
+            (true, true) => "ollama-memory-loaded",
+            (false, true) => "ollama-memory-unloaded",
+            (true, false) => "ollama-memory-already-loaded",
+            (false, false) => "ollama-memory-already-unloaded",
+        });
     }
     if let Some(removed) = data.get("removed").and_then(Value::as_u64) {
         return format!("{}  {removed}", t("cleared-chats"));

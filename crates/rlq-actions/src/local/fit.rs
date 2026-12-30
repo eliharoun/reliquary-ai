@@ -1304,7 +1304,7 @@ impl Context {
             .map(|(report, selection, _)| (report, selection))
     }
 
-    fn observe_provider(
+    pub(super) fn observe_provider(
         &self,
         selector: &str,
         context: Option<u64>,

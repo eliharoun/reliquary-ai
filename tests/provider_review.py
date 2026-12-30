@@ -256,6 +256,22 @@ def trial(root, *, generation=False, pair=False):
     assert "lmstudio" not in review("ollama",*flags)
     assert review("ollama",*flags)["weight_match"] is True
     assert review("ollama",*flags)["weight_copy_bytes"]==0
+    # CI runners without Ollama can still compare a local copy. A matching
+    # weight gives no permission to contact a service or change residency.
+    imported="manifests/registry.ollama.ai/reliquary/0193a000-1111-7000-8000-1111ccdd1234/latest"
+    (ollama/imported).parent.mkdir(parents=True)
+    (ollama/imported).write_bytes(manifest.read_bytes())
+    before=snapshot()
+    for action in ("load","unload"):
+        args=["ollama-memory",action,report["model_id"],"--provider-folder",ollama,
+              "--provider-item",imported,"--context","512"]
+        preview=run(*args,"--dry-run")
+        assert preview["provider"]["weight_match"] and preview["inputs"]["context"]==512
+        assert not preview["execution"] and not preview["history"]
+        assert str(root) not in json.dumps(preview)
+        run(*args,code=5)
+        run(*args,"--yes",code=2)
+    assert before==snapshot()
     set_manifest(layer,blob(model,b"other"))
     assert review("ollama",*flags)["weight_match"] is False
     set_manifest(config,layer)
