@@ -248,6 +248,40 @@ def exercise(root, expiry=False):
                         spent(fields)
                         return
 
+                    # Only the approved Ollama follow-up may describe a different
+                    # context. It spends the inquiry without granting another one.
+                    row = rows[engine]
+                    mismatch = dict(row, context_length=4096)
+                    alias = dict(mismatch, name="other:latest", model="other:latest")
+                    try:
+                        local.rows = [mismatch]
+                        fields = preview(engine)
+                        send("providerloaded", contact=engine, refuse=True, **fields)
+                        spent(fields)
+                        fields = preview(engine)
+                        reply = send("providerloaded", contact=engine, followup="ollama", **fields)
+                        assert reply == dict(id=fields["id"], vault_id=drive, model_id=model,
+                                             engine=engine, context=context, inventory_match=False,
+                                             observed_context=4096, execution=False, history=False)
+                        assert send("providerloaded", followup="ollama", refuse=True, **fields) == "PLAN_USED"
+                        send("ollamachat", refuse=True, **{k: v for k, v in fields.items() if k != "engine"})
+
+                        invalid_rows = [[], [mismatch, mismatch], [row, mismatch], [alias],
+                                        [mismatch, alias], [dict(mismatch, digest="a" * 64)],
+                                        [dict(mismatch, remote_host="hidden-sentinel")],
+                                        [dict(mismatch, size=0)]]
+                        for key in ("context_length", "name", "model", "digest"):
+                            invalid_rows.append([{k: v for k, v in mismatch.items() if k != key}])
+                        for bad in (None, 0, -1, True, "4096", 1.5, 1 << 32):
+                            invalid_rows.append([dict(mismatch, context_length=bad)])
+                        for invalid in invalid_rows:
+                            local.rows = invalid
+                            fields = preview(engine)
+                            send("providerloaded", contact=engine, followup="ollama", refuse=True, **fields)
+                            spent(fields)
+                    finally:
+                        local.rows = [row]
+
                     def offer(delay=0):
                         fields = preview(engine)
                         if delay:

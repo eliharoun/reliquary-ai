@@ -56,7 +56,7 @@ fn exact_empty_acknowledgement_only() {
 
 // Absence is a positive observation. A malformed or conflicting record must
 // never fall through to loading, or count as confirmation of an unload.
-fn present(doc: &Value, tag: &str, digest: &str, context: u32) -> Result<bool> {
+pub(super) fn present(doc: &Value, tag: &str, digest: &str, context: u32) -> Result<bool> {
     if helper::remote(doc) || doc.get("error").is_some() {
         return Err(Fault::Restricted);
     }

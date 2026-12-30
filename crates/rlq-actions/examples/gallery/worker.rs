@@ -1335,7 +1335,7 @@ impl Session {
                             &confirmation,
                         )?;
                         self.active_model_context(&drive, &model)?;
-                        self.inquiry = Some(next);
+                        self.inquiry = next;
                         return Ok(result);
                     }
                     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

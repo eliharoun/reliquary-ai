@@ -248,7 +248,7 @@ function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, 
   }
   const chat = candidate && engine === 'ollama' && canChatOllama(p, inquiry, offline)
   const askLM = can_ask_lm === true && engine === 'lmstudio' && candidate && inquiry && !offline
-  const review = () => providerInquiry(model, engine, inputs.context, inquiry, adjust, edit, chat ? candidate : null)
+  const review = () => providerInquiry(model, engine, inputs, inquiry, adjust, edit, chat ? candidate : null)
   const offer = !candidate && !inquiry && canImportOllama(p, offline)
   if (find) {
     const lookup = button(w.providerFindCopy, () => {
@@ -374,7 +374,23 @@ async function reviewImportedOllama(drive, model, folder, tag, inputs, edit) {
   })
 }
 
-function providerInquiry(model, engine, context, {id, address}, cancel, edit, candidate) {
+// A different reported context is only a suggestion for local comparison.
+// Never accept a continuation ticket, service text or any other extra fields.
+export function ollamaObservedContext(reply, {id, drive, model, context, engine, followup, confirmation}) {
+  const valid = n => Number.isSafeInteger(n) && n > 0 && n <= 4294967295
+  const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s)
+  const observed = reply?.observed_context
+  if (engine !== 'ollama' || followup !== engine || confirmation !== ollamaAddress ||
+      ![id,drive,model].every(uuid) || new Set([id,drive,model]).size !== 3 ||
+      !valid(context) || !valid(observed) || observed === context ||
+      reply.id !== id || reply.vault_id !== drive || reply.model_id !== model ||
+      reply.engine !== engine || reply.context !== context || reply.inventory_match !== false ||
+      reply.execution !== false || reply.history !== false || Object.keys(reply).length !== 9) return null
+  return observed
+}
+
+function providerInquiry(model, engine, inputs, {id, address}, cancel, edit, candidate) {
+  const {context} = inputs
   const drive = active
   const endpoint = engine === 'ollama' ? '/api/ps' : '/api/v1/models'
   const details = () => el('div', '', modelInfo(model), fact(w.providerEngine, w[engine]),
@@ -398,6 +414,17 @@ function providerInquiry(model, engine, context, {id, address}, cancel, edit, ca
         actions(close(), button(w.adjust, edit, 'providerAdjust')))
     })
     if (rejected) return
+    const observed = ollamaObservedContext(reply, {...fields, context})
+    if (!offline && active === drive && observed !== null) {
+      const adjust = button(w.providerUseObserved, () => {
+        if (busy || reviewing || !adjust.isConnected || !dialog.open) return
+        if (offline || active !== drive) return problem('PLAN_CHANGED')
+        providerForm(model, {...inputs, drive:drive.id, model:model.id, context:observed})
+      }, 'providerUseObserved')
+      return sheet(w.providerLoaded, el('section', 'providerContextMismatch',
+        el('strong', '', w.providerContextMismatch), details(), fact(w.providerReportedContext, observed),
+        el('p', '', w.providerRecheckContext)), warning(w.providerAdvisory), actions(close(), adjust))
+    }
     if (offline || active !== drive || !providerLoadedMatches(reply, {...fields, context})) {
       await request('cancel', {}, null)
       return problem('CHECK_INCOMPLETE')

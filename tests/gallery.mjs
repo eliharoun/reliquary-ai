@@ -1924,7 +1924,7 @@ test('private cache review binds the original, target, signer, action and destin
 })
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
-import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
+import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, ollamaObservedContext, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireOllamaChat} from '../desktop/ollama-chat.mjs'
 
@@ -2346,6 +2346,32 @@ test('running app inventory is bound to the matched comparison and exact loopbac
       {context:513},{context:'512'},{inventory_match:false},{history:true},{execution:true},{loaded:true}])
       assert.ok(!providerLoadedMatches({...reply,...change},expected))
   }
+})
+
+test('a different Ollama context can only prefill a fresh comparison after an approved inquiry', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const drive = id.replace('1234','abcd'), model = id.replace('1234','1111')
+  const request = {drive,model,id,engine:'ollama',context:768,followup:'ollama',confirmation:'127.0.0.1:11434'}
+  const reply = {id,vault_id:drive,model_id:model,engine:'ollama',context:768,
+    inventory_match:false,observed_context:512,execution:false,history:false}
+  for (const n of [1,512,4294967295])
+    assert.equal(ollamaObservedContext({...reply,observed_context:n},request),n)
+  assert.ok(!providerLoadedMatches(reply,request))
+  for (const n of [0,-1,768,4294967296,512.5,'512',null,undefined,true,NaN,Infinity])
+    assert.equal(ollamaObservedContext({...reply,observed_context:n},request),null)
+  for (const patch of [{followup:undefined},{followup:'lmstudio'},{engine:'lmstudio'},
+      {confirmation:'127.0.0.1:1234'},{context:512},{model:id},{drive:model},{id:drive}])
+    assert.equal(ollamaObservedContext(reply,{...request,...patch}),null)
+  for (const patch of [{engine:'lmstudio'},{inquiry:null},{inquiry:{id,address:request.confirmation}},
+      {inventory_match:true},{context:1024},{execution:true},{history:true},{message:'unexpected'}])
+    assert.equal(ollamaObservedContext({...reply,...patch},request),null)
+  for (const key of Object.keys(reply)) {
+    const missing = {...reply}
+    delete missing[key]
+    assert.equal(ollamaObservedContext(missing,request),null)
+  }
+  for (const context of [0,4294967296,'768'])
+    assert.equal(ollamaObservedContext({...reply,context},{...request,context}),null)
 })
 
 test('only an explicitly requested Ollama continuation may issue a fresh inventory review', () => {

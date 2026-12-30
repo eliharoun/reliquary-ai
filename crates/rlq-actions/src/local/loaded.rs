@@ -299,7 +299,15 @@ impl DesktopLoaded {
         engine: &str,
         confirmation: &str,
     ) -> Result<Value> {
-        self.inventory(cx, id, drive, model, engine, confirmation)
+        let doc = self.inventory(cx, id, drive, model, engine, confirmation)?;
+        self.target.validate(&doc, self.context)?;
+        self.verify(cx)?;
+        Ok(self.inventory_report(engine))
+    }
+
+    fn inventory_report(&self, engine: &str) -> Value {
+        json!({"id":self.id,"vault_id":self.drive,"model_id":self.model,"engine":engine,"context":self.context,
+            "inventory_match":true,"execution":false,"history":false})
     }
 
     /// Carry forward only the original local comparison. The inventory
@@ -312,7 +320,7 @@ impl DesktopLoaded {
         drive: &str,
         model: &str,
         confirmation: &str,
-    ) -> Result<(Self, Value)> {
+    ) -> Result<(Option<Self>, Value)> {
         use rlq_engine::provider::{Mode, tested_cli};
         if self.installation.is_none()
             || !matches!(self.target, Target::Ollama { .. })
@@ -322,15 +330,32 @@ impl DesktopLoaded {
             return Err(Fault::Restricted);
         }
         self.verify_installation()?;
-        let mut report = self.inventory(cx, id, drive, model, "ollama", confirmation)?;
+        let doc = self.inventory(cx, id, drive, model, "ollama", confirmation)?;
+        let Target::Ollama { tag, manifest } = &self.target else {
+            return Err(Fault::Restricted);
+        };
+        let (_, context) = helper::loaded_selection("ollama", tag, &doc)?;
+        let observed = context.ok_or(Fault::Changed)?.get();
+        // Even a diagnostic must prove exact identity and exclude aliases.
+        if !memory::present(&doc, tag, manifest, observed)? {
+            return Err(Fault::Changed);
+        }
+        self.verify(cx)?;
         self.verify_installation()?;
+        let mut report = self.inventory_report("ollama");
+        if observed != self.context {
+            let fields = report.as_object_mut().ok_or(Fault::Invalid)?;
+            fields.insert("inventory_match".into(), json!(false));
+            fields.insert("observed_context".into(), json!(observed));
+            return Ok((None, report));
+        }
         self.inventory_used = true;
         self.id = Uuid::now_v7().to_string();
         report.as_object_mut().ok_or(Fault::Invalid)?.insert(
             "inquiry".into(),
             json!({"id":self.id,"address":self.address()}),
         );
-        Ok((self, report))
+        Ok((Some(self), report))
     }
 
     fn inventory(
@@ -360,12 +385,7 @@ impl DesktopLoaded {
         self.verify(cx)?;
         let bytes = rlq_source::local_chat::exchange(endpoint, None).map_err(|_| Fault::Offline)?;
         let doc = records::parse(&bytes).map_err(|_| Fault::Invalid)?;
-        self.target.validate(&doc, self.context)?;
-        self.verify(cx)?;
-        Ok(
-            json!({"id":id,"vault_id":drive,"model_id":model,"engine":engine,"context":self.context,
-            "inventory_match":true,"execution":false,"history":false}),
-        )
+        Ok(doc)
     }
 }
 

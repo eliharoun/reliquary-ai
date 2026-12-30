@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Offer a fresh comparison when Ollama reports a different context size · 30 December 2026
+
+D807 Reproduced PLAN_CHANGED before the fix. Native Mac review and cancellation, 120 Node tests, worker refusal and replay, eight provider tests and Windows cross Clippy passed. Fixed two indexing lints and reran Clippy and worker checks. After a busy port cleared, isolated signed Ollama with generated test weights passed live 256 versus 512 mismatch, unchanged state, fresh review, unload, CLI chat and Ask. Workspace 761 passed and 74 ignored. Locked builds, format, language, policy, schema, deny and diff passed. Hardware, bundled inference and gates pending.
+
 ## 2.6 • Review and delete individual saved chats from the Mac app and CLI · 30 December 2026
 
 D806 Native Mac cancellation and deletion passed after fixing temporary path normalization in the test. Sibling preservation, links, permissions, replacement, CLI approvals, gallery worker, 119 Node tests, locked builds, schema, policy, language, format, native and Windows cross Clippy, deny and diff passed. Workspace 761 passed and 74 ignored. Hardware and gates pending.

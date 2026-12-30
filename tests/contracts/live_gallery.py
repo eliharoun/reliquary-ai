@@ -213,6 +213,29 @@ def exercise(root, vault, models, port, model, item, server, own):
             change(inquiry(answer), "unload")
             assert inventory("/api/ps") == []
             assert send("cancel") is None
+
+            def compare(context):
+                candidates = send("discover", kind="ollama", folder=str(models))["candidates"]
+                index, = [str(i) for i, row in enumerate(candidates) if row["item"] == item]
+                review = send("providercheck", **binding, engine="ollama", mode="copy",
+                              index=index, context=context)
+                assert review["report"]["inputs"]["context"] == context
+                return inquiry(review)
+
+            change(compare(512), "load")
+            wrong = compare(256)
+            mismatch = send("providerloaded", **binding, id=wrong, engine="ollama",
+                            followup="ollama", confirmation=address)
+            assert mismatch == dict(status, id=wrong, engine="ollama", context=256,
+                                    inventory_match=False, observed_context=512, execution=False)
+            assert snapshot() == before
+            own(server)
+            current, = inventory("/api/ps")
+            assert exact(current) and current["context_length"] == 512
+            change(compare(mismatch["observed_context"]), "unload")
+            print("Live context mismatch and separately reviewed unload passed", flush=True)
+            assert inventory("/api/ps") == []
+            assert send("cancel") is None
             worker.stdin.close()
             assert worker.wait(timeout=10) == 0
         finally:

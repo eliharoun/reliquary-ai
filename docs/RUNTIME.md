@@ -660,6 +660,8 @@ Use only GET /api/ps on 127.0.0.1:11434 for a local Reliquary AI Ollama tag, or 
 
 For an eligible Ollama import on Apple silicon, the gallery can request a follow-up review with the inventory check. Confirm both tested executables at comparison and request time. After a match rotate the one-use ID, retain the original deadline and local observations, and refuse any further inventory check on that selection. Each memory, Ask or chat action requires its own confirmation and revalidates the selection and service independently. Never offer this continuation for LM Studio.
 
+When that Ollama check finds a different positive context length, the gallery may display the reported count only for a unique, unaliased tag and matching manifest under the same local checks. Return no follow-up ID. The user can prefill a new local comparison. This carries no provider approval and sends no additional request. Other inventory checks still require the exact context.
+
 ### Mac gallery Ollama memory controls
 
 An exact comparison on Apple silicon can also be consumed by a single load or unload. No operation is preselected. Bind the typed operation and address, profile, vault generation, pin, model, private store, manifest, referenced files and context. Require both tested executables, the same reported service version, the local tag and matching digest. Reject ambiguous aliases, remote metadata, conflicting names and mismatched loaded contexts before changing memory.

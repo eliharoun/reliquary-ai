@@ -1779,21 +1779,47 @@ func smoke(_ host: Host) {
         click('.providerCheck')
         await wait(()=>one('.providerSubmit'))
       }
-      let reviews=0
-      const review=async()=>{
+      const compareCopy=async()=>{
         if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
-        enter('.providerTokens','512')
         click('.providerFolder')
         await wait(()=>one('.providerCandidate'))
         if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
         click('.providerCandidate')
         await wait(()=>one('.providerResults'))
         if(!one('.providerMatch')||!one('.ollamaChat'))throw Error('matched tested provider required')
+      }
+      const mismatch=async()=>{
+        enter('.providerTokens','768')
+        await compareCopy()
+        click('.providerLoaded')
+        await wait(()=>one('.providerInquiry'))
+        const sent=one('.providerConfirmation')
+        if(sent.value||!one('.providerConfirm').disabled||
+           !one('.providerInquiry').textContent.includes('768'))throw Error('wrong inventory review')
+        enter('.providerConfirmation','127.0.0.1:11434')
+        click('.providerConfirm')
+        await wait(()=>one('.providerContextMismatch')&&one('.providerUseObserved'))
+        const message=one('.providerContextMismatch').textContent
+        if(sent.value||!message.includes('768')||!message.includes('512')||
+           one('.providerInventoryMatch,.providerFollowup,.providerLoaded,.ollamaMemoryManage,.ollamaAsk,.ollamaChat'))
+          throw Error('inventory mismatch retained provider access')
+        click('.providerUseObserved')
+        await wait(()=>one('.providerSubmit'))
+        if(one('.providerTokens').value!=='512'||one('.providerEngine').value!=='ollama'||
+           one('.providerMode').value!=='copy'||one('.providerConfirmation,.providerResults,.providerCandidate'))
+          throw Error('reported context did not open a fresh comparison form')
+      }
+      let reviews=0
+      const review=async()=>{
+        if(reviews>0)enter('.providerTokens','512')
+        await compareCopy()
         const address='127.0.0.1:11434'
         if(++reviews<=2){
           click('.providerLoaded')
           await wait(()=>one('.providerInquiry'))
           const sent=one('.providerConfirmation')
+          if(sent.value||!one('.providerConfirm').disabled||!one('.providerInquiry').textContent.includes('512'))
+            throw Error('inventory approval reused or context changed')
           enter('.providerConfirmation',address)
           click('.providerConfirm')
           await wait(()=>one('.providerInventoryMatch'))
@@ -1826,6 +1852,7 @@ func smoke(_ host: Host) {
         if(one('.ollamaPrompt')||one('.ollamaTranscript'))throw Error('conversation remained in document')
       }
       await openForm()
+      await mismatch()
       await review()
       click('.ollamaChatCancel')
       await wait(()=>one('.providerSubmit'))
@@ -1877,8 +1904,9 @@ func smoke(_ host: Host) {
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 4, lostChatAcknowledgement,
-          observedOperations == ["list", "discoverfolder", "providercheck", "providerloaded", "cancel",
+        guard host.process.terminationStatus == 0, picks == 5, lostChatAcknowledgement,
+          observedOperations == ["list", "discoverfolder", "providercheck", "providerloaded",
+            "discoverfolder", "providercheck", "providerloaded", "cancel",
             "discoverfolder", "providercheck", "providerloaded", "ollamachat", "cancel",
             "discoverfolder", "providercheck", "ollamachat", "ollamaend", "cancel",
             "discoverfolder", "providercheck", "ollamachat", "ollamaturn", "ollamaturn",
@@ -4910,7 +4938,7 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) {
-    guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 4 : 2) else { return nil }
+    guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 5 : 2) else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--ollama-receipt" {
