@@ -187,11 +187,11 @@ impl<'a> Watch<'a> {
         if self.window.is_some() {
             rlq_source::hub::poll().map_err(crate::remote::fault)?;
         }
-        self.lock.save_catalogue_checked(self.catalogue, &raw, || {
+        let stamp = self.lock.publish_catalogue(self.catalogue, &raw, || {
             self.save_scope()
                 .map_err(|_| Failure::io(std::io::ErrorKind::InvalidData))
         })?;
-        self.catalogue = Self::stamp(self.local)?;
+        self.catalogue = Some(stamp);
         let mut actual = Vec::new();
         self.local
             .read("drives.json")?

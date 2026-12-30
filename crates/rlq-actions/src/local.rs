@@ -48,10 +48,13 @@ mod storage;
 pub use storage::{StorageHint, storage_hints};
 mod transcripts;
 pub use transcripts::{clear_history, clear_history_plan, desktop_clear_plan};
+mod catalogue_writer;
+use catalogue_writer::CatalogueWriter;
 mod profile;
 use profile::Profile;
 
 struct EngineApproval<'a> {
+    persist: &'a dyn Fn(&Catalogue) -> Result<()>,
     plan: &'a Plan,
     verify_profile: &'a dyn Fn() -> Result<()>,
 }
@@ -2257,6 +2260,8 @@ impl Context {
             verify().map_err(|_| Fault::Changed)?;
             result
         };
+        let records = CatalogueWriter::capture(&local, &_lock, &verify_profile)?;
+        let persist = |c: &Catalogue| records.save(c);
         let mut locked = self.build(input.clone(), id, p.created_at, Some((p, &active_context)))?;
         if locked.private_context != active_context {
             return Err(Fault::Changed);
@@ -2271,7 +2276,7 @@ impl Context {
             return Err(Fault::Expired);
         }
         before_commit(&local)?;
-        verify_profile()?;
+        records.verify()?;
         if Timestamp::now().as_second() >= p.expires_at {
             return Err(Fault::Expired);
         }
@@ -2299,6 +2304,7 @@ impl Context {
             None
         };
         let mut catalogue = self.catalogue()?;
+        records.verify()?;
         #[cfg(feature = "https")]
         let mut reused_bytes = None;
         #[cfg(not(feature = "https"))]
@@ -2377,7 +2383,14 @@ impl Context {
             Input::TrashVault { vault }
             | Input::RestoreVault { vault }
             | Input::PurgeVault { vault } => {
-                self.apply_vault_review(&mut catalogue, vault, p, &local, &verify_profile)?;
+                self.apply_vault_review(
+                    &mut catalogue,
+                    vault,
+                    p,
+                    &local,
+                    &verify_profile,
+                    &persist,
+                )?;
                 (records::id(vault).map_err(|_| Fault::Invalid)?, None)
             }
             Input::DiscardRepair { job } => {
@@ -2432,8 +2445,7 @@ impl Context {
                     if Timestamp::now().as_second() >= p.expires_at {
                         return Err(Failure::io(ErrorKind::TimedOut));
                     }
-                    disposal::persist(&local, &catalogue)
-                        .map_err(|_| Failure::io(ErrorKind::InvalidData))
+                    persist(&catalogue).map_err(|_| Failure::io(ErrorKind::InvalidData))
                 })?;
                 catalogue
                     .model_removals
@@ -2450,6 +2462,7 @@ impl Context {
                         EngineApproval {
                             plan: p,
                             verify_profile: &verify_profile,
+                            persist: &persist,
                         },
                         host,
                         id,
@@ -2467,6 +2480,7 @@ impl Context {
                         EngineApproval {
                             plan: p,
                             verify_profile: &verify_profile,
+                            persist: &persist,
                         },
                         host,
                         id,
@@ -2483,6 +2497,7 @@ impl Context {
                     Some(EngineApproval {
                         plan: p,
                         verify_profile: &verify_profile,
+                        persist: &persist,
                     }),
                 )?;
                 (export.vault, None)
@@ -2498,6 +2513,7 @@ impl Context {
                         EngineApproval {
                             plan: p,
                             verify_profile: &verify_profile,
+                            persist: &persist,
                         },
                         host,
                         id,
@@ -2516,6 +2532,7 @@ impl Context {
                     Some(EngineApproval {
                         plan: p,
                         verify_profile: &verify_profile,
+                        persist: &persist,
                     }),
                 )?;
                 reused_bytes = Some(fetch.reused);
@@ -2529,6 +2546,7 @@ impl Context {
                         EngineApproval {
                             plan: p,
                             verify_profile: &verify_profile,
+                            persist: &persist,
                         },
                         host,
                         id,
@@ -2545,6 +2563,7 @@ impl Context {
                         EngineApproval {
                             plan: p,
                             verify_profile: &verify_profile,
+                            persist: &persist,
                         },
                         &mut catalogue,
                         host,
@@ -2568,6 +2587,7 @@ impl Context {
                         EngineApproval {
                             plan: p,
                             verify_profile: &verify_profile,
+                            persist: &persist,
                         },
                         &catalogue,
                         &local,
@@ -3063,7 +3083,7 @@ impl Context {
                             v.id.to_string(),
                         ));
                         tx.verify()?;
-                        persist_catalogue(&local, &catalogue)?;
+                        persist(&catalogue)?;
                         emit("entry-sealed", Some(model_ids.len() as u64), offset);
                     }
                 }
@@ -3206,7 +3226,7 @@ impl Context {
             Input::Sources { .. } | Input::Register => (self.open()?.id, None),
             Input::ChatHistory { .. } | Input::GatewayPort { .. } | Input::DefaultVault { .. } => {
                 let change = self.preference_change(&catalogue, effective)?;
-                (change.commit(&mut catalogue, &_lock, p)?, None)
+                (change.commit(&mut catalogue, &_lock, p, &persist)?, None)
             }
             Input::Forget { vault } => {
                 if catalogue.vault_trash.contains_key(vault)
@@ -3508,13 +3528,13 @@ impl Context {
                     }
                     let key = v.id.to_string();
                     tx.verify()?;
-                    disposal::prepare(&local, &mut catalogue, &v, p, entry, &target)?;
+                    disposal::prepare(&local, &mut catalogue, &v, p, entry, &target, &persist)?;
                     emit("delete-intent", None, 0);
                     target.apply(&v, &local, &tx, id, || {
                         emit("delete-staged", None, 0);
                         tx.verify()?;
                         disposal::retire(&mut catalogue, &key)
-                            .and_then(|_| disposal::persist(&local, &catalogue))
+                            .and_then(|_| persist(&catalogue))
                             .map_err(|_| Failure::io(ErrorKind::InvalidData))?;
                         emit("delete-retired", None, 0);
                         Ok(())
@@ -3524,7 +3544,7 @@ impl Context {
                         .model_removals
                         .remove(&format!("{key}/{}", entry.model.id))
                         .ok_or(Fault::Changed)?;
-                    disposal::persist(&local, &catalogue)?;
+                    persist(&catalogue)?;
                     emit("delete-finished", None, 0);
                 }
                 tx.record(id, rlq_vault::fsx::Phase::Completed, "delete")?;
@@ -3557,7 +3577,7 @@ impl Context {
                     return Err(Fault::Expired);
                 }
                 tx.verify()?;
-                prepare_move(&local, &mut catalogue, &item, id, &d, false)?;
+                prepare_move(&persist, &mut catalogue, &item, id, &d, false)?;
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "remove")?;
                 maintenance(&v, &d, &c).map_err(|_| Fault::Changed)?;
                 tx.verify()?;
@@ -3616,7 +3636,7 @@ impl Context {
                     return Err(Fault::Expired);
                 }
                 tx.verify()?;
-                prepare_move(&local, &mut catalogue, &item, id, &d, true)?;
+                prepare_move(&persist, &mut catalogue, &item, id, &d, true)?;
                 tx.record(id, rlq_vault::fsx::Phase::Intent, "undo")?;
                 maintenance(&v, &d, &c).map_err(|_| Fault::Changed)?;
                 tx.verify()?;
@@ -3736,7 +3756,7 @@ impl Context {
                 .as_mut()
                 .ok_or(Fault::Changed)?
                 .save(&catalogue)?,
-            _ => persist_catalogue(&local, &catalogue)?,
+            _ => persist(&catalogue)?,
         }
         emit("finished", None, total);
         Ok(Output {
@@ -3764,11 +3784,10 @@ fn digest(data: &impl serde::Serialize) -> Result<String> {
         &serde_json::to_vec(data).map_err(|_| Fault::Invalid)?,
     ))
 }
+#[cfg(test)]
 fn persist_catalogue(local: &Directory, c: &Catalogue) -> Result<()> {
-    let raw = serde_json::to_vec(c).map_err(|_| Fault::Invalid)?;
-    records::parse(&raw).map_err(|_| Fault::Storage)?;
-    local.save_catalogue(&raw)?;
-    Ok(())
+    let writer = local.lock(local.local_id(false)?)?;
+    CatalogueWriter::capture(local, &writer, &|| Ok(()))?.save(c)
 }
 fn read_catalogue(local: &Directory) -> Result<Catalogue> {
     let Some(file) = optional(local.read("drives.json"))? else {
@@ -4617,7 +4636,7 @@ impl Emergency {
 }
 
 fn prepare_move(
-    local: &Directory,
+    persist: &dyn Fn(&Catalogue) -> Result<()>,
     c: &mut Catalogue,
     item: &Removed,
     id: Uuid,
@@ -4642,10 +4661,7 @@ fn prepare_move(
             inode: obj.inode,
         },
     );
-    let bytes = serde_json::to_vec(c).map_err(|_| Fault::Invalid)?;
-    records::parse(&bytes).map_err(|_| Fault::Storage)?;
-    local.save_catalogue(&bytes)?;
-    Ok(())
+    persist(c)
 }
 
 impl Context {

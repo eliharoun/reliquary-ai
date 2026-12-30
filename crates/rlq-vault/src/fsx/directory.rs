@@ -1510,18 +1510,6 @@ impl Directory {
 }
 
 impl Directory {
-    pub fn save_catalogue(&self, data: &[u8]) -> Result<()> {
-        self.require_local_write()?;
-        let replace = match self.read("drives.json") {
-            Ok(_) => true,
-            Err(Failure(io::ErrorKind::NotFound, ..)) => false,
-            Err(e) => return Err(e),
-        };
-        super::install_named(&self.file, "drives.json", data, replace, |_| {})
-    }
-}
-
-impl Directory {
     /// Interpret a cache link as an object ID. Never follow the link itself.
     pub fn snapshot_objects(
         &self,
@@ -1850,6 +1838,7 @@ impl Writer<'_> {
         profile: impl Fn() -> Result<()>,
     ) -> Result<()> {
         self.save_private_record("usage.json", expected, data, profile)
+            .map(drop)
     }
 
     pub fn save_organizer(&self, expected: Option<Stamp>, data: &[u8]) -> Result<()> {
@@ -1860,6 +1849,23 @@ impl Writer<'_> {
             self.dir.verify()?;
             self.dir.require_local_write()
         })
+        .map(drop)
+    }
+
+    pub fn catalogue_revision(&self, local: &Directory) -> Result<Option<Stamp>> {
+        self.verify()?;
+        local.require_local_write()?;
+        ensure(self.dir.identity() == local.identity())?;
+        let stamp = match local.read("drives.json") {
+            Ok(file) => {
+                local.check_private_file("drives.json", &file)?;
+                Some(Stamp::read(&file)?)
+            }
+            Err(Failure(io::ErrorKind::NotFound, ..)) => None,
+            Err(e) => return Err(e),
+        };
+        self.verify()?;
+        Ok(stamp)
     }
 
     pub fn save_catalogue_checked(
@@ -1868,6 +1874,17 @@ impl Writer<'_> {
         data: &[u8],
         profile: impl Fn() -> Result<()>,
     ) -> Result<()> {
+        self.publish_catalogue(expected, data, profile).map(drop)
+    }
+
+    /// Return the stamp of the original held publication, never a later reopen.
+    pub fn publish_catalogue(
+        &self,
+        expected: Option<Stamp>,
+        data: &[u8],
+        profile: impl Fn() -> Result<()>,
+    ) -> Result<Stamp> {
+        self.dir.require_local_write()?;
         self.save_private_record("drives.json", expected, data, profile)
     }
 
@@ -1877,7 +1894,7 @@ impl Writer<'_> {
         expected: Option<Stamp>,
         data: &[u8],
         profile: impl Fn() -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<Stamp> {
         let check = || {
             self.verify()?;
             self.dir.check_alias(name)

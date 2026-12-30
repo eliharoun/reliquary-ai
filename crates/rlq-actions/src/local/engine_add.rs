@@ -250,6 +250,7 @@ impl Context {
                 EngineApproval {
                     plan: p,
                     verify_profile,
+                    persist,
                 },
                 catalogue,
                 _,
@@ -330,7 +331,7 @@ impl Context {
                 .or_default()
                 .insert(version.clone(), receipts.clone());
             current()?;
-            persist_catalogue(local, catalogue)?;
+            persist(catalogue)?;
             tx.record(id, Phase::Prepared, "engines_add")?;
             current()?;
             let dest = existing.create(&v)?;

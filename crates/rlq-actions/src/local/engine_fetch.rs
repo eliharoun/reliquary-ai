@@ -465,6 +465,7 @@ impl Context {
         if let Some(EngineApproval {
             plan: p,
             verify_profile,
+            ..
         }) = &apply
         {
             current()?;

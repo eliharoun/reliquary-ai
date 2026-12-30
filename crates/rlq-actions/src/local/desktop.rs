@@ -1770,3 +1770,42 @@ fn desktop_source_alerts_require_exact_current_scope_and_disclosure() -> Result<
     assert_eq!(desktop()?.desktop_source_alerts()?, view("on"));
     std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
 }
+
+#[test]
+fn desktop_catalogue_writer_rechecks_before_consuming_approval() -> Result<()> {
+    let root = desktop_fixture()?;
+    let home = root.join("private");
+    let review = DesktopReview::prepare(
+        Context::desktop(home.clone(), root.join("vault"))?,
+        Input::Wish {
+            repo: "example/pending".into(),
+        },
+    )?;
+    let p = review.plan();
+    let file = home.join("drives.json");
+    let bytes = std::fs::read(&file).map_err(|_| Fault::Storage)?;
+    let mut replaced = false;
+    let result = review.context.apply_guarded(
+        &p.input,
+        p,
+        Approval::desktop(p)?,
+        |_| panic!("operation started after catalogue replacement"),
+        |local| {
+            std::fs::rename(&file, root.join("previous")).map_err(|_| Fault::Storage)?;
+            local.put_new("drives.json", &bytes)?;
+            replaced = true;
+            Ok(())
+        },
+        &|_| Ok(()),
+    );
+    assert!(replaced);
+    assert!(matches!(result, Err(Fault::Changed)));
+    assert_eq!(std::fs::read(file).map_err(|_| Fault::Storage)?, bytes);
+    assert!(
+        !home
+            .join(format!("{}.receipt", p.plan_id))
+            .try_exists()
+            .map_err(|_| Fault::Storage)?
+    );
+    std::fs::remove_dir_all(root).map_err(|_| Fault::Storage)
+}

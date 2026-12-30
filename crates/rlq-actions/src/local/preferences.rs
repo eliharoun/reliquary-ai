@@ -280,6 +280,7 @@ impl Change {
         c: &mut Catalogue,
         writer: &rlq_vault::fsx::Writer<'_>,
         plan: &Plan,
+        persist: &dyn Fn(&Catalogue) -> Result<()>,
     ) -> Result<Uuid> {
         if plan.baseline != digest(&(&self.baseline, &*c))?
             || plan.vault_id.as_ref() != Some(&self.scope)
@@ -304,10 +305,8 @@ impl Change {
         // Persist intent before replacing config. A read after interruption
         // projects the proven side of the rename, without retrying the write.
         c.pending_default = Some(pending);
-        let raw = serde_json::to_vec(&c).map_err(|_| Fault::Storage)?;
-        records::parse(&raw).map_err(|_| Fault::Storage)?;
         writer.verify()?;
-        self.local.save_catalogue(&raw)?;
+        persist(c)?;
         writer.save_config(self.before.as_deref(), &self.after)?;
         reconcile(c, &self.local)?;
         Ok(id)

@@ -163,7 +163,7 @@ impl Context {
             tx.verify()?;
             let save = |current: &Catalogue| -> Result<()> {
                 tx.verify()?;
-                persist_catalogue(local, current)?;
+                (approval.persist)(current)?;
                 receipts.set(receipts.get().saved_catalogue(local)?);
                 if digest(&read_catalogue(local)?)? != digest(current)? {
                     return Err(Fault::Changed);

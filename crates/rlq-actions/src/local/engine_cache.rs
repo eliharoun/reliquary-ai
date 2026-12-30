@@ -197,6 +197,7 @@ impl Context {
             EngineApproval {
                 plan: p,
                 verify_profile,
+                ..
             },
             catalogue,
             locked,

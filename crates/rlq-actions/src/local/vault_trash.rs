@@ -134,6 +134,7 @@ impl Context {
         p: &Plan,
         local: &Directory,
         verify: &dyn Fn() -> Result<()>,
+        persist: &dyn Fn(&Catalogue) -> Result<()>,
     ) -> Result<()> {
         let id = records::id(&p.plan_id).map_err(|_| Fault::Invalid)?;
         let r = self.vault_review(c, vault, &p.input, id)?;
@@ -177,7 +178,7 @@ impl Context {
             };
             guard()?;
             c.vault_trash.get_mut(vault).ok_or(Fault::Missing)?.purging = true;
-            persist_catalogue(local, c)?;
+            persist(c)?;
             r.root.purge_vault(r.tree, authority)?;
             c.finish_vault_purge(vault);
         } else {
@@ -237,7 +238,7 @@ impl Context {
                         purging: false,
                     },
                 );
-                persist_catalogue(local, c)?;
+                persist(c)?;
             }
             let (_, target) = parent(&r.destination)?;
             tx.verify()?;

@@ -100,6 +100,10 @@ Run `cargo test --offline --locked -p rlq-vault --test transactions -- writer_ c
 
 Run `cargo test --offline --locked -p rlq-vault --lib private_record_rechecks` for both creation and replacement of usage and drive records. A byte-identical substitute for the writer lock during profile validation must leave the original record or absence unchanged. An edit during the last profile check must prevent a success receipt and preserve the changed bytes.
 
+### Local drive catalogue • Task 1.4
+
+Run `cargo test --offline --locked -p rlq-actions --features https --lib catalogue_writer`. Confirm three successive saves under one writer, then test loss of profile authority, a writer for another directory, first creation by another caller, a byte-identical replacement, a change during staging and a replacement after sync. Require the intervening file to survive. In the gallery approval test, replace the catalogue after the locked review. No operation may start and no approval receipt may be written. Exercise undo, deletion, engine and kit removal, preference changes and multi-entry saves through their ordinary workflows as well.
+
 ### Unix journal appends • Task 1.4
 
 Run `cargo test --offline --locked -p rlq-vault --lib journal`. Require successful replay after multiple appends. Confirm that a revoked lock, torn tail, malformed line or oversized line prevents the append. Replace the lock, journal folder and month file separately during sync, including byte-identical replacements. Refuse a success receipt if the file length or appended bytes changed or the parent sync failed. Preserve the observed file without retry or truncation.

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Bind CLI and gallery catalogue updates to the reviewed writer and revision · 29 December 2026
+
+D704 Apple silicon passed 692 workspace tests with 68 ignored, 13 focused HTTPS-enabled action tests and seven disposable CLI and gallery workflows for default vaults, gateway ports, history settings, undo, drive history, kits and interrupted permanent deletion. Verified refusal before approval consumption on byte-identical replacement. Locked build, formatting, Clippy, Linux vault cross-Clippy, dependency, policy, language, schema and diff checks exited 0. Native Windows writing, physical storage qualification and acceptance gates remain pending.
+
 ## 1.4 • Hold writer authority through private record callbacks and Windows recovery · 29 December 2026
 
 D703 Reproduced publication under a substituted lock and false success on a late record edit. Apple silicon passed 685 workspace tests with 68 ignored, twelve focused cases, seven portable trial cases and ten synthetic evidence groups. Locked build, formatting, Clippy, Linux vault and isolated Windows MSVC cross-Clippy, both dependency checks, policy, language, schema and diff checks exited 0. Older catalogue callers still need migration to the checked writer. Native Windows contention and restart, competing external replacement, physical durability and acceptance gates remain pending.

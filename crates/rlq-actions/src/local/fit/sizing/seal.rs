@@ -156,7 +156,10 @@ fn publish_checked(
     let host = obs.local.local_id(false)?;
     let profile_lock = obs.local.lock(host)?;
     live.verify()?;
+    let scope = || live.profile.verify(&live.cx, &live.binding);
+    let records = CatalogueWriter::capture(&obs.local, &profile_lock, &scope)?;
     let mut catalogue = live.cx.catalogue()?;
+    records.verify()?;
     // The writer changes its own marker. After the guarded claim, recheck
     // paths and held inputs without comparing the old writer generation.
     let guard = || -> Result<()> {
@@ -215,7 +218,7 @@ fn publish_checked(
         .history
         .push((plan.id.clone(), "shrink.convert".into(), plan.drive.clone()));
     tx.verify().map_err(checked)?;
-    persist_catalogue(&obs.local, &catalogue)?;
+    records.save(&catalogue)?;
     Ok(ConversionReceipt {
         id: plan.id.clone(),
         drive: plan.drive.clone(),

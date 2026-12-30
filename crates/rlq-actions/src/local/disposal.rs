@@ -1,13 +1,6 @@
 //! A receipt can reconcile a rename. It never authorises a new unlink.
 use super::*;
 
-pub(super) fn persist(local: &Directory, c: &Catalogue) -> Result<()> {
-    let raw = serde_json::to_vec(c).map_err(|_| Fault::Invalid)?;
-    records::parse(&raw).map_err(|_| Fault::Storage)?;
-    local.save_catalogue(&raw)?;
-    Ok(())
-}
-
 pub(super) fn prepare(
     local: &Directory,
     c: &mut Catalogue,
@@ -15,6 +8,7 @@ pub(super) fn prepare(
     p: &Plan,
     entry: &Deletion,
     target: &disk::Disposal,
+    persist: &dyn Fn(&Catalogue) -> Result<()>,
 ) -> Result<()> {
     let key = v.id.to_string();
     let known = c.drives.get(&key).ok_or(Fault::UnknownIdentity)?;
@@ -49,7 +43,7 @@ pub(super) fn prepare(
             inode: obj.inode,
         },
     );
-    persist(local, c)
+    persist(c)
 }
 
 pub(super) fn retire(c: &mut Catalogue, key: &str) -> Result<()> {

@@ -171,7 +171,7 @@ fn install_guarded(
     observe: impl FnMut(Step),
     verify: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    install_checked(parent, name, data, replace, observe, verify, |_| Ok(()))
+    install_checked(parent, name, data, replace, observe, verify, |_| Ok(())).map(drop)
 }
 
 #[cfg(unix)]
@@ -183,7 +183,7 @@ fn install_checked(
     mut observe: impl FnMut(Step),
     verify: impl FnOnce() -> Result<(), Failure>,
     authority: impl Fn(Step) -> Result<(), Failure>,
-) -> Result<(), Failure> {
+) -> Result<Stamp, Failure> {
     use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags};
     let dir = Directory::trusted(parent.try_clone()?)?;
     let original = if replace {
@@ -204,6 +204,7 @@ fn install_checked(
         Err(error) => Err(Failure::from(error)),
         Ok(_) => Err(Failure::io(io::ErrorKind::AlreadyExists)),
     };
+    let mut published = None;
     let mut renamed = false;
     let result = (|| -> Result<(), Failure> {
         metadata::stage(&mut file, data, &mut observe, |held| {
@@ -241,6 +242,10 @@ fn install_checked(
                 metadata_order::sync_checked(
                     || {
                         authority(boundary.get())?;
+                        let stamp = Stamp::read(&file)?;
+                        if published.replace(stamp).is_some_and(|first| first != stamp) {
+                            return Err(Failure::io(io::ErrorKind::InvalidData));
+                        }
                         verify_metadata(&dir, name, &file, data)?;
                         // A reused temporary name after publication is ambiguous,
                         // never report it as an ordinary destination collision.
@@ -277,7 +282,7 @@ fn install_checked(
         }
         return Err(error);
     }
-    Ok(())
+    published.ok_or(Failure::io(io::ErrorKind::InvalidData))
 }
 
 #[cfg(not(unix))]
