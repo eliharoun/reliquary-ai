@@ -2904,6 +2904,40 @@ test('drill follow-ups keep copies separate and reject stale or ambiguous identi
 
 import {providerFromReadiness, sameProviderInputs} from '../desktop/run-check.mjs'
 
+test('verified inventory without private chat approval offers a separate local provider check', () => {
+  const drive='0193a000-1111-7000-8000-1111ccdd1234', model='0193a000-1111-7000-8000-1111ccdd5678'
+  const selected={id:model,confirmed:true}
+  const version='v1.2.3', signer='a'.repeat(64), key='ed25519:'+'A'.repeat(43)+'='
+  const fields={drive,model,context:512,key,version,signer}
+  const inputs={context:512,weight_files:1,weight_bytes:42,inputs_sha256:'b'.repeat(64),template_sha256:signer}
+  const capabilities={chat:false,comparison:false,codex:false,claude_code:false}
+  const runtime={version,target:'macos-arm64-metal',signer,commit:'e'.repeat(40),pinned:true,
+    cache_verified:true,cache_copy_bytes:0,cache_peak_bytes:0,cache_space_sufficient:true,session_peak_bytes:4096,
+    local_space_sufficient:true,manifest_sha256:'c'.repeat(64),source_manifest_sha256:signer,server_sha256:signer,
+    code_bytes:100,library_count:3,required_library_count:2,generated_text:false,
+    launch_authorized:false,loader_verified:false,qualification:'unqualified',capabilities}
+  const report={model_id:model,status:'runtime_checks_pending',execution:false,history:false,inputs,runtime}
+  const result={vault_id:drive,report}
+  const check=(changes={},selection={},copy=selected)=>providerFromReadiness(
+    {...result,report:{...report,...changes}}, {...fields,...selection}, copy)
+  for(const field of [{key:undefined},{key:''},{key:'malformed'},{signer:'f'.repeat(64)},{version:'v1.2.4'},
+    {version:undefined},{model:drive},{context:513}]) assert.equal(check({},field),null)
+  for(const change of [{runtime:null},{history:true},{execution:true},{provider:{}},{inputs:{...inputs,weight_files:2}},
+    {runtime:{...runtime,qualification:'mismatch'}},
+    {runtime:{...runtime,capabilities:{...capabilities,chat:'false'}}},
+    {runtime:{...runtime,qualification:'matched',capabilities:{...capabilities,chat:true}}},
+    {runtime:{...runtime,manifest_sha256:'bad'}}]) assert.equal(check(change),null)
+  assert.equal(check({},{},{...selected,confirmed:false}),null)
+  const missing={model_id:model,status:'missing_runtime',execution:false,history:false,inputs}
+  const handoff=providerFromReadiness({...result,report:missing},fields,selected)
+  assert.deepEqual(handoff,{drive,model,...inputs})
+  for(const qualification of ['unqualified','matched']) {
+    const candidate={...report,runtime:{...runtime,qualification}}
+    assert.ok(runMatches({...result,report:candidate},fields))
+    assert.deepEqual(check(candidate),handoff)
+  }
+})
+
 test('local chat setup carries only the checked single weight and context, never prior authority', () => {
   const drive='0193a000-1111-7000-8000-1111ccdd1234'
   const model='0193a000-1111-7000-8000-1111ccdd5678'

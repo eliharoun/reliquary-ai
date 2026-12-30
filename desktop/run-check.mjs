@@ -163,12 +163,15 @@ function isInquiryId(id) {
   return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
 }
 
+function validRunKey(key) {
+  return typeof key === 'string' && /^ed25519:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(key)
+}
+
 // The native owner reviews a fresh plan and collects both decisions.
 // Never forward a renderer-supplied hash, recording choice or approval.
 export function diagnosticFields(result, selection) {
   const {drive, model, key, version} = selection
-  if (!isInquiryId(drive) || !isInquiryId(model) || typeof key !== 'string' ||
-      !/^ed25519:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(key) ||
+  if (!isInquiryId(drive) || !isInquiryId(model) || !validRunKey(key) ||
       !version || !runMatches(result, selection)) return null
   const {inputs, runtime:r} = result.report
   if (r?.qualification !== 'matched' || r.target !== 'macos-arm64-metal' || !r.pinned ||
@@ -322,9 +325,12 @@ export function ollamaContinuationMatches(data, fields, estimate) {
 export function providerFromReadiness(result, fields, selected) {
   if (selected?.confirmed !== true || selected.id !== fields?.model ||
     !isInquiryId(fields.drive) || !isInquiryId(fields.model) || fields.drive === fields.model ||
-    !runMatches(result, fields) || result.report.status !== 'missing_runtime' ||
+    !runMatches(result, fields) ||
     'provider' in result.report || ['inquiry','engine','index','mode','can_ask_lm'].some(k => k in result))
     return null
+  const {status, runtime} = result.report
+  if (status !== 'missing_runtime' && !(status === 'runtime_checks_pending' &&
+      validRunKey(fields.key) && runtime.qualification !== 'mismatch' && !runtime.capabilities.chat)) return null
   const {context, weight_files, weight_bytes, inputs_sha256, template_sha256} = result.report.inputs
   if (weight_files !== 1 || context > 4294967295) return null
   return {drive:fields.drive, model:fields.model, context, weight_files, weight_bytes, inputs_sha256, template_sha256}

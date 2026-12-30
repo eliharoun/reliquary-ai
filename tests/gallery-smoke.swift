@@ -1817,6 +1817,7 @@ func smoke(_ host: Host) {
              !one('.runtimeQualification')?.textContent.includes('The runtime can’t start.')||
              !report.includes(tag?'Checked the exact version':'Selected automatically'))
             throw Error('incorrect runtime selection')
+          if(!one('.runProvider'))throw Error('unqualified runtime hid local app checks')
           click('.runAdjust')
           await wait(()=>one('.runTokens'))
         }else if(one('.runtimeQualification')||!report.includes('No eligible runtime matched v0.0.1')||report.includes('macos-arm64-metal'))
@@ -1828,9 +1829,18 @@ func smoke(_ host: Host) {
       if(one('.reviewVaultChat') || one('.reviewServing') || !summary?.includes('Comparison task files') ||
          !summary.includes('Diagnostic test') || !summary.includes('Approved for this release') ||
          summary.split('Not approved').length!==5) throw Error('diagnostic approval leaked to another use')
+      click('.runProvider')
+      await wait(()=>one('.providerSubmit'))
+      if(one('.providerTokens').value!=='512'||one('.runKey')||one('.reviewDiagnostic')||
+         one('dialog').textContent.includes(publicKey))throw Error('unexpected runtime handoff')
+      click('.providerSubmit')
+      await wait(()=>one('.providerResults'))
+      if(!one('.providerCopyBytes')||!one('.providerResults').textContent.includes(modelID)||
+         one('.ollamaImport')||one('.providerLoaded')||one('.ollamaMemoryManage')||one('.ollamaChat')||
+         one('dialog').textContent.includes(publicKey))throw Error('unexpected provider approval')
       await window.smokeServing(modelID, publicKey)
       await wait(()=>one('.reviewVaultChat'))
-      if(one('.reviewServing'))throw Error('private chat approval exposed a client')
+      if(one('.reviewServing')||one('.runProvider'))throw Error('private chat approval exposed another route')
       click('.reviewVaultChat')
       await wait(()=>one('.vaultChatUncertain'))
       if(one('.ollamaPrompt')||one('dialog').textContent.includes(publicKey))throw Error('unqualified chat')
@@ -1868,7 +1878,7 @@ func smoke(_ host: Host) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == 0,
-          observedOperations == ["list", "runcheck", "runcheck", "runcheck", "runcheck", "runcheck", "vaultchat", "cancel",
+          observedOperations == ["list", "runcheck", "runcheck", "runcheck", "runcheck", "providercheck", "runcheck", "vaultchat", "cancel",
                                  "runcheck", "servetext", "runcheck", "servetext",
                                  "runcheck", "servetext", "runcheck", "servetext"]
         else { print(observedOperations); exit(10) }

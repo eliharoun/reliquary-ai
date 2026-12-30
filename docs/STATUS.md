@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Keep local app checks available without vault chat approval · 30 December 2026
+
+D733 Before correction both the new gallery test and the native window reproduced the missing action. After correction 104 gallery tests and native signed selection, offline estimate, refusal of unapproved launches, chat cancellation and shutdown passed on Apple silicon. Mac build, resource, diagnostic, client, recovery and shared D732 workspace checks passed. No new live model trial or gate claimed.
+
 ## 2.3 • Probe offline Developer ID verification with a pinned Mac runner · 30 December 2026
 
 D732 BLOCKED on Apple silicon. Explicit offline_developer_id_control exited 101 at offline signature integrity after staging and cleanup. Independent experiments on both pinned files passed normal codesign including correct team and rejected another team, but failed in signature.sb. Cause unknown. Existing offline_signature_contract passed separately. Official stable v1.2.0 still lacks 5 of 5 standard and 17 of 17 extended assets. Workspace 715 passed with 70 ignored including the new opt-in control. Format, Clippy, dependency, policy, schema, language and diff checks exited 0. No publisher qualification or launch permission.
