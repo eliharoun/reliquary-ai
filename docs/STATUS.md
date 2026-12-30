@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Open tested Qwen and SmolLM2 GGUF files from Browse · 30 December 2026
+
+D739 Gallery 107, policy, language and diff passed. After fixing an early test wait, SmolLM2 passed but Qwen correctly refused insufficient space. Cleared only generated build caches. Live Mac previews then verified both revisions, filenames, download totals, weight sizes and SHA-256 against prior chat trials. Both cancelled before approval. No new model execution. Rust unchanged by this UI task.
+
 ## 2.3 • Separate offline signing diagnostics from publisher approval · 30 December 2026
 
 D738 Reproduced D732 exit 101 before and after instrumentation. Pinned display succeeded with authority unavailable. All three verification observations exited 1 with invalid signature. Root cause unresolved and launch blocked. Category test and ad hoc contract passed. Two process tests failed inside the outer sandbox. With a clean descriptor set outside it, engine 108 passed and 19 ignored. Engine Clippy, format, policy and diff passed. Workspace and schema not repeated for this test-only change.

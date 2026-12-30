@@ -25,8 +25,8 @@ Ollama 0.35.1 with a 512-token context. Use a trusted local service with cloud
 forwarding disabled. The app needs offline mode off to contact that service.
 Your prompts go to Ollama. Keep sensitive information out of the test.
 
-1. In **Browse**, enter `Qwen/Qwen2.5-0.5B-Instruct-GGUF` and choose **Open repository**. The starter Qwen card selects a different size.
-2. Choose **Q4_K_M** and **Review download**. The tested revision was `9217f5db79a29953eb74d5343926648285ec7e67`. The weights, license and model card total about 491 MB. Check the peak space requirement before approving. [Pin the revision from the CLI](SOURCES.md#select-files-and-pin-a-revision) if the current revision differs.
+1. In **Browse**, choose **Qwen 2.5 Instruct** marked **0.5B · Q4_K_M · GGUF**. The card opens the tested revision from Qwen.
+2. Check that `qwen2.5-0.5b-instruct-q4_k_m.gguf` is selected and choose **Review download**. The tested revision was `9217f5db79a29953eb74d5343926648285ec7e67`. The weights, license and model card total about 491 MB. Check the peak space requirement before approving. [Pin the revision from the CLI](SOURCES.md#select-files-and-pin-a-revision) if the current revision differs.
 3. Open the saved model and choose **Check files**. After **Files matched**, choose **Check offline chat readiness**, enter `512` for the context and select **Check this model**. If the vault has no runtime approved for chat, select **Check Ollama or LM Studio** under **Use a local app**. The context carries over. Choose **Estimate space** to [import a separate copy into Ollama](#import-into-local-ollama). Keep the tag on the receipt. The provider copy uses additional disk space.
 4. Choose **Manage Ollama memory**, check that the tag matches and [load the model](#load-or-unload-an-ollama-import) with a context of `512`. Then select **Chat with Ollama** and review the address before starting chat.
 5. Ask “What is the capital of France? Reply with just the city name.” The test returned Paris. When finished, choose **End chat and manage memory**, then **Unload from memory**. Unloading leaves both files on disk.

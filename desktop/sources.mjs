@@ -1,6 +1,15 @@
 // Bundled recommendations. Opening Browse never contacts the Hub.
 const catalog = [
   [
+    'Qwen 2.5 Instruct',
+    '0.5B · Q4_K_M · GGUF',
+    'Qwen/Qwen2.5-0.5B-Instruct-GGUF',
+    '9217f5db79a29953eb74d5343926648285ec7e67',
+    null,
+    'chatUse',
+    'qwen2.5-0.5b-instruct-q4_k_m.gguf',
+  ],
+  [
     'Qwen 2.5',
     '1.5B · Q4_K_M',
     'Qwen/Qwen2.5-1.5B-Instruct-GGUF',
@@ -26,6 +35,15 @@ const catalog = [
   ],
   [
     'SmolLM2',
+    '135M · Q8_0 · GGUF',
+    'bartowski/SmolLM2-135M-Instruct-GGUF',
+    '09816acd5d99df7be770d85ea30822623dab342c',
+    null,
+    'chatUse',
+    'SmolLM2-135M-Instruct-Q8_0.gguf',
+  ],
+  [
+    'SmolLM2',
     '135M · Safetensors',
     'HuggingFaceTB/SmolLM2-135M-Instruct',
     '12fd25f77366fa6b3b4b768ec3050bf629380bac',
@@ -33,6 +51,11 @@ const catalog = [
     'smallUse',
   ],
 ]
+export function starterModels() {
+  return catalog.map(([name, variant, repo, revision, preferred, use, file]) =>
+    ({name, variant, repo, revision, preferred, use, file}))
+}
+
 let offline = true,
   browseQuery = '',
   listing = null
@@ -205,7 +228,7 @@ function sourcePage(title) {
       heading.append(el('h2', '', w.curated), el('span', 'muted', w.bundled))
       const grid = el('div', 'grid sourceGrid')
       content.append(grid)
-      for (const [name, variant, repo, revision, preferred, use] of catalog) {
+      for (const {name, variant, repo, revision, preferred, use, file} of starterModels()) {
         const match = field.value
           .trim()
           .toLowerCase()
@@ -214,7 +237,7 @@ function sourcePage(title) {
         if (!match) continue
         const open = button(
           cover({ name, content_id: revision }),
-          () => repository({ repo, revision, preferred }),
+          () => repository({ repo, revision, preferred, file }),
           'sourceCard',
         )
         open.append(

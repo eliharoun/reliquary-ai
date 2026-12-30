@@ -3003,3 +3003,25 @@ test('model library pages stay bounded and filter by local folder or snapshot', 
   assert.equal(localLibraryPage(cache,'publisher').total,1)
   assert.equal(localLibraryPage(cache,'f'.repeat(40)).total,1)
 })
+
+import { initialOption, modelOptions } from '../desktop/library.mjs'
+import { starterModels } from '../desktop/sources.mjs'
+
+test('small chat cards select only the exact file from the tested revision', () => {
+  for (const [repo, revision, file] of [
+    ['Qwen/Qwen2.5-0.5B-Instruct-GGUF', '9217f5db79a29953eb74d5343926648285ec7e67',
+      'qwen2.5-0.5b-instruct-q4_k_m.gguf'],
+    ['bartowski/SmolLM2-135M-Instruct-GGUF', '09816acd5d99df7be770d85ea30822623dab342c',
+      'SmolLM2-135M-Instruct-Q8_0.gguf'],
+  ]) {
+    const matches = starterModels().filter(entry => entry.repo === repo)
+    assert.equal(matches.length, 1)
+    const entry = matches[0]
+    assert.equal(entry.revision, revision)
+    assert.equal(entry.file, file)
+    const similar = {role:'weights',path:'other/'+file,size:9}
+    const select = rows => initialOption(modelOptions(rows),entry.file,entry.preferred)
+    assert.equal(select([similar]),undefined)
+    assert.equal(select([similar,{...similar,path:file,size:10}]).value,file)
+  }
+})

@@ -38,8 +38,8 @@ For your first vault, choose a new folder on APFS (macOS) or a local filesystem 
 ```
 
 1. Open **Drives → Create a vault**. Choose a parent folder, name your vault, and confirm the location.
-2. Open **Browse**. The starter catalog and filtering work offline. Select **SmolLM2** for a small first download or **Qwen 2.5** for a larger one. Selecting a card, **Search Hugging Face**, or **Browse online** contacts Hugging Face.
-3. Choose a file set, such as **Original Safetensors** for SmolLM2, and select **Review download**. Check the uploader, license, revision, size, and destination. Select **Download to** followed by your vault’s name to approve.
+2. Open **Browse**. The starter catalog and filtering work offline. For a small first download, choose **SmolLM2** marked **135M · Q8_0 · GGUF** (about 145 MB). For the chat walkthrough, choose **Qwen 2.5 Instruct** marked **0.5B · Q4_K_M · GGUF** (about 491 MB). Selecting a card, **Search Hugging Face**, or **Browse online** contacts Hugging Face.
+3. Check the selected file and choose **Review download**. Check the uploader, license, revision, size, and destination. Select **Download to** followed by your vault’s name to approve.
 4. On the receipt, choose **Open saved model** and select **Check files**. Look for **Files matched**.
 
 Want to chat? On Apple silicon with the tested Ollama 0.35.1 build, [try Qwen 0.5B in the Mac app](docs/guides/INTEGRATIONS.md#try-qwen-in-the-mac-app). The walkthrough uses a separate local copy and keeps the vault original intact.

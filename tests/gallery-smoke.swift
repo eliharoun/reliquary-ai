@@ -91,6 +91,47 @@ func smoke(_ host: Host) {
       }
     }
   }
+  if CommandLine.arguments.count == 9, CommandLine.arguments[2] == "--starter-review" {
+    check("""
+      await wait(()=>one('[data-page=sources]'))
+      click('[data-page=sources]')
+      await wait(()=>one('.sourceCard'))
+      const input=one('.sourceFind input')
+      input.value=repo
+      input.dispatchEvent(new Event('input'))
+      if(document.querySelectorAll('.sourceCard').length!==1||one('.sourceCard').disabled)
+        throw Error('expected one online starter')
+      click('.sourceCard')
+      await wait(()=>one('dialog .variant')||one('dialog .error'),1200)
+      if(one('dialog .variant')?.value!==file||!one('dialog').textContent.includes(revision))
+        throw Error('wrong pinned revision or variant')
+      click('dialog .primary')
+      await wait(()=>!one('dialog .variant')&&!one('dialog .progress')&&one('dialog .actions button'),1200)
+      if(!one('dialog details details summary'))throw Error('starter review unavailable '+(one('dialog').textContent.match(/[A-Z]{2,}_[A-Z_]{3,}/)?.[0]||'no code'))
+      click('dialog details summary')
+      click('dialog details details summary')
+      await wait(()=>one('dialog details pre'))
+      const plan=JSON.parse(one('dialog details pre').textContent)
+      const weights=plan.remote.selected.filter(row=>row.role==='weights')
+      if(plan.input.repo!==repo||plan.remote.revision!==revision||plan.input.variant!==file||
+         plan.download_bytes!==Number(total)||plan.execution!==false||weights.length!==1||
+         weights[0].path!==file||weights[0].size!==Number(size)||
+         weights[0].algorithm!=='sha256'||weights[0].hash!==digest)
+        throw Error('starter plan differs from the tested public model')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      """, arguments: ["repo": CommandLine.arguments[3], "revision": CommandLine.arguments[4],
+                        "file": CommandLine.arguments[5], "digest": CommandLine.arguments[6],
+                        "size": CommandLine.arguments[7], "total": CommandLine.arguments[8]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, observedOperations == ["list","repository","hub","cancel"]
+        else { print(observedOperations); exit(10) }
+        print("Verified pinned starter preview and cancellation", CommandLine.arguments[3])
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--fit-notice" {
     let first = CommandLine.arguments[3] == "first"
     check("""
@@ -891,14 +932,14 @@ func smoke(_ host: Host) {
       await wait(()=>!one('dialog[open]'))
       click('[data-page=models]')
       click('[data-page=sources]')
-      if(document.querySelectorAll('.sourceCard').length!==4)throw Error('reset')
+      if(document.querySelectorAll('.sourceCard').length!==6)throw Error('reset')
       enter('demo')
       click('.sourceFind .primary')
       await wait(()=>document.querySelectorAll('.sourceList article').length===8)
       click('.online')
       await wait(()=>one('.sourceTabs button'))
       click('.sourceList .subhead > button')
-      if(document.querySelectorAll('.sourceCard').length!==4)throw Error('catalog return')
+      if(document.querySelectorAll('.sourceCard').length!==6)throw Error('catalog return')
       enter('https://huggingface.co/synthetic/input/resolve/main/missing.gguf')
       click('.sourceFind .primary')
       await wait(()=>one('dialog .variant'))
@@ -3725,7 +3766,7 @@ func smoke(_ host: Host) {
     click('nav button:first-child')
     click('.title .primary')
     await wait(()=>one('.sourceGrid'))
-    if(document.querySelectorAll('.sourceCard').length!==4)throw Error('catalog')
+    if(document.querySelectorAll('.sourceCard').length!==6)throw Error('catalog')
     const term=one('.sourceFind input')
     term.value='deepseek'
     term.dispatchEvent(new Event('input'))

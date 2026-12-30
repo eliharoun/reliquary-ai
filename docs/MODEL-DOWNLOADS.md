@@ -4,7 +4,12 @@
 
 Use the gallery on macOS or the CLI on macOS and Linux. They share registered vaults when you use the [same profile](guides/CLI.md#find-your-profile). If you’ve already set `RLQ` and `V` in your terminal, skip to [choosing a model](#choose-one-model).
 
-**For a first download**, try SmolLM2 with **Original Safetensors**, or choose Qwen 2.5 with **Q4_K_M** for a compact GGUF copy. A quantized version such as Q4_K_M uses fewer bits per weight to reduce file size. For the publisher’s original files, check the repository owner as well as the format. Keep another copy of anything irreplaceable.
+**For a first download**, choose one of these cards in **Browse**. Both open a pinned revision and preselect one GGUF file.
+
+- **SmolLM2 · 135M · Q8_0 · GGUF** downloads about 145 MB from bartowski, a third-party uploader. Choose the separate **Safetensors** card for the original files from HuggingFaceTB.
+- **Qwen 2.5 Instruct · 0.5B · Q4_K_M · GGUF** downloads about 491 MB from Qwen. Follow the [Mac chat walkthrough](guides/INTEGRATIONS.md#try-qwen-in-the-mac-app) to use this copy with Ollama.
+
+A quantized version such as Q4_K_M uses fewer bits per weight to reduce file size. For the publisher’s original files, check the repository owner as well as the format. Keep another copy of anything irreplaceable.
 
 ## How much space do I need?
 
@@ -20,7 +25,7 @@ Use the estimate for your own drive and file selection. If you see `NOT_ENOUGH_S
 ## Use the gallery
 
 1. From the repository root, run `./desktop/run`. The first build may need to fetch dependencies. In **Drives**, select a vault or choose **Create a vault**. Check the destination and free space.
-2. Open **Browse** or **Save a model**. The four starter models and their artwork are bundled. Typing filters them on this Mac. Reopening Browse always returns to this catalog.
+2. Open **Browse** or **Save a model**. The starter catalog and artwork are bundled. The model files download only after approval. Typing filters them on this Mac. Reopening Browse always returns to this catalog.
 3. Pick a starter such as **Qwen 2.5** or **DeepSeek R1 Distill** to request files for a pinned Hugging Face revision. The DeepSeek card uses an Unsloth conversion. For original weights, enter `deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B` and choose **Open repository**.
 4. Choose the desired file set. A GGUF selection includes all required shards. **Original Safetensors** can be much larger. **Entire repository** can include multiple copies in different formats. To keep only certain paths or skip extra formats, [filter the file list](guides/SOURCES.md#select-files-and-pin-a-revision).
 5. Optionally open [**Download speed and hours**](guides/SOURCES.md#limit-download-speed-or-set-a-schedule) to limit bandwidth or schedule the transfer.
@@ -93,7 +98,7 @@ For [DeepSeek's original weights](https://huggingface.co/deepseek-ai/DeepSeek-R1
 
 ### Other public repositories
 
-For the same small model as the gallery’s SmolLM2 card, preview the pinned revision below. After checking the file list and destination, run the last command and review the prompt.
+For the same small model as the gallery’s SmolLM2 Safetensors card, preview the pinned revision below. After checking the file list and destination, run the last command and review the prompt.
 
 ```sh
 REPO="HuggingFaceTB/SmolLM2-135M-Instruct"
