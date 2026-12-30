@@ -17,16 +17,17 @@ fn metadata_fingerprint(root: &File, parent: &File) -> Result<String> {
     }
     let prior = match inspect(parent, FINAL)? {
         Some((key, content)) if content == OLD && key != new => {
-            exact_members(parent, &[TEMP, FINAL])?;
+            exact_members(parent, &[TEMP, FINAL, LOCK])?;
             Some(key)
         }
         None => {
-            exact_members(parent, &[TEMP])?;
+            exact_members(parent, &[TEMP, LOCK])?;
             None
         }
         _ => return Err(BAD),
     };
-    Ok(format!("{fixture} {new:?} {prior:?}"))
+    let lock = lock_id(parent)?;
+    Ok(format!("{fixture} {new:?} {prior:?} {lock:?}"))
 }
 
 fn interrupted_metadata(after: bool, replace: bool) -> Result<bool> {
@@ -36,6 +37,8 @@ fn interrupted_metadata(after: bool, replace: bool) -> Result<bool> {
         let parent = &t.destination;
         let expected_parent = id(parent)?;
         let fixture = fingerprint(&t.root, parent, &t.stage)?;
+        let writer = Guard::acquire(parent)?;
+        let key = writer.key()?;
         let old = if replace {
             Some((identity(&stage(parent, FINAL, OLD)?)?, OLD.to_vec()))
         } else {
@@ -43,6 +46,8 @@ fn interrupted_metadata(after: bool, replace: bool) -> Result<bool> {
         };
         let new = (identity(&stage(parent, TEMP, DATA)?)?, DATA.to_vec());
         let request = metadata_fingerprint(&t.root, parent)?;
+        writer.verify(parent)?;
+        drop(writer);
         drop(t.destination);
         drop(t.stage);
         exit_child(
@@ -57,6 +62,7 @@ fn interrupted_metadata(after: bool, replace: bool) -> Result<bool> {
             let models = open_profile(&root)?;
             if id(&root)? != id(&t.root)?
                 || id(&models)? != expected_parent
+                || lock_id(&models)? != key
                 || fingerprint(&root, &models, &directory(&root, "stage", false)?)? != fixture
             {
                 return Err(BAD);
@@ -67,7 +73,7 @@ fn interrupted_metadata(after: bool, replace: bool) -> Result<bool> {
                 after,
                 restart(&new, old.as_ref(), pending.as_ref(), current.as_ref()),
             ) {
-                (true, Restart::Published) => exact_members(&models, &[FINAL])?,
+                (true, Restart::Published) => exact_members(&models, &[FINAL, LOCK])?,
                 (false, Restart::Staged) if metadata_fingerprint(&root, &models)? == request => (),
                 _ => return Err(BAD),
             }
@@ -77,8 +83,19 @@ fn interrupted_metadata(after: bool, replace: bool) -> Result<bool> {
             Ok(())
         };
         verify()?;
+        // Only a verified, unchanged lock may be reacquired after process death.
+        let recovered = open_profile(&t.root)?;
+        if id(&recovered)? != expected_parent {
+            return Err(BAD);
+        }
+        let writer = Guard::reacquire(&recovered, key)?;
+        let checked = || {
+            writer.verify(&recovered)?;
+            verify()?;
+            writer.verify(&recovered)
+        };
         if !after {
-            return Ok(());
+            return checked();
         }
         let writable_parent = writable(&t.root, "models")?;
         let named = open_profile(&t.root)?;
@@ -88,7 +105,7 @@ fn interrupted_metadata(after: bool, replace: bool) -> Result<bool> {
         private_parent(&t.root, &writable_parent)?;
         use report::Directory::Destination;
         let blocked = Cell::new(None);
-        metadata_order::sync_checked(verify, || {
+        metadata_order::sync_checked(checked, || {
             match flush(&blocked, Destination, &writable_parent, &named) {
                 Err(_) if blocked.get() == Some(Destination) => {
                     unsupported = true;

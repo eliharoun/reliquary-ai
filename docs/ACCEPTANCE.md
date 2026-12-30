@@ -54,12 +54,15 @@ cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target 
 python -B tests/windows_writer_evidence.py --promotion
 ```
 
-Record the OS and filesystem, exit codes, seven portable results and fifteen named native checks including three directory flush observations. The portable tests cover exact owner and permission descriptors, destination review on both sides of authorization, the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.
+Record the OS and filesystem, exit codes, seven portable results and sixteen named native checks including three directory flush observations. The portable tests cover exact owner and permission descriptors, destination review on both sides of authorization, the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.
 
-For disposable metadata files, use the same isolated manifest with a single writer. No personal or signing data is permitted.
+For disposable metadata files, use the same isolated manifest and enforce a single cooperating writer. No personal or signing data is permitted.
 
 - Create the metadata destination with a protected owner-only access list. Use the same creation and descriptor checks as the profile trials. Check the parent and inherited file grant before writing any bytes. Require both held and independently reopened files to retain their reviewed permissions through publication and fresh recovery reads.
 - During authorization, separately narrow owner permissions on the staged file, prior record and destination directory. Verify that the targeted object retained its identity and that the policy check detects the change. Require a permission denial before rename. Independently read back both original files and verify identities, bytes and exact directory membership.
+- Hold an exclusive OS lock on the private writer file. Require a second publisher to report contention before authorization. Reacquiring the same file after release must write a fresh trial token. Refuse missing or wrong lock identities during recovery without creating or truncating a file.
+- Substitute another independently locked file at the registered name during authorization. A publisher holding the former lock must stop before rename. After a child exits, require a fresh acquisition of the original file by identity before confirming recovery. These checks cannot exclude a process that disregards the lock.
+
 - Create a file under its final name from the held sibling. Repeat with a competing file inserted after review. The atomic create must preserve the competitor and leave the staged bytes intact.
 - Replace a reviewed record and check the final identity and contents. Substitute a byte-identical file at either name during authorization and require refusal with both entries retained.
 - Simulate a lost response after successful creation and replacement. A fresh read must identify the original staged file at the destination, with the old name absent. Record an unacknowledged operation without retrying.
@@ -89,11 +92,13 @@ The flush probe uses [write-capable handles](https://learn.microsoft.com/en-us/w
 
 After the child exits just after rename, require a separate `RLQ_RECOVERY_FLUSH` result. Reopen both parents with write access. Verify the original identities, exact membership, payload and absence of the old name before, between and after syncing the destination and then the source. Never rename again. Require `accepted`, `unsupported_destination` or `unsupported_source` from this test alone. A stage sync is invalid here because the directory has already moved.
 
-An unsupported result from either probe blocks write qualification. The test checks safe refusal and can succeed on a host without directory flushing. A missing or malformed observation, failed identity check or unexpected I/O error fails the test job. Never infer power-loss durability from these trials. Journal recovery, physical media and native production integration remain separate requirements.
+An unsupported result from any probe blocks write qualification. The test checks safe refusal and can succeed on a host without directory flushing. A missing or malformed observation, failed identity check or unexpected I/O error fails the test job. Never infer power-loss durability from these trials. Journal recovery, physical media and native production integration remain separate requirements.
 
 ### Unix writer ownership • Task 1.4
 
 Run `cargo test --offline --locked -p rlq-vault --test transactions -- writer_ contention_reports` and `cargo test --offline --locked -p rlq-vault --lib ownership_readback`. A truncated record or same-size change of the instance UUID must invalidate the guard without changing the journal. Simulate coarse timestamps by matching the expected stamp after an overwrite and require byte comparison to catch the change. Reject an invalid host before creating a lock and a different event host before creating a log. Verify that a fresh acquisition retains the host ID and changes the instance ID. Never include the host ID in contention reports.
+
+Run `cargo test --offline --locked -p rlq-vault --lib private_record_rechecks` for both creation and replacement of usage and drive records. A byte-identical substitute for the writer lock during profile validation must leave the original record or absence unchanged. An edit during the last profile check must prevent a success receipt and preserve the changed bytes.
 
 ### Unix journal appends • Task 1.4
 

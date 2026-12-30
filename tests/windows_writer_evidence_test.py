@@ -48,7 +48,7 @@ class WindowsEvidence(unittest.TestCase):
                         self.assertIn(f"{name} {explanation}", log)
                     self.assertNotIn("PASS " + FLUSH_PROBE, log)
                     self.assertNotIn("PASS " + RECOVERY_PROBE, log)
-                    self.assertEqual(log.count("PASS "), 19)
+                    self.assertEqual(log.count("PASS "), 20)
 
     def test_promotion_requires_all_metadata_publication_cases(self):
         self.assertIn("windows_acl::exact_private_descriptors_only", PROMOTION)
@@ -56,7 +56,7 @@ class WindowsEvidence(unittest.TestCase):
         self.assertIn("metadata_order::restart_requires_exact_records", PROMOTION)
         self.assertIn("metadata_order::sync_requires_both_observations", PROMOTION)
         for name in ("create_and_collision", "replace_reviewed_file", "changed_review", "lost_response",
-                     "exit_before_metadata", "exit_after_metadata", "changed_private_access"):
+                     "exit_before_metadata", "exit_after_metadata", "changed_private_access", "writer_contention"):
             self.assertIn("windows::metadata::" + name, PROMOTION)
 
     def test_only_after_metadata_reports_a_single_exact_flush_outcome(self):

@@ -106,7 +106,7 @@ mod metadata;
 mod metadata_order;
 
 #[cfg(any(unix, all(windows, test)))]
-#[derive(PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Step {
     Created,
     Written,
@@ -168,8 +168,21 @@ fn install_guarded(
     name: &str,
     data: &[u8],
     replace: bool,
+    observe: impl FnMut(Step),
+    verify: impl FnOnce() -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    install_checked(parent, name, data, replace, observe, verify, |_| Ok(()))
+}
+
+#[cfg(unix)]
+fn install_checked(
+    parent: &File,
+    name: &str,
+    data: &[u8],
+    replace: bool,
     mut observe: impl FnMut(Step),
     verify: impl FnOnce() -> Result<(), Failure>,
+    authority: impl Fn(Step) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     use rustix::fs::{self, AtFlags, Mode, OFlags, RenameFlags};
     let dir = Directory::trusted(parent.try_clone()?)?;
@@ -213,6 +226,7 @@ fn install_guarded(
                 verify_metadata(&dir, &tmp, &file, data)
             },
             || {
+                authority(Step::Synced)?;
                 if replace {
                     fs::renameat(parent, &tmp, parent, name)?;
                 } else {
@@ -223,8 +237,10 @@ fn install_guarded(
             },
             |()| {
                 observe(Step::Renamed);
+                let boundary = std::cell::Cell::new(Step::Renamed);
                 metadata_order::sync_checked(
                     || {
+                        authority(boundary.get())?;
                         verify_metadata(&dir, name, &file, data)?;
                         // A reused temporary name after publication is ambiguous,
                         // never report it as an ordinary destination collision.
@@ -239,6 +255,7 @@ fn install_guarded(
                     || {
                         parent.sync_all()?;
                         observe(Step::ParentSynced);
+                        boundary.set(Step::ParentSynced);
                         Ok(())
                     },
                 )

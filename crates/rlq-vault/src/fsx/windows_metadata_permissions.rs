@@ -108,7 +108,7 @@ fn changed_private_access() -> Result {
                 Some(io::ErrorKind::PermissionDenied)
             );
             assert_eq!(id(parent)?, directory);
-            exact_members(parent, &[TEMP, FINAL])?;
+            exact_members(parent, &[TEMP, FINAL, LOCK])?;
             preserved(parent, TEMP, new, DATA)?;
             preserved(parent, FINAL, old, b"old")
         })?;

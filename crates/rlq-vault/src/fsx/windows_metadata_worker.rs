@@ -30,12 +30,13 @@ fn metadata_exit_worker() -> Result {
     if observed(&root, "models")? != Some(id(&parent)?) {
         return Err(BAD);
     }
+    let key = lock_id(&parent)?;
     let expected = metadata_fingerprint(&root, &parent)?;
     let prior = inspect(&parent, FINAL)?;
     if prior.is_some() {
-        exact_members(&parent, &[TEMP, FINAL])?;
+        exact_members(&parent, &[TEMP, FINAL, LOCK])?;
     } else {
-        exact_members(&parent, &[TEMP])?;
+        exact_members(&parent, &[TEMP, LOCK])?;
     }
 
     let mut command = String::new();
@@ -49,6 +50,7 @@ fn metadata_exit_worker() -> Result {
         _ => return Err(BAD),
     };
 
+    let writer = Guard::reacquire(&parent, key)?;
     // FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT.
     let file = fs_at::OpenOptions::default()
         .desired_access(FILE_GENERIC_READ | DELETE)
@@ -67,6 +69,7 @@ fn metadata_exit_worker() -> Result {
     {
         return Err(BAD);
     }
+    writer.verify(&parent)?;
     if before {
         std::process::exit(BEFORE);
     }

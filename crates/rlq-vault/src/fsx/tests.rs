@@ -668,6 +668,88 @@ fn usage_requires_the_reviewed_ledger_through_install() -> Result<(), Box<dyn st
 }
 
 #[cfg(unix)]
+fn private_record_callback(change_at: usize) -> Result<(), Failure> {
+    use std::{
+        cell::Cell,
+        os::unix::fs::{DirBuilderExt, FileExt, MetadataExt},
+    };
+    for name in ["usage.json", "drives.json"] {
+        for replace in [false, true] {
+            let root = std::env::temp_dir().canonicalize()?.join(temporary()?);
+            fs::DirBuilder::new().mode(0o700).create(&root)?;
+            let local = Directory::absolute(&root)?;
+            let writer = local.lock(local.local_id(true)?)?;
+            let path = root.join(name);
+            let expected = if replace {
+                local.put_new(name, b"original")?;
+                Some(Stamp::read(&local.read(name)?)?)
+            } else {
+                None
+            };
+            let calls = Cell::new(0);
+            let changed = Cell::new(false);
+            let profile = || -> Result<(), Failure> {
+                calls.set(calls.get() + 1);
+                if calls.get() == change_at {
+                    if change_at == 2 {
+                        // Even an identical owner record cannot replace the held lock.
+                        let lock = root.join("lock");
+                        let bytes = fs::read(&lock)?;
+                        let prior = root.join("previous");
+                        fs::rename(&lock, &prior)?;
+                        local.put_new("lock", &bytes)?;
+                        assert_ne!(fs::metadata(&prior)?.ino(), fs::metadata(&lock)?.ino());
+                        assert!(writer.verify().is_err());
+                    } else {
+                        assert_eq!(fs::read(&path)?, b"updated");
+                        let file = fs::OpenOptions::new().write(true).open(&path)?;
+                        file.write_all_at(b"changed", 0)?;
+                        file.sync_all()?;
+                        assert_eq!(fs::read(&path)?, b"changed");
+                    }
+                    changed.set(true);
+                }
+                Ok(())
+            };
+            let result = if name == "usage.json" {
+                writer.save_usage(expected, b"updated", profile)
+            } else {
+                writer.save_catalogue_checked(expected, b"updated", profile)
+            };
+            assert!(changed.get(), "{name} replace={replace}");
+            assert_eq!(calls.get(), change_at);
+            if change_at == 2 {
+                if replace {
+                    assert_eq!(fs::read(&path)?, b"original");
+                    assert_eq!(Some(Stamp::read(&local.read(name)?)?), expected);
+                } else {
+                    assert!(!path.try_exists()?);
+                }
+            } else {
+                assert_eq!(fs::read(&path)?, b"changed");
+            }
+            assert!(local.entries()?.iter().all(|(n, _)| !n.ends_with(".tmp")));
+            drop(writer);
+            fs::remove_dir_all(root)?;
+            assert!(result.is_err(), "{name} replace={replace}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn private_record_rechecks_writer_after_publication_callback() -> Result<(), Failure> {
+    private_record_callback(2)
+}
+
+#[cfg(unix)]
+#[test]
+fn private_record_rechecks_installed_bytes_after_final_callback() -> Result<(), Failure> {
+    private_record_callback(3)
+}
+
+#[cfg(unix)]
 #[test]
 fn incoming_stops_when_private_mode_is_lost() -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};

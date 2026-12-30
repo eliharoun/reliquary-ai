@@ -1878,9 +1878,14 @@ impl Writer<'_> {
         data: &[u8],
         profile: impl Fn() -> Result<()>,
     ) -> Result<()> {
-        let verify = || {
+        let check = || {
             self.verify()?;
+            self.dir.check_alias(name)
+        };
+        let verify = || {
+            check()?;
             profile()?;
+            check()?;
             let current = match self.dir.read(name) {
                 Ok(file) => {
                     self.dir.check_private_file(name, &file)?;
@@ -1892,34 +1897,46 @@ impl Writer<'_> {
             ensure(current == expected)
         };
         verify()?;
-        super::install_guarded(
+        super::install_checked(
             &self.dir.file,
             name,
             data,
             expected.is_some(),
             |_| {},
             verify,
-        )?;
-        self.verify()?;
-        profile()
+            |step| {
+                if step == super::Step::ParentSynced {
+                    check()?;
+                    profile()?;
+                }
+                check()
+            },
+        )
     }
-}
 
-impl Writer<'_> {
     pub fn save_config(&self, expected: Option<&str>, text: &str) -> Result<()> {
-        self.verify()?;
-        self.dir.require_local_write()?;
-        self.dir.check_alias("config.toml")?;
-        ensure(text.len() <= 4096 && self.dir.local_config()?.as_deref() == expected)?;
-        super::install_named(
+        ensure(text.len() <= 4096)?;
+        let check = || {
+            self.verify()?;
+            self.dir.require_local_write()?;
+            self.dir.check_alias("config.toml")
+        };
+        let review = || {
+            check()?;
+            ensure(self.dir.local_config()?.as_deref() == expected)
+        };
+        review()?;
+        super::install_checked(
             &self.dir.file,
             "config.toml",
             text.as_bytes(),
             expected.is_some(),
             |_| {},
+            review,
+            |_| check(),
         )?;
-        self.verify()?;
-        ensure(self.dir.local_config()?.as_deref() == Some(text))
+        ensure(self.dir.local_config()?.as_deref() == Some(text))?;
+        check()
     }
 }
 

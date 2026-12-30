@@ -1,4 +1,4 @@
-// Controlled, single-writer fixtures. The replace API cannot condition the
+// Cooperating writers take the same OS lock. The replace API cannot condition the
 // rename on the old file ID. Do not infer protection against a late swap.
 use super::*;
 use windows_acl::{Scope, private_access};
@@ -62,6 +62,8 @@ fn publish(
     lose_reply: bool,
 ) -> Result<Outcome> {
     let parent = &t.destination;
+    private_parent(&t.root, parent)?;
+    let writer = Guard::acquire(parent)?;
     let expected = identity(file)?;
     let prior = inspect(parent, FINAL)?;
     if prior.is_some() != replace {
@@ -69,6 +71,7 @@ fn publish(
     }
     metadata_order::publish(
         || {
+            writer.verify(parent)?;
             private_parent(&t.root, parent)?;
             if identity(file)? != expected
                 || inspect(parent, TEMP)? != Some((expected, DATA.to_vec()))
@@ -76,10 +79,12 @@ fn publish(
             {
                 return Err(BAD);
             }
-            private_parent(&t.root, parent)
+            private_parent(&t.root, parent)?;
+            writer.verify(parent)
         },
         authorize,
         || {
+            writer.verify(parent)?;
             let result = if replace {
                 arcforge_platform_fs::replace_open_file(file, parent, FINAL)
             } else {
@@ -95,6 +100,7 @@ fn publish(
             }))
         },
         |result| {
+            writer.verify(parent)?;
             private_parent(&t.root, parent)?;
             let source = inspect(parent, TEMP)?;
             let target = inspect(parent, FINAL)?;
@@ -103,10 +109,12 @@ fn publish(
                     return Err(BAD);
                 }
             }
+            writer.verify(parent)?;
             private_parent(&t.root, parent)?;
             if identity(file)? != expected {
                 return Err(BAD);
             }
+            writer.verify(parent)?;
             Ok(reconcile(
                 expected,
                 source.map(|s| s.0),
@@ -221,3 +229,4 @@ fn lost_response() -> Result {
 include!("windows_metadata_restart.rs");
 include!("windows_metadata_worker.rs");
 include!("windows_metadata_permissions.rs");
+include!("windows_metadata_lock.rs");
