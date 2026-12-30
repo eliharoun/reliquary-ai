@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.5 • Return authenticated retry responses when the scheduled gateway is saturated · 30 December 2026
+
+D792 The real accept loop held sixteen queued requests with spare queue capacity. Bad credentials and unknown targets returned 403 and valid overflow returned 503 with Retry-After without dispatch. Disconnects restored all permits and a fresh request succeeded. All 31 socket policy tests and five extra saturation repetitions passed. Workspace 748 passed and 74 ignored. Native and cross Clippy, format, schema, language, policy, deny and diff checks passed. Hardware and gates pending.
+
 ## 3.5 • Measure both runner peaks against vault estimates during queued switching · 30 December 2026
 
 D791 An enabled history preference initially blocked the combined trial. Explicit no-history preview fixed it. Seven offline checks, two scheduler cases, held task spike and exit checks and generated A and B trial passed. Signed isolated Ollama queued SmolLM2 until Qwen2.5 exited. Peak resident bytes were 611844096 and 241188864 against 1571433312 and 1230349664 reserved respectively. Both replies mentioned Paris. Archives unchanged and provider stopped. Workspace 748 passed and 73 ignored. Native and cross Clippy, policy, language, schema, format, deny and diff passed. Production switching, hardware and gates pending.

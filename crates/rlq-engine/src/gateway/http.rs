@@ -26,8 +26,15 @@ pub enum Reply {
 pub(crate) async fn connections<F: Future<Output = std::io::Result<()>>>(
     serve: impl Fn() -> F,
 ) -> std::io::Result<()> {
+    connection_slots(crate::pool::MAX_PARALLELISM, serve).await
+}
+
+async fn connection_slots<F: Future<Output = std::io::Result<()>>>(
+    slots: usize,
+    serve: impl Fn() -> F,
+) -> std::io::Result<()> {
     use std::io;
-    futures_util::future::try_join_all((0..crate::pool::MAX_PARALLELISM).map(|_| async {
+    futures_util::future::try_join_all((0..slots).map(|_| async {
         loop {
             match serve().await {
                 Ok(()) => (),

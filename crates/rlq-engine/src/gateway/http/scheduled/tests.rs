@@ -131,12 +131,12 @@ fn heartbeat_never_splits_frames_or_json() -> io::Result<()> {
         })
 }
 
-async fn client(
+async fn post(
     address: SocketAddrV4,
-    key: String,
+    key: &str,
     model: &str,
     prompt: &str,
-) -> io::Result<String> {
+) -> io::Result<tokio::net::TcpStream> {
     let body = serde_json::json!({"model":model,"prompt":prompt}).to_string();
     let request = format!(
         "POST {PATH} HTTP/1.1\r\nHost: {address}\r\nX-Api-Key: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -144,6 +144,15 @@ async fn client(
     );
     let mut stream = tokio::net::TcpStream::connect(address).await?;
     stream.write_all(request.as_bytes()).await?;
+    Ok(stream)
+}
+async fn client(
+    address: SocketAddrV4,
+    key: String,
+    model: &str,
+    prompt: &str,
+) -> io::Result<String> {
+    let mut stream = post(address, &key, model, prompt).await?;
     let mut out = String::new();
     stream.read_to_string(&mut out).await?;
     Ok(out)
@@ -166,6 +175,103 @@ async fn send(r: &Router<Fake>, model: &str, prompt: &str, status: u16) -> io::R
     assert_eq!(reply.contains("retry-after: 5"), status == 503);
     assert!(!reply.contains(&key));
     Ok(())
+}
+
+#[test]
+#[ignore = "requires disposable loopback sockets"]
+fn socket_policy_saturated_listener_authenticates_overflow_and_recovers() -> io::Result<()> {
+    use futures_util::future::{Either, select};
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut router = Router::bind(
+                0,
+                vec![target("a", 1), target("b", 1), target("c", 1)],
+                1,
+                // Leave room in the model queue so only the connection
+                // admission bound can reject the authorized overflow.
+                crate::pool::MAX_PARALLELISM + 1,
+                None,
+                Fake::default(),
+            )
+            .await?;
+            let address = router.address();
+            let key = router
+                .private_key()
+                .ok_or(io::ErrorKind::InvalidData)?
+                .to_owned();
+            let exercise = async {
+                // The response has finished, but the supervisor still owns A.
+                // Hold every ordinary connection in B's admission queue.
+                let first = client(address, key.clone(), "a", "hold").await?;
+                assert!(first.starts_with("HTTP/1.1 200 "));
+                let mut waiting = std::collections::VecDeque::new();
+                for _ in 0..crate::pool::MAX_PARALLELISM {
+                    let before = lock(&router.state).map_err(|_| io::ErrorKind::Other)?.next;
+                    waiting.push_back(post(address, &key, "b", "queued").await?);
+                    while lock(&router.state).is_ok_and(|state| state.next == before) {
+                        sleep(Duration::from_millis(2)).await;
+                    }
+                }
+                let head = || {
+                    lock(&router.state)
+                        .ok()
+                        .and_then(|s| s.pool.front().cloned())
+                };
+                let queued = head().ok_or(io::ErrorKind::InvalidData)?;
+                assert_eq!(queued.content, "b");
+                assert_eq!(router.admissions.available_permits(), 0);
+                for (credential, model, status) in [
+                    ("invalid", "b", 403),
+                    (key.as_str(), "unknown", 403),
+                    (key.as_str(), "c", 503),
+                ] {
+                    let reply = timeout(
+                        Duration::from_secs(2),
+                        client(address, credential.into(), model, "private-overflow"),
+                    )
+                    .await
+                    .map_err(|_| io::ErrorKind::TimedOut)??;
+                    assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")));
+                    assert_eq!(reply.contains("retry-after: 5"), status == 503);
+                    assert!(!reply.contains(&key) && !reply.contains("private-overflow"));
+                    assert_eq!(head().as_ref(), Some(&queued));
+                }
+                assert_eq!(*router.supervisor.trace.borrow(), ["start a", "serve a"]);
+                drop(waiting.pop_front());
+                while head().as_ref() == Some(&queued) {
+                    sleep(Duration::from_millis(2)).await;
+                }
+                assert!(head().is_some_and(|r| r.content == "b"));
+                drop(waiting);
+                while head().is_some() {
+                    sleep(Duration::from_millis(2)).await;
+                }
+                assert_eq!(
+                    router.admissions.available_permits(),
+                    crate::pool::MAX_PARALLELISM
+                );
+                drop(router.supervisor.retain.take());
+                let recovered = client(address, key, "c", "fresh").await?;
+                assert!(recovered.starts_with("HTTP/1.1 200 "));
+                assert_eq!(
+                    *router.supervisor.trace.borrow(),
+                    ["start a", "serve a", "stop a", "start c", "serve c"]
+                );
+                Ok::<_, io::Error>(())
+            };
+            // Exercise the real accept loop, never an extra serve_one future.
+            let run = select(Box::pin(exercise), Box::pin(router.serve()));
+            match timeout(Duration::from_secs(12), run)
+                .await
+                .map_err(|_| io::ErrorKind::TimedOut)?
+            {
+                Either::Left((result, _)) => result?,
+                Either::Right(_) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            }
+            router.shutdown(Duration::from_secs(1)).await
+        })
 }
 
 #[test]

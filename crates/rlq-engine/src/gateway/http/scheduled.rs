@@ -84,6 +84,7 @@ impl Drop for Stopping<'_> {
     }
 }
 pub struct Router<S> {
+    admissions: tokio::sync::Semaphore,
     address: SocketAddrV4,
     listener: Option<Listener>,
     targets: BTreeMap<String, Target>,
@@ -123,6 +124,7 @@ impl<S: Supervisor> Router<S> {
             pool.set_timeout(idle);
         }
         Ok(Self {
+            admissions: tokio::sync::Semaphore::new(crate::pool::MAX_PARALLELISM),
             address: listener.gateway.bind_address(),
             listener: Some(listener),
             targets: approved,
@@ -268,10 +270,10 @@ impl<S: Supervisor> Router<S> {
             decision = lock(&self.state)?.pool.advance_ticket(id, Instant::now());
         }
     }
-    async fn route(
-        &self,
+    async fn route<'a>(
+        &'a self,
         call: Dispatch<'_>,
-        delivery: &std::sync::OnceLock<Lease>,
+        delivery: &std::sync::OnceLock<(Lease, tokio::sync::SemaphorePermit<'a>)>,
     ) -> Result<Reply, Denied> {
         let Some(data) = call.body.as_ref() else {
             let models = self
@@ -292,6 +294,12 @@ impl<S: Supervisor> Router<S> {
         if !t.routes.iter().any(|route| route == call.route) {
             return Err(Denied::Unsupported);
         }
+        // Authenticate and validate the target before reporting saturation.
+        // Count queued requests as well as replies waiting on a slow reader.
+        let admission = self
+            .admissions
+            .try_acquire()
+            .map_err(|_| Denied::Unavailable)?;
         let events = data
             .get("stream")
             .and_then(|s| s.as_bool())
@@ -316,7 +324,9 @@ impl<S: Supervisor> Router<S> {
         // Hyper may finish polling the body while the last bytes are still
         // buffered. Keep this one-request connection charged through flush,
         // disconnect or timeout, independently of the upstream body lease.
-        delivery.set(lease).map_err(|_| Denied::Unavailable)?;
+        delivery
+            .set((lease, admission))
+            .map_err(|_| Denied::Unavailable)?;
         Ok(if events {
             Reply::Events(body)
         } else {
@@ -389,7 +399,9 @@ impl<S: Supervisor> Router<S> {
     /// this future cancels all connections and maintenance together.
     pub async fn serve(&self) -> io::Result<()> {
         use futures_util::future::try_join;
-        let connections = super::connections(|| self.serve_one());
+        // Leave one socket for authenticated overflow and model listings.
+        let connections =
+            super::connection_slots(crate::pool::MAX_PARALLELISM + 1, || self.serve_one());
         try_join(
             self.monitor_access(),
             try_join(connections, self.maintain()),
@@ -444,7 +456,7 @@ impl<S: Supervisor> Router<S> {
                 &routes,
                 async |call| self.route(call, &delivery).await,
                 |reply| {
-                    let Some(lease) = delivery.get() else {
+                    let Some((lease, _)) = delivery.get() else {
                         // Model listings do not use an upstream runtime.
                         return reply;
                     };
