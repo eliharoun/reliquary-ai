@@ -24,6 +24,7 @@ mod promotion_tests;
 mod quantizer_output;
 #[cfg(target_os = "macos")]
 pub use quantizer_output::QuantizerOutput;
+mod recovery;
 mod repair_output;
 mod restore_location;
 pub(crate) use repair_output::RepairOutput;
@@ -384,7 +385,7 @@ impl Directory {
         )
     }
 
-    fn check_promoted(
+    pub(crate) fn check_promoted(
         &self,
         name: &str,
         expected: Object,
@@ -428,6 +429,60 @@ impl Directory {
             || Ok(self.file.sync_all()?),
         )
     }
+    /// A previously moved repair directory can become visible in staging
+    /// before the old work directory has recorded its removal. Never create
+    /// a replacement until the two parent directories have been synced.
+    pub(crate) fn recover_retention_parent(
+        &self,
+        work: &Directory,
+        job: &str,
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        super::promotion_order::recover(
+            || {
+                authorize()?;
+                self.controlled()?;
+                work.controlled()?;
+                ensure(self.child(job)?.identity == work.identity)?;
+                work.check_alias("repair")?;
+                match fs::statat(&work.file, "repair", AtFlags::SYMLINK_NOFOLLOW) {
+                    Err(rustix::io::Errno::NOENT) => Ok(()),
+                    Err(error) => Err(error.into()),
+                    Ok(_) => Err(INVALID),
+                }
+            },
+            || Ok(self.file.sync_all()?),
+            || Ok(work.file.sync_all()?),
+        )
+    }
+
+    /// Flush a verified staging parent before cleanup. If the work folder
+    /// already left staging, its own publication synced it before rename.
+    pub(crate) fn recover_retained(
+        &self,
+        work: Option<&Directory>,
+        verify: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        super::promotion_order::recover(
+            || {
+                verify()?;
+                self.controlled()?;
+                if let Some(parent) = work {
+                    parent.controlled()?;
+                    ensure(parent.identity.device == self.identity.device)?;
+                }
+                Ok(())
+            },
+            || Ok(self.file.sync_all()?),
+            || {
+                if let Some(parent) = work {
+                    parent.file.sync_all()?;
+                }
+                Ok(())
+            },
+        )
+    }
+
     pub fn identity_key(&self, create: bool) -> Result<Identity> {
         self.private()?;
         let mut secret = Zeroizing::new([0u8; 32]);

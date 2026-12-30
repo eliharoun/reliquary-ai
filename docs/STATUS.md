@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Bind interrupted deletion and retained repair cleanup to checked parents · 29 December 2026
+
+D696 Updated vault publication, removal, filesystem checks, desktop worker tests, acceptance notes and library and backup guides. Corrected empty-folder checks after initial failures. Apple silicon passed 667 workspace tests with 68 ignored, 13 focused tests, CLI and gallery retained cleanup, gallery interrupted deletion including a swapped parent and absence, locked build, formatting, Clippy, policy, dependency, schema, language and diff checks. Linux vault cross-Clippy passed. No native Windows execution, physical media qualification, gate approval or publication.
+
 ## 1.4 • Recheck both directory flushes before completing interrupted moves · 29 December 2026
 
 D695 Reproduced missing restart confirmation and added process exits before the first parent sync, between syncs and before the next journal phase. Apple silicon passed 662 workspace tests with 68 ignored, five focused promotion tests, seven removal tests and the save and copy restart matrix. Three isolated portable tests and five synthetic Windows evidence groups passed. Locked build, formatting, Clippy, Linux vault and isolated Windows MSVC cross-Clippy, both dependency checks, policy, schema, language and diff checks exited 0. Engine parent identity is bound from review through cleanup. Model disposal and retained repair have separate source evidence requirements. Native Windows execution, physical durability and gates remain pending.

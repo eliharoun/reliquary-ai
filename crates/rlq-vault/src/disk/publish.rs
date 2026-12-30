@@ -436,17 +436,40 @@ impl Target<'_> {
             }
             repair.checked_data_tree(&streams)?;
             let retained =
-                RetainedRepair::register(self.tx, self.local, &repair, &streams)?.to_string();
+                RetainedRepair::register(self.tx, self.local, job, stage, &repair, &streams)?
+                    .to_string();
             stable()?;
-            stage.promote("repair", repair.identity(), &self.vault.staging, &retained)?;
+            stage.promote_observed(
+                "repair",
+                repair.identity(),
+                &self.vault.staging,
+                &retained,
+                || {
+                    stable()?;
+                    repair.checked_data_tree(&streams)
+                },
+                #[cfg(test)]
+                || {
+                    crash(self.action, "retained-before-sync");
+                    Ok(())
+                },
+            )?;
             #[cfg(test)]
             crash(self.action, "retained");
-            self.vault
-                .staging
-                .child(&retained)?
-                .checked_data_tree(&streams)?;
+            let moved = self.vault.staging.child(&retained)?;
+            ensure(moved.identity() == repair.identity())?;
+            moved.checked_data_tree(&streams)?;
         }
         ensure(verified.complete.len() == expected.len())?;
+        if absent {
+            // The retained bytes may already be visible without either
+            // parent sync. Reconcile before reusing the vacated name.
+            self.vault
+                .staging
+                .recover_retention_parent(stage, &job.to_string(), stable)?;
+            #[cfg(test)]
+            crash(self.action, "retention-recovered");
+        }
         stable()?;
         stage.mkdir("repair")?;
         stable()?;
@@ -1583,16 +1606,42 @@ mod tests {
             } else {
                 None
             };
-            if scenario == "copy-index" {
-                let status = Command::new(std::env::current_exe()?)
-                    .args(["--exact", "disk::publish::tests::c01_c06_c07_c08_c16"])
-                    .env("RLQ_WORK_FIXTURE", &tmp)
-                    .env("RLQ_TEST_PUBLISH", "copy-retained")
-                    .status()?;
-                assert_eq!(status.code(), Some(77));
-                assert!(dst.models.entries()?.is_empty());
-                assert_eq!(unfinished(&dst, Some(&local))?.len(), 2);
-                assert_eq!(stage.entries()?, [("files".into(), true)]);
+            if matches!(scenario, "copy-index" | "copy-recovery") {
+                let boundaries: &[&str] = if scenario == "copy-index" {
+                    &["copy-retained"]
+                } else {
+                    &["copy-retained-before-sync", "copy-retention-recovered"]
+                };
+                let source = Vault::open(root.child("a")?)?;
+                let sealed = Inventory::scan(&source.models)?;
+                let initial = Inventory::scan(&input)?;
+                let mut previous = None;
+                for boundary in boundaries {
+                    let status = Command::new(std::env::current_exe()?)
+                        .args(["--exact", "disk::publish::tests::c01_c06_c07_c08_c16"])
+                        .env("RLQ_WORK_FIXTURE", &tmp)
+                        .env("RLQ_TEST_PUBLISH", boundary)
+                        .status()?;
+                    assert_eq!(status.code(), Some(77), "{boundary}");
+                    assert!(dst.models.entries()?.is_empty());
+                    assert_eq!(stage.entries()?, [("files".into(), true)]);
+                    assert_eq!(Stamp::read(&stage.read_path("files/first.bin")?)?, original);
+                    assert_eq!(Inventory::scan(&input)?, initial);
+                    assert_eq!(Inventory::scan(&source.models)?, sealed);
+                    let hints = unfinished(&dst, Some(&local))?;
+                    assert_eq!(hints.len(), 2);
+                    let (id, _) = hints
+                        .iter()
+                        .find(|(_, kind)| kind == "staging")
+                        .ok_or(BAD)?;
+                    let retained = dst.staging.child(&id.to_string())?;
+                    assert_eq!(retained.identity(), old_repair.identity());
+                    assert_eq!(Some(Inventory::scan(&retained)?), saved_inventory);
+                    if let Some(first) = &previous {
+                        assert_eq!(first, &hints);
+                    }
+                    previous = Some(hints);
+                }
             }
             if alter {
                 fs::write(

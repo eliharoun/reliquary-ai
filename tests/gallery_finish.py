@@ -149,6 +149,20 @@ def exercise(root, moves, phase, *, empty_folder=False):
         assert snapshot(root) == before
 
         if phase == "delete-retired" and not empty_folder:
+            # A recreated parent has the right name but cannot satisfy the
+            # original signed selection. Neither tree may be deleted.
+            pending = review()
+            group, = (root / "vault/models").iterdir()
+            moved = root / "original-group"
+            group.rename(moved)
+            group.mkdir(mode=0o700)
+            before = snapshot(root)
+            send("approve", hash=pending["plan_hash"], confirmation=model, error="CHECK_INCOMPLETE")
+            assert snapshot(root) == before
+            assert (stage / "files/weights.bin").read_bytes() == b"private-sentinel"
+            send("finishdeletion", model=model, error="CHECK_INCOMPLETE")
+            group.rmdir()
+            moved.rename(group)
             # A corrupted signed ticket is never enough to resume an unlink.
             data = json.loads(original)
             data["model_removals"][f"{drive}/{model}"][1] += " "

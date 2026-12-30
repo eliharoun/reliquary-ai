@@ -116,3 +116,9 @@ This requires the original private signing identity, signed
 ticket and approval receipt. Missing files are allowed after the catalogue
 update. Extra files, changed contents, substituted directories and unsigned
 older staging are refused. There is no automatic cleanup on restart.
+
+Keep the original parent folder in place while recovery is pending.
+If another copy appears at the old location, keep both copies and check
+which one you want to preserve. Creating an empty folder with the same
+name cannot restore the original folder identity. Recovery for older
+deletions can take longer because the app checks more folders.

@@ -74,6 +74,12 @@ Run `cargo test --offline --locked -p rlq-vault --lib promotion` on macOS and Li
 
 For interrupted engine or recovery kit removal, run `cargo test --offline --locked -p rlq-vault --lib runtime_removal`. Verify the approved remainder stays intact if the original name returns, the source parent changes after review or authority is lost during restart. A visible retired directory must pass destination and source syncs before cleanup. If the stage is already absent, never move or unlink a replacement.
 
+### Interrupted model and repair cleanup
+
+Run `cargo test --offline --locked -p rlq-vault --lib -- runtime_removal c01_c06_c07_c08_c16 fsx::directory::recovery`. Check both signed model locations, including trash. Verify a returning source name, a substituted parent, changed approval or unexpected receipt type blocks the unlink. A ticket from an older profile lacks source identity. Require bounded checks of all eligible current parents with no payload traversal outside the selection. This cannot identify a parent that was detached before review.
+
+Interrupt the encoder as it moves unfinished repair data, before any parent flush. Stop again after both flushes before rebuilding. Require intact original bytes, the same retained directory identity and no duplicate move. Confirm that cleanup leaves the new repair files intact, and an empty remainder still needs the reviewed directory or a signed absence checkpoint. Test the desktop path with `python3 -B tests/gallery_finish.py` after building both the CLI and the HTTPS gallery worker.
+
 ### Codec and recovery
 
 Start each row from fresh fixtures. “Wipe” overwrites existing data bytes with zeroes without changing length. Use nonzero deterministic test bytes. For refusal assert the entire sealed directory matches its damaged pre-check snapshot. Include independent file comparisons in addition to internal status.

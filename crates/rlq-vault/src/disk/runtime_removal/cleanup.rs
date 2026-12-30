@@ -5,11 +5,31 @@ use crate::fsx::Object;
 use base64::prelude::*;
 use ed25519_dalek::{Signature, Signer};
 mod kit;
+#[cfg(test)]
+mod restart;
 pub use kit::KitRemoval;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+enum Origin {
+    Model {
+        group: Option<String>,
+        leaf: String,
+        parent: (u64, u64),
+    },
+    Retained {
+        job: Uuid,
+        parent: (u64, u64),
+    },
+}
+
+// Only stored in the private profile. Omit the field on old selections so
+// their signed checkpoint hashes remain byte-for-byte reproducible.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Ticket {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<Origin>,
     operation: Uuid,
     scope: String,
     root: (u64, u64),
@@ -117,6 +137,17 @@ impl Ticket {
         key: &records::Identity,
         digest: impl Fn(&str) -> Result<String>,
     ) -> Result<String> {
+        Self::capture_with_origin(root, files, operation, scope, key, None, digest)
+    }
+    fn capture_with_origin(
+        root: &Directory,
+        files: &BTreeMap<String, Stamp>,
+        operation: Uuid,
+        scope: String,
+        key: &records::Identity,
+        origin: impl Into<Option<Origin>>,
+        digest: impl Fn(&str) -> Result<String>,
+    ) -> Result<String> {
         cleanup_capacity(0, files.len())?;
         root.checked_tree(files)?;
         let mut dirs = BTreeMap::new();
@@ -132,6 +163,7 @@ impl Ticket {
             }
         }
         let ticket = Ticket {
+            origin: origin.into(),
             operation,
             scope,
             root: id(root),
@@ -170,7 +202,7 @@ impl RuntimeCleanup {
     ) -> Result<Option<Self>> {
         ensure(crate::paths::component(version))?;
         let ticket = Ticket::verify(raw, key)?;
-        ensure(ticket.scope == scope(v, version, signer)?)?;
+        ensure(ticket.origin.is_none() && ticket.scope == scope(v, version, signer)?)?;
         let installed = v.root.child("engines")?.child("llama.cpp")?;
         installed.controlled()?;
         v.staging.controlled()?;
@@ -379,6 +411,34 @@ fn model_scope(v: &Vault, model: Uuid, approval: &str) -> Result<String> {
         approval,
     ))
 }
+fn model_parent(v: &Vault, group: Option<&str>) -> Result<Directory> {
+    let parent = match group {
+        Some(group) => v.models.child(group)?,
+        None => v.trash.copy_handle()?,
+    };
+    parent.controlled()?;
+    Ok(parent)
+}
+
+fn model_source<'a>(v: &Vault, ticket: &'a Ticket) -> Result<Option<(Directory, &'a str)>> {
+    let Some(origin) = &ticket.origin else {
+        return Ok(None);
+    };
+    let Origin::Model {
+        group,
+        leaf,
+        parent,
+    } = origin
+    else {
+        return Err(BAD);
+    };
+    let dir = model_parent(v, group.as_deref())?;
+    ensure(id(&dir) == *parent && crate::paths::component(leaf))?;
+    ensure(maybe(dir.child(leaf))?.is_none())?;
+    dir.verify()?;
+    Ok(Some((dir, leaf)))
+}
+
 impl Disposal {
     pub fn ticket(
         &self,
@@ -388,12 +448,23 @@ impl Disposal {
         key: &records::Identity,
     ) -> Result<String> {
         ensure(self.check.pin.vault == v.id)?;
-        Ticket::capture(
+        let parent = model_parent(v, self.group.as_deref())?;
+        let verify = || {
+            self.dir.verify()?;
+            ensure(parent.child(&self.leaf)?.identity() == self.dir.identity())
+        };
+        verify()?;
+        let ticket = Ticket::capture_with_origin(
             &self.dir,
             &self.files,
             operation,
             model_scope(v, self.check.pin.model, approval)?,
             key,
+            Origin::Model {
+                group: self.group.clone(),
+                leaf: self.leaf.clone(),
+                parent: id(&parent),
+            },
             |path| {
                 let file = self.dir.read_path(path)?;
                 let stamp = self.files.get(path).ok_or(BAD)?;
@@ -402,7 +473,9 @@ impl Disposal {
                 ensure(Stamp::read(&file)? == *stamp)?;
                 Ok(result)
             },
-        )
+        )?;
+        verify()?;
+        Ok(ticket)
     }
 }
 pub struct ModelCleanup {
@@ -422,6 +495,7 @@ impl ModelCleanup {
     ) -> Result<Self> {
         let ticket = Ticket::verify(raw, key)?;
         ensure(ticket.scope == model_scope(v, model, approval)?)?;
+        model_source(v, &ticket)?;
         v.staging.controlled()?;
         let leaf = format!("delete-{}-{model}", ticket.operation);
         let root = maybe(v.staging.child(&leaf))?;
@@ -465,6 +539,7 @@ impl ModelCleanup {
     ) -> Result<()> {
         tx.verify()?;
         ensure(tx.staging_identity() == self.staging && v.staging.identity() == self.staging)?;
+        let source = model_source(v, &self.ticket)?;
         let Some(root) = self.root else {
             // Only the host record can be retired. Never fall through to unlink,
             // even if a directory appears after this preview.
@@ -472,22 +547,139 @@ impl ModelCleanup {
             ensure(maybe(v.staging.child(&self.leaf))?.is_none())?;
             authorize()?;
             tx.verify()?;
+            model_source(v, &self.ticket)?;
             return ensure(maybe(v.staging.child(&self.leaf))?.is_none());
         };
+        let verify = || {
+            tx.verify()?;
+            root.verify()?;
+            if let Some((parent, name)) = &source {
+                parent.check_promoted(name, root.identity(), &v.staging, &self.leaf)?;
+            }
+            Ok(())
+        };
+        match &source {
+            Some((parent, name)) => {
+                parent.recover_promotion(name, root.identity(), &v.staging, &self.leaf, || {
+                    tx.verify()?;
+                    root.verify()
+                })?
+            }
+            None => v.recover_legacy_disposal(&self.leaf, &root, || tx.verify())?,
+        }
         let mut remaining = Remaining::default();
-        root.verify()?;
+        verify()?;
         remaining.scan(&root, "", 0, &self.ticket)?;
         ensure(remaining == self.remaining)?;
+        verify()?;
         tx.record(operation, Phase::Intent, "delete_cleanup")?;
+        verify()?;
         authorize()?;
-        root.unlink_reviewed(&remaining.stamps, &remaining.dirs, |_| tx.verify())?;
+        verify()?;
+        root.unlink_reviewed(&remaining.stamps, &remaining.dirs, |_| verify())?;
         tx.record(operation, Phase::Completed, "delete_cleanup")
+    }
+}
+
+#[test]
+fn staged_disposal_authenticates_source_before_and_after_consent() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let fixture = Uuid::now_v7().to_string();
+    let base = Directory::absolute(&tmp)?.mkdir(&fixture)?;
+    let key = base.mkdir("host")?.identity_key(true)?;
+    let v = Vault::create(&base, "vault", "Test", &key, b"test")?;
+    let tx = v.writer(Uuid::now_v7())?;
+    let group = v.models.mkdir("group")?;
+    for (parent, name) in [(&group, Some("group")), (&v.trash, None)] {
+        let model = Uuid::now_v7();
+        let operation = Uuid::now_v7();
+        let leaf = model.to_string();
+        let staged = format!("delete-{operation}-{model}");
+        let original = parent.mkdir(&leaf)?;
+        original.put_new("data", b"fixture")?;
+        let files = BTreeMap::from([("data".to_string(), Stamp::read(&original.read("data")?)?)]);
+        let raw = Ticket::capture_with_origin(
+            &original,
+            &files,
+            operation,
+            model_scope(&v, model, "approval")?,
+            &key,
+            Origin::Model {
+                group: name.map(String::from),
+                leaf: leaf.clone(),
+                parent: id(parent),
+            },
+            |_| Ok(records::digest(b"fixture")),
+        )?;
+        let review = |ticket: &str| ModelCleanup::review(&v, model, "approval", ticket, &key);
+        assert!(review(&raw).is_err());
+        parent.promote(&leaf, original.identity(), &v.staging, &staged)?;
+        let mut invalid = Ticket::verify(&raw, &key)?;
+        invalid.origin = None;
+        let legacy = invalid.sign(&key)?;
+        assert!(!legacy.contains("\"origin\""));
+        let mut requested = false;
+        assert!(
+            review(&legacy)?
+                .apply(&v, &tx, Uuid::now_v7(), || {
+                    requested = true;
+                    Err(BAD)
+                })
+                .is_err()
+        );
+        assert!(requested);
+        invalid.origin = Some(Origin::Retained {
+            job: operation,
+            parent: id(parent),
+        });
+        assert!(review(&invalid.sign(&key)?).is_err());
+        invalid.origin = Some(Origin::Model {
+            group: name.map(String::from),
+            leaf: leaf.clone(),
+            parent: id(&v.staging),
+        });
+        assert!(review(&invalid.sign(&key)?).is_err());
+        let late = review(&raw)?;
+        assert!(
+            late.apply(&v, &tx, Uuid::now_v7(), || {
+                parent.mkdir(&leaf)?;
+                Ok(())
+            })
+            .is_err()
+        );
+        let moved = v.staging.child(&staged)?;
+        assert_eq!(
+            limited(&moved, "data", 64)?.as_deref(),
+            Some(b"fixture".as_slice())
+        );
+        assert!(review(&raw).is_err());
+        parent
+            .child(&leaf)?
+            .unlink_reviewed(&BTreeMap::new(), &BTreeMap::new(), |_| Ok(()))?;
+        review(&raw)?.apply(&v, &tx, Uuid::now_v7(), || Ok(()))?;
+        assert!(review(&raw)?.absent());
+    }
+    drop(tx);
+    std::fs::remove_dir_all(tmp.join(fixture))?;
+    Ok(())
+}
+
+impl Vault {
+    fn recover_legacy_disposal(
+        &self,
+        name: &str,
+        root: &Directory,
+        authorize: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        self.staging
+            .recover_legacy(name, root, &self.models, Some(&self.trash), authorize)
     }
 }
 
 // The signed selection is written before moving unfinished streams. An
 // unbound UUID, even one containing the right file names, is never eligible.
 pub struct RetainedRepair {
+    work: Option<Directory>,
     ticket: Ticket,
     root: Option<Directory>,
     checkpoint: Option<(Uuid, Phase, Stamp)>,
@@ -510,6 +702,8 @@ impl RetainedRepair {
     pub(in crate::disk) fn register(
         tx: &Transaction<'_>,
         local: &Directory,
+        work_job: Uuid,
+        work: &Directory,
         root: &Directory,
         files: &BTreeMap<String, Stamp>,
     ) -> Result<Uuid> {
@@ -518,12 +712,22 @@ impl RetainedRepair {
         let key = local.identity_key(false)?;
         ensure(key.public_key() == v.public_key)?;
         let job = Uuid::now_v7();
-        let raw = Ticket::capture(
+        ensure(work_job != job && records::id(&work_job.to_string()).is_ok())?;
+        work.controlled()?;
+        ensure(
+            id(&v.staging.child(&work_job.to_string())?) == id(work)
+                && id(&work.child("repair")?) == id(root),
+        )?;
+        let raw = Ticket::capture_with_origin(
             root,
             files,
             job,
             retained_scope(v, local, job)?,
             &key,
+            Origin::Retained {
+                job: work_job,
+                parent: id(work),
+            },
             |name| {
                 ensure(matches!(
                     name,
@@ -570,6 +774,7 @@ impl RetainedRepair {
     // gone. It cannot supply paths, select files or confer approval.
     fn empty_checkpoint(local: &Directory, ticket: &Ticket, operation: Uuid) -> Result<Ticket> {
         Ok(Ticket {
+            origin: None,
             operation,
             scope: hash(&("discard-empty-v1", local.local_id(false)?, ticket))?,
             root: ticket.root,
@@ -605,10 +810,30 @@ impl RetainedRepair {
         Ok(Some((op, phase, stamp)))
     }
 
+    fn source(v: &Vault, ticket: &Ticket) -> Result<Option<Directory>> {
+        match &ticket.origin {
+            None => Ok(None),
+            Some(Origin::Model { .. }) => Err(BAD),
+            Some(Origin::Retained { job, parent }) => {
+                ensure(*job != ticket.operation && records::id(&job.to_string()).is_ok())?;
+                let work = maybe(v.staging.child(&job.to_string()))?;
+                if let Some(dir) = &work {
+                    dir.controlled()?;
+                    ensure(id(dir) == *parent)?;
+                    // An encoder may already have created a fresh repair
+                    // directory. Only the retained identity is forbidden here.
+                    ensure(maybe(dir.child("repair"))?.as_ref().map(id) != Some(ticket.root))?;
+                }
+                Ok(work)
+            }
+        }
+    }
+
     pub fn review(v: &Vault, local: &Directory, job: Uuid) -> Result<Self> {
         v.unchanged()?;
         v.staging.controlled()?;
         let ticket = Self::ticket(v, local, job)?;
+        let work = Self::source(v, &ticket)?;
         let checkpoint = Self::checkpoint(v, local, &ticket)?;
         let root = maybe(v.staging.child(&job.to_string()))?;
         let mut remaining = Remaining::default();
@@ -627,6 +852,7 @@ impl RetainedRepair {
         }
         v.unchanged()?;
         Ok(Self {
+            work,
             ticket,
             root,
             checkpoint,
@@ -639,6 +865,7 @@ impl RetainedRepair {
     pub fn binding(&self) -> Result<String> {
         hash(&(
             &self.ticket,
+            self.work.as_ref().map(id),
             self.files(),
             self.root.is_some(),
             self.checkpoint,
@@ -655,8 +882,35 @@ impl RetainedRepair {
         let signed = hash(&self.ticket)?;
         let verify = || {
             tx.verify()?;
-            ensure(hash(&Self::ticket(v, local, job)?)? == signed)
+            ensure(hash(&Self::ticket(v, local, job)?)? == signed)?;
+            if let Some(work) = &self.work {
+                work.verify()?;
+            }
+            ensure(Self::source(v, &self.ticket)?.as_ref().map(id) == self.work.as_ref().map(id))
         };
+        let confirm = || {
+            verify()?;
+            ensure(
+                maybe(v.staging.child(&job.to_string()))?.as_ref().map(id)
+                    == self.root.as_ref().map(id),
+            )
+        };
+        match (&self.ticket.origin, &self.root) {
+            (None, Some(root)) => {
+                v.staging
+                    .recover_legacy(&job.to_string(), root, &v.staging, None, confirm)?
+            }
+            _ => v.staging.recover_retained(self.work.as_ref(), confirm)?,
+        }
+        if let Some(root) = &self.root {
+            if self.remaining.stamps.is_empty() {
+                root.controlled()?;
+                ensure(root.entries()?.is_empty())?;
+            } else {
+                root.checked_data_tree(&self.remaining.stamps)?;
+            }
+        }
+        verify()?;
         let op = if let Some((op, phase, _)) = self.checkpoint {
             if phase == Phase::Intent {
                 v.journal.require_replay_space(1)?;

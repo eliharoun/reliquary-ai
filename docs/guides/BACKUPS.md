@@ -186,6 +186,12 @@ The original signed receipt stays in the private profile. This command cannot re
 active save or copy jobs, download checkpoints, or older staging folders
 without a signed retention receipt.
 
+If the drive disconnects while the app is setting aside partial repair
+files, reconnect the same drive and keep the original profile. The app
+checks both folders before rebuilding recovery data. Cleanup targets only
+the earlier files listed in the review. It leaves newly generated recovery
+data in place.
+
 ## After interruption
 
 On the original machine, use `rlq list` with the same local records and

@@ -69,7 +69,7 @@ impl KitRemoval {
         let mut original = None;
         if let Some(raw) = pending {
             let ticket = Ticket::verify(raw, identity)?;
-            ensure(ticket.scope == selected.scope)?;
+            ensure(ticket.origin.is_none() && ticket.scope == selected.scope)?;
             let staged = maybe(v.staging.child(&stage(ticket.operation)))?;
             if let Some(installed) = maybe(v.recovery.child(&leaf))? {
                 // Interrupted after saving the ticket but before the rename.
