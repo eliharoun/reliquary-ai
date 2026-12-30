@@ -15,7 +15,7 @@ QUESTION = "What is the capital of France? Reply with just the city name."
 ANSWER = re.compile(r"\bParis\b", re.IGNORECASE)
 
 
-def streamed_question(gallery):
+def streamed_answer(gallery):
     """Use the real worker but allow a variable number of visible answer deltas."""
     gallery.check()
     chat = gallery._send("ollamachat", **gallery.binding, id=gallery.offer, confirmation=ADDRESS)
@@ -54,7 +54,8 @@ def streamed_question(gallery):
     assert end == dict(**gallery.status, id=turn["id"], inquiry=end["inquiry"])
     gallery.offer = gallery._inquiry(end)
     gallery.check()
-    return bool(answer and ANSWER.search("".join(answer)))
+    assert answer
+    return "".join(answer)
 
 
 def terminal(gallery, item):
@@ -141,7 +142,7 @@ def exercise(root, vault, models, model, item, server, own):
 
         before = snapshot()
         gallery.load(model, item)
-        gallery_ok = streamed_question(gallery)
+        gallery_ok = ANSWER.search(streamed_answer(gallery))
         try:
             cli_ok = terminal(gallery, item)
             if os.environ.get("RLQ_LIVE_BROWSER") == "1":

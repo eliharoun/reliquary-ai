@@ -19,13 +19,83 @@ const STEPS: [(&str, &str); 7] = [
     ("STOP 1", "OK"),
 ];
 
+const QUESTION: &str = "What is the capital of France? Reply with just the city name.";
+
+const MAX_REPLY: usize = 16384;
+
+#[derive(Clone, Copy)]
+enum Trial {
+    Generated,
+    Public,
+}
+
+impl Trial {
+    fn prompt(self) -> &'static str {
+        match self {
+            Self::Generated => "hello",
+            Self::Public => QUESTION,
+        }
+    }
+
+    fn decode(self, expected: &str, line: &str) -> io::Result<String> {
+        if matches!(self, Self::Public) && matches!(expected, "A" | "B") {
+            // Bind each variable-length answer to the exact requested slot.
+            // Only JSON strings can cross the adapter, never control commands.
+            let (slot, text): (u8, String) =
+                serde_json::from_str(line).map_err(|_| io::ErrorKind::InvalidData)?;
+            if slot == u8::from(expected == "B")
+                && !text.trim().is_empty()
+                && text.len() <= MAX_REPLY
+            {
+                return Ok(text);
+            }
+        } else if line == expected {
+            return Ok(line.to_owned());
+        }
+        Err(io::ErrorKind::InvalidData.into())
+    }
+}
+
+#[test]
+fn bridge_replies_are_scoped_to_each_trial() -> io::Result<()> {
+    let valid = r#"[1,"Paris.\nSecond sentence."]"#;
+    assert_eq!(
+        Trial::Public.decode("B", valid)?,
+        "Paris.\nSecond sentence."
+    );
+    for bad in [
+        r#"[0,"Paris"]"#,
+        r#"[1,""]"#,
+        r#"[1,"  "]"#,
+        r#"[1,"answer","extra"]"#,
+        "A",
+        "B",
+        "OK",
+        "Paris",
+        "[1,42]",
+        "[1,null]",
+    ] {
+        assert!(Trial::Public.decode("B", bad).is_err());
+    }
+    let long = serde_json::json!([1, "x".repeat(MAX_REPLY + 1)]).to_string();
+    assert!(Trial::Public.decode("B", &long).is_err());
+    assert!(Trial::Public.decode("A", valid).is_err());
+    assert!(Trial::Public.decode("OK", valid).is_err());
+    assert!(Trial::Generated.decode("B", valid).is_err());
+    assert!(Trial::Generated.decode("A", "B").is_err());
+    assert_eq!(Trial::Generated.decode("A", "A")?, "A");
+    Ok(())
+}
+
 struct Bridge {
+    trial: Trial,
+    answers: RefCell<Vec<String>>,
     socket: AsyncMutex<BufReader<UnixStream>>,
     next: Cell<usize>,
 }
 
 impl Bridge {
-    fn inherited() -> io::Result<Self> {
+    fn inherited(trial: Trial) -> io::Result<Self> {
         let fd = io::stdin().as_fd().try_clone_to_owned()?;
         let socket = std::os::unix::net::UnixStream::from(fd);
         if !socket.local_addr()?.is_unnamed() || !socket.peer_addr()?.is_unnamed() {
@@ -33,6 +103,8 @@ impl Bridge {
         }
         socket.set_nonblocking(true)?;
         Ok(Self {
+            trial,
+            answers: RefCell::new(Vec::new()),
             socket: AsyncMutex::new(BufReader::new(UnixStream::from_std(socket)?)),
             next: Cell::new(0),
         })
@@ -52,14 +124,34 @@ impl Bridge {
             .get_mut()
             .write_all(format!("{command}\n").as_bytes())
             .await?;
-        let mut bytes = vec![0; expected.len() + 1];
-        socket.read_exact(&mut bytes).await?;
-        if bytes != format!("{expected}\n").as_bytes() || !socket.buffer().is_empty() {
+        let limit = if matches!(self.trial, Trial::Public) && action == "TURN" {
+            MAX_REPLY
+        } else {
+            expected.len()
+        };
+        let mut bytes = Vec::new();
+        loop {
+            let byte = socket.read_u8().await?;
+            if byte == b'\n' {
+                break;
+            }
+            if bytes.len() == limit {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            bytes.push(byte);
+        }
+        let text = String::from_utf8(bytes).map_err(io::Error::other)?;
+        let text = self.trial.decode(expected, &text)?;
+        if !socket.buffer().is_empty() {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        bytes.pop();
+        if action == "TURN" {
+            let mut answers = self.answers.borrow_mut();
+            assert_eq!(answers.len(), index);
+            answers.push(text.clone());
+        }
         self.next.set(next + 1);
-        String::from_utf8(bytes).map_err(io::Error::other)
+        Ok(text)
     }
 }
 
@@ -109,10 +201,11 @@ impl Supervisor for Service {
         _: Lease,
     ) -> Result<Reply, Denied> {
         let index = self.index(&target.content)?;
+        let prompt = self.bridge.trial.prompt();
         let approved = if index == 0 {
-            serde_json::json!({"model":target.content,"prompt":"hello","stream":true})
+            serde_json::json!({"model":target.content,"prompt":prompt,"stream":true})
         } else {
-            serde_json::json!({"model":target.content,"prompt":"hello"})
+            serde_json::json!({"model":target.content,"prompt":prompt})
         };
         if call.route != PATH || call.body.as_ref() != Some(&approved) {
             return Err(Denied::Forbidden);
@@ -145,8 +238,9 @@ async fn clients(
     bridge: Rc<Bridge>,
     release: oneshot::Sender<()>,
 ) -> io::Result<()> {
+    let prompt = bridge.trial.prompt();
     let mut a = TcpStream::connect(address).await?;
-    let body = serde_json::json!({"model":first,"prompt":"hello","stream":true}).to_string();
+    let body = serde_json::json!({"model":first,"prompt":prompt,"stream":true}).to_string();
     let request = format!(
         "POST {PATH} HTTP/1.1\r\nHost: {address}\r\nX-Api-Key: {key}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
@@ -154,16 +248,18 @@ async fn clients(
     a.write_all(request.as_bytes()).await?;
     let mut prefix = vec![];
     while !prefix.ends_with(b"\n\n") {
-        assert!(prefix.len() < 4096);
+        assert!(prefix.len() < MAX_REPLY + 4096);
         prefix.push(a.read_u8().await?);
     }
     let prefix = String::from_utf8(prefix).map_err(io::Error::other)?;
     assert!(prefix.starts_with("HTTP/1.1 200 ") && prefix.contains("text/event-stream"));
-    assert!(prefix.ends_with(&format!("data: {}\n\n", choice(&first, "A", true))));
+    assert!(bridge.answers.borrow().first().is_some_and(|text| {
+        prefix.ends_with(&format!("data: {}\n\n", choice(&first, text, true)))
+    }));
     assert!(!prefix.contains(&key));
     let name = second.clone();
     let secret = key.clone();
-    let b = tokio::spawn(async move { client(address, secret, &name, "hello").await });
+    let b = tokio::spawn(async move { client(address, secret, &name, prompt).await });
     let queued = || lock(&state).is_ok_and(|s| s.pool.front().is_some_and(|q| q.content == second));
     while !queued() {
         assert!(!b.is_finished());
@@ -181,13 +277,19 @@ async fn clients(
     assert!(!rest.contains(&key));
     let answer = b.await??;
     assert!(answer.starts_with("HTTP/1.1 200 ") && answer.contains("application/json"));
-    assert!(answer.contains(&choice(&second, "B", false)));
+    assert!(
+        bridge
+            .answers
+            .borrow()
+            .get(1)
+            .is_some_and(|text| answer.contains(&choice(&second, text, false)))
+    );
     assert!(!answer.contains(&key));
     assert_eq!(bridge.next.get(), STEPS.len() - 1);
     Ok(())
 }
 
-async fn trial() -> io::Result<()> {
+async fn trial(mode: Trial) -> io::Result<()> {
     let model = |key| {
         std::env::var(key)
             .ok()
@@ -197,7 +299,7 @@ async fn trial() -> io::Result<()> {
     let first = model("RLQ_SWITCH_FIRST")?;
     let second = model("RLQ_SWITCH_SECOND")?;
     assert_ne!(first, second);
-    let bridge = Rc::new(Bridge::inherited()?);
+    let bridge = Rc::new(Bridge::inherited(mode)?);
     let (release, receiver) = oneshot::channel();
     let supervisor = Service {
         models: [first.clone(), second.clone()],
@@ -237,11 +339,21 @@ async fn trial() -> io::Result<()> {
 #[test]
 #[ignore = "requires the isolated live Ollama harness and a private control socket"]
 fn two_loaded_models() -> io::Result<()> {
+    run_trial(Trial::Generated)
+}
+
+#[test]
+#[ignore = "requires the pinned two-model trial and a private control socket"]
+fn two_public_models() -> io::Result<()> {
+    run_trial(Trial::Public)
+}
+
+fn run_trial(mode: Trial) -> io::Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            timeout(Duration::from_secs(180), trial())
+            timeout(Duration::from_secs(180), trial(mode))
                 .await
                 .map_err(|_| io::ErrorKind::TimedOut)?
         })

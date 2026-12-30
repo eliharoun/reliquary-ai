@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.5 • Verify queued Qwen and SmolLM2 replies through the local gateway · 30 December 2026
+
+D727 Apple silicon with signed Ollama 0.35.1 passed the public two-client trial in phases after a low-space stop and verified resume reusing 402669383 bytes. Initial exact sentence assertions failed. SmolLM2 mentioned Paris in four of five separate probes. Final run reported Paris for both slots, queued the second client until stream completion, verified both runner exits and unchanged vault, profile and provider files. Generated A/B regression passed separately. Workspace 712 passed and 69 ignored. Both ignored live cases ran explicitly. Gateway and workspace Clippy, format, policy, dependency, language, schema and diff checks exited 0. No production switch approval, RAM measurement or gate claimed.
+
 ## 2.7 • Exercise pinned Qwen inference through the signed local provider · 30 December 2026
 
 D726 On Apple silicon the complete live_qwen.py command with browser enabled passed from an empty vault. CLI reviewed and saved 491416231 bytes and imported a private copy. Gallery worker, CLI, Chrome before and after clear, scoped Ask without inspections and native WebKit returned Paris at context 512. Verified unload, no history, unchanged original and provider shutdown. Generated model regression including history passed. Workspace 711 passed and 68 ignored, gallery 102 passed. Build, app resources, client and diagnostic checks, standalone recovery, schema, policy, language, dependency review, Clippy, format, guide links and diff checks passed. No built-in runtime approval, other model qualification or gates claimed. D724 storage and CI retests pending.

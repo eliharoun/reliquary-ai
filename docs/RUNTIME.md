@@ -257,6 +257,35 @@ private socket. Its one-slot limit exercises scheduling under contention.
 It does not measure RAM, grant a client permission to load models, or
 qualify the production multi-model supervisor.
 
+#### Queue two public models
+
+After building the ordinary CLI and HTTPS gallery, run the following on
+Apple silicon with the tested signed Ollama app installed and port 11434
+free. Allow at least 6 GiB of free space after building. The command
+downloads about 636 MB from two pinned public Hugging Face revisions
+and creates disposable copies for the vault and local provider.
+
+```sh
+RLQ_LIVE_SWITCH=1 python3 -B tests/live_pair.py --download-and-run
+```
+
+The first model is the official Qwen2.5 0.5B Instruct Q4_K_M. The second
+is bartowski’s community Q8_0 conversion of SmolLM2 135M Instruct.
+The trial verifies the exact file selections, rehashes both archived
+GGUFs and checks each separate import. Two authenticated test clients
+ask the same fixed question about France. Answers can vary across
+runs. The adapter binds each nonempty answer to its requested slot
+and passes it as a bounded JSON record on the private socket. Each
+client checks the exact reply and vault model ID against its own turn.
+The harness reports whether each answer mentions Paris separately.
+Routing success says nothing about accuracy or instruction following.
+
+The first stream stays open until the second client is queued. The
+test adapter checks loaded identity and context, waits for the original
+runner to exit before loading the second and rehashes all vault, profile
+and provider files after both stops. It cannot forward arbitrary prompts
+or authorize normal application users to start models.
+
 #### Include a real browser session
 
 With Playwright available to Node and Chrome installed, add the following environment variables to the signed provider trial. The script uses two disposable Chrome profiles. The gallery loads the tag first. Each browser session requires a separate terminal review.

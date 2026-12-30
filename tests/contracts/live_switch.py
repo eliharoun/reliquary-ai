@@ -1,5 +1,5 @@
-"""Opt-in two-client trial using the private Ollama service and generated weights."""
-from hashlib import sha256
+"""Opt-in two-client trial using the private Ollama service and pinned weights."""
+from hashlib import file_digest
 import json
 import os
 from pathlib import Path
@@ -63,12 +63,15 @@ def snapshot(roots):
     def stamp(p):
         meta = p.lstat()
         assert not p.is_symlink()
-        digest = sha256(p.read_bytes()).digest() if p.is_file() else None
+        digest = None
+        if p.is_file():
+            with p.open("rb") as stream:
+                digest = file_digest(stream, "sha256").digest()
         return meta.st_ino, meta.st_mode, meta.st_mtime_ns, digest
     return {p: stamp(p) for base in roots for p in base.rglob("*")}
 
 
-def exercise(root, vault, models, server, own, entries):
+def exercise(root, vault, models, server, own, entries, *, public=False):
     if not __debug__ or os.environ.get("RLQ_LIVE_SWITCH") != "1":
         raise RuntimeError("Requires explicit disposable switching trial")
     (a, first), (b, second) = entries
@@ -78,6 +81,7 @@ def exercise(root, vault, models, server, own, entries):
     roots = (root / "state", vault, models)
     assert all(p.resolve(strict=True).is_relative_to(root.resolve(strict=True)) for p in roots)
     binary = router_binary()
+    trial = TRIAL.replace("two_loaded_models", "two_public_models") if public else TRIAL
     own(server)
     assert not children(server)
     before = snapshot(roots)
@@ -87,7 +91,7 @@ def exercise(root, vault, models, server, own, entries):
     with control, child, SwitchingGallery(root, vault, models, server, own) as gallery:
         control.settimeout(90)
         with subprocess.Popen(
-            [binary, "--exact", TRIAL, "--ignored", "--nocapture"], stdin=child, stdout=subprocess.PIPE,
+            [binary, "--exact", trial, "--ignored", "--nocapture"], stdin=child, stdout=subprocess.PIPE,
             env=dict(RLQ_SWITCH_FIRST=a, RLQ_SWITCH_SECOND=b), close_fds=True,
         ) as router:
             child.close()
@@ -110,8 +114,17 @@ def exercise(root, vault, models, server, own, entries):
                         active = runner(server)
                     elif operation == b"TURN":
                         assert runner(server) == active
-                        reply = gallery.turn()
-                        assert reply == ("A", "B")[position] and runner(server) == active
+                        if public:
+                            from contracts.qwen_gallery import ANSWER, streamed_answer
+                            text = streamed_answer(gallery)
+                            assert text.strip()
+                            print("City mentioned by slot", position, bool(ANSWER.search(text)), flush=True)
+                            reply = json.dumps([position, text], ensure_ascii=True)
+                            assert len(reply) <= 16384
+                        else:
+                            reply = gallery.turn()
+                            assert reply == ("A", "B")[position]
+                        assert runner(server) == active
                     elif operation == b"QUEUED":
                         assert runner(server) == active
                         gallery.check()
@@ -120,6 +133,8 @@ def exercise(root, vault, models, server, own, entries):
                         gallery.unload()
                         exited(server, active)
                         active = None
+                    if public:
+                        print("Verified", step.decode("ascii"), flush=True)
                     control.sendall(reply.encode("ascii") + b"\n")
                 assert not control.recv(1)
                 output, _ = router.communicate(timeout=15)
@@ -130,4 +145,4 @@ def exercise(root, vault, models, server, own, entries):
                     router.wait(timeout=5)
     own(server)
     assert not children(server) and snapshot(roots) == before
-    print("Two live models returned A then B, with a queued client, confirmed runner exits and unchanged vault", flush=True)
+    print("Both clients received verified replies, with confirmed runner exits and unchanged files", flush=True)
