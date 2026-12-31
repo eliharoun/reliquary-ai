@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Keep the prior Ask instructions after mixed CPU results · 31 December 2026
+
+D854 A fresh isolated Qwen3.5 2B CPU trial exited 0 with 100 unscored cases, 170 exchanges, 70 exact actions and unchanged files after unloading. All 15 unrelated cases used answer, but only eight of 15 vague cases used question. Seven structural misses exceed the five allowed even before semantic review. No qualification. Restored the original text, rebuilt and passed the focused guidance test and static checks.
+
 ## 1.12 • Test recovery against the authenticated block index without writing files · 30 December 2026
 
 D853 The old binary rejected the new option. Independent portable verification, four donor tests, three bootstrap tests and Windows MSVC cross Clippy passed. Tests cover incomplete coverage, recovery of a final partial block, combined donors, changed evidence, unchanged files and the original damage exit. Native Windows execution remains pending. Windows writes stay disabled.
