@@ -274,7 +274,7 @@ Locate the sealed folder under `models` using the location in `list --json`. It 
 
 Restoration requires the exported evidence. Use a fresh path on healthy storage. Add `--from /path/to/other/sealed-folder` to restore from an additional copy of the exact signed record. No original signing key or catalogue is required.
 
-Experimental Windows builds support read-only `rlq-recover verify`. Use exact local paths with drive letters and backslashes. Windows restoration remains unavailable pending secure write support. Keep both trees stationary while checking. The [Windows Server 2022 smoke test](https://github.com/eliharoun/reliquary-ai/actions/runs/52291415749/job/161715638566) passed on an earlier build. Windows 10 qualification remains pending.
+Experimental Windows builds support read-only `rlq-recover verify` and `rlq-recover estimate`. Use exact local paths with drive letters and backslashes. Windows restoration remains unavailable pending secure write support. Keep both trees stationary while checking. The [Windows Server 2022 smoke test](https://github.com/eliharoun/reliquary-ai/actions/runs/52291415749/job/161715638566) passed on an earlier build. Windows 10 qualification remains pending.
 
 ```powershell
 rlq-recover verify 'E:\models\example' --evidence 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest
@@ -287,6 +287,25 @@ rlq-recover verify $ModelId --vault 'E:\' --evidence 'C:\ReleaseRecords\Model' -
 ```
 
 This read-only check needs no local profile. Keep the evidence and any `--from` donor folders outside the selected vault. You can add `--test-recovery` to check reconstruction without saving files. If the catalogue is missing or lists the same ID twice, inspect the exact sealed folder with the evidence and digest instead.
+
+#### Estimate space before choosing a recovery drive
+
+Use the evidence export and the SHA-256 of `identity.json` you kept separately. You can estimate space even when the original drive is disconnected. Supply the destination filesystem’s allocation unit in bytes. For example, for a 4 KiB allocation unit, run
+
+```sh
+rlq-recover estimate /records/model-evidence \
+  --identity-sha256 "$RETAINED_DIGEST" --allocation-unit 4096
+```
+
+In PowerShell, the equivalent command is
+
+```powershell
+rlq-recover estimate 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest --allocation-unit 4096
+```
+
+Compare the **required bytes** with free space on the intended destination. This figure already includes the estimated peak allocation and a 2 GiB reserve. The payload alone leaves out temporary files, repair data and allocation rounding. If you are comparing filesystems, repeat the estimate with each allocation unit.
+
+The estimate reads only the export. It cannot confirm that the model is recoverable or that a particular drive has enough room. Run the checks below before planning a restore.
 
 #### Check whether damaged copies can help each other
 

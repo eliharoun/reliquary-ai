@@ -238,6 +238,39 @@ fn validate_identity_digest(identity_sha256: &str) -> Result<()> {
     Ok(())
 }
 
+/// Advisory allocation only. No profile, model inspection or destination access.
+#[cfg(any(unix, windows))]
+pub fn estimate_recovery(
+    folder: &str,
+    expected: &str,
+    allocation_unit: &str,
+) -> Result<serde_json::Value> {
+    validate_identity_digest(expected)?;
+    let unit = allocation_unit.parse::<u64>().map_err(|_| Fault::Invalid)?;
+    if unit == 0 || unit.to_string() != allocation_unit {
+        return Err(Fault::Invalid);
+    }
+    let estimate =
+        rlq_vault::estimate_restore(export_path(folder)?, expected, unit).map_err(|e| {
+            if e.capacity_limit() {
+                Fault::Invalid
+            } else {
+                evidence_error(e)
+            }
+        })?;
+    Ok(serde_json::json!({
+        "reference_matches": true,
+        "allocation_unit": estimate.unit(),
+        "payload_bytes": estimate.payload_bytes(),
+        "peak_bytes": estimate.peak_bytes(),
+        "reserve_bytes": estimate.required_bytes() - estimate.peak_bytes(),
+        "required_bytes": estimate.required_bytes(),
+        "advisory_only": true,
+        "destination_checked": false,
+        "recoverability_checked": false
+    }))
+}
+
 #[cfg(any(unix, windows))]
 pub fn independent_check(
     model: &str,

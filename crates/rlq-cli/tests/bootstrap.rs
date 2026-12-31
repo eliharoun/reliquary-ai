@@ -3,13 +3,16 @@ use std::process::Command;
 
 #[test]
 fn f36_help_fits_on_every_platform() {
-    for key in ["help", "help-windows"] {
+    for key in ["help", "help-windows", "kit", "kit-windows"] {
         let Some(help) = rlq_actions::translate(key) else {
             panic!("Missing {key}");
         };
         assert!(help.contains("Reliquary AI"));
         if key == "help" {
             assert!(help.contains("approvals --estimate PLAN_ID"));
+        } else if key.starts_with("kit") {
+            assert!(help.contains("rlq-recover estimate EVIDENCE_FOLDER --identity-sha256 HASH"));
+            assert!(help.contains("--allocation-unit BYTES"));
         }
         for (index, line) in help.lines().enumerate() {
             assert!(

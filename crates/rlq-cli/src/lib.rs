@@ -3722,6 +3722,8 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
             t("convert-cancelled")
         } else if matches!(action, "shrink.sizing" | "shrink.convert") && f == Fault::Invalid {
             t("sizing-invalid")
+        } else if action == "recovery.estimate" && f == Fault::Damage {
+            t("kit-estimate-invalid")
         } else if action == "recovery.verify" && f == Fault::Altered {
             t("proof-mismatch")
         } else if action == "recovery.verify" && f == Fault::Unsupported {
@@ -3762,7 +3764,9 @@ fn error(action: &str, f: Fault) -> (u8, Value) {
         ("vault.remove-kit", _) => "rlq vault kits",
         ("vault.kits", _) => "rlq --help",
         ("programs.verify", _) => "rlq verify-programs --help",
-        ("recovery" | "recovery.verify" | "recovery.restore", _) => "rlq-recover --help",
+        ("recovery" | "recovery.verify" | "recovery.restore" | "recovery.estimate", _) => {
+            "rlq-recover --help"
+        }
         ("fit", Fault::HardwareDescription) => "rlq fit --on \"16GB laptop\"",
         ("ask", Fault::Damage) => "rlq check --no-repair",
         ("pack.save", _) => "rlq list",
@@ -4209,6 +4213,21 @@ fn provider_answer(report: &Value) -> String {
     lines.join("\n")
 }
 
+fn recovery_estimate_text(data: &Value) -> Option<String> {
+    let mut lines = vec![t("proof-match")];
+    for (key, label) in [
+        ("allocation_unit", "kit-estimate-unit"),
+        ("payload_bytes", "kit-estimate-payload"),
+        ("peak_bytes", "kit-estimate-peak"),
+        ("reserve_bytes", "reserve_bytes"),
+        ("required_bytes", "kit-estimate-total"),
+    ] {
+        let bytes = data.get(key)?.as_u64()?;
+        lines.push(format!("{}  {bytes} {}", t(label), t("agent-usage-unit")));
+    }
+    Some(lines.join("\n"))
+}
+
 fn output(value: &Value, json: bool, details: bool) -> String {
     if json {
         value.to_string()
@@ -4224,6 +4243,8 @@ fn output(value: &Value, json: bool, details: bool) -> String {
                 } else if value.get("action").and_then(Value::as_str) == Some("approvals.estimate")
                 {
                     approval_estimate(v).unwrap_or_else(|| t("agent-approvals-unavailable"))
+                } else if value.get("action").and_then(Value::as_str) == Some("recovery.estimate") {
+                    recovery_estimate_text(v).unwrap_or_else(|| t("kit-estimate-invalid"))
                 } else if value.get("action").and_then(Value::as_str) == Some("shrink.sizing") {
                     sizing_text(v)
                 } else if value.get("action").and_then(Value::as_str) == Some("shrink.convert") {
@@ -4851,14 +4872,16 @@ enum Recovery {
 #[derive(Parser)]
 #[command(disable_help_flag = true)]
 struct Kit {
-    #[arg(value_parser=["verify","restore"])]
+    #[arg(value_parser=["verify","restore","estimate"])]
     verb: String,
     model: String,
     #[arg(long, requires = "identity_sha256")]
     vault: Option<String>,
-    #[arg(long)]
+    #[arg(long, group = "identity_input")]
     evidence: Option<String>,
-    #[arg(long, requires = "evidence")]
+    #[arg(long, group = "identity_input", requires = "identity_sha256")]
+    allocation_unit: Option<String>,
+    #[arg(long, requires = "identity_input")]
     identity_sha256: Option<String>,
     #[arg(long, requires = "identity_sha256")]
     test_recovery: bool,
@@ -4882,6 +4905,33 @@ struct Kit {
 #[cfg(any(unix, windows))]
 fn recovery(k: Kit) -> Result<(u8, Value)> {
     if (k.test_recovery || k.vault.is_some()) && k.verb != "verify" {
+        return Err(Fault::Invalid);
+    }
+    if k.verb == "estimate" {
+        if k.evidence.is_some()
+            || k.to.is_some()
+            || !k.from.is_empty()
+            || k.yes
+            || k.dry_run
+            || k.apply_plan.is_some()
+            || (k.json && k.plain)
+        {
+            return Err(Fault::Invalid);
+        }
+        let data = estimate_recovery(
+            &k.model,
+            k.identity_sha256.as_deref().ok_or(Fault::Invalid)?,
+            k.allocation_unit.as_deref().ok_or(Fault::Invalid)?,
+        );
+        return Ok(match data {
+            Ok(estimate) => (
+                0,
+                success("recovery.estimate", estimate, &[t("kit-estimate-limits")]),
+            ),
+            Err(f) => error("recovery.estimate", f),
+        });
+    }
+    if k.allocation_unit.is_some() {
         return Err(Fault::Invalid);
     }
     if k.verb == "verify" {

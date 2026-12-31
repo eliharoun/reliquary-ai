@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Estimate recovery space offline from a signed export · 31 December 2026
+
+D885 The original utility rejected the new trial. Rebuilt offline portable verification and five focused Rust tests passed on macOS, including invalid inputs, modified signatures, reserve arithmetic and help. Windows cross-Clippy passed. See D884 for combined checks. Native Windows results pending.
+
 ## 1.12 • Share restore space accounting across Unix and Windows · 31 December 2026
 
 D884 Seven focused tests, native and Windows cross-Clippy passed. Combined macOS workspace checks for D884 through D889 passed with 826 tests, 75 ignored, zero failures. Formatting, policy, language, schema comparison, workspace and HTTPS gallery Clippy and cargo deny exited 0. Previous Windows workspace passed on 8bbeee4e. Updated Windows execution and hardware qualification pending.

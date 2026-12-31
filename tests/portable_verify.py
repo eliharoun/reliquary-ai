@@ -633,6 +633,41 @@ def donor_checks(root, run):
     refused(*args, "--from", right, code=6)
 
 
+def estimate_checks(run, proof, model):
+    estimate = ["estimate", proof, "--identity-sha256", IDENTITY]
+    for unit in (4096, 65536):
+        args = [*estimate, "--allocation-unit", str(unit), "--offline"]
+        peak = 7 * unit + ((65537 + unit - 1) // unit) * unit + 131072 + (64 << 20)
+        assert run(*args) == dict(
+            reference_matches=True, allocation_unit=unit, payload_bytes=65537,
+            peak_bytes=peak, reserve_bytes=2 << 30, required_bytes=peak + (2 << 30),
+            advisory_only=True, destination_checked=False, recoverability_checked=False)
+        plain = run(*args, plain=True)
+        assert b"Estimate only" in plain and b"recoverability" in plain
+        assert b"supplied SHA-256" in plain
+        for value in (unit, 65537, peak, 2 << 30, peak + (2 << 30)):
+            assert f"{value} bytes".encode() in plain
+        assert str(proof).encode() not in plain and IDENTITY.encode() not in plain
+    allocation = ["--allocation-unit", "4096"]
+    for extra in [["--yes"], ["--dry-run"], ["--to", model], ["--from", model],
+                  ["--vault", proof], ["--evidence", proof], ["--test-recovery"],
+                  ["--apply-plan", model, "--yes"], ["--plain"], allocation]:
+        run(*estimate, *allocation, *extra, code=2)
+    for unit in ("0", "01024", "+512", "-256", "4KiB",
+                 "18446744073709551615", "18446744073709551616"):
+        run(*estimate, "--allocation-unit", unit, code=2)
+    run(*estimate, code=2)
+    run("estimate", proof, *allocation, code=2)
+    run("estimate", "proof", "--identity-sha256", IDENTITY, *allocation, code=2)
+    run("estimate", proof, "--identity-sha256", IDENTITY.upper(), *allocation, code=2)
+    run("estimate", proof, "--identity-sha256", "0"*64, *allocation, code=6)
+    for verb in ("verify", "restore"):
+        run(verb, model, "--evidence", proof, "--identity-sha256", IDENTITY,
+            *allocation, code=2)
+    help_text = run("--help", plain=True)
+    assert b"rlq-recover estimate" in help_text and b"--allocation-unit" in help_text
+
+
 def exercise(root, build):
     model, proof = sample(root)
     binary = "rlq-recover.exe" if os.name == "nt" else "rlq-recover"
@@ -652,8 +687,14 @@ def exercise(root, build):
         assert result.returncode == code, (result.returncode, result.stdout[:500], result.stderr[:200])
         if plain:
             return result.stderr if code else result.stdout
-        return json.loads(result.stdout)["error" if code else "data"]
+        envelope = json.loads(result.stdout)
+        if args[0] == "estimate" and not code:
+            assert envelope["schema"] == 1 and envelope["ok"] is True
+            assert envelope["action"] == "recovery.estimate"
+            assert "Estimate only" in envelope["warnings"][0]
+        return envelope["error" if code else "data"]
 
+    estimate_checks(run, proof, model)
     unknown = run("verify", model, code=4)["inspection"]
     assert unknown["integrity_matches"] and not unknown["identity_confirmed"] and not unknown["intact"]
     args = [model, "--evidence", proof, "--identity-sha256", IDENTITY]
@@ -852,6 +893,7 @@ def exercise(root, build):
     assert run("verify", *args)["intact"]
     (proof / "model.json.sig").write_bytes(b"broken")
     assert "inspection" not in run("verify", *args, code=6)
+    run("estimate", proof, "--identity-sha256", IDENTITY, "--allocation-unit", "4096", code=6)
     donor_checks(root / "donors", run)
     print("Standalone v1 identity, link refusal, external index and read-only donor checks passed")
 

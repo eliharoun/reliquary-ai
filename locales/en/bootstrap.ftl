@@ -308,6 +308,10 @@ help-windows = Reliquary AI · Windows (experimental, read-only)
     Saving and restoring on Windows are unavailable.
 metadata-only = Signed records only. File integrity and backups are unchecked.
 kit-windows = Reliquary AI offline recovery (experimental Windows verification)
+    rlq-recover estimate EVIDENCE_FOLDER --identity-sha256 HASH
+        --allocation-unit BYTES
+    Use the SHA-256 saved separately and an allocation unit in bytes.
+    This estimates space only. No destination or model files are checked.
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]
     rlq-recover verify MODEL_ID --vault DRIVE --evidence EVIDENCE_FOLDER
         --identity-sha256 HASH
@@ -322,6 +326,10 @@ kit-windows = Reliquary AI offline recovery (experimental Windows verification)
     blocks in memory using a signed index. Donor folders are optional.
     Windows restore is unavailable. Use a supported Unix host for restoration.
 kit = Reliquary AI offline recovery
+    rlq-recover estimate EVIDENCE_FOLDER --identity-sha256 HASH
+        --allocation-unit BYTES
+    Use the SHA-256 saved separately and an allocation unit in bytes.
+    This estimates space only. No destination or model files are checked.
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]
     rlq-recover verify MODEL_ID --vault DRIVE --evidence EVIDENCE_FOLDER
         --identity-sha256 HASH
@@ -330,16 +338,24 @@ kit = Reliquary AI offline recovery
     A match returns exit 4. Confirm the signer using independent evidence.
     To check combined coverage without writing files, use verify with
     --evidence EVIDENCE_FOLDER --identity-sha256 HASH --from DONOR.
-    Repeat --from for up to 32 copies. The exit code still describes the original model.
+    Repeat --from for up to 32 copies. The exit code describes the original.
     With evidence and the saved hash, add --test-recovery to check data
     blocks in memory using a signed index. Donor folders are optional.
     rlq-recover restore MODEL_FOLDER --evidence EVIDENCE_FOLDER --to NEW_FOLDER
     Use --from OTHER_MODEL_FOLDER for a second copy of the same seal.
     Review the plan before adding --yes. Choose a private destination parent.
     Use independently protected evidence from a previous verified export.
-    For either command, add --identity-sha256 HASH to check the exact identity.json
-    against the SHA-256 you kept separately at export. Repeat it when applying a plan.
+    For verify or restore, add --identity-sha256 HASH to check identity.json
+    against the SHA-256 saved at export. Repeat it when applying a plan.
 independent = Use only evidence you previously saved and kept separately.
+kit-estimate-unit = Assumed allocation unit
+kit-estimate-payload = Original payload
+kit-estimate-peak = Estimated peak before reserve
+kit-estimate-total = Estimated space needed including reserve
+kit-estimate-limits = Estimate only. No destination or free space was checked.
+    The model files and recoverability have not been checked.
+kit-estimate-invalid = Could not confirm this export against the supplied SHA-256.
+    Check the evidence folder and your independently saved digest.
 kit-donors = Donor copies checked
 kit-test-reconstructed = Blocks reconstructed in memory
 kit-test-verified = All data blocks matched the signed index. No files were written or restored. Verify the full files after restoring.
