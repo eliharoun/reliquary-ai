@@ -199,7 +199,7 @@ function filterDialog() {
     repaint('.filters')
   })
   const update = () => {
-    const count = filterModels(search(rows, query, order), draft, collection.organizer).length
+    const count = search(rows, query, order, draft, collection.organizer).length
     apply.firstElementChild.textContent = format('showCount', { count })
   }
   update()

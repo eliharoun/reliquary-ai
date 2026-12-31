@@ -868,6 +868,43 @@ test('search selects the requested copy, even with a different primary', () => {
   assert.equal(notice([{ ...rows[0], status: 'changed' }]).action, 'inspect')
 })
 
+test('health and text must match the same physical copy without leaking primary warnings', () => {
+  const ids = ['1111','2222','3333'].map(end => evidenceVault.slice(0,-4)+end)
+  const content_id = 'a'.repeat(64)
+  const models = ids.map((id,i) => ({id,content_id,location:'folder/'+i,total_bytes:32,
+    name:['Birch original','Birch clean','Birch older'][i],confirmed:i!==0}))
+  const group = {content_id,at_risk:true,remembered_vaults:['backup'],current_models:[
+    {model_id:ids[0],status:'unconfirmed',incomplete_scan:true,last_full:null},
+    {model_id:ids[1],status:'recent',last_full:10},
+    {model_id:ids[2],status:'stale',last_full:1},
+  ]}
+  const rows = inventory({models,groups:[group]})
+  const organizer = {favorites:[content_id],collections:{Work:[content_id]}}
+  const find = (term,health) => search(rows,term,'needs',
+    {health,backup:'remembered',collection:'Work',favorite:true},organizer)
+  for (const term of ['',content_id,'birch','clean',ids[1].toUpperCase()]) {
+    const results = find(term,'recent')
+    assert.equal(results.length,1)
+    const [copy] = results
+    assert.deepEqual(copy,savedModel(rows,ids[1]))
+    assert.equal(copy.copies,rows[0].copies)
+    assert.equal(copy.location,'folder/1')
+    assert.equal(copy.confirmed,true)
+    assert.ok(!('incomplete_scan' in copy))
+    assert.equal(notice(results).action,'backup')
+  }
+  assert.equal(find('birch','attention')[0].id,ids[0])
+  assert.equal(find('birch','overdue')[0].id,ids[2])
+  assert.deepEqual(find('clean','attention'),[])
+  assert.deepEqual(find(ids[0],'recent'),[])
+  assert.deepEqual(find(ids[1],'overdue'),[])
+  assert.deepEqual(find('older','recent'),[])
+  assert.equal(search(rows,ids[1],'needs')[0].incomplete_scan,undefined)
+  assert.equal(search(rows,'clean','needs')[0].incomplete_scan,undefined)
+  assert.equal(rows[0].id,ids[0])
+  assert.equal(notice(rows).action,'inspect')
+})
+
 test('match words in any order and separate a repeated name from its exact ID', () => {
   const rows = inventory({
     models: [

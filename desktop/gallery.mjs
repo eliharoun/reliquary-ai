@@ -595,7 +595,7 @@ function render() {
   function draw(invalidate = false) {
     if (invalidate) tiles.clear()
     const filtered = Object.values(filters).some(Boolean)
-    const list = filterModels(search(rows, query, order), filters, collection.organizer)
+    const list = search(rows, query, order, filters, collection.organizer)
     const count =
       query.trim() || filtered
         ? format('matches', { count: list.length, total: rows.length })
@@ -865,9 +865,15 @@ function details(m) {
           'div',
           '',
           w.copies,
-          ...alternatives.map((c) =>
-            button(safe(c.name) + ' · ' + c.id, () => details({ ...m, ...c }), 'link'),
-          ),
+          ...alternatives.map((c) => {
+            const switchCopy = button(safe(c.name) + ' · ' + c.id, () => {
+              if (busy || reviewing || !dialog.open || !switchCopy.isConnected) return
+              const copy = savedModel(rows, c.id)
+              if (!copy || copy.content_id !== m.content_id) return problem('PLAN_CHANGED')
+              details(copy)
+            }, 'link switchCopy')
+            return switchCopy
+          }),
         )
       : null,
     m.remembered_vaults?.length

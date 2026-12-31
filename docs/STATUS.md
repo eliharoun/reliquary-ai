@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.8 • Keep gallery health and search tied to the same model copy · 30 December 2026
+
+D843 The new duplicate-copy regression failed before the fix. All 129 Node tests passed. Native WebKit used two copies of the same inert GGUF, truncated only one, and passed filter counts, exact ID search, switching, obsolete controls and healthy-copy inspection with unchanged snapshots. Added native CI coverage. D842 workspace and static checks passed. Human usability trials pending.
+
 ## 2.9 • Explain pending runtime checks in exported offline drills · 30 December 2026
 
 D842 Two focused drill tests and both terminal and native Mac exports passed, including stale destinations, replay, cancellation and both destinations. The combined workspace passed 813 tests with 74 ignored. Format, native and gallery Clippy, schema, dependency policy, language and diff checks passed. The pinned Mac publisher control remains unresolved.

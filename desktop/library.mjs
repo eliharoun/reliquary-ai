@@ -171,6 +171,15 @@ export function packReceiptMatches(out,p,d,models) {
   return out.reused_bytes >= reused && out.reused_bytes <= reused + p.download_bytes
 }
 
+function projectCopy(row, copy) {
+  const primary = row.copies.find(m => m?.id === row.id)
+  if (!primary) return null
+  // Optional evidence such as incomplete_scan belongs only to its own copy.
+  const group = { ...row }
+  for (const key of Object.keys(primary)) delete group[key]
+  return { ...group, ...copy }
+}
+
 export function savedModel(rows, modelID) {
   if (!savedID(modelID) || !Array.isArray(rows)) return null
   let selected = null
@@ -182,12 +191,8 @@ export function savedModel(rows, modelID) {
           ('model_id' in copy && copy.model_id !== modelID) ||
           ('current_models' in row && (!Array.isArray(row.current_models) ||
             row.current_models.filter(m => m?.model_id === modelID).length !== 1))) return null
-      const primary = row.copies.find(m => m?.id === row.id)
-      if (!primary) return null
-      // Drop all primary-only fields, including optional warnings, before projecting this copy.
-      const group = { ...row }
-      for (const key of Object.keys(primary)) delete group[key]
-      selected = { ...group, ...copy }
+      selected = projectCopy(row, copy)
+      if (!selected) return null
     }
   }
   return selected
@@ -469,32 +474,36 @@ export function notice(rows) {
   if (model) return { model, action: 'backup' }
 }
 
-export function search(rows, query, order) {
+export function search(rows, query, order, filters = {}, organizer) {
   const q = query.trim().toLowerCase()
+  const accept = modelFilter(filters, organizer)
   // A pasted identifier must never resolve by name, even after removal.
-  if (/^[a-f0-9]{64}$/.test(q)) return rows.filter((group) => group.content_id === q)
   if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(q)) {
-    for (const group of rows) {
-      const copy = group.copies.find((m) => m.id === q)
-      if (copy) return [{ ...group, ...copy }]
-    }
-    return []
+    const copy = savedModel(rows,q)
+    return copy && accept(copy) ? [copy] : []
   }
+  const content = /^[a-f0-9]{64}$/.test(q)
   const terms = q.split(/\s+/u)
   const matches = []
   for (const group of rows) {
-    if (!q || group.content_id === q) {
+    if (content && group.content_id !== q) continue
+    // Keep the default representative when possible. A group-wide query
+    // may select another copy, but a name must match the filtered copy.
+    const wholeGroup = !q || group.content_id === q
+    if (wholeGroup && accept(group)) {
       matches.push(group)
       continue
     }
-    const exact = group.copies.find((m) => m.id === q)
-    const found =
-      exact ??
-      group.copies.find((m) => {
-        const name = safe(m.name).toLowerCase()
-        return terms.every((term) => name.includes(term))
-      })
-    if (found) matches.push({ ...group, ...found })
+    const exact = !wholeGroup && group.copies.find((m) => m.id === q)
+    const found = group.copies.find((m) => {
+      if (!accept(m, group)) return false
+      if (exact) return m === exact
+      if (wholeGroup) return true
+      const name = safe(m.name).toLowerCase()
+      return terms.every((term) => name.includes(term))
+    })
+    const match = found && projectCopy(group, found)
+    if (match) matches.push(match)
   }
   const sort = {
     name: (a, b) => a.name.localeCompare(b.name),
@@ -504,20 +513,25 @@ export function search(rows, query, order) {
   return sort ? matches.sort((a, b) => sort(a, b) || a.id.localeCompare(b.id)) : matches
 }
 
-export function filterModels(models, filters, organizer) {
+function modelFilter(filters, organizer) {
   const favorites = new Set(organizer?.favorites)
   const members = new Set(organizer?.collections?.[filters.collection])
-  return models.filter((m) => {
+  return (m, group = m) => {
     if (filters.favorite && !favorites.has(m.content_id)) return false
     if (filters.collection && !members.has(m.content_id)) return false
-    const remembered = Boolean(m.remembered_vaults?.length)
+    const remembered = Boolean(group.remembered_vaults?.length)
     if (filters.backup && (filters.backup === 'remembered') !== remembered) return false
     if (filters.health === 'attention' && notice([m])?.action !== 'inspect') return false
     if (filters.health === 'recent' && m.status !== 'recent') return false
     if (filters.health === 'overdue' && !['stale', 'never_checked'].includes(m.status)) return false
     if (filters.size && (filters.size === 'large') !== m.total_bytes >= 1e9) return false
     return true
-  })
+  }
+}
+
+export function filterModels(models, filters, organizer) {
+  const accept = modelFilter(filters, organizer)
+  return models.filter(m => accept(m))
 }
 
 // Classify input locally. The worker revalidates every repository, revision and URL.

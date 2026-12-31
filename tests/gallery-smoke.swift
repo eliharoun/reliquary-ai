@@ -278,6 +278,74 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--duplicate-copy" {
+    let env = ProcessInfo.processInfo.environment
+    guard dir.lastPathComponent.hasPrefix("duplicate-copy-test-"), env["HOME"] == dir.path,
+      env["RELIQUARY_HOME"] == dir.appendingPathComponent("local").path,
+      env["RELIQUARY_OFFLINE"] == "1"
+    else { exit(21) }
+    check("""
+      await wait(()=>one('.tile')&&one('.filters'))
+      const tileFor=id=>{
+        if(document.querySelectorAll('.tile').length!==1||one('.tile').dataset.id!==id)
+          throw Error('wrong representative')
+      }
+      const chooseHealth=value=>{
+        click('.filters')
+        const health=one('.filterField option[value=recent]').parentElement
+        health.value=value
+        health.dispatchEvent(new Event('change'))
+        if(!one('dialog .primary').textContent.includes('(1)'))throw Error('copy count')
+        click('dialog .primary')
+      }
+      const searchFor=value=>{
+        const field=one('input[type=search]')
+        field.value=value
+        field.dispatchEvent(new Event('input'))
+      }
+      const detailsFor=(id,other,label)=>{
+        if(!one('dialog[open] .identity')?.textContent.includes(id)||
+           !one('dialog .switchCopy')?.textContent.includes(other)||
+           !one('dialog').innerText.includes(label))throw Error('wrong copy details')
+      }
+      tileFor(changed)
+      chooseHealth('recent')
+      tileFor(recent)
+      searchFor(changed)
+      if(one('.tile')||!one('.empty'))throw Error('substituted matching sibling')
+      searchFor(recent)
+      tileFor(recent)
+      click('.tile .cover')
+      detailsFor(recent,changed,'Recent check')
+      const previous=one('dialog .switchCopy')
+      previous.click()
+      detailsFor(changed,recent,'Files changed')
+      click('dialog .switchCopy')
+      detailsFor(recent,changed,'Recent check')
+      previous.click()
+      detailsFor(recent,changed,'Recent check')
+      click('dialog .actions button')
+      searchFor('')
+      chooseHealth('attention')
+      tileFor(changed)
+      click('.tile .cover')
+      detailsFor(changed,recent,'Files changed')
+      click('dialog .switchCopy')
+      detailsFor(recent,changed,'Recent check')
+      click('.inspectSaved')
+      await wait(()=>one('dialog .success'))
+      if(!one('dialog').innerText.includes(recent)||one('.recoverModel'))
+        throw Error('inspection targeted wrong copy')
+      """, arguments: ["changed": CommandLine.arguments[3], "recent": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, observedOperations == ["list", "inspect"]
+        else { print(observedOperations); exit(10) }
+        print("Native duplicate-copy filters, switching and inspection passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--saved-chats" {
     let env = ProcessInfo.processInfo.environment
     let profile = dir.appendingPathComponent("local")
