@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Verify a unique Ollama copy from the space estimate · 30 December 2026
+
+D840 Native WebKit verified a unique second-row match from both entry points and preserved manual selection for ambiguous and incomplete libraries. The native provider and chat suite passed with memory controls, scoped Ask and cancellation. All 128 Node tests and combined D838 workspace and static checks passed. The live public chat route was updated but has not yet been rerun for this change.
+
 ## 2.3 • Test Linux controller refusal before namespace creation · 30 December 2026
 
 D839 The new portable regression first failed, then 12 namespace tests and four Landlock tests passed on macOS with disposable sockets. The combined D838 checks passed except the known Mac Developer ID control. Native Linux execution and isolation qualification remain pending.

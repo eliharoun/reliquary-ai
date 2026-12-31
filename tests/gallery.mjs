@@ -3564,6 +3564,14 @@ test('a requested Ollama comparison needs a single complete receipt hint and pre
   const hint = {drive:fields.drive, model:fields.model, count:2, indices:[1], partial:false}
   const select = (patch={}, library=data, request=fields) =>
     providerHintSelection({...hint,...patch}, request, library)
+  const lookup = ollamaCopyLookup({vault_id:fields.drive,engine:'ollama',mode:'copy',index:null,
+    report:{model_id:fields.model,inputs:{weight_files:1,context:512},
+      provider:{engine:'ollama',weight_match:null,import_approved:false}}},fields)
+  assert.deepEqual(lookup,{...fields,context:'512'})
+  assert.equal(select({},data,lookup),'1')
+  for (const patch of [{indices:[]},{indices:[0,1]},{partial:true}])
+    assert.equal(select(patch,data,lookup),null)
+  assert.equal(select({}, {...data,unavailable:['incomplete']},lookup),null)
   assert.equal(select(), '1')
   assert.equal(select({indices:[0]}), '0')
   for (const patch of [{partial:true},{indices:[]},{indices:[0,1]},{indices:[1,1]},{indices:[2]},

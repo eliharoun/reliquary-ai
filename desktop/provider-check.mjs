@@ -200,7 +200,7 @@ function providerForm(model, bound = null) {
       return problem('PLAN_CHANGED')
     }
     const lookup = ollamaCopyLookup(data, fields)
-    const find = lookup && (() => discover(lookup, true, {...data.report.inputs, ...lookup}))
+    const find = lookup && (() => discover(lookup, true, {...data.report.inputs, ...lookup}, true))
     showProviderReport(model, data, candidate, show, find)
   }
   show()
@@ -258,7 +258,7 @@ function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, 
     const lookup = button(w.providerFindCopy, () => {
       if (lookup.isConnected && dialog.open) return find()
     }, 'providerFindCopy link')
-    section.append(el('p', 'muted', w.providerFindCopyHint), lookup)
+    section.append(el('p', 'muted', w.providerQuickScope), lookup)
   }
   sheet(w.providerCheck, section, warning(w.providerLimit), lm ? null : raw(w.technical, report),
     offer ? el('p', 'muted', w.ollamaChooseHint) : null,

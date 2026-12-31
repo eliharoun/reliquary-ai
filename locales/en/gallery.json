@@ -1088,7 +1088,6 @@
   "providerNoCheck": "A weight comparison and storage estimate are unavailable for this model.",
   "providerEstimateOnly": "Storage estimate only. No library model was compared.",
   "providerFindCopy": "Find an existing copy…",
-  "providerFindCopyHint": "Already have this model in Ollama? Choose a local models folder, then select a copy to compare its weights. This check works offline.",
   "providerMatch": "The library already contains weights matching the saved SHA-256.",
   "providerMismatch": "The selected library model has no matching weight file.",
   "providerCopyBytes": "Estimated additional space for weights",

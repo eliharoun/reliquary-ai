@@ -1621,15 +1621,20 @@ func smoke(_ host: Host) {
           if(!one('.providerFindCopy')||!one('.ollamaImport')||one('.ollamaChat,.ollamaMemoryManage'))
             throw Error('expected only unapproved copy choices')
           click('.providerFindCopy')
-        }else click('.providerFolder')
-        await wait(()=>one('.providerCandidate'),deadline)
-        if(publicModel){
-          click('.providerHints')
-          await wait(()=>one('.providerCandidate .providerHint'),deadline)
-          if(one('.providerMatch,.ollamaMemoryManage,.ollamaChat'))throw Error('unverified hint permitted action')
+          await wait(()=>one('.providerMatch'),deadline)
+          if(one('.providerCandidate,.ollamaMemoryReview,.ollamaChatReview,.ollamaAskReview'))
+            throw Error('estimate verification did not stop for separate consent')
+        }else{
+          click('.providerFolder')
+          await wait(()=>one('.providerCandidate'),deadline)
+          if(publicModel){
+            click('.providerHints')
+            await wait(()=>one('.providerCandidate .providerHint'),deadline)
+            if(one('.providerMatch,.ollamaMemoryManage,.ollamaChat'))throw Error('unverified hint permitted action')
+          }
+          if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
+          click('.providerCandidate')
         }
-        if(document.querySelectorAll('.providerCandidate').length!==1)throw Error('ambiguous provider fixture')
-        click('.providerCandidate')
         await wait(()=>one('.providerResults'),deadline)
         if(!one('.providerMatch')||!one('.ollamaMemoryManage'))throw Error('matched tested provider required')
         click('.ollamaMemoryManage')
@@ -2450,19 +2455,30 @@ func smoke(_ host: Host) {
         tile.querySelector('.cover').click()
         click('.providerCheck')
         await wait(()=>one('.providerQuickVerify'))
-        click('.providerQuickVerify')
-        await wait(()=>one('.providerHint'))
-        if(document.querySelectorAll('.providerCandidate').length!==2||
-           document.querySelectorAll('.providerHint').length!==count||
-           one('.providerResults,.providerMatch,.ollamaChat,.ollamaMemoryManage'))
-          throw Error('incomplete or ambiguous search did not preserve manual selection')
+        for(const fromEstimate of [false,true]){
+          if(fromEstimate){
+            click('.providerAdjust')
+            await wait(()=>one('.providerSubmit'))
+            one('.providerTokens').value='512'
+            one('.providerTokens').dispatchEvent(new Event('input'))
+            click('.providerSubmit')
+            await wait(()=>one('.providerFindCopy'))
+            click('.providerFindCopy')
+          }else click('.providerQuickVerify')
+          await wait(()=>one('.providerHint'))
+          if(document.querySelectorAll('.providerCandidate').length!==2||
+             document.querySelectorAll('.providerHint').length!==count||
+             one('.providerResults,.providerMatch,.ollamaChat,.ollamaMemoryManage'))
+            throw Error('incomplete or ambiguous search did not preserve manual selection')
+        }
         click('dialog .actions button')
         await wait(()=>!one('dialog').open)
         """, arguments: ["modelID": CommandLine.arguments[4], "count": expected == "partial" ? 1 : 2]) {
           try? host.input.fileHandleForWriting.close()
           host.process.waitUntilExit()
-          guard host.process.terminationStatus == 0, picks == 1,
-            observedOperations == ["list", "discoverfolder", "ollamahints"]
+          guard host.process.terminationStatus == 0, picks == 2,
+            observedOperations == ["list", "discoverfolder", "ollamahints",
+              "providercheck", "discoverfolder", "ollamahints"]
           else { print(observedOperations); exit(10) }
           print("Manual selection required for \(expected) Ollama search")
           exit(0)
@@ -2503,6 +2519,18 @@ func smoke(_ host: Host) {
       await wait(()=>one('.providerFolder'))
       if(!quickVisible()||one('.providerEngine').value!=='ollama'||one('.providerTokens').value!=='512')
         throw Error('lost provider settings after quick verification')
+      click('.providerSubmit')
+      await wait(()=>one('.providerFindCopy'))
+      if(one('.providerMatch,.providerCandidate,.providerHint,.ollamaImport'))
+        throw Error('estimate performed a comparison without asking')
+      click('.providerFindCopy')
+      await wait(()=>one('.providerMatch'))
+      if(one('.providerResults').textContent!==quick||
+        !Array.from(document.querySelectorAll('.providerResults .fact bdi')).some(v=>v.textContent==='512')||
+        one('.providerCandidate,.providerLoaded,.ollamaImport,.ollamaChat,.ollamaMemoryManage,.ollamaAsk,.lmstudioAsk'))
+        throw Error('estimate did not verify the same copy and context offline')
+      click('.providerAdjust')
+      await wait(()=>one('.providerFolder'))
       click('.providerFolder')
       const candidates=()=>Array.from(document.querySelectorAll('.providerCandidate'))
       await wait(()=>one('.providerSearch')&&candidates().length===2)
@@ -2566,8 +2594,9 @@ func smoke(_ host: Host) {
                        "storePath": CommandLine.arguments[3]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 3,
+        guard host.process.terminationStatus == 0, picks == 4,
           observedOperations == ["list", "discoverfolder", "ollamahints", "providercheck",
+            "providercheck", "discoverfolder", "ollamahints", "providercheck",
             "discoverfolder", "ollamahints", "providercheck", "discoverfolder", "import", "cancel"]
         else { print(observedOperations); exit(10) }
         print("Offline provider search retained the selected manifest and original index")
@@ -5262,7 +5291,7 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--provider-search" {
-    guard picks <= 3 else { return nil }
+    guard picks <= 4 else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--providers" {
