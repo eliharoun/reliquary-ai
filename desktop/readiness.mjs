@@ -1,5 +1,23 @@
 // Offline inspections. Only the worker reads model headers and system memory.
-function memoryReview(model, shrink = false) {
+export function shorterChatContext(report, row, fields, model) {
+  const positive = n => Number.isSafeInteger(n) && n > 0
+  if (report?.hypothetical !== false || report.measured !== false || 'supplied_device' in report ||
+      fields?.on !== undefined || !shrinkID(fields?.model) || model?.id !== fields.model ||
+      model.confirmed !== true || row?.model_id !== model.id || row.chat_input !== 'declared' ||
+      !positive(row.weight_files) || 'context_exceeded' in row || !Array.isArray(report.estimates) ||
+      !report.estimates.includes(row) || report.estimates.some(other => other?.model_id !== model.id) ||
+      report.estimates.filter(other => other.chat_input === 'declared').length !== 1) return null
+  const e = row.estimate
+  if (e?.rating !== 'too_large' || e.qualified !== false || !positive(e.kv_bytes) ||
+      !positive(e.shortfall_bytes) || !positive(e.context) || e.context > 4294967295 ||
+      (fields.context !== undefined && String(e.context) !== fields.context) ||
+      !positive(e.shorter_context) || e.shorter_context >= e.context) return null
+  return e.shorter_context
+}
+
+function memoryReview(model, shrink = false, hint = {}) {
+  const drive = active
+  const held = collection
   const title = shrink ? w.shrinkCheck : w.memoryFit
   const submit = shrink ? w.checkBudget : w.estimateFit
   const machine = el('input', 'rename machine')
@@ -12,6 +30,7 @@ function memoryReview(model, shrink = false) {
   tokens.min = '1'
   tokens.step = '1'
   tokens.placeholder = w.autoContext
+  if (hint.context !== undefined) tokens.value = String(hint.context)
   const issue = el('p', 'error')
   issue.role = 'alert'
   const show = () => sheet(
@@ -25,6 +44,7 @@ function memoryReview(model, shrink = false) {
     actions(close(), primary(submit, estimate)),
   )
   async function estimate() {
+    if (active !== drive || collection !== held) return problem('PLAN_CHANGED')
     if (!tokens.validity.valid || (tokens.value && !Number.isSafeInteger(tokens.valueAsNumber))) {
       issue.textContent = w.invalidTokens
       tokens.focus()
@@ -42,6 +62,7 @@ function memoryReview(model, shrink = false) {
       else machine.focus()
     })
     if (!report) return
+    if (active !== drive || collection !== held) return problem('PLAN_CHANGED')
     if (shrink) return shrinkResult(model, report, fields, show)
     const h = report.hardware
     const names = new Map(collection.models.map((m) => [m.id, m.name]))
@@ -52,7 +73,20 @@ function memoryReview(model, shrink = false) {
       h.available_bytes == null ? null : fact(w.availableMemory, bytes(h.available_bytes)),
       h.graphics_bytes ? fact(w.graphicsMemory, bytes(h.graphics_bytes)) : null,
       el('p', 'muted', w.estimateOnly),
-      ...report.estimates.map((row) => fitResult(row, names)),
+      ...report.estimates.map(row => {
+        const section = fitResult(row, names)
+        const context = shorterChatContext(report,row,fields,model)
+        if (!context) return section
+        const check = button(w.checkShorterContext, () => {
+          if (busy || reviewing || currentChat || !dialog.open || !check.isConnected) return
+          const copy = savedModel(rows,model.id)
+          if (active !== drive || collection !== held || held.id !== drive.id ||
+              !fitCopyMatches(drive,model,active,copy)) return problem('PLAN_CHANGED')
+          runCheckForm(copy,context,undefined,hint.provider)
+        },'checkShorterContext','arrow')
+        section.append(el('p','muted',w.shorterContextHint),actions(check))
+        return section
+      }),
       raw(w.technical, report),
       actions(close(), button(w.adjust, show)),
     )

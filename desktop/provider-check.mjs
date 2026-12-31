@@ -201,7 +201,7 @@ function providerForm(model, bound = null) {
     }
     const lookup = ollamaCopyLookup(data, fields)
     const find = lookup && (() => discover(lookup, true, {...data.report.inputs, ...lookup}, true))
-    showProviderReport(model, data, candidate, show, find)
+    showProviderReport(model, data, candidate, show, find, providerFitHint(data,fields,model))
   }
   show()
 }
@@ -219,7 +219,7 @@ function lmstudioReview(section, p) {
       (p.weight_match === null ? w.lmstudioNotCompared : w.lmstudioNoCandidate))))
 }
 
-function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, candidate, edit, find) {
+function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, candidate, edit, find, fit) {
   const {inputs, provider:p} = report
   const lm = engine === 'lmstudio'
   const status = !p ? w['drill_' + report.status] : p.weight_match === null ? w.providerEstimateOnly :
@@ -229,7 +229,16 @@ function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, 
     lm ? el('h3', '', safe(model.name)) : modelInfo(model), fact(w.providerEngine, w[engine]),
     lm && p?.weight_match ? null : fact(w.providerMode, mode === 'connected' ? w.providerConnected : w.providerCopy),
     candidate && !lm ? fact(w.source, candidate.folder) : null, candidate?.item ? fact(w.item, candidate.item) : null)
-  if (!p) section.append(el('p', '', w.providerNoCheck))
+  if (fit) {
+    const drive = active
+    const estimate = button(w.memoryFit, () => {
+      if (busy || reviewing || currentChat || !estimate.isConnected || !dialog.open) return
+      if (active !== drive || report.model_id !== model.id ||
+          !fitCopyMatches(drive,model,active,savedModel(rows,model.id))) return problem('PLAN_CHANGED')
+      memoryReview(model,false,fit)
+    }, 'providerMemoryFit')
+    section.append(el('p','',w.providerShortContext),actions(estimate))
+  } else if (!p) section.append(el('p', '', w.providerNoCheck))
   else {
     const amount = fact(w.providerCopyBytes, bytes(p.weight_copy_bytes))
     amount.classList.add('providerCopyBytes')

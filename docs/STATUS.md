@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Retry a local provider comparison with a smaller context · 31 December 2026
+
+D866 135 Node checks passed. A native offline WebKit trial with an inert GGUF passed the oversized fit, smaller context, fresh readiness and reduced offline comparison for both Ollama copy and LM Studio connected mode. Verified the exact operations, no picker or service contact and unchanged files. No live provider inference in this fixture.
+
 ## 2.3 • Reject unsuitable Linux profile mounts before staging the server · 31 December 2026
 
 D865 Three focused engine checks and six vault session tests passed on Mac. Linux Clippy passed on x64 and ARM64 including the new noexec test. The native CI test uses a disposable folder under /dev/shm only when execution is already disabled there. No remount or permission change. Actual Linux mount results pending. Combined D865–D867 formatting, policy, language, schema comparison, workspace and gallery Clippy, dependency review, workflow syntax, diff and locked offline workspace checks passed (820 passed and 74 ignored).

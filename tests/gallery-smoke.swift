@@ -3168,6 +3168,65 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--short-context" {
+    let engine = CommandLine.arguments[4]
+    guard ["ollama","lmstudio"].contains(engine),
+      ProcessInfo.processInfo.environment["RELIQUARY_OFFLINE"] == "1" else { exit(10) }
+    check("""
+      await wait(()=>one('.tile'))
+      if(one('.tile').dataset.id!==modelID)throw Error('wrong model')
+      click('.cover')
+      click('.providerCheck')
+      const set=(selector,value)=>{
+        const input=one(selector)
+        input.value=value
+        input.dispatchEvent(new Event(input.tagName==='SELECT'?'change':'input'))
+      }
+      const mode=engine==='lmstudio'?'connected':'copy'
+      set('.providerEngine',engine)
+      set('.providerMode',mode)
+      set('.providerTokens','8192')
+      click('.providerSubmit')
+      await wait(()=>one('.providerMemoryFit'))
+      if(one('.providerLoaded,.ollamaImport'))throw Error('oversized estimate allowed a service action')
+      click('.providerMemoryFit')
+      if(one('.tokens').value!=='8192'||one('.machine').value)throw Error('lost initial context')
+      click('dialog .primary')
+      await wait(()=>one('.checkShorterContext'))
+      if(!one('.fitRow').textContent.includes(modelID))throw Error('wrong fit identity')
+      click('dialog details summary')
+      await wait(()=>one('dialog details pre'))
+      const row=JSON.parse(one('dialog details pre').textContent).estimates.find(r=>r.chat_input==='declared')
+      const next=row?.estimate?.shorter_context
+      if(row?.model_id!==modelID||!Number.isInteger(next)||next<1||next>=8192)
+        throw Error('invalid token suggestion')
+      click('.checkShorterContext')
+      if(one('.runTokens').value!==String(next)||one('.runKey').value||one('.runVersion').value||
+        !one('dialog').textContent.includes(modelID))throw Error('wrong readiness form')
+      // Leave headroom for changing available memory between independent checks.
+      const reduced=String(Math.max(1,Math.floor(next/2)))
+      set('.runTokens',reduced)
+      click('.runSubmit')
+      await wait(()=>one('.runProvider'))
+      click('.runProvider')
+      if(one('.providerTokens').value!==reduced||one('.providerMode').value!==mode||
+        one('.providerEngine').value!==engine||one('.providerResults,.providerLoaded,.providerCandidate'))
+        throw Error('unexpected provider handoff')
+      click('.providerSubmit')
+      await wait(()=>one('.providerCopyBytes'))
+      if(one('.providerMemoryFit,.providerLoaded,.ollamaImport,.ollamaChat,.lmstudioAsk')||
+        !one('.providerResults').textContent.includes(reduced))throw Error('incorrect reduced estimate')
+      """, arguments: ["modelID": CommandLine.arguments[3], "engine": engine]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0,
+          observedOperations == ["list","providercheck","fit","runcheck","providercheck"]
+        else { print(observedOperations); exit(10) }
+        print("Shorter context and offline provider recheck passed", engine)
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--run-check" {
     check("""
       await wait(()=>one('.tile'))

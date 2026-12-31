@@ -3557,6 +3557,48 @@ test('drill follow-ups keep copies separate and reject stale or ambiguous identi
 })
 
 import {archiveChatCopies, providerFromReadiness, sameProviderInputs} from '../desktop/run-check.mjs'
+import {shorterChatContext} from '../desktop/readiness.mjs'
+import {providerFitHint} from '../desktop/run-check.mjs'
+
+test('an over-budget provider check carries only the chosen app, mode and requested context', () => {
+  const fields={drive:evidenceVault,model:evidencePin.model,context:'8192',engine:'ollama',mode:'copy',
+    index:'2',address:'private',confirmation:'never'}
+  const report={model_id:fields.model,status:'too_large',execution:false,history:false,provider:null}
+  const result={vault_id:fields.drive,report,engine:'ollama',mode:'copy',index:'2'}
+  const selected={id:fields.model,confirmed:true}
+  const hint=(extra={},f=fields,m=selected)=>providerFitHint({...result,...extra},f,m)
+  assert.deepEqual(hint(),{context:8192,provider:{engine:'ollama',mode:'copy'}})
+  const lm={engine:'lmstudio',mode:'connected'}
+  assert.deepEqual(hint(lm,{...fields,...lm,context:undefined}),{context:undefined,provider:lm})
+  for(const change of [{status:'archive_only'},{status:'unsupported'},{model_id:fields.drive},{execution:true},
+    {history:true},{provider:{}},{inputs:{}}])assert.equal(hint({report:{...report,...change}}),null)
+  for(const context of ['0',0,'512 ','0512','4294967296',null])assert.equal(hint({},{...fields,context}),null)
+  assert.equal(hint({inquiry:{}}),null)
+  assert.equal(hint({vault_id:fields.model}),null)
+  assert.equal(hint({},fields,{...selected,confirmed:false}),null)
+})
+
+test('a shorter context opens only a new check of the same declared chat copy on this computer', () => {
+  const model={id:evidencePin.model,confirmed:true}, fields={model:model.id,context:'8192'}
+  const estimate={rating:'too_large',context:8192,shorter_context:512,qualified:false,
+    kv_bytes:16384,shortfall_bytes:2048}
+  const row={model_id:model.id,weight_files:1,chat_input:'declared',estimate}
+  const check=(r=row,extra={},f=fields,m=model)=>shorterChatContext({
+    hypothetical:false,measured:false,estimates:[r],...extra},r,f,m)
+  assert.equal(check(),512)
+  assert.equal(check(row,{},{model:model.id}),512)
+  assert.equal(check({...row,weight_files:2}),512)
+  for(const change of [{context:4096},{qualified:true},{rating:'system'},{kv_bytes:null},{shortfall_bytes:0},
+    ...[null,-1,0,0.5,'512',8192,8193].map(shorter_context=>({shorter_context}))])
+    assert.equal(check({...row,estimate:{...estimate,...change}}),null)
+  for(const change of [{model_id:evidenceVault},{weight_files:0},{context_exceeded:{}},{estimate:null},
+    ...['unconfirmed','archive_only','incomplete'].map(chat_input=>({chat_input}))])
+    assert.equal(check({...row,...change}),null)
+  for(const change of [{hypothetical:true},{measured:true},{supplied_device:'GPU'},{estimates:[row,row]}])
+    assert.equal(check(row,change),null)
+  assert.equal(check(row,{},{...fields,on:'32GB Mac'}),null)
+  assert.equal(check(row,{},fields,{...model,confirmed:false}),null)
+})
 
 test('archive readiness only offers distinct confirmed chat copies from this exact group and vault', () => {
   const drive = evidenceVault, model = evidencePin.model

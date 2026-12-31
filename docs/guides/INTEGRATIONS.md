@@ -77,6 +77,8 @@ Use a confirmed model with one GGUF weight file that fits this computer. If you 
 2. Choose the app and, optionally, a context length. For LM Studio, choose **Copy to this Mac** or **Use the connected drive**.
 3. Choose **Estimate space** to check storage without searching the library. To compare existing files instead, choose **Find models** for the standard library or **Choose folder** for a custom location. Search by model or folder and select the entry to compare.
 
+**If the model needs too much memory**, choose **Estimate memory**, leave the device field blank to use this Mac, then choose **Calculate estimate**. If a smaller context is available, choose **Check with fewer tokens**. Review the suggested token count and choose **Check this model**. A shorter context leaves less room for the conversation. If the model fits, choose **Check Ollama or LM Studio** and select the local copy again. These checks do not contact a provider or load the model.
+
 **Already imported into Ollama?** Choose **Find and verify my Ollama copy…** and select the models folder containing `manifests` and `blobs`. If the search completes and finds one likely copy, Reliquary AI checks its weights against the vault. With multiple possible copies, no match or an incomplete search, choose an entry yourself. Verification works offline and leaves Ollama’s memory unchanged.
 
 To choose manually from the start, use **Find models** or **Choose folder**, then **Find likely copies of this model** to bring possible copies to the top. This option appears when the library contains a Reliquary AI tag. If you kept the receipt, you can also paste the full tag with or without `:latest`.

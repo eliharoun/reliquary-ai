@@ -311,6 +311,18 @@ export function providerMatches(result, {drive, model, engine, mode, context, in
     typeof p.tested_cli_version === 'string' && /^\d+\.\d+\.\d+$/.test(p.tested_cli_version)
 }
 
+// Carry only editable settings. A failed fit cannot preserve a provider
+// comparison index, selected path or permission to contact a service.
+export function providerFitHint(data, fields, selected) {
+  if (selected?.confirmed !== true || selected.id !== fields?.model ||
+      !isInquiryId(fields.drive) || !isInquiryId(fields.model) || fields.drive === fields.model ||
+      data?.report?.status !== 'too_large' || 'inquiry' in data ||
+      (fields.context !== undefined && (typeof fields.context !== 'string' ||
+        !/^[1-9]\d*$/.test(fields.context))) || !providerMatches(data,fields)) return null
+  return {context:fields.context === undefined ? undefined : Number(fields.context),
+    provider:{engine:fields.engine,mode:fields.mode}}
+}
+
 export function ollamaContinuationMatches(data, fields, estimate) {
   if (fields.engine !== 'ollama' || fields.mode !== 'copy' || fields.index !== '0' ||
     !providerMatches(data, fields) || !data.inquiry) return false
@@ -435,7 +447,7 @@ function runCacheButton(drive, model, data, fields, edit) {
   return el('div','',el('p','muted',w.runCacheScope),actions(review))
 }
 
-function runCheckForm(model, initialContext, runtime) {
+function runCheckForm(model, initialContext, runtime, provider) {
   const drive = active
   const tokens = el('input', 'rename runTokens')
   tokens.type = 'number'
@@ -499,7 +511,7 @@ function runCheckForm(model, initialContext, runtime) {
     })
     if (!response) return
     const data = fields.key ? response.check : response
-    const selection = {...fields, context, signer:response.signer}
+    const selection = {...fields, context, signer:response.signer, provider}
     if (active !== drive || !runMatches(data, selection))
       return problem('CHECK_INCOMPLETE')
     showRunCheck(drive, model, data, selection, show)
@@ -545,7 +557,7 @@ function showRunCheck(drive, model, data, fields, edit) {
       if (busy || reviewing || currentChat || !dialog.open || !open.isConnected) return
       if (active !== drive || drive.id !== local.drive || model.id !== local.model ||
           model.confirmed !== true) return problem('PLAN_CHANGED')
-      providerForm(model, local)
+      providerForm(model, {...local, engine:fields.provider?.engine, mode:fields.provider?.mode})
     }, 'runProvider', 'arrow')
     section.append(el('section', 'workItem', el('h3', '', w.runProviderTitle),
       el('p', 'muted', offline ? w.runProviderOffline : w.runProviderHint), actions(open)))
@@ -638,7 +650,10 @@ function showRunCheck(drive, model, data, fields, edit) {
   }
   sheet(w.runCheck, section, raw(w.technical, row), actions(close(),
     button(w.adjust, edit, 'runAdjust'),
-    ['too_large','unsupported'].includes(status) ? button(w.memoryFit, () => memoryReview(model)) : null,
+    ['too_large','unsupported'].includes(status) ? button(w.memoryFit, () => {
+      if (active !== drive || drive.id !== fields.drive || model.id !== fields.model) return problem('PLAN_CHANGED')
+      memoryReview(model, false, {context:fields.context,provider:fields.provider})
+    },'runMemoryFit') : null,
     inputs ? button(w.runtimeInventory, () => runtimeInventory(drive)) : null))
 }
 
