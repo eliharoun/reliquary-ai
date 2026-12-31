@@ -33,6 +33,10 @@ def exercise(root, model, *, filename=FILE, pin=PIN, native_import=None):
                     for base in (gallery.state, vault, models) for path in base.rglob("*")
                     for s in [path.lstat()]}
 
+        estimate_id = None
+        if native_import == "qwen35" and os.environ.get("RLQ_GALLERY_CACHED_ASK") == "1":
+            from gallery_cached_ask import create_pending
+            estimate_id = create_pending(root / "estimate-fixture", gallery.state, vault)
         stored = snapshot()
         check = subprocess.run(["target/debug/rlq", "--json", "--vault", vault, "add", models,
                                 "--discover", "--source", "ollama", "--for-model", model],
@@ -46,7 +50,7 @@ def exercise(root, model, *, filename=FILE, pin=PIN, native_import=None):
         own(server)
         if native_import == "qwen35":
             from contracts.qwen_gallery import exercise as qwen_surfaces
-            qwen_surfaces(root, vault, models, model, item, server, own, inventory=True)
+            qwen_surfaces(root, vault, models, model, item, server, own, inventory=True, estimate_id=estimate_id)
         else:
             subprocess.run([root / "preview", root, "--ollama-public", models, model],
                            env=dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state)),

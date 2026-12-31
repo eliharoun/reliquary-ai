@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Verify a single cached estimate with Qwen in the native gallery · 30 December 2026
+
+D837 Two temporary worker runs stopped at import. The shared ancestor failed the worker trust requirements. Preflight accepted the checkout and rejected shared locations. From the checkout the pinned Qwen3.5 2B gallery download, independent digest, isolated Ollama import, scoped CLI and native Ask, exact 25 byte estimate after one inspection, separate chats, unload and unchanged snapshots passed with exit 0. No history persisted. Pin checks, policy, language and diff passed. The D836 combined workspace and Clippy checks cover the unchanged Rust sources. Separate browser mode was off. No default helper, bundled engine or gate qualification claimed.
+
 ## 2.1 • Report signed runtime targets and distinguish CUDA companions · 30 December 2026
 
 D836 The signed Windows companion fixture passed on macOS along with all 19 focused portable tests and the standalone verifier. The combined locked workspace including D835 passed 810 tests with 74 ignored. All 128 Node tests, Windows MSVC cross Clippy, native and gallery Clippy, format, schema, language, policy, dependency and diff checks exited 0. Native Windows CLI verification and gates remain pending.

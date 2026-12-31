@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,16 @@ WEIGHTS = {
     DIGEST: (FILE, 1280835840),
     GEMMA: ("gemma-4-E2B-it-Q4_0.gguf", 2841481184),
 }
+
+
+def check_import_worker(worker):
+    # Fail before downloading. The actual import independently checks every ancestor.
+    worker = worker.resolve(strict=True)
+    for entry in (worker, *worker.parents):
+        meta = entry.lstat()
+        kind = stat.S_ISREG if entry == worker else stat.S_ISDIR
+        if not kind(meta.st_mode) or meta.st_uid not in (0, os.geteuid()) or meta.st_mode & 0o022:
+            raise SystemExit("Build the gallery under a trusted directory before importing.")
 
 
 def selection(args):
@@ -78,6 +89,12 @@ def main():
         raise SystemExit("Build the ordinary HTTPS gallery first")
     chat = sys.argv[1] == "--save-and-chat"
     cpu = reviewing or sys.argv[1] in ("--cpu-preflight", "--cpu-rehearsal")
+    if chat:
+        check_import_worker(Path("target/debug/examples/gallery"))
+        if os.environ.get("RLQ_GALLERY_CACHED_ASK") == "1":
+            fixture = Path("target/fixture-rlq")
+            if not fixture.is_file() or b"RLQ_FIXTURE_PORT" not in fixture.read_bytes():
+                raise SystemExit("Build target/fixture-rlq before the cached estimate trial.")
     if chat or cpu:
         from contracts.live_ollama import require_free_port, verify
         import live_smollm

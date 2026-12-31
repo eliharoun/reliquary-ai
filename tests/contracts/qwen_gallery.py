@@ -165,7 +165,7 @@ def inventory_question(gallery, model, prompt):
     print("Scoped Ask recovered the disposable model ID through one read-only inspection", flush=True)
 
 
-def exercise(root, vault, models, model, item, server, own, *, inventory=False):
+def exercise(root, vault, models, model, item, server, own, *, inventory=False, estimate_id=None):
     if not __debug__ or server.poll() is not None or ANSWER.search(QUESTION):
         raise RuntimeError("Expected an isolated live server and independent answer check")
     with SwitchingGallery(root, vault, models, server, own) as gallery:
@@ -220,11 +220,17 @@ def exercise(root, vault, models, model, item, server, own, *, inventory=False):
     assert gallery._inventory("/api/ps") == []
     own(server)
     if inventory:
+        trial_env = dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state))
+        if estimate_id:
+            from agent_save import BODY
+            trial_env.update(RLQ_TEST_ESTIMATE_ID=estimate_id, RLQ_TEST_ESTIMATE_BYTES=str(len(BODY)))
         subprocess.run([root / "preview", root, "--ollama-inventory", models, model],
-                       env=dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state)),
+                       env=trial_env,
                        stdin=subprocess.DEVNULL, check=True, timeout=300)
         own(server)
         assert gallery._inventory("/api/ps") == [] and snapshot() == before
+        if estimate_id:
+            print("Native Ask returned the exact cached archive bytes after a single inspection", flush=True)
     subprocess.run([root / "preview", root, "--ollama-qwen", models, model],
                    env=dict(HOME=str(root), RELIQUARY_HOME=str(gallery.state)),
                    stdin=subprocess.DEVNULL, check=True, timeout=300)

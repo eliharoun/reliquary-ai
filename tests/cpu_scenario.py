@@ -34,6 +34,18 @@ def check_pins():
         raise AssertionError("Accepted an unpinned helper trial")
     with tempfile.TemporaryDirectory() as tmp, patch.object(helper_residency, "test_binary") as build:
         root = Path(tmp).resolve()
+        if os.name == "posix":
+            shared = root / "shared"
+            shared.mkdir()
+            worker = shared / "gallery"
+            worker.touch(mode=0o700)
+            shared.chmod(0o770)
+            try:
+                trial.check_import_worker(worker)
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError("Accepted a worker under a group-writable directory")
         files = root / "vault/models/group/leaf/files"
         files.mkdir(parents=True)
         for digest, (filename, _) in trial.WEIGHTS.items():

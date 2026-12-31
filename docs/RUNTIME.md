@@ -388,6 +388,21 @@ scope clears the confirmation and submitting clears the old form. The
 test checks for an empty provider memory list,
 unchanged files and no saved history. This does not qualify a default helper.
 
+Run the gallery worker from the checkout. Its file and every parent
+directory must belong to you or root and deny group and other writes.
+A worker copied under `/private/tmp` fails this check even inside a private
+folder. The disposable vault can still use temporary storage.
+
+To include a third question, first build `target/fixture-rlq` and
+restore the ordinary CLI and HTTPS gallery as described under **Live
+Ollama smoke test on Apple silicon**. Prefix the same `--save-and-chat`
+command with `RLQ_GALLERY_CACHED_ASK=1`. Each run downloads a fresh copy
+of the model. The fixture client creates one pending estimate from
+local test metadata and shuts down its source before Ask starts.
+The window selects that estimate with inventory access off. Qwen must
+return its exact byte count after a single inspection. The trial also
+checks that the pending request, vault and model store remain unchanged.
+
 ### Check the CPU adapter with a real Qwen3.5 model
 
 On Apple silicon, use the same prerequisites and pinned Ollama installation

@@ -97,6 +97,18 @@ func smoke(_ host: Host) {
         } else if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
           // WebKit exceptions can include the entire visible transcript.
           print("Public model window check failed", observedOperations)
+          web.evaluateJavaScript("""
+            (() => {
+              const known=['PLAN_CHANGED','PLAN_EXPIRED','CHECK_INCOMPLETE','UNKNOWN_IDENTITY','INVALID_INPUT','UNSUPPORTED','OFFLINE','BUSY','INSUFFICIENT_SPACE']
+              const code=known.find(k=>Array.from(document.querySelectorAll('dialog p.muted')).some(p=>p.textContent===k))
+              const states=['ollamaImported','ollamaReview','ollamaAskResult','ollamaAskError','ollamaAskReview']
+              return code || states.find(c=>document.querySelector('.'+c)) || 'no matching state'
+            })()
+            """) { value, _ in
+              print("Public window state", value as? String ?? "unavailable")
+              exit(1)
+          }
+          return
         } else {
           print(error)
         }
@@ -1553,7 +1565,7 @@ func smoke(_ host: Host) {
     let inventoryTrial = CommandLine.arguments[2] == "--ollama-inventory"
     let askQwen35 = CommandLine.arguments[2] == "--ollama-qwen35-import"
     let publicModel = importing || ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2])
-    let estimateID = CommandLine.arguments[2] == "--ollama-memory"
+    let estimateID = CommandLine.arguments[2] == "--ollama-memory" || inventoryTrial
       ? ProcessInfo.processInfo.environment["RLQ_TEST_ESTIMATE_ID"] ?? "" : ""
     let restartTest = CommandLine.arguments[2] == "--ollama-memory" || (publicModel && !importing)
     if importing {
@@ -1760,6 +1772,30 @@ func smoke(_ host: Host) {
         const next=one('.ollamaAskResult')
         const isolated=next&&!one('.ollamaAskInspection')&&next.textContent.includes('No inventory checks were performed.')&&
           /^Paris[.]?$/i.test(one('.ollamaAskText')?.textContent.trim())
+        let estimateOK = !estimateID
+        if(estimateID){
+          click('.ollamaAskAgain')
+          await wait(()=>one('.ollamaAskReview'),deadline)
+          if(!one('.ollamaAskQuestionScope').checked||one('.ollamaAskConfirmation').value||
+             one('.ollamaAskPrompt').value||next.textContent)throw Error('retained prior question')
+          enter('.ollamaAskPrompt','Check the selected cached archive estimate once. Return only the exact download_bytes number in digits.')
+          click('.ollamaAskEstimate')
+          await wait(()=>one('.askEstimateChoice'),deadline)
+          if(document.querySelectorAll('.askEstimateChoice').length!==1||
+             !one('.askEstimateRow').textContent.includes(estimateID))throw Error('wrong estimate')
+          click('.askEstimateChoice')
+          click('.askPreview')
+          await wait(()=>one('.askPreviewAction'),deadline)
+          if(document.querySelectorAll('.askPreviewAction').length!==1||
+             one('.askPreviewAction').textContent!=='Read the selected cached download estimate')
+            throw Error('wrong estimate scope')
+          enter('.ollamaAskConfirmation','ESTIMATE '+address)
+          click('.ollamaAskSend')
+          await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
+          estimateOK=estimateBytes.length>0&&one('.ollamaAskText')?.textContent.trim()===estimateBytes&&
+            document.querySelectorAll('.ollamaAskInspection').length===1&&
+            one('.ollamaAskInspection')?.textContent==='Read the cached download estimate'
+        }
         click('.ollamaMemoryManage')
         await checkMemory()
         if(next.textContent)throw Error('question retained at unload')
@@ -1768,6 +1804,7 @@ func smoke(_ host: Host) {
         click('dialog .actions button')
         await wait(()=>!one('dialog[open]'))
         if(!correct||!isolated)throw Error('incorrect inspection or answer')
+        if(!estimateOK)throw Error('incorrect cached estimate or inspection count')
         return
       }
       let privateResult=null, askAnswered=true
@@ -1957,7 +1994,8 @@ func smoke(_ host: Host) {
       if(!askAnswered||!answered)throw Error('unexpected model reply')
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
         "digest": pin?.digest ?? "", "pinnedSize": pin?.bytes ?? 0,
-        "publicModel": publicModel, "importing": importing, "restartTest": restartTest, "estimateID": estimateID, "askQwen35": askQwen35, "inventoryTrial": inventoryTrial,
+        "publicModel": publicModel, "importing": importing, "restartTest": restartTest, "estimateID": estimateID,
+        "estimateBytes": ProcessInfo.processInfo.environment["RLQ_TEST_ESTIMATE_BYTES"] ?? "", "askQwen35": askQwen35, "inventoryTrial": inventoryTrial,
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
