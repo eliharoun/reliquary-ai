@@ -217,6 +217,16 @@ impl Transcript {
     }
 }
 
+// Offline contract review returns no generated text or timing evidence.
+pub(super) fn captured_stream(bytes: Bytes, model: &str, key: &str, limit: u32) -> bool {
+    let mut transcript = Transcript::default();
+    let elapsed = Duration::from_secs(1);
+    transcript
+        .push(bytes, model, key, limit, elapsed)
+        .and_then(|()| transcript.finish(elapsed, key))
+        .is_ok()
+}
+
 impl Job {
     pub fn comparison_identity(&self, content: &str) -> Result<&str, Denied> {
         self.private_identity(content)

@@ -17,7 +17,7 @@ mod tests;
 // Only these two responses are understood by the watcher. In particular, a
 // proxy error, a partial document or a successful HTTP status alone cannot
 // advance the launch. Never pass raw server diagnostics to the caller.
-async fn health_status(reply: hyper::Response<Body>) -> Result<u16, Reason> {
+pub(super) async fn health_status(reply: hyper::Response<Body>) -> Result<u16, Reason> {
     let status = reply.status().as_u16();
     let expected = match status {
         200 => serde_json::json!({"status":"ok"}),

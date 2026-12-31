@@ -57,6 +57,39 @@ whether it was complete, or how the server interprets its arguments.
 Every report carries `verified: false`. Keep the separate publisher,
 isolation and live behaviour checks in the release review.
 
+## Check captured server replies offline
+
+Use a disposable review model with the alias `demo`. Collect replies from
+the same independently reviewed build. Use the diagnostic number-doubling
+request and the streaming comparison protocol with a 64-token limit.
+Keep the captures private and exclude credentials, headers other than
+the media type, request text and host paths.
+
+```sh
+cargo build --offline --locked -p rlq-engine --features gateway-http --example review_server_contract
+target/debug/examples/review_server_contract < captures.json
+```
+
+On macOS or Linux, supply one JSON object of at most 1 MiB with four
+members. Each member contains exactly `status` (integer), `content_type`
+(string) and `body` (the original UTF-8 response body as a JSON string).
+Preserve the stream line endings and final blank line.
+
+| Member | Reply |
+| --- | --- |
+| `loading` | Health check during startup, HTTP 503 |
+| `ready` | Health check after loading, HTTP 200 |
+| `diagnostic` | Non-streaming diagnostic reply with token evidence |
+| `stream` | Streaming comparison reply through usage and the final marker |
+
+Exit 0 means all four response formats matched. Inspect `answer_correct`
+separately. A valid response can contain a wrong answer. Exit 1 identifies
+a mismatch in the report. Exit 2 means no usable review was produced.
+Compare `captures_sha256` to the exact input file and `body_sha256` to
+the original bodies. This offline comparison cannot verify peer identity,
+transport, performance or isolation. It never starts a server or authorizes
+a release.
+
 ## Prepare an unsigned runtime inventory offline
 
 On macOS or Linux, build the maintainer tool from the repository root.

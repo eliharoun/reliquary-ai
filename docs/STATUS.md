@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Replay server response captures with the watcher validators · 31 December 2026
+
+D862 Twelve focused Rust tests passed with one signed handoff ignored. The example and gateway Clippy passed. Synthetic executable checks returned 0 on matching formats, 1 on trailing stream data and 2 for a malformed envelope or extra argument. No actual server captures or execution qualification.
+
 ## 2.3 • Review a private runtime copy directly from model readiness · 31 December 2026
 
 D861 All 134 Node gallery and chat tests, offline cache tests, worker and CLI runtime parity, native signed vault chat and WebKit private copy tests exited 0. Verified cancellation, an unchanged vault and existing cache, non-executable files, matching CLI output and continued refusal of unqualified chat. Inert signed fixtures only. Combined D861–D864 checks exited 0 for formatting, policy, language, schema comparison, workspace and gallery Clippy, dependency review and locked offline workspace tests (819 passed and 74 ignored).

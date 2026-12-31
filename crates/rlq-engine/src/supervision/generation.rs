@@ -11,6 +11,7 @@ use tokio::time::Instant as Clock;
 pub(super) mod tests;
 pub(super) const ROUTE: &str = "/v1/chat/completions";
 const LIMIT: usize = 64;
+pub(super) const MAX_REPLY: usize = 128 * 1024;
 const QUESTION: &str = "Double each number from 1 through 10 in order. Reply only with the ten results separated by spaces.";
 const ANSWER: &str = "2 4 6 8 10 12 14 16 18 20";
 
@@ -32,7 +33,7 @@ impl ChatMeasurement {
     }
 }
 
-fn assess(reply: &Value, model: &str, elapsed: Duration) -> Option<ChatMeasurement> {
+pub(super) fn assess(reply: &Value, model: &str, elapsed: Duration) -> Option<ChatMeasurement> {
     if reply.get("model")?.as_str()? != model
         || reply.get("object")? != "chat.completion"
         || reply.get("error").is_some_and(|v| !v.is_null())
@@ -126,7 +127,7 @@ impl Job {
                 .map_err(|_| Unavailable)?
                 .ok_or(Unavailable)?;
             forward::check_response(reply.status(), reply.headers(), false)?;
-            let bytes = to_bytes(reply.into_body(), 128 * 1024)
+            let bytes = to_bytes(reply.into_body(), MAX_REPLY)
                 .await
                 .map_err(|_| Unavailable)?;
             let elapsed = start.elapsed();

@@ -21,6 +21,10 @@ use zeroize::Zeroizing;
 #[cfg(feature = "gateway-http")]
 mod comparison;
 #[cfg(feature = "gateway-http")]
+mod contract;
+#[cfg(feature = "gateway-http")]
+pub use contract::review_server_contract;
+#[cfg(feature = "gateway-http")]
 mod vault_chat;
 #[cfg(feature = "gateway-http")]
 pub use vault_chat::VaultChat;
