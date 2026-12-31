@@ -2,11 +2,11 @@
 
 ## 2.3 • Report Linux CPU system imports and host resolution before installation · 31 December 2026
 
-D864 The old reviewer failed the updated matrix assertion. The new signed 17-target test and replacement test passed on Apple silicon. Engine Clippy passed for both Linux architectures with and without gateway-http. The workflow parsed locally. Native resolution now has explicit Ubuntu x64 and arm64 CI coverage pending execution.
+D864 The old reviewer failed the updated matrix assertion. The new signed 17-target test and replacement test passed on Apple silicon. Engine Clippy passed for both Linux architectures with and without gateway-http. The workflow parsed locally. The signed inert runtime and native loader step passed on [Ubuntu x64](https://github.com/eliharoun/reliquary-ai/actions/runs/52909943087/job/163804698302) and [Ubuntu arm64](https://github.com/eliharoun/reliquary-ai/actions/runs/52909943087/job/163804698501) at 94559fc5. This checks resolution without executing the archive. Full CI and live Linux model qualification remain pending.
 
 ## 4.6 • Bind each CPU rehearsal turn to the exact English instruction · 31 December 2026
 
-D863 All 38 CPU receipt tests passed. The signed synthetic provider completed six runs, 1,800 exchanges, all 100 retry checks, hostile inspection review, monitor loss and restart refusal. The independent and CLI scores matched. Synthetic results cannot qualify a helper. A fresh Qwen trial stopped before download because the local port was occupied. A bounded retry cleared the port check. Live evidence remains pending.
+D863 All 38 CPU receipt tests passed. The signed synthetic provider completed six runs, 1,800 exchanges, all 100 retry checks, hostile inspection review, monitor loss and restart refusal. The independent and CLI scores matched. Synthetic results cannot qualify a helper. A fresh Qwen trial stopped before download because the local port was occupied. The retry with the pinned Qwen3.5 2B model passed gallery download, offline weight and inventory checks, isolated signed Ollama import, 4096-token CPU loading with zero reported VRAM and receipt review. The unscored trial exited 0 after 100 cases and 170 exchanges with 70 of 70 exact actions, zero host rejections and peak runner memory of 2,835,988,480 bytes including preload. All 15 vague requests yielded questions. Eight of 15 unrelated tasks also yielded questions, exceeding the five allowed misses before independent semantic review. Unloaded with files unchanged. No helper qualification.
 
 ## 2.3 • Replay server response captures with the watcher validators · 31 December 2026
 
