@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel,
   savedRuntimeDrive, packReviewMatches, packReceiptMatches, savedProviderEligible,
-  savedProviderState } from '../desktop/library.mjs'
+  savedProviderState, savedProviderWeight, savedPackState } from '../desktop/library.mjs'
 import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
 import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
 import { validRecordReport, recordDrive } from '../desktop/library.mjs'
@@ -801,6 +801,7 @@ test('single GGUF receipts open only their confirmed ready copy on the fresh des
   const out={vault_id:drive.id,model_id:id,operation_id:plan.plan_id,reused_bytes:240}
   const eligible=(p=plan,r=out)=>savedProviderEligible(drive,[drive],p,r)
   assert.ok(eligible())
+  assert.ok(!eligible({...plan,remote:undefined}))
   for(const change of [{variant:'archive'},{variant:'original'},{bytes:900},
     {selected:[card]},{selected:[weight,{...card,role:'weights'}]},
     {selected:[{...weight,path:'weights.safetensors'},card]},{revision:'2'.repeat(40)}])
@@ -842,6 +843,72 @@ test('single GGUF receipts open only their confirmed ready copy on the fresh des
   for(const facts of [null,{...ready,files:3},{...ready,matched:1},{...ready,incomplete_chat:null}])
     assert.equal(state({...library,evidence:{[id]:facts}}),null)
   assert.equal(state({...library,groups:[{...group,current_models:[{model_id:id,status:'changed'}]}]}),'inspect')
+})
+
+test('pack actions bind a reused row and a newly downloaded duplicate to separate copies', () => {
+  const d = {id:evidenceVault,path:'/vault',free:1024,trashed:false,purging:false}
+  const first = evidencePin.model, second = first.replace('5678','9999')
+  const file = {path:'sample.gguf',size:20,sha256:'a'.repeat(64)}
+  const models = ['1','2'].map(n => ({source:'huggingface',repo:'org/Sample-GGUF',
+    revision:n.repeat(40),variant:'gguf',files:[file]}))
+  const items = models.map(({repo,revision,variant}) => ({revision,variant,bytes:20,
+    source_url:'https://huggingface.co/'+repo+'/tree/'+revision,missing:[],licence_review:{summary:'ok'},
+    selected:[{path:file.path,size:20,algorithm:'sha256',hash:file.sha256,role:'weights'}]}))
+  items[0].reuse = {model_id:first}
+  const p = {version:1,plan_id:first.replace('5678','aaaa'),plan_hash:'1'.repeat(64),caller:'desktop',
+    effect:'costly',destination:d.path,vault_id:d.id,input:{action:'pack_save',pack:{models}},
+    network:true,offline:false,execution:false,disclosure:false,trust_change:false,permanent:false,
+    pack_items:items,copy_bytes:20,download_bytes:20}
+  const out = {operation_id:p.plan_id,vault_id:d.id,model_id:null,model_ids:[first,second],reused_bytes:25}
+  const copies = out.model_ids.map((id,i) => ({id,name:'display',originalName:'sample',
+    location:'sample/'+models[i].revision.slice(0,12)+'-gguf',content_id:evidenceDigest,
+    confirmed:true,total_bytes:20}))
+  const group = {current_vault:d.id,content_id:evidenceDigest,current_models:[
+    {model_id:first,status:'changed',incomplete_scan:true},{model_id:second,status:'never_checked'}]}
+  const ready = {purpose:'ready',incomplete_chat:false,files:1,matched:1}
+  const library = {id:d.id,models:copies,groups:[group],evidence:{[first]:ready,[second]:ready}}
+  function state(i, l=library, r=out, drive=d, id=out.model_ids[i]) {
+    return savedPackState(drive,[drive],p,r,models,i,l,savedModel(inventory(l),id))
+  }
+  assert.ok(savedProviderWeight(models[1],items[1]))
+  assert.equal(state(0),'inspect')
+  assert.equal(state(1),'check')
+  assert.equal(state(1,{...library,models:[...copies].reverse()}),'check')
+  assert.equal(state(1,library,out,d,first),null)
+  assert.equal(state(1,library,out,{...d,path:'/different'}),null)
+  assert.equal(state(1,library,{...out,model_ids:[second,first]}),null)
+  assert.equal(state(1,library,{...out,model_ids:[first,d.id]}),null)
+  assert.equal(state(1,{...library,models:[copies[0]]}),null)
+  assert.equal(state(1,{...library,models:[...copies,copies[1]]}),null)
+  assert.equal(state(1,{...library,evidence:{[first]:ready}}),null)
+  assert.equal(state(1,{...library,evidence:{[second]:{...ready,incomplete_chat:true}}}),'inspect')
+  const changed = patch => state(1,{...library,models:[copies[0],{...copies[1],...patch}]})
+  const base = copies[1].location
+  assert.equal(changed({location:base+'-'+evidenceDigest.slice(0,12)}),'check')
+  for (const patch of [{location:base+'-other'},{location:'sample/333333333333-gguf'},
+    {originalName:'different'},{total_bytes:19},{confirmed:false}]) assert.equal(changed(patch),null)
+  items[1].selected[0].role = 'projector'
+  assert.ok(!savedProviderWeight(models[1],items[1]))
+  assert.equal(state(1),'inspect')
+  items[1].selected[0].role = 'weights'
+  models[1].variant = items[1].variant = 'archive'
+  assert.ok(!savedProviderWeight(models[1],items[1]))
+  assert.equal(changed({location:'sample/222222222222-archive'}),'inspect')
+
+  // For two new copies there is no reuse pin to detect swapped IDs. Check
+  // the actual repository name even with identical display names and bytes.
+  delete items[0].reuse
+  p.copy_bytes = p.download_bytes = 40
+  models[1].variant = items[1].variant = 'gguf'
+  models[1].revision = items[1].revision = models[0].revision
+  models[1].repo = 'org/Other-GGUF'
+  items[1].source_url = 'https://huggingface.co/org/Other-GGUF/tree/'+models[1].revision
+  const fresh = {...library,models:[copies[0],{...copies[1],originalName:'other',location:'other/111111111111-gguf'}]}
+  const swapped = {...out,model_ids:[second,first]}
+  assert.equal(state(1,fresh),'check')
+  assert.ok(packReceiptMatches(swapped,p,d,models))
+  assert.equal(state(1,fresh,swapped,d,first),null)
+  assert.equal(state(0,fresh,swapped,d,second),null)
 })
 
 test('a saved model must still exist exactly once, even when a different copy heads its group', () => {

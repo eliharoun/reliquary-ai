@@ -118,12 +118,17 @@ export function savedProviderEligible(d, drives, plan, out) {
   if (!savedRuntimeDrive(d,drives,plan,out) || plan.input?.action !== 'hub' ||
       !savedReceiptMatches(out,plan,d.id) || out.model_id === d.id) return false
   const {input,remote} = plan
+  return typeof input.name === 'string' && !!input.name && savedProviderWeight(input,remote) &&
+    plan.copy_bytes === plan.download_bytes && plan.download_bytes === (remote.reuse ? 0 : remote.bytes)
+}
+
+export function savedProviderWeight(input, remote) {
+  if (!input || !remote) return false
   if (![input.variant,remote.variant].every(v => typeof v === 'string' && v && !['archive','original'].includes(v)) ||
-      typeof input.name !== 'string' || !input.name || typeof input.revision !== 'string' ||
+      typeof input.revision !== 'string' ||
       !/^[a-f0-9]{40}$/.test(input.revision) || remote.revision !== input.revision ||
       remote.source_url !== 'https://huggingface.co/'+input.repo+'/tree/'+input.revision ||
-      !Array.isArray(remote.selected) || plan.copy_bytes !== plan.download_bytes ||
-      plan.download_bytes !== (remote.reuse ? 0 : remote.bytes)) return false
+      !Array.isArray(remote.selected)) return false
   let total = 0, weights = 0
   const paths = new Set()
   for (const file of remote.selected) {
@@ -144,15 +149,20 @@ export function savedProviderEligible(d, drives, plan, out) {
 // reload() resolves the exact receipt ID through savedModel, including a
 // non-primary duplicate. Check only this copy's evidence, never its siblings'.
 export function savedProviderState(d, drives, plan, out, library, copy) {
-  if (!savedProviderEligible(d,drives,plan,out) || library?.id !== d.id ||
-      copy?.id !== out.model_id || copy.model_id !== copy.id || copy.current_vault !== d.id ||
-      copy.confirmed !== true || (copy.originalName ?? copy.name) !== plan.input.name ||
+  if (!savedProviderEligible(d,drives,plan,out) || (copy?.originalName ?? copy?.name) !== plan.input.name)
+    return null
+  return savedCopyState(d, out.model_id, plan.remote, library, copy)
+}
+
+function savedCopyState(d, id, remote, library, copy) {
+  if (library?.id !== d.id || copy?.id !== id || copy.model_id !== copy.id || copy.current_vault !== d.id ||
+      copy.confirmed !== true ||
       typeof copy.content_id !== 'string' || !/^[0-9a-f]{64}$/.test(copy.content_id) ||
-      copy.total_bytes !== plan.remote.bytes || typeof copy.location !== 'string' || !copy.location ||
+      copy.total_bytes !== remote.bytes || typeof copy.location !== 'string' || !copy.location ||
       !Array.isArray(library.models) || library.models.filter(m => m?.location === copy.location).length !== 1)
     return null
   const facts = library.evidence?.[copy.id]
-  if (facts?.files !== plan.remote.selected.length || facts.matched !== facts.files ||
+  if (facts?.files !== remote.selected.length || facts.matched !== facts.files ||
       !['ready','archive','original'].includes(facts.purpose) || typeof facts.incomplete_chat !== 'boolean') return null
   return facts.purpose === 'ready' && !facts.incomplete_chat && !copy.incomplete_scan &&
     ['never_checked','recent','stale'].includes(copy.status) ? 'check' : 'inspect'
@@ -206,7 +216,7 @@ export function packReceiptMatches(out,p,d,models) {
   if (models.length === 1) return savedReceiptMatches(out,p,d.id)
   if (out?.operation_id !== p.plan_id || out.vault_id !== d.id || out.model_id !== null ||
     !Array.isArray(out.model_ids) || out.model_ids.length !== models.length ||
-    !out.model_ids.every(savedID) || new Set(out.model_ids).size !== models.length ||
+    !out.model_ids.every(savedID) || out.model_ids.includes(d.id) || new Set(out.model_ids).size !== models.length ||
     Object.keys(out).length !== 5 || !Number.isSafeInteger(out.reused_bytes)) return false
   let reused = 0
   for (const [index,item] of p.pack_items.entries()) {
@@ -215,6 +225,36 @@ export function packReceiptMatches(out,p,d,models) {
     reused += item.bytes
   }
   return out.reused_bytes >= reused && out.reused_bytes <= reused + p.download_bytes
+}
+
+// Check the ASCII repository name assigned by PackEntry::into_hub. This is
+// only for comparing metadata. Actions always use the exact receipt UUID.
+function packModelName(repo) {
+  if (typeof repo !== 'string' || !/^[\w.-]{1,128}\/[\w.-]{1,128}$/.test(repo)) return null
+  const name = repo.split('/')[1].toLowerCase().replace(/-gguf$/,'').slice(0,64).replace(/\.+$/,'')
+  if (!name || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/.test(name))
+    return 'model-' + name.slice(0,58).replace(/\.+$/,'')
+  return name
+}
+
+// The worker appends a model ID per entry in review order, including reused
+// copies. Never infer a row from the group name, content or download order.
+export function savedPackState(d, drives, p, out, models, index, library, copy) {
+  if (!savedRuntimeDrive(d,drives,p,out) || !packReceiptMatches(out,p,d,models) ||
+      models.length < 2 || !Number.isInteger(index) || index < 0 || index >= models.length) return null
+  const remote = p.pack_items[index]
+  const state = savedCopyState(d,out.model_ids[index],remote,library,copy)
+  if (!state) return null
+  const name = copy.originalName ?? copy.name
+  if (typeof name !== 'string' || name !== packModelName(models[index].repo) || typeof remote.revision !== 'string' ||
+      !/^[a-f0-9]{40}$/.test(remote.revision)) return null
+  const base = name + '/' + remote.revision.slice(0,12) + '-' + remote.variant
+  if (copy.location !== base) {
+    const suffix = copy.location.slice(base.length + 1)
+    if (!copy.location.startsWith(base + '-') || suffix.length < 12 || suffix.length % 4 ||
+        !copy.content_id.startsWith(suffix)) return null
+  }
+  return savedProviderWeight(models[index],remote) ? state : 'inspect'
 }
 
 function projectCopy(row, copy) {

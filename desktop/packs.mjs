@@ -93,9 +93,28 @@ async function reviewPack(models, index) {
     if (!out) return
     if (!packReceiptMatches(out,p,drive,models)) return problem('CHECK_INCOMPLETE')
     const finish = () => reload(drive.id, 'models')
+    const savedEntry = (entry, i) => {
+      if (entries.length === 1) return el('p', 'workItem', safe(entry.source_url))
+      const id = out.model_ids[i]
+      const open = provider => reload(drive.id, 'models', id, undefined, copy => {
+        const state = savedPackState(active,drives,p,out,models,i,collection,copy)
+        if (!state) return problem('PLAN_CHANGED')
+        return provider ? openSavedProvider(copy,state) : details(copy)
+      })
+      const choice = (title, style, provider) => {
+        const b = receiptNext(title, style, finish, () => open(provider), button)
+        b.setAttribute('aria-label', [title, safe(models[i].repo), safe(entry.variant), id].join(' · '))
+        return b
+      }
+      return el('section','workItem savedPackEntry',
+        fact(w.source, entry.source_url), fact(w.variant, entry.variant), fact(w.identity, id),
+        entry.reuse ? success(w.reusing) : null,
+        el('div','driveChoices', choice(w.openSaved, 'openSaved', false),
+          savedProviderWeight(models[i],entry) ? choice(w.providerCheck, 'savedProvider', true) : null))
+    }
     sheet(w.starterPacks, success(format('savedOk', { drive: label(drive) })),
       fact(w.receipt, out.operation_id),
-      ...entries.map((entry) => el('p', 'workItem', safe(entry.source_url))),
+      ...entries.map(savedEntry),
       retained ? warning(retained) : null,
       raw(w.technical, out), savedRuntimeOffer(drive,p,out,finish),
       actions(button(w.done, dismiss),

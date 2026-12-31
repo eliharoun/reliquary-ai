@@ -658,6 +658,67 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--pack-receipts" {
+    var selections = 0
+    host.pickPack = {
+      selections += 1
+      guard selections <= 2 else { exit(10) }
+      return dir.appendingPathComponent("two.toml").path
+    }
+    check("""
+      await wait(()=>one('.tile'))
+      const pack=async(reused)=>{
+        click('[data-page=sources]')
+        click('.starterPacks')
+        click('.openPack')
+        await wait(()=>one('.reviewPack'))
+        if(document.querySelectorAll('.packEntry').length!==2)throw Error('missing pack entry')
+        click('.reviewPack')
+        await wait(()=>one('.approvePack'))
+        if(one('.approvePack').innerText.includes('Reuse on Travel')!==reused)
+          throw Error('wrong reuse review')
+        click('.approvePack')
+        await wait(()=>one('.savedPackEntry')&&one('.savedRuntimes'))
+        const [archive,chat,extra]=document.querySelectorAll('.savedPackEntry')
+        if(!chat||extra||!archive.querySelector('.openSaved')||archive.querySelector('.savedProvider')||
+          !chat.querySelector('.openSaved')||!chat.querySelector('.savedProvider'))
+          throw Error('incorrect per-entry controls')
+        click('dialog details summary')
+        await wait(()=>one('dialog details pre'))
+        const receipt=JSON.parse(one('dialog details pre').textContent)
+        const [id,next]=receipt.model_ids
+        if(id!==first||!next||next===id||drive!==receipt.vault_id||
+          !archive.textContent.includes(first)||!chat.textContent.includes(next))
+          throw Error('wrong receipt identity')
+        return {archive,chat,next}
+      }
+      const mixed=await pack(false)
+      mixed.archive.querySelector('.openSaved').click()
+      await wait(()=>one('.inspectSaved'))
+      const exact=(node,id,other)=>node.textContent.includes(id)&&node.textContent.includes(drive)&&
+        !node.textContent.includes(other)
+      if(!exact(one('.identity'),first,mixed.next))throw Error('wrong archive details')
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      const again=await pack(true)
+      if(again.next!==mixed.next)throw Error('second save duplicated a model')
+      mixed.chat.querySelector('.savedProvider').click()
+      again.chat.querySelector('.savedProvider').click()
+      await wait(()=>one('.providerSubmit'))
+      if(!exact(one('dialog'),again.next,first)||one('.providerResults')||
+         document.querySelectorAll('.tile').length!==2)throw Error('wrong provider form')
+      """, arguments: ["drive": CommandLine.arguments[3], "first": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        let steps = ["openpack", "reviewpack", "approve", "list"]
+        guard host.process.terminationStatus == 0, selections == 2, picks == 0,
+          observedOperations == ["list"] + steps + steps
+        else { print(observedOperations); exit(10) }
+        print("Native mixed and reused pack receipts opened exact details and provider form")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
     let drillScenario = """
       await wait(()=>one('.tile'))

@@ -65,6 +65,7 @@ A starter pack is a TOML file listing exact Hugging Face revisions, files, sizes
 2. Read the list offline. Treat the title and notes as statements by the pack author. Check the repository names before contacting Hugging Face.
 3. Choose **Review just this model** for a single entry in a larger pack, or **Review full pack**. This looks up the selected public revisions anonymously.
 4. Check the licences, destination, included files and space requirements. Approve the download only if the selection matches what you want.
+5. On the receipt, find the source and variant you want. Choose **Open saved model** to see that exact copy, including a copy reused from your vault. For eligible GGUF files, choose **Check Ollama or LM Studio** to [review local options](INTEGRATIONS.md). Opening the form does not import or run the model.
 
 Each model is verified separately. If a later download fails, check your library before retrying. Reopen the same pack and review it again. Reliquary AI can reuse an intact, verified selection in the same vault. It stops if the pinned files no longer match.
 

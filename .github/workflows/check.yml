@@ -222,6 +222,7 @@ jobs:
         run: |
           python3 -B tests/gallery_fetch.py
           python3 -B tests/gallery_sources.py
+          python3 -B tests/gallery_sources.py --native-packs
       - name: Test offline agents and runtime inventories
         if: ${{ runner.os != 'Windows' && !cancelled() && steps.workspace_build.outcome == 'success' && steps.offline_build.outcome == 'success' }}
         shell: bash

@@ -399,6 +399,21 @@ def trial(root, server):
         def approve(plan, **kwargs):
             return send("approve", hash=plan["plan_hash"], **kwargs)
 
+        if "--native-packs" in sys.argv:
+            from gallery_packs import native_receipts
+            approve(send("create", folder=str(root), name="Travel"))
+            drive = send("list")["collection"]["id"]
+            first = approve(send("hub", repo=REPO, revision=REV, variant="archive"))
+            worker.stdin.close()
+            assert worker.wait(timeout=10) == 0
+            assert payloads == [f"/{REPO}/resolve/{REV}/file.bin"]
+            native_receipts(root, env, drive, first["model_id"], [
+                (REV, "archive", "file.bin", body), (SECOND_REV, "gguf", NAME, chat_body)
+            ], REPO)
+            assert payloads == [f"/{REPO}/resolve/{REV}/file.bin", chat_path]
+            assert all(auth is None for _, auth in requests)
+            return
+
         def check_saved(plan, receipt, status="archive_only"):
             before = len(requests)
             drive, model = receipt["vault_id"], receipt["model_id"]
@@ -792,7 +807,9 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
         trial(root, server)
     finally:
         server.shutdown()
-if "--source-checks" in sys.argv:
+if "--native-packs" in sys.argv:
+    print("Gallery native pack checks passed over disposable local TLS.")
+elif "--source-checks" in sys.argv:
     print("Gallery source checks and offline daily permissions passed. Large previews excluded.")
 else:
     print("Gallery source search, snapshot, consent, cancellation and seal checks passed")

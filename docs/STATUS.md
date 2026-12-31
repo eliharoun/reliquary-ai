@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Open exact saved copies from multi-model pack receipts · 31 December 2026
+
+D888 140 JavaScript tests passed. Disposable worker source checks and native WebKit pack trials passed with mixed new and reused entries, same-name revisions, stale buttons and no provider request. Combined checks under D884. Large source previews excluded from the focused native source trial.
+
 ## 2.6 • Cancel stalled Ollama desktop turns when the gallery disappears · 31 December 2026
 
 D887 The disposable real worker closed its stalled socket on stdin EOF without SIGUSR1, returned only CANCELLED and exited without retry, disk changes or a reusable ticket. Two source, twelve loaded-provider and one diagnostic owner-pipe tests passed. Added Apple silicon CI coverage. Combined checks under D884.

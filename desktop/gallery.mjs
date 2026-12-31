@@ -811,16 +811,17 @@ function openSavedButton(drive, model, finish, content) {
 function savedProviderButton(drive, plan, out, finish) {
   if (!savedProviderEligible(drive,drives,plan,out)) return null
   return receiptNext(w.providerCheck, 'savedProvider', finish, () =>
-    reload(drive.id, 'models', out.model_id, undefined, copy => {
-      const state = savedProviderState(active,drives,plan,out,collection,copy)
-      if (!state) return problem('PLAN_CHANGED')
-      if (state === 'check') return providerForm(copy)
-      const check = primary(w.inspect, () => {
-        if (!busy && !reviewing && check.isConnected && dialog.open) return inspect(copy)
-      })
-      check.classList.add('inspectSaved')
-      sheet(w.providerCheck, modelInfo(copy), warning(w.savedProviderUnavailable), actions(close(), check))
-    }), button)
+    reload(drive.id, 'models', out.model_id, undefined, copy =>
+      openSavedProvider(copy,savedProviderState(active,drives,plan,out,collection,copy))), button)
+}
+function openSavedProvider(copy, state) {
+  if (state === 'check') return providerForm(copy)
+  if (state !== 'inspect') return problem('PLAN_CHANGED')
+  const check = primary(w.inspect, () => {
+    if (!busy && !reviewing && check.isConnected && dialog.open) return inspect(copy)
+  })
+  check.classList.add('inspectSaved')
+  sheet(w.providerCheck, modelInfo(copy), warning(w.savedProviderUnavailable), actions(close(), check))
 }
 const driveInfo = (d) => [label(d), d.id, safe(d.path)].join(' · ')
 const modelInfo = (m) =>

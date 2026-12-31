@@ -7,6 +7,34 @@ import subprocess
 import tomllib
 
 
+def native_receipts(root, env, drive, first, entries, repo):
+    from gallery_host import compile_host
+
+    # Same repo and display name, two revisions. Only the second is a chat
+    # candidate. A second pass through the same pack must reuse both IDs.
+    raw = 'format = 1\nname = "Local pack"\ndescription = "Two revisions"\n'
+    for revision, variant, name, data in entries:
+        raw += f"""
+[[models]]
+source = "huggingface"
+repo = "{repo}"
+revision = "{revision}"
+variant = "{variant}"
+files = [{{ path = "{name}", size = {len(data)}, sha256 = "{hashlib.sha256(data).hexdigest()}" }}]
+"""
+    path = root / "two.toml"
+    path.write_text(raw)
+    compile_host(root, env)
+    subprocess.run(
+        [root / "preview", root, "--pack-receipts", drive, first],
+        env=env, check=True, timeout=95,
+    )
+    assert path.read_text() == raw
+    for _, _, name, data in entries:
+        (saved,) = (root / "Travel" / "models").rglob(f"files/{name}")
+        assert saved.read_bytes() == data
+
+
 def exercise(send, approve, requests, payloads, server, repo, revision):
     root = server.fixture_root
     folder = root / "shared"
@@ -25,19 +53,33 @@ def exercise(send, approve, requests, payloads, server, repo, revision):
     def metadata(name):
         return (f"/api/models/{name}/revision/{revision}?blobs=true", None)
 
-    def check_receipt(pack, plan, receipt, drives, target):
+    def check_receipt(pack, plan, receipt, listing, target):
         subprocess.run(["node", "--input-type=module", "-e", """
-            import { packReviewMatches, packReceiptMatches, savedRuntimeDrive } from './desktop/library.mjs'
+            import { inventory, savedModel, packReviewMatches, packReceiptMatches,
+              savedRuntimeDrive, savedPackState, savedProviderWeight } from './desktop/library.mjs'
             import { readFileSync } from 'node:fs'
             import assert from 'node:assert/strict'
-            const [models, plan, receipt, drives, target] = JSON.parse(readFileSync(0))
+            const [models, plan, receipt, {drives,collection}, target] = JSON.parse(readFileSync(0))
             const d = drives.find(row => row.id === target)
+            assert.equal(collection.id, target)
             assert.ok(packReviewMatches(plan, d, models))
             assert.ok(packReceiptMatches(receipt, plan, d, models))
             assert.ok(savedRuntimeDrive(d, drives, plan, receipt))
             assert.ok(!savedRuntimeDrive(drives.find(row => row.id !== target), drives, plan, receipt))
             assert.ok(!packReceiptMatches({...receipt,operation_id:target}, plan, d, models))
-        """], input=json.dumps([pack["models"], plan, receipt, drives, target]),
+            if (models.length > 1) {
+              const rows = inventory(collection)
+              for (const [index,id] of receipt.model_ids.entries()) {
+                const copy = savedModel(rows,id)
+                assert.equal(copy.id,id)
+                assert.equal(savedProviderWeight(models[index],plan.pack_items[index]),false)
+                const state = (i, c) => savedPackState(d,drives,plan,receipt,models,i,collection,c)
+                assert.equal(state(index,copy),'inspect')
+                assert.equal(state(1-index,copy),null)
+                assert.equal(state(index,{...copy,confirmed:false}),null)
+              }
+            }
+        """], input=json.dumps([pack["models"], plan, receipt, listing, target]),
                        text=True, check=True, timeout=10)
 
     def export():
@@ -147,8 +189,9 @@ def exercise(send, approve, requests, payloads, server, repo, revision):
 
     # Use a different empty vault for the batch. Entry one must survive a
     # changed second source and be independently verified on a fresh review.
-    drives = send("list", drive=travel)["drives"]
-    check_receipt(pack, retry, result, drives, travel)
+    listing = send("list", drive=travel)
+    drives = listing["drives"]
+    check_receipt(pack, retry, result, listing, travel)
     archive = next(d["id"] for d in drives if d["id"] != travel)
     assert not send("list", drive=archive)["collection"]["models"]
     batch = folder / "two.toml"
@@ -194,9 +237,10 @@ files = [{{ path = "other.bin", size = {len(body)}, sha256 = "{digest}" }}]
     approve(recovery, error="PLAN_USED")
     assert receipt["reused_bytes"] == len(body)
     assert len(set(receipt["model_ids"])) == 2 and receipt["model_ids"][0] == preserved["id"]
-    check_receipt(both, recovery, receipt, drives, archive)
+    listing = send("list", drive=archive)
+    check_receipt(both, recovery, receipt, listing, archive)
     assert payloads == original + [first, last]
-    assert len(send("list", drive=archive)["collection"]["models"]) == 2
+    assert len(listing["collection"]["models"]) == 2
     (unchanged,) = send("list", drive=travel)["collection"]["models"]
     assert unchanged["id"] == saved and path.read_text() == raw
     assert all(auth is None for _, auth in requests[before:])
