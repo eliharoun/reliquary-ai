@@ -4,32 +4,48 @@ use super::*;
 use crate::isolation::Method;
 use ::landlock::{
     ABI, AccessFs, AccessNet, CompatLevel, Compatible, LandlockStatus, PathBeneath, Ruleset,
-    RulesetAttr, RulesetCreatedAttr, RulesetStatus,
+    RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
 };
 
 const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
 
-fn pathname_supported(status: LandlockStatus) -> io::Result<bool> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SocketPolicy {
+    Unsupported,
+    Abstract,
+    AbstractAndPathname,
+}
+
+fn socket_policy(status: LandlockStatus) -> io::Result<SocketPolicy> {
     match status {
         LandlockStatus::Available {
             effective_abi: ABI::V9 | ABI::V10,
             ..
-        } => Ok(true),
+        } => Ok(SocketPolicy::AbstractAndPathname),
         LandlockStatus::Available {
-            effective_abi: ABI::V3 | ABI::V4 | ABI::V5 | ABI::V6 | ABI::V7 | ABI::V8,
+            effective_abi: ABI::V6 | ABI::V7 | ABI::V8,
             kernel_abi: None,
-        } => Ok(false),
+        } => Ok(SocketPolicy::Abstract),
+        LandlockStatus::Available {
+            effective_abi: ABI::V3 | ABI::V4 | ABI::V5,
+            kernel_abi: None,
+        } => Ok(SocketPolicy::Unsupported),
         _ => Err(DENY.into()),
     }
 }
 
 #[cfg(test)]
-pub(super) fn pathname_expected() -> io::Result<bool> {
+fn expected_policy() -> io::Result<SocketPolicy> {
     // Probe the ABI independently, without restricting the watcher.
     std::thread::Builder::new()
-        .spawn(|| pathname_supported(file_rules()?.restrict_self().map_err(|_| DENY)?.landlock))?
+        .spawn(|| socket_policy(file_rules()?.restrict_self().map_err(|_| DENY)?.landlock))?
         .join()
         .map_err(|_| DENY)?
+}
+
+#[cfg(test)]
+pub(super) fn pathname_expected() -> io::Result<bool> {
+    Ok(expected_policy()? == SocketPolicy::AbstractAndPathname)
 }
 
 pub(super) fn file_rules() -> io::Result<::landlock::RulesetCreated> {
@@ -113,15 +129,24 @@ fn file_policy(
     {
         return Err(DENY.into());
     }
-    // Deny outbound pathname socket connections, including inside work.
+    // Scope abstract socket connections to this domain from ABI 6.
+    // From ABI 9 also deny pathname connections, including inside work.
     // The probe inherits its control channel. The server only binds and
     // accepts; it is the unrestricted watcher that connects to the server.
     // Older ABIs retain limited operation with measured IPC coverage.
-    if pathname_supported(status.landlock)? {
-        let sockets = Ruleset::default()
+    let policy = socket_policy(status.landlock)?;
+    if policy != SocketPolicy::Unsupported {
+        let mut rules = Ruleset::default()
             .set_compatibility(CompatLevel::HardRequirement)
-            .handle_access(AccessFs::ResolveUnix)
-            .and_then(Ruleset::create)
+            .scope(Scope::AbstractUnixSocket)
+            .map_err(|_| DENY)?;
+        if policy == SocketPolicy::AbstractAndPathname {
+            rules = rules
+                .handle_access(AccessFs::ResolveUnix)
+                .map_err(|_| DENY)?;
+        }
+        let sockets = rules
+            .create()
             .and_then(|rules| rules.restrict_self())
             .map_err(|_| DENY)?;
         if sockets.landlock != status.landlock
@@ -315,17 +340,28 @@ fn require_known_complete_network_layer() -> io::Result<()> {
         effective_abi,
         kernel_abi: None,
     };
-    assert!(!pathname_supported(status(ABI::V3))?);
-    assert!(!pathname_supported(status(ABI::V8))?);
-    assert!(pathname_supported(status(ABI::V9))?);
-    assert!(pathname_supported(status(ABI::V10))?);
-    assert!(pathname_supported(LandlockStatus::Available {
-        effective_abi: ABI::V10,
-        kernel_abi: Some(11),
-    })?);
-    assert!(pathname_supported(status(ABI::V2)).is_err());
-    assert!(pathname_supported(LandlockStatus::NotEnabled).is_err());
-    assert!(pathname_supported(LandlockStatus::NotImplemented).is_err());
+    for abi in [ABI::V3, ABI::V4, ABI::V5] {
+        assert_eq!(socket_policy(status(abi))?, SocketPolicy::Unsupported);
+    }
+    for abi in [ABI::V6, ABI::V7, ABI::V8] {
+        assert_eq!(socket_policy(status(abi))?, SocketPolicy::Abstract);
+    }
+    for abi in [ABI::V9, ABI::V10] {
+        assert_eq!(
+            socket_policy(status(abi))?,
+            SocketPolicy::AbstractAndPathname
+        );
+    }
+    assert_eq!(
+        socket_policy(LandlockStatus::Available {
+            effective_abi: ABI::V10,
+            kernel_abi: Some(11),
+        })?,
+        SocketPolicy::AbstractAndPathname
+    );
+    assert!(socket_policy(status(ABI::V2)).is_err());
+    assert!(socket_policy(LandlockStatus::NotEnabled).is_err());
+    assert!(socket_policy(LandlockStatus::NotImplemented).is_err());
     assert_eq!(
         classify(RulesetStatus::NotEnforced, status(ABI::V4))?,
         Method::LandlockTcp
@@ -388,8 +424,9 @@ fn workspace_handoff_follows_the_held_directory() -> io::Result<()> {
 fn namespace_layers_refuse_replacement_after_first_grant() -> Result<(), Box<dyn std::error::Error>>
 {
     use std::io::{Read, Write};
+    use std::os::linux::net::SocketAddrExt;
     use std::os::unix::fs::DirBuilderExt;
-    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
     let base = std::env::temp_dir()
         .canonicalize()?
         .join(format!("rlq-layer-{}", std::process::id()));
@@ -416,7 +453,17 @@ fn namespace_layers_refuse_replacement_after_first_grant() -> Result<(), Box<dyn
     let inner = grant()?;
     std::fs::rename(&input, base.join("replacement"))?;
     std::fs::rename(base.join("old"), &input)?;
-    let blocked = pathname_expected()?;
+    let policy = expected_policy()?;
+    // Unlike the pathname control this name has no filesystem component.
+    // Keep the listener outside both domains and verify it before and after.
+    let mut name = [0; 16];
+    getrandom::fill(&mut name).map_err(|_| io::Error::from(DENY))?;
+    let address = SocketAddr::from_abstract_name(name)?;
+    let outside = UnixListener::bind_addr(&address)?;
+    outside.set_nonblocking(true)?;
+    let mut controller = UnixStream::connect_addr(&address)?;
+    let (mut established, _) = outside.accept()?;
+    controller.set_read_timeout(Some(Duration::from_secs(2)))?;
     let sibling = base.join("work/sibling.sock");
     let server = base.join("work/engine.sock");
     let listener = UnixListener::bind(&sibling)?;
@@ -425,10 +472,18 @@ fn namespace_layers_refuse_replacement_after_first_grant() -> Result<(), Box<dyn
     owner.set_read_timeout(Some(Duration::from_secs(2)))?;
     let check_socket = || -> io::Result<()> {
         let stream = UnixStream::connect(&sibling);
-        if blocked {
+        if policy == SocketPolicy::AbstractAndPathname {
             assert!(matches!(stream, Err(e) if e.kind() == DENY));
         } else {
             drop(stream?);
+        }
+        let stream = UnixStream::connect_addr(&address);
+        if policy == SocketPolicy::Unsupported {
+            drop(stream?);
+            outside.accept()?;
+        } else {
+            assert!(matches!(stream, Err(e) if e.kind() == DENY));
+            assert!(matches!(outside.accept(), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
         }
         Ok(())
     };
@@ -444,6 +499,7 @@ fn namespace_layers_refuse_replacement_after_first_grant() -> Result<(), Box<dyn
                 assert_eq!(std::fs::read(&stable)?, b"stable");
                 assert!(matches!(std::fs::File::open(&input),Err(e) if e.kind()==DENY));
                 inherited.write_all(b"ok")?;
+                established.write_all(b"hi")?;
                 UnixListener::bind(&server)
             })
             .join()
@@ -452,6 +508,10 @@ fn namespace_layers_refuse_replacement_after_first_grant() -> Result<(), Box<dyn
     let mut reply = [0; 2];
     owner.read_exact(&mut reply)?;
     assert_eq!(&reply, b"ok");
+    controller.read_exact(&mut reply)?;
+    assert_eq!(&reply, b"hi");
+    let _control = UnixStream::connect_addr(&address)?;
+    outside.accept()?;
     let _client = UnixStream::connect(&server)?;
     runtime.set_nonblocking(true)?;
     runtime.accept()?;

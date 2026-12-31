@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.5 • Confine abstract Unix sockets in both Linux launch paths · 30 December 2026
+
+D851 Engine Clippy passed on x86_64 and aarch64 Linux with and without gateway-http. The preceding D850 hosted runs on Ubuntu 24.04 and 26.04 on both architectures passed direct launch and layered file tests on ABI 8. Namespace trials were skipped for missing setpriv options or denied current-user mapping. The new abstract socket checks and ABI 9 pathname coverage await native execution. The combined macOS workspace passed 816 tests with 74 ignored, including the D854 experimental guidance. Format, native workspace and HTTPS gallery Clippy, policy, language, schema, dependency and diff checks exited 0.
+
 ## 2.3 • Restrict Linux pathname socket connections on Landlock ABI 9 and newer · 30 December 2026
 
 D850 Four Landlock harness tests passed. Twelve namespace harness tests passed after retrying the disposable socket outside the restricted shell. Clippy passed for both Linux targets with and without gateway-http. Native launch, resolver and DNS qualification remain pending.
