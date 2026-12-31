@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Stop LM Studio Ask on loss of the desktop connection · 31 December 2026
+
+D896 The old worker continued after disconnect. The rebuilt worker passed three stalled LM Studio cases covering both selection paths and the full gallery and CLI LM Studio Ask suites using local test listeners. Live LM Studio remains pending.
+
 ## 2.6 • Stop desktop memory operations on disconnect without replay · 31 December 2026
 
 D895 Four focused Rust tests and the disposable gallery memory suite passed, including a stalled inspection and disconnects following load and unload dispatch.

@@ -180,7 +180,12 @@ fn owned_ask<T>(
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn check_ollama_turn(verify: impl FnOnce() -> Result<()>) -> Result<()> {
+fn gallery_ask<T>(question: impl FnOnce() -> Result<T>) -> Result<T> {
+    let owner = rlq_engine::supervision::GalleryOwner::capture().map_err(|_| Fault::Cancelled)?;
+    owned_ask(move || owner.live(), question)
+}
+
+fn check_provider_turn(verify: impl FnOnce() -> Result<()>) -> Result<()> {
     // Local revalidation can outlast the last inventory GET. Recheck the
     // owner before returning any proposed inspection to the dialogue.
     rlq_source::local_chat::poll().map_err(|_| Fault::Cancelled)?;
@@ -292,23 +297,18 @@ impl DesktopLoaded {
         if !matches!(self.target, Target::Ollama { .. }) || ollama::port() != 11434 {
             return Err(Fault::Restricted);
         }
-        let owner =
-            rlq_engine::supervision::GalleryOwner::capture().map_err(|_| Fault::Cancelled)?;
-        // One owner covers the full dialogue, including service checks,
-        // any correction and the handoff of the next single-use inquiry.
-        owned_ask(
-            move || owner.live(),
-            || {
-                let mut report = self.question(cx, selection, prompt, scope, confirmation, None)?;
-                self.id = Uuid::now_v7().to_string();
-                self.created = Instant::now();
-                report.as_object_mut().ok_or(Fault::Invalid)?.insert(
-                    "inquiry".into(),
-                    json!({"id":self.id,"address":self.address()}),
-                );
-                Ok((self, report))
-            },
-        )
+        // Cover the full dialogue, including service checks, any
+        // correction and the handoff of the next single-use inquiry.
+        gallery_ask(|| {
+            let mut report = self.question(cx, selection, prompt, scope, confirmation, None)?;
+            self.id = Uuid::now_v7().to_string();
+            self.created = Instant::now();
+            report.as_object_mut().ok_or(Fault::Invalid)?.insert(
+                "inquiry".into(),
+                json!({"id":self.id,"address":self.address()}),
+            );
+            Ok((self, report))
+        })
     }
 
     pub fn can_ask_lm(&self) -> bool {
@@ -331,7 +331,7 @@ impl DesktopLoaded {
         if !self.can_ask_lm() {
             return Err(Fault::Restricted);
         }
-        self.question(cx, selection, prompt, scope, confirmation, None)
+        gallery_ask(|| self.question(cx, selection, prompt, scope, confirmation, None))
     }
 
     fn question(
@@ -349,18 +349,19 @@ impl DesktopLoaded {
         }
         validate(prompt, scope, confirmation, self.address())?;
         self.verify(cx)?;
+        rlq_source::local_chat::poll().map_err(|_| Fault::Cancelled)?;
         let look = match (&self.origin, reviewed) {
             (ReviewOrigin::Terminal(_), Some(look)) => look,
             (ReviewOrigin::Gallery, None) => question_look(cx, scope)?,
             _ => return Err(Fault::Restricted),
         };
         estimate::verify(cx, id, scope, &look)?;
-        let local = || -> Result<()> {
-            rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
-            self.verify(cx)?;
-            self.root.require_local_write()?;
-            estimate::verify(cx, id, scope, &look)?;
-            rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
+        let local = || {
+            check_provider_turn(|| {
+                self.verify(cx)?;
+                self.root.require_local_write()?;
+                estimate::verify(cx, id, scope, &look)
+            })
         };
         let loaded = || -> Result<(String, String)> {
             let Target::Lm {
@@ -401,7 +402,7 @@ impl DesktopLoaded {
                 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
                 return Err(Fault::Restricted);
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                check_ollama_turn(|| {
+                check_provider_turn(|| {
                     self.verify_deadline()?;
                     if estimate::selected(scope).is_some() {
                         estimate::verify(cx, id, scope, &look)?;
@@ -456,7 +457,7 @@ impl DesktopLoaded {
             .collect::<Result<Vec<_>>>()?;
         self.verify(cx)?;
         self.root.require_local_write()?;
-        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        rlq_source::local_chat::poll().map_err(|_| Fault::Cancelled)?;
         estimate::verify(cx, id, scope, &look)?;
         let mut report = json!({"id":id,"vault_id":drive,"model_id":model,
             "context":self.context,"history":false,"scope":scope,"kind":kind,
@@ -614,10 +615,10 @@ fn owner_loss_during_local_ask_recheck_stops_before_inspection() {
                 live.set(false);
                 Ok(())
             };
-            if check_ollama_turn(&mut verify).is_ok() {
+            if check_provider_turn(&mut verify).is_ok() {
                 inspected = true;
             }
-            assert_eq!(check_ollama_turn(verify), Err(Fault::Cancelled));
+            assert_eq!(check_provider_turn(verify), Err(Fault::Cancelled));
             Ok(())
         },
     );

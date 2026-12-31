@@ -77,6 +77,18 @@ def inventory_server(engine, row, *, lm_ask=False):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
+            if self.server.stall_at == len(self.server.calls):
+                # Withhold one byte from an inventory or structured reply.
+                self.wfile.write(payload[:-1])
+                self.wfile.flush()
+                self.connection.settimeout(12)
+                self.server.waiting.set()
+                try:
+                    assert self.connection.recv(1) == b""
+                except ConnectionResetError:
+                    pass
+                self.server.closed.set()
+                return
             self.wfile.write(payload)
 
         def do_POST(self):
@@ -116,6 +128,8 @@ def inventory_server(engine, row, *, lm_ask=False):
 
     with Listener(("127.0.0.1", port), Handler) as server:
         server.calls = []
+        server.stall_at = None
+        server.waiting, server.closed = threading.Event(), threading.Event()
         server.rows = [row]
         server.answers, server.asks = [], []
         server.disconnected = set()
@@ -177,7 +191,7 @@ def exercise(root, expiry=False):
         def traffic():
             return {name: list(server.calls) for name, server in servers.items()}
 
-        def run(offline):
+        def run(offline, disconnect=None):
             child_env = dict(env, RELIQUARY_OFFLINE="1") if offline else env
             with subprocess.Popen(
                 ["target/debug/examples/gallery"], env=child_env, text=True,
@@ -243,6 +257,37 @@ def exercise(root, expiry=False):
                     address = f"127.0.0.1:{port}"
                     assert set(offer) == {"id", "address"} and offer["address"] == address
                     return dict(id=fresh(offer["id"]), drive=drive, model=model, engine=engine, confirmation=address)
+
+                if disconnect is not None:
+                    offer = preview("lmstudio", direct=disconnect == 2)
+                    question = dict(op="lmstudioask", id=offer["id"], drive=drive, model=model,
+                                    scope="models", confirmation="MODELS 127.0.0.1:1234", prompt="List my models")
+                    expected, before = traffic(), snapshot()
+                    path = ENDPOINTS["lmstudio"][1]
+                    studio.stall_at = len(studio.calls) + disconnect
+                    expected["lmstudio"].extend([path, LM_CHAT, path][:disconnect])
+                    studio.waiting.clear()
+                    studio.closed.clear()
+                    asks = len(studio.asks)
+                    if disconnect > 1:
+                        studio.answers.append(dict(action="list_models", input={}))
+                    try:
+                        print(json.dumps(question), file=worker.stdin, flush=True)
+                        assert studio.waiting.wait(timeout=10) and not studio.closed.is_set()
+                        deadline = time.monotonic() + 4
+                        worker.stdin.close()
+                        assert studio.closed.wait(timeout=4), "LM Studio Ask continued after gallery EOF"
+                        assert worker.wait(timeout=max(0, deadline - time.monotonic())) == 0
+                        assert json.loads(worker.stdout.read()) == {"error": "CANCELLED"}
+                        assert traffic() == expected and not studio.answers
+                        assert len(studio.asks) == asks + int(disconnect > 1)
+                        assert snapshot() == before
+                    finally:
+                        studio.stall_at = None
+                        if worker.poll() is None:
+                            worker.kill()
+                            worker.wait(timeout=5)
+                    return
 
                 def spent(fields):
                     assert send("providerloaded", refuse=True, **fields) == "PLAN_USED"
@@ -647,10 +692,18 @@ def exercise(root, expiry=False):
 
         run(offline=True)
         assert not studio.calls and not local.calls
-        run(offline=False)
+        if LM_ASK_SUPPORTED:
+            for phase in (1, 2, 3):
+                run(offline=False, disconnect=phase)
+        if "--owner-only" not in sys.argv:
+            run(offline=False)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve(), expiry=sys.argv[1:] == ["--expiry"])
-    print("Gallery inventory-only requests, consent, revocation, metadata refusal and replay passed")
+    if "--owner-only" in sys.argv:
+        assert LM_ASK_SUPPORTED
+        print("LM Studio Ask stopped on owner loss during both inventory reads and reply")
+    else:
+        print("Gallery inventory-only requests, consent, revocation, metadata refusal and replay passed")
