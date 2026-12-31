@@ -20,6 +20,9 @@ mod linux;
 #[cfg(any(test, target_os = "linux"))]
 #[path = "resolver_linux.rs"]
 mod resolver_linux;
+#[cfg(target_os = "macos")]
+#[path = "resolver_macos.rs"]
+mod resolver_macos;
 
 #[cfg(target_os = "linux")]
 const MIN_PORT: u16 = 32768;
@@ -113,12 +116,6 @@ fn resolver_socket() -> io::Result<UnixStream> {
     let stream = UnixStream::from(socket(AddressFamily::UNIX, SocketType::STREAM, None)?);
     stream.set_nonblocking(true)?;
     Ok(stream)
-}
-#[cfg(target_os = "macos")]
-fn resolver_connect(stream: &UnixStream) -> io::Result<()> {
-    let path = rustix::net::SocketAddrUnix::new("/private/var/run/mDNSResponder")?;
-    rustix::net::connect(stream, &path)?;
-    Ok(())
 }
 
 fn read_ports(mut pipe: impl Read) -> io::Result<[u16; 4]> {
@@ -239,10 +236,7 @@ fn restricted() -> io::Result<()> {
         if !blocked(UnixStream::connect(ProbeSocket::NAME)) {
             return refuse();
         }
-        let resolver = resolver_socket()?;
-        if !blocked(resolver_connect(&resolver)) {
-            return refuse();
-        }
+        resolver_macos::require_denial()?;
     }
     let [tcp4, udp4, tcp6, udp6] = ports;
     for (host, (tcp, udp)) in HOSTS.into_iter().zip([(tcp4, udp4), (tcp6, udp6)]) {
@@ -462,7 +456,7 @@ fn exercise(
         controls.push(control);
     }
     #[cfg(target_os = "macos")]
-    resolver_connect(&resolver_socket()?)?;
+    let resolver = resolver_macos::Control::start()?;
     #[cfg(target_os = "linux")]
     let resolvers = resolver_linux::Controls::start();
     let ipc = ProbeSocket::bind(cwd, expected).map_err(|e| e.0)?;
@@ -639,6 +633,8 @@ fn exercise(
     #[cfg(all(test, target_os = "linux"))]
     super::tests::landlock_phase("probe-cleanup");
     ipc.finish().map_err(|e| e.0)?;
+    #[cfg(target_os = "macos")]
+    resolver.finish()?;
     #[cfg(target_os = "linux")]
     {
         if keys.write_control_denied().map_err(|e| e.0)? {

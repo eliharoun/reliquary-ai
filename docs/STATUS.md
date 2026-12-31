@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.5 • Recheck Mac resolver availability after the restricted probe · 31 December 2026
+
+D917 All 32 native socket policy tests passed outside the enclosing sandbox including the resolver fixture and supervised gateway. The fixture covers replacement, disappearance, stopped service and symlink refusal. No bundled runtime authorization.
+
 ## 2.1 • Cover mixed archive comparisons and drills on Linux · 31 December 2026
 
 D916 Shared Mac fixture passed. Linux x64 and ARM64 inert fixtures cross-compiled. Native Linux results pending hosted CI.
