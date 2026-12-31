@@ -8,7 +8,8 @@ thread_local! {
     static OWNER: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(None) };
 }
 
-fn poll() -> Result<()> {
+/// Check cancellation and any scoped owner before acting on a local reply.
+pub fn poll() -> Result<()> {
     crate::hub::poll()?;
     OWNER.with(|slot| {
         let owner = slot.try_borrow().map_err(|_| Error::Restricted)?;

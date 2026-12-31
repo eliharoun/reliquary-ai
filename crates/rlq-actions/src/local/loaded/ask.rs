@@ -168,6 +168,26 @@ impl Context {
     }
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn owned_ask<T>(
+    live: impl Fn() -> bool + 'static,
+    question: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    rlq_source::local_chat::while_owned(live, question).map_err(|error| match error {
+        rlq_source::Error::Cancelled => Fault::Cancelled,
+        _ => Fault::Restricted,
+    })?
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn check_ollama_turn(verify: impl FnOnce() -> Result<()>) -> Result<()> {
+    // Local revalidation can outlast the last inventory GET. Recheck the
+    // owner before returning any proposed inspection to the dialogue.
+    rlq_source::local_chat::poll().map_err(|_| Fault::Cancelled)?;
+    verify()?;
+    rlq_source::local_chat::poll().map_err(|_| Fault::Cancelled)
+}
+
 impl DesktopLoaded {
     /// Describe the initial offer only. No service lookup, inspection,
     /// renewed inquiry, or authorization can result from this preview.
@@ -272,14 +292,23 @@ impl DesktopLoaded {
         if !matches!(self.target, Target::Ollama { .. }) || ollama::port() != 11434 {
             return Err(Fault::Restricted);
         }
-        let mut report = self.question(cx, selection, prompt, scope, confirmation, None)?;
-        self.id = Uuid::now_v7().to_string();
-        self.created = Instant::now();
-        report.as_object_mut().ok_or(Fault::Invalid)?.insert(
-            "inquiry".into(),
-            json!({"id":self.id,"address":self.address()}),
-        );
-        Ok((self, report))
+        let owner =
+            rlq_engine::supervision::GalleryOwner::capture().map_err(|_| Fault::Cancelled)?;
+        // One owner covers the full dialogue, including service checks,
+        // any correction and the handoff of the next single-use inquiry.
+        owned_ask(
+            move || owner.live(),
+            || {
+                let mut report = self.question(cx, selection, prompt, scope, confirmation, None)?;
+                self.id = Uuid::now_v7().to_string();
+                self.created = Instant::now();
+                report.as_object_mut().ok_or(Fault::Invalid)?.insert(
+                    "inquiry".into(),
+                    json!({"id":self.id,"address":self.address()}),
+                );
+                Ok((self, report))
+            },
+        )
     }
 
     pub fn can_ask_lm(&self) -> bool {
@@ -372,17 +401,15 @@ impl DesktopLoaded {
                 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
                 return Err(Fault::Restricted);
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                {
-                    rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+                check_ollama_turn(|| {
                     self.verify_deadline()?;
                     if estimate::selected(scope).is_some() {
                         estimate::verify(cx, id, scope, &look)?;
                     }
                     self.verified_tag(cx)?;
                     self.verify_deadline()?;
-                    estimate::verify(cx, id, scope, &look)?;
-                    rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
-                }
+                    estimate::verify(cx, id, scope, &look)
+                })?;
             }
             Ok(())
         };
@@ -555,8 +582,8 @@ fn listing_confirmation_cannot_cross_scopes_or_providers() {
     }
 }
 
-#[test]
-fn ask_preview_matches_the_initial_offer_without_calling_tools() -> Result<()> {
+#[cfg(test)]
+fn question_fixture() -> Result<(std::path::PathBuf, Context)> {
     let tmp = std::env::temp_dir()
         .canonicalize()
         .map_err(|_| Fault::Storage)?;
@@ -568,6 +595,89 @@ fn ask_preview_matches_the_initial_offer_without_calling_tools() -> Result<()> {
         name: "demo".into(),
     })?;
     cx.apply(&create.input, &create, Approval::script(&create), |_| {})?;
+    Ok((path, cx))
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn owner_loss_during_local_ask_recheck_stops_before_inspection() {
+    use std::{cell::Cell, rc::Rc};
+    let live = Rc::new(Cell::new(true));
+    let owner = live.clone();
+    let mut verified = 0;
+    let mut inspected = false;
+    let result = owned_ask(
+        move || owner.get(),
+        || {
+            let mut verify = || {
+                verified += 1;
+                live.set(false);
+                Ok(())
+            };
+            if check_ollama_turn(&mut verify).is_ok() {
+                inspected = true;
+            }
+            assert_eq!(check_ollama_turn(verify), Err(Fault::Cancelled));
+            Ok(())
+        },
+    );
+    assert_eq!(result, Err(Fault::Cancelled));
+    assert_eq!(verified, 1);
+    assert!(!inspected);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn ollama_ask_after_owner_loss_never_retries_or_returns_an_inquiry() -> Result<()> {
+    use std::{cell::Cell, rc::Rc};
+    let (path, cx) = question_fixture()?;
+    let look = question_look(&cx, "question")?;
+    let live = Rc::new(Cell::new(true));
+    let guard = || {
+        let owner = live.clone();
+        move || owner.get()
+    };
+    let mut calls = 0;
+    let mut inspections = Vec::new();
+    let result = owned_ask(guard(), || {
+        dialogue(
+            &look,
+            Provider::Ollama,
+            "reliquary/01930fff-aaa0-7000-8000-000000000001:latest",
+            "Hello",
+            |_| {
+                calls += 1;
+                live.set(false);
+                // Cancellation in a provider exchange may surface as an
+                // unavailable service. It must not consume a correction.
+                Err(Fault::Offline)
+            },
+            &mut inspections,
+        )
+    });
+    assert!(matches!(result, Err(Fault::Cancelled)));
+    assert_eq!(calls, 1);
+    assert!(inspections.is_empty());
+    assert_eq!(
+        owned_ask(guard(), || {
+            calls += 1;
+            Ok(())
+        }),
+        Err(Fault::Cancelled)
+    );
+    assert_eq!(calls, 1);
+    live.set(true);
+    let late = owned_ask(guard(), || {
+        live.set(false);
+        Ok(json!({"inquiry": {"id": Uuid::now_v7().to_string()}}))
+    });
+    assert_eq!(late, Err(Fault::Cancelled));
+    std::fs::remove_dir_all(path).map_err(|_| Fault::Storage)
+}
+
+#[test]
+fn ask_preview_matches_the_initial_offer_without_calling_tools() -> Result<()> {
+    let (path, cx) = question_fixture()?;
     let generation = cx.open()?.generation(&cx.vault)?;
     assert!(question_look(&cx, "everything").is_err());
     for (scope, prompt, expected) in [

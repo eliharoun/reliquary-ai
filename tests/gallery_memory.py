@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from uuid import UUID
 
 from gallery_chat import ADDRESS
@@ -49,6 +50,20 @@ def memory_server(row, loaded=False, *, chat=False):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
+            if self.path == "/api/chat" and self.server.mode == "ask-owner-loss":
+                # Leave the provider's proposed inspection one byte short.
+                # Only a disconnect from the worker can complete this check.
+                self.wfile.write(data[:-1])
+                self.wfile.flush()
+                self.connection.settimeout(12)
+                self.server.ask_waiting.set()
+                try:
+                    if self.connection.recv(1):
+                        raise AssertionError("Unexpected data after the Ask request")
+                except ConnectionResetError:
+                    pass
+                self.server.ask_disconnected.set()
+                return
             self.wfile.write(data)
 
         def do_GET(self):
@@ -162,6 +177,7 @@ def memory_server(row, loaded=False, *, chat=False):
         server.lingering = 0
         server.mode, server.during = "valid", None
         server.received, server.resume = threading.Event(), threading.Event()
+        server.ask_waiting, server.ask_disconnected = threading.Event(), threading.Event()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -507,8 +523,32 @@ def exercise(root):
                 assert server.loaded and len(server.posts) == count + 1
                 server.mode = "valid"
                 spent(identifier)
-                worker.stdin.close()
-                assert worker.wait(timeout=10) == 0
+
+                # No signal or cancel request. Losing the gallery pipe
+                # must abandon an in-flight inspection proposal without
+                # disclosing an observation, retrying, or renewing consent.
+                question = dict(op="ollamaask", **binding, id=inquiry(), scope="models",
+                                prompt="List my models", confirmation="MODELS " + ADDRESS)
+                before, asks = snapshot(), len(server.asks)
+                server.mode = "ask-owner-loss"
+                server.answers = [dict(action="list_models", input={})]
+                worker.stdin.write((json.dumps(question) + "\n").encode())
+                try:
+                    assert server.ask_waiting.wait(timeout=10)
+                    assert not server.ask_disconnected.is_set()
+                    calls = server.calls.copy()
+                    assert calls[-1] == "/api/chat" and len(server.asks) == asks + 1
+                    deadline = time.monotonic() + 4
+                    worker.stdin.close()
+                    assert server.ask_disconnected.wait(timeout=4), "Stalled Ask retained its socket"
+                    assert worker.wait(timeout=max(0, deadline - time.monotonic())) == 0
+                    assert json.loads(worker.stdout.read()) == {"error": "CANCELLED"}
+                    assert server.calls == calls and len(server.asks) == asks + 1
+                    assert snapshot() == before
+                finally:
+                    if worker.poll() is None:
+                        worker.kill()
+                        worker.wait(timeout=5)
 
         run(True)
         assert not server.calls
@@ -519,4 +559,4 @@ def exercise(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve())
-    print("Gallery Ollama load, unload, chat handoff, scoped Ask, trust and replay passed")
+    print("Gallery Ollama load, unload, chat handoff, scoped Ask, owner loss, trust and replay passed")

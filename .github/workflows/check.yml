@@ -205,7 +205,15 @@ jobs:
           python3 -B tests/gallery_duplicate.py
           python3 -B tests/gallery_loaded.py
           if [[ "$RUNNER_ARCH" == "ARM64" ]]; then
-            python3 -B tests/gallery_chat.py
+            cargo test --offline --locked -p rlq-actions -p rlq-source --features rlq-actions/https --lib owner_loss
+            # Loopback fixtures replace the service only. The desktop still
+            # requires the installed signed Ollama application.
+            if [[ -d /Applications/Ollama.app ]]; then
+              python3 -B tests/gallery_chat.py
+              python3 -B tests/gallery_memory.py
+            else
+              echo "::warning::SKIPPED Ollama desktop service fixtures. No local installation."
+            fi
           fi
           RLQ_RETAINED_GALLERY_TEST=1 cargo test --offline --locked -p rlq-vault --lib disk::publish::tests::c01_c06_c07_c08_c16 -- --exact
           python3 -B tests/manage.py
