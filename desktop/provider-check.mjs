@@ -48,7 +48,16 @@ export function ollamaImportMatches(p, {drive, model, context, version, weightBy
 export function ollamaReceiptMatches(receipt, plan) {
   return receipt?.operation_id === plan.plan_id && receipt.vault_id === plan.vault_id &&
     receipt.model_id === plan.input.model && receipt.ollama_tag === 'reliquary/' + plan.plan_id &&
-    (!('continuation' in receipt) || receipt.continuation === true)
+    (!('continuation' in receipt) || receipt.continuation === true) &&
+    Object.keys(receipt).length === (receipt.continuation === true ? 5 : 4)
+}
+
+// Cancelled downloads can be resumed, but a provider import cannot. A
+// missing receipt also cannot establish whether Ollama created the tag.
+export function ollamaImportFailureKey(code) {
+  if (code === 'CANCELLED') return 'ollamaImportInterrupted'
+  if (code === 'WORKER_STOPPED') return 'WORKER_STOPPED'
+  return 'ollamaImportUncertain'
 }
 
 // The native picker supplies the only path. No library index or service authority
@@ -342,15 +351,29 @@ async function planOllama(model, {provider, inputs}, edit, refreshed = false) {
     approve.disabled = true
     sequence = -1
     operation = {id:plan.plan_id, online:true, ollama:true, summary:destination()}
-    const failure = reply => sheet(w.failed, warning(w.ollamaRemnants), destination(),
-      el('p', '', w[reply.error] || w.wrong), el('p', 'muted', safe(reply.error)), actions(close()))
-    const out = await request('approve', {hash:plan.plan_hash, confirmation:typed.value},
+    const failure = ({error}, uncertain = false) => {
+      const key = ollamaImportFailureKey(error)
+      const known = typeof error === 'string' && /^[A-Z][A-Z0-9_]*$/.test(error) && Object.hasOwn(w,error)
+      sheet(w.failed, el('p', 'error ollamaImportError' + (key === 'WORKER_STOPPED' ? ' workerStopped' : ''), w[key]),
+        warning(w.ollamaRemnants), destination(), uncertain ? warning(w.providerStopUncertain) : null,
+        known && key === 'ollamaImportUncertain' && error !== 'CHECK_INCOMPLETE' ? el('p', '', w[error]) : null,
+        known ? el('p', 'muted', error) : null, actions(close()))
+    }
+    const confirmation = typed.value
+    typed.value = ''
+    const out = await request('approve', {hash:plan.plan_hash, confirmation},
       w.ollamaWorking, failure)
     operation = null
     if (out === undefined) return
     if (!ollamaReceiptMatches(out, plan)) {
-      await request('cancel', {}, null)
-      return failure({error:'CHECK_INCOMPLETE'})
+      const bridge = window.webkit.messageHandlers.library
+      busy = true
+      try {
+        const status = await providerCleanup(message => bridge.postMessage(message))
+        return failure({error:status === 'workerStopped' ? 'WORKER_STOPPED' : 'CHECK_INCOMPLETE'}, status === 'uncertain')
+      } finally {
+        busy = false
+      }
     }
     reviewing = out.continuation === true
     const next = reviewing && !offline && active === drive
@@ -386,7 +409,8 @@ async function reviewImportedOllama(drive, model, folder, tag, inputs, edit) {
   const data = active === drive && !offline ?
     await request('providercheck', fields, w.drillWorking, reply => { issue = reply.error }) : null
   if (offline || active !== drive || !ollamaContinuationMatches(data, fields, inputs)) {
-    await request('cancel', {}, null)
+    if (data === undefined && !issue) return
+    if (await request('cancel', {}, null) === undefined) return
     return sheet(w.ollamaImported, fact(w.ollamaTag, tag), el('p', 'error ollamaContinueError', w.ollamaContinueFailed),
       issue ? el('p', 'muted', safe(issue)) : null, actions(close()))
   }
@@ -456,7 +480,7 @@ function providerInquiry(model, engine, mode, inputs, {id, address}, cancel, edi
       sheet(w.providerLoaded, warning(w.providerInventoryFailed), el('p', 'muted', safe(failure.error)),
         actions(close(), button(w.adjust, edit, 'providerAdjust')))
     })
-    if (rejected) return
+    if (rejected || reply === undefined) return
     const offer = providerLoadOffer(reply, {...fields, context})
     if (!offline && active === drive && offer) {
       reviewing = true

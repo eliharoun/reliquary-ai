@@ -57,17 +57,38 @@ export function vaultSessionMatches(data, fields, seen) {
 
 // A resolved bridge promise can still contain a worker error. Cancel drops
 // the worker's conversation without a ticket, even after a turn rotated it.
-export async function retireProviderSession(post) {
+async function providerCleanup(post) {
   try {
     const receipt = await post({op:'cancel'})
-    return receipt?.result === null && Object.keys(receipt).length === 1 && Object.hasOwn(receipt,'result')
+    if (receipt?.error === 'WORKER_STOPPED') return 'workerStopped'
+    if (receipt?.result === null && Object.keys(receipt).length === 1 && Object.hasOwn(receipt,'result'))
+      return 'cleared'
   } catch {
-    return false
+    // A lost response cannot confirm cleanup.
   }
+  return 'uncertain'
+}
+
+export async function retireProviderSession(post) {
+  return await providerCleanup(post) === 'cleared'
 }
 
 export function providerInterruptConfirmed(reply) {
   return reply?.result === true && Object.keys(reply).length === 1 && Object.hasOwn(reply,'result')
+}
+
+// A Stop acknowledgement means the host signalled the worker. It says
+// nothing about what the service already received or applied. Retire the
+// selection once before allowing even a new, local-only comparison.
+export async function providerActionRecovery(post, reply, interrupted, interruptReply) {
+  if (reply?.error === 'WORKER_STOPPED' || interruptReply?.error === 'WORKER_STOPPED')
+    return 'workerStopped'
+  const cleanup = await providerCleanup(post)
+  if (cleanup !== 'cleared') return cleanup
+  if (interrupted && !providerInterruptConfirmed(interruptReply)) return 'uncertain'
+  if (interrupted === true && reply && Object.keys(reply).length === 1 &&
+      typeof reply.error === 'string' && /^[A-Z][A-Z0-9_]*$/.test(reply.error)) return 'interrupted'
+  return 'failed'
 }
 
 // Stopping a reply discards the worker's library selection and all consent.
@@ -285,7 +306,7 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel, loadOnly
     apply.disabled = true
     const fields = {id:inquiry.id, drive:drive.id, model:model.id, action, confirmation:typed.value}
     typed.value = ''
-    const result = await providerActionRequest('ollamamemory', fields, context, drive)
+    const result = await providerActionRequest('ollamamemory', fields, context, drive, model)
     if (!result) return
     // The result is another short-lived review. Neither a new memory change
     // nor a chat inherits consent from the operation that just finished.
@@ -328,48 +349,51 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel, loadOnly
   back.focus({preventScroll:true})
 }
 
-async function providerActionRequest(op, fields, context, drive, lmRecheck) {
+async function providerActionRequest(op, fields, context, drive, model, lmRecheck) {
   const bridge = window.webkit.messageHandlers.library
   const lm = op === 'lmstudioask'
   const ask = lm || op === 'ollamaask'
   const matches = lm ? lmstudioAskMatches : ask ? ollamaAskMatches : ollamaMemoryMatches
-  let interrupted = false, interrupt, acknowledged = false
+  let interrupted = false, interrupt, reply, recovery
   const stop = button(w.ollamaStopMemory, () => {
     if (interrupted || !stop.isConnected) return
     interrupted = true
     stop.disabled = true
     stop.textContent = w.stopping
-    interrupt = bridge.postMessage({op:'interrupt'}).catch(() => {})
+    try { interrupt = bridge.postMessage({op:'interrupt'}).catch(() => {}) } catch {}
   }, ask ? 'ollamaAskStop' : 'ollamaMemoryStop')
   interruptOllamaMemory = () => stop.click()
   busy = true
   sheet(lm ? w.lmstudioAsking : ask ? w.ollamaAsking : fields.action === 'load' ? w.ollamaLoading : w.ollamaUnloading,
     fact(w.providerAddress, lm ? lmAskAddress : ollamaAddress), el('progress', ''), actions(stop))
   try {
-    const reply = await bridge.postMessage({op, ...fields})
-    if (!interrupted && !offline && active === drive && reply && Object.keys(reply).length === 1 &&
-      matches(reply.result, {...fields, context})) return reply.result
-  } catch {
-    // Losing the reply cannot prove whether the provider applied a change.
+    try {
+      reply = await bridge.postMessage({op, ...fields})
+      if (!interrupted && !offline && active === drive && reply && Object.keys(reply).length === 1 &&
+        matches(reply.result, {...fields, context})) return reply.result
+    } catch {
+      // Losing the reply cannot prove whether the provider applied a change.
+    }
+    stop.disabled = true
+    recovery = await providerActionRecovery(message => bridge.postMessage(message), reply, interrupted, await interrupt)
   } finally {
     interruptOllamaMemory = null
-    if (interrupt) acknowledged = providerInterruptConfirmed(await interrupt)
     busy = false
   }
-  if (lm) {
-    busy = true
-    const cleared = await retireProviderSession(message => bridge.postMessage(message))
-    busy = false
-    return sheet(w.lmstudioAsk, el('p', 'error ollamaAskError lmstudioAskError',
-      interrupted ? w.lmstudioAskInterrupted : w.lmstudioAskFailed),
-      actions(close(), acknowledged && cleared ? lmRecheck?.() : null))
-  }
-  await request('cancel', {}, null)
-  if (ask) return sheet(w.ollamaAsk, el('p', 'error ollamaAskError',
-    interrupted ? w.ollamaAskInterrupted : w.ollamaAskFailed), actions(close()))
-  sheet(w.ollamaManage, el('p', 'error ollamaMemoryError',
-    interrupted ? w.ollamaMemoryInterrupted : w.ollamaMemoryFailed),
-    warning(w.ollamaCheckState), actions(close()))
+  const stopped = recovery === 'interrupted'
+  const message = lm ? (stopped ? w.lmstudioAskInterrupted : w.lmstudioAskFailed) :
+    ask ? (stopped ? w.ollamaAskInterrupted : w.ollamaAskFailed) :
+    (stopped ? w.ollamaMemoryInterrupted : w.ollamaMemoryFailed)
+  const notice = el('p', 'error ' + (lm ? 'ollamaAskError lmstudioAskError' :
+    ask ? 'ollamaAskError' : 'ollamaMemoryError'), message)
+  notice.role = 'alert'
+  const retry = stopped && active === drive && !offline ?
+    (lm ? lmRecheck?.() : providerRecheckButton(drive,model,{drive:fields.drive,model:fields.model,context})) : null
+  sheet(lm ? w.lmstudioAsk : ask ? w.ollamaAsk : w.ollamaManage, notice,
+    ask ? null : warning(w.ollamaCheckState),
+    recovery === 'workerStopped' ? el('p', 'workerStopped', w.WORKER_STOPPED) :
+      recovery === 'uncertain' ? warning(w.providerStopUncertain) : null,
+    actions(close(), retry))
 }
 
 function ollamaAskButton(model, candidate, context, inquiry, cancel) {
@@ -462,7 +486,7 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
   async function invalidate() {
     clear()
     reviewing = false
-    await request('cancel', {}, null)
+    if (await request('cancel', {}, null) === undefined) return
     problem('CHECK_INCOMPLETE')
   }
   async function listEstimates(start) {
@@ -550,7 +574,7 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
       scope:scope(), confirmation:typed.value}
     clear()
     const recheck = lm ? clearResult => providerRecheckButton(drive,model,lmSelection,clearResult) : null
-    const result = await providerActionRequest(lm ? 'lmstudioask' : 'ollamaask', fields, context, drive, recheck)
+    const result = await providerActionRequest(lm ? 'lmstudioask' : 'ollamaask', fields, context, drive, model, recheck)
     if (result) providerAskResult(model, candidate, context, result, cancel, lm, recheck)
   })
   send.classList.add('ollamaAskSend')

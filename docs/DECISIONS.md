@@ -910,3 +910,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D895 2026-12-31 | 2.6 | Observe the gallery owner during Ollama memory checks and changes. Report cancellation before dispatch and uncertainty once a load or unload may have reached the service. Never retry or reverse automatically. |
 | D896 2026-12-31 | 4.4 | Share the desktop Ask owner guard across both providers and check ownership through response validation. |
 | D897 2026-12-31 | 2.7 | Bind desktop import checks, temporary staging and supervised execution to the approving gallery connection. Poll ownership even during a stalled blob visibility probe. Treat an interrupted provider write as potentially applied. |
+| D898 2026-12-31 | 4.3 | Distinguish uncertain provider actions from resumable downloads. Require exact receipts and confirmed cleanup before offering another local comparison. Never replay a question or memory change. |

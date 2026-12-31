@@ -2251,10 +2251,10 @@ test('private cache review binds the original, target, signer, action and destin
 })
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
-import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, providerObservedContext, providerLoadOffer, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
+import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, ollamaImportFailureKey, providerObservedContext, providerLoadOffer, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {askEstimatePageMatches, askPreviewMatches, canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireProviderSession,
-  lmstudioRecheckFields, ollamaRecheckContext, providerInterruptConfirmed} from '../desktop/ollama-chat.mjs'
+  lmstudioRecheckFields, ollamaRecheckContext, providerInterruptConfirmed, providerActionRecovery} from '../desktop/ollama-chat.mjs'
 
 test('cached Ask pages bind one inquiry, provider and offset to unexpired signed estimates', () => {
   const drive = evidenceVault, model = drive.replace('1234','aaaa'), id = drive.replace('1234','bbbb')
@@ -2404,6 +2404,40 @@ test('provider shutdown sends one cancel and requires an exact null acknowledgem
     await check(async () => bad, false)
   await check(() => { throw Error('bridge unavailable') }, false)
   await check(async () => { throw Error('worker disconnected') }, false)
+})
+
+test('Ask and memory failure cleanup never replays a prompt, consent or provider action', async () => {
+  const cancelled = {error:'CANCELLED'}, lost = {error:'WORKER_STOPPED'}
+  const ok = {result:true}, cleared = {result:null}
+  async function check(expected, reply, interrupted, ack, cleanup, calls=1) {
+    const sent = []
+    const state = await providerActionRecovery(async message => {
+      sent.push(message)
+      if (cleanup instanceof Error) throw cleanup
+      return cleanup
+    },reply,interrupted,ack)
+    assert.equal(state,expected)
+    assert.deepEqual(sent,calls ? [{op:'cancel'}] : [])
+  }
+  await check('workerStopped',lost,false,undefined,undefined,0)
+  await check('workerStopped',cancelled,true,lost,undefined,0)
+  await check('workerStopped',cancelled,true,ok,lost)
+  await check('interrupted',cancelled,true,ok,cleared)
+  await check('failed',cancelled,false,undefined,cleared)
+  // A late success or malformed response cannot become a renewed grant.
+  for (const reply of [null,undefined,{result:{inquiry:'private'}},{error:'CANCELLED',result:{}},
+    {error:'private question'}]) await check('failed',reply,true,ok,cleared)
+  for (const ack of [null,undefined,{result:false},{error:'FAILED'},{result:true,extra:1}])
+    await check('uncertain',cancelled,true,ack,cleared)
+  for (const cleanup of [null,undefined,new Error('disconnected'),{result:true},{result:null,error:'FAILED'}])
+    await check('uncertain',cancelled,true,ok,cleanup)
+})
+
+test('interrupted imports never inherit download resume advice', () => {
+  assert.equal(ollamaImportFailureKey('CANCELLED'),'ollamaImportInterrupted')
+  assert.equal(ollamaImportFailureKey('WORKER_STOPPED'),'WORKER_STOPPED')
+  for (const error of ['CHECK_INCOMPLETE','PLAN_CHANGED',undefined,null,'user content'])
+    assert.equal(ollamaImportFailureKey(error),'ollamaImportUncertain')
 })
 
 test('only a confirmed Ollama stop can prefill a fresh local comparison for the same model', () => {
@@ -2716,6 +2750,8 @@ test('Ollama import binds one GGUF, reviewed context, exact CLI, probe, costs, f
   const receipt = {operation_id:id,vault_id:fields.drive,model_id:fields.model,ollama_tag:'reliquary/'+id}
   assert.ok(ollamaReceiptMatches(receipt,plan))
   assert.ok(ollamaReceiptMatches({...receipt,continuation:true},plan))
+  assert.ok(!ollamaReceiptMatches({...receipt,error:'WORKER_STOPPED'},plan))
+  assert.ok(!ollamaReceiptMatches({...receipt,continuation:true,model_ids:[fields.model]},plan))
   for (const continuation of [null,false,'true',1,{}])
     assert.ok(!ollamaReceiptMatches({...receipt,continuation},plan))
   for (const change of [{operation_id:'other'},{vault_id:'other'},{model_id:'other'},{ollama_tag:'reliquary/other'}])

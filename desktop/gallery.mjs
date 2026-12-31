@@ -185,13 +185,15 @@ async function request(op, fields = {}, text = w.working, edit) {
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
       if (op === 'rememberhub') return { error: reply.error }
-      if (op === 'transferusage' || op === 'approvalestimate' || op === 'askestimates') return null
+      if (op === 'transferusage' || op === 'approvalestimate' ||
+          (op === 'askestimates' && reply.error !== 'WORKER_STOPPED')) return null
       if (op === 'approve' && !reply.result && operation?.reopenDownload?.(reply.error)) return
       if (['reports','reportreview','reportapply','reportlocation'].includes(op)) return null
       if ((op === 'installclient' && edit === clientSetupFailure) ||
           (op === 'changeclient' && edit === clientChangeFailure) ||
           (op === 'approve' && edit === clientWriteFailure)) return edit(reply)
       if (reply.error === 'WORKER_STOPPED') {
+        reviewing = false
         // Keep the destination and possible leftovers on an interrupted import.
         if (op === 'approve' && operation?.ollama && edit) return edit(reply)
         const message = el('p', 'error workerStopped', w.WORKER_STOPPED)
@@ -304,6 +306,8 @@ async function request(op, fields = {}, text = w.working, edit) {
       problem(reply.error, edit, reply, online, op === 'runtimeplan')
       return
     }
+    if (['providercheck','providerloaded','ollamaimport'].includes(op) && !reply.result)
+      return problem('CHECK_INCOMPLETE')
     if (edit && op === 'approve' && operation?.ollama && !reply.result)
       return edit({error:'CHECK_INCOMPLETE'})
     if (op === 'direct' || op === 'alternative') return {plan:reply.result,sourceDigest:reply.source_digest}

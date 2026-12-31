@@ -223,8 +223,9 @@ authenticate the listener. A crash may leave the temporary blob behind.
 Reliquary AI then sends a verified private copy to Ollama. The original
 stays in the vault. The result names the new `reliquary/<plan-id>` tag
 after matching the tag digest to the stored manifest and checking the
-blobs and original. A failed or interrupted import can leave provider data. Check the tag before making a
-fresh plan. Offline mode disables importing into Ollama. No inference runs.
+blobs and original. If the app closes during import, the worker stops when
+it detects the disconnect. Ollama may already have saved data. Check the
+tag in Ollama before making a fresh plan. Your vault copy stays available. Offline mode disables importing into Ollama. No inference runs.
 
 ## Load or unload an Ollama import
 
@@ -244,7 +245,7 @@ On Apple silicon, start the trusted Ollama 0.35.1 service separately with cloud 
 
 5. Select **Apply memory change**. After a verified load, choose **Chat with Ollama** to review chat access separately.
 
-The app checks what Ollama reports before making a change. If the model is already in the requested state, the app skips the change. No prompt is sent. **Stop request** stops waiting but cannot undo a change the service already made. Check Ollama before retrying. A loaded status does not establish that the model can generate text.
+The app checks what Ollama reports before making a change. If the model is already in the requested state, the app skips the change. No prompt is sent. **Stop request** stops waiting but cannot undo a change the service already made. If the app closes or loses contact, check Ollama before retrying. Reliquary AI does not repeat the request automatically. A loaded status does not establish that the model can generate text.
 
 ### Manage memory from the terminal
 
@@ -387,7 +388,7 @@ Start LM Studio yourself and load the local model. **Check the service before sh
 1. In **My models**, open the saved GGUF. Choose **Check Ollama or LM Studio**, select **LM Studio**, enter the loaded context length and [compare the library folder](#compare-a-provider-weight-without-importing-it).
 2. From the matching result, choose **Ask LM Studio**. This requires a private model folder owned by you, with no group or other access, and a single matching GGUF. Offline mode disables Ask.
 3. Enter one question. Choose **Question only** for a general question and type `ASK 127.0.0.1:1234`. To let the model request read-only inspections of your vault, select **Full read-only inventory** and type `INVENTORY 127.0.0.1:1234`. This can share drive and model IDs, sizes, estimates and previews with the service.
-4. Choose **Send question**. Reliquary AI checks the loaded instance before and after each exchange, including retries. If the instance changes, the reply is discarded. Stopping cannot recall data already sent.
+4. Choose **Send question**. Reliquary AI checks the loaded instance before and after each exchange, including retries. If the instance changes, the reply is discarded. Stopping cannot recall data already sent. If the app closes, it discards the pending reply. Reopening the app does not resend your question.
 
 Each question uses a fresh comparison. The app keeps no chat history, grants no permission to apply changes and offers no LM Studio memory controls.
 

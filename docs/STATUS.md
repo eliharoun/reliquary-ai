@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Clarify recovery after provider imports and interrupted requests · 31 December 2026
+
+D898 All 142 combined Node tests passed. Native Mac chat, provider selection and Stop regressions passed. Formatting, policy, English checks, workspace and HTTPS gallery Clippy, schemas and cargo deny passed. Full workspace rerun and live Qwen retest pending.
+
 ## 2.7 • Stop Ollama imports when the desktop closes · 31 December 2026
 
 D897 The original worker kept waiting after gallery EOF. The rebuilt worker passed all three disposable disconnect cases, before staging, during a random probe and after staging. Temporary files were removed and the vault remained intact. Added the fixture to Apple silicon CI when signed Ollama is present. Combined regression run pending.
