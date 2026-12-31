@@ -1125,8 +1125,25 @@ func smoke(_ host: Host) {
       click('dialog .primary')
       await wait(()=>one('.openSaved') || one('dialog .error'),24000)
       if(!one('.openSaved'))throw Error('helper download failed')
+      if(!gemma){
+        const offer=one('.savedProvider')
+        if(!offer?.getClientRects().length||offer.disabled)throw Error('missing provider choice')
+        click('dialog details summary')
+        await wait(()=>one('dialog details pre'))
+        const receipt=JSON.parse(one('dialog details pre').textContent)
+        if(receipt.vault_id!==expectedDrive||receipt.operation_id!==plan.plan_id||!receipt.model_id)
+          throw Error('unexpected download receipt')
+        offer.click()
+        await wait(()=>one('.providerSubmit')||one('dialog .error'),3600)
+        if(!one('.providerSubmit')||one('.providerEngine').value!=='ollama'||
+           one('.providerMode').value!=='copy'||one('.providerTokens').value!==''||
+           one('.tile')?.dataset.id!==receipt.model_id||!one('dialog').textContent.includes(receipt.model_id)||
+           !one('dialog').textContent.includes(expectedDrive)||one('.providerConfirmation,.providerCandidate,.providerLoaded'))
+          throw Error('wrong model or inherited provider selection')
+        offer.click()
+      }
       click('dialog .actions button')
-      await wait(()=>one('.tile'))
+      await wait(()=>one('.tile')&&!one('dialog[open]'))
       click('[data-page=drives]')
       click('.manageDrive')
       click('.helpers')
@@ -1137,7 +1154,9 @@ func smoke(_ host: Host) {
         throw Error('helper file or entry unverified')
       """, arguments: ["expectedDrive": drive.uuidString.lowercased(), "gemma": gemma]
     ) {
-      guard observedOperations.filter({ $0 == "approve" }).count == 1 else { exit(10) }
+      guard observedOperations.filter({ $0 == "approve" }).count == 1,
+            observedOperations.suffix(3).elementsEqual(["approve", "list", "helpers"]), picks == 0
+      else { print(observedOperations); exit(10) }
       try? host.input.fileHandleForWriting.close()
       host.process.waitUntilExit()
       guard host.process.terminationStatus == 0 else { exit(4) }

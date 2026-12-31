@@ -97,7 +97,10 @@ async function reviewPack(models, index) {
       fact(w.receipt, out.operation_id),
       ...entries.map((entry) => el('p', 'workItem', safe(entry.source_url))),
       retained ? warning(retained) : null,
-      raw(w.technical, out), savedRuntimeOffer(drive,p,out,finish), actions(button(w.done, dismiss)))
+      raw(w.technical, out), savedRuntimeOffer(drive,p,out,finish),
+      actions(button(w.done, dismiss),
+        entries.length === 1 ? openSavedButton(drive.id,out.model_id,finish) : null,
+        savedProviderButton(drive,p,out,finish)))
     afterReceipt = finish
   })
   approve.classList.add('approvePack')

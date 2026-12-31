@@ -112,6 +112,52 @@ export function savedRuntimeDrive(d, drives, plan, out) {
     out.operation_id === plan.plan_id
 }
 
+// The plan can identify a single weight, but embedded chat metadata becomes
+// known only after sealing. Never treat missing sidecars as a chat verdict.
+export function savedProviderEligible(d, drives, plan, out) {
+  if (!savedRuntimeDrive(d,drives,plan,out) || plan.input?.action !== 'hub' ||
+      !savedReceiptMatches(out,plan,d.id) || out.model_id === d.id) return false
+  const {input,remote} = plan
+  if (![input.variant,remote.variant].every(v => typeof v === 'string' && v && !['archive','original'].includes(v)) ||
+      typeof input.name !== 'string' || !input.name || typeof input.revision !== 'string' ||
+      !/^[a-f0-9]{40}$/.test(input.revision) || remote.revision !== input.revision ||
+      remote.source_url !== 'https://huggingface.co/'+input.repo+'/tree/'+input.revision ||
+      !Array.isArray(remote.selected) || plan.copy_bytes !== plan.download_bytes ||
+      plan.download_bytes !== (remote.reuse ? 0 : remote.bytes)) return false
+  let total = 0, weights = 0
+  const paths = new Set()
+  for (const file of remote.selected) {
+    if (typeof file?.path !== 'string' || !file.path || paths.has(file.path) ||
+        typeof file.role !== 'string' || !Number.isSafeInteger(file.size) || file.size < 0) return false
+    paths.add(file.path)
+    total += file.size
+    // Match provider_weight's single-file restriction. A projector, adapter
+    // or other model component would require a different provider workflow.
+    if (file.role === 'weights') {
+      if (!file.size || !/\.gguf$/i.test(file.path)) return false
+      weights++
+    } else if (!['tokenizer','config','template','licence','card','index','optional'].includes(file.role)) return false
+  }
+  return weights === 1 && Number.isSafeInteger(total) && total === remote.bytes
+}
+
+// reload() resolves the exact receipt ID through savedModel, including a
+// non-primary duplicate. Check only this copy's evidence, never its siblings'.
+export function savedProviderState(d, drives, plan, out, library, copy) {
+  if (!savedProviderEligible(d,drives,plan,out) || library?.id !== d.id ||
+      copy?.id !== out.model_id || copy.model_id !== copy.id || copy.current_vault !== d.id ||
+      copy.confirmed !== true || (copy.originalName ?? copy.name) !== plan.input.name ||
+      typeof copy.content_id !== 'string' || !/^[0-9a-f]{64}$/.test(copy.content_id) ||
+      copy.total_bytes !== plan.remote.bytes || typeof copy.location !== 'string' || !copy.location ||
+      !Array.isArray(library.models) || library.models.filter(m => m?.location === copy.location).length !== 1)
+    return null
+  const facts = library.evidence?.[copy.id]
+  if (facts?.files !== plan.remote.selected.length || facts.matched !== facts.files ||
+      !['ready','archive','original'].includes(facts.purpose) || typeof facts.incomplete_chat !== 'boolean') return null
+  return facts.purpose === 'ready' && !facts.incomplete_chat && !copy.incomplete_scan &&
+    ['never_checked','recent','stale'].includes(copy.status) ? 'check' : 'inspect'
+}
+
 export function packReviewMatches(p,d,models) {
   const single = models?.length === 1
   const input = p?.input

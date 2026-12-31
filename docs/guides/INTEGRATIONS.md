@@ -30,9 +30,13 @@ Your prompts go to Ollama. Keep sensitive information out of the test.
 
 1. In **Browse**, choose **Qwen 2.5 Instruct** marked **0.5B · Q4_K_M · GGUF**. The card opens the tested revision from Qwen.
 2. Check that `qwen2.5-0.5b-instruct-q4_k_m.gguf` is selected and choose **Review download**. The tested revision was `9217f5db79a29953eb74d5343926648285ec7e67`. The weights, license and model card total about 491 MB. Check the peak space requirement before approving. [Pin the revision from the CLI](SOURCES.md#select-files-and-pin-a-revision) if the current revision differs.
-3. Open the saved model and choose **Check files**. After **Files matched**, choose **Check offline chat readiness**, enter `512` for the context and select **Check this model**. If the vault has no runtime approved for chat, select **Check Ollama or LM Studio** under **Use a local app**. The context carries over. Choose **Estimate space** to [import a separate copy into Ollama](#import-into-local-ollama). Keep the tag on the receipt. The provider copy uses additional disk space.
+3. On the download receipt, choose **Check Ollama or LM Studio**. Select **Ollama**, leave **Copy to this Mac** selected, enter `512` for the context and choose **Estimate space**. Follow the steps to [import a separate copy into Ollama](#import-into-local-ollama). Keep the tag on the import receipt. The provider copy uses additional disk space.
 4. Choose **Manage Ollama memory**, check that the tag matches and [load the model](#load-or-unload-an-ollama-import) with a context of `512`. Then select **Chat with Ollama** and review the address before starting chat.
 5. Ask “What is the capital of France? Reply with just the city name.” The test returned Paris. When finished, choose **End chat and manage memory**, then **Unload from memory**. Unloading leaves both files on disk.
+
+Already closed the receipt? Open the copy in **My models** and choose
+**Check files**. After **Files matched**, choose **Check Ollama or LM Studio**.
+Opening this form does not select a provider folder or contact a service.
 
 You can also use **SmolLM2 · 135M · Q8_0 · GGUF** from bartowski.
 Select `SmolLM2-135M-Instruct-Q8_0.gguf` and follow steps 3–5 with

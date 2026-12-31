@@ -759,6 +759,7 @@
   "fileCount": "Selected files",
   "matchCount": "Matching models",
   "openSaved": "Open saved model",
+  "savedProviderUnavailable": "This copy needs a file check or lacks the information needed for chat. You can still inspect the saved files. No app was contacted.",
   "savedOk": "Saved to {drive}",
   "savedRuntimeTitle": "Optional runtime for offline use",
   "savedRuntimeHint": "Your save is complete. Check runtimes on {drive} offline or review the extra space needed to store one. Installation requires separate approval. A runtime alone doesn’t guarantee model compatibility.",

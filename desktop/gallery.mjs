@@ -782,8 +782,8 @@ async function reload(drive, next = page, openModel, expectedContent, onReady) {
   if (onReady) return onReady()
   dismiss()
 }
-function receiptNext(title, style, finish, next) {
-  const open = primary(title, () => {
+function receiptNext(title, style, finish, next, control = primary) {
+  const open = control(title, () => {
     if (busy || reviewing || !open.isConnected || !dialog.open || afterReceipt !== finish) return
     afterReceipt = null
     query = ''
@@ -807,6 +807,20 @@ function savedRuntimeOffer(d, plan, out, finish) {
 }
 function openSavedButton(drive, model, finish, content) {
   return receiptNext(w.openSaved, 'openSaved', finish, () => reload(drive, 'models', model, content))
+}
+function savedProviderButton(drive, plan, out, finish) {
+  if (!savedProviderEligible(drive,drives,plan,out)) return null
+  return receiptNext(w.providerCheck, 'savedProvider', finish, () =>
+    reload(drive.id, 'models', out.model_id, undefined, copy => {
+      const state = savedProviderState(active,drives,plan,out,collection,copy)
+      if (!state) return problem('PLAN_CHANGED')
+      if (state === 'check') return providerForm(copy)
+      const check = primary(w.inspect, () => {
+        if (!busy && !reviewing && check.isConnected && dialog.open) return inspect(copy)
+      })
+      check.classList.add('inspectSaved')
+      sheet(w.providerCheck, modelInfo(copy), warning(w.savedProviderUnavailable), actions(close(), check))
+    }), button)
 }
 const driveInfo = (d) => [label(d), d.id, safe(d.path)].join(' · ')
 const modelInfo = (m) =>
@@ -1469,6 +1483,7 @@ async function plan(op, fields, m, d, donors, edit, folder, helper, listedFiles)
       op === 'register' ? el('p', 'muted', w.registerRecordsHint) : null,
       saving ? savedRuntimeOffer(saveDrive, p, out, finish) : null,
       actions(button(w.done, dismiss), saving ? openSavedButton(target, out.model_id, finish) : null,
+        saving ? savedProviderButton(saveDrive, p, out, finish) : null,
         op === 'register' ? receiptNext(w.verifyRecords, 'registeredRecords', finish, () =>
           reload(target, 'models', undefined, undefined, verifyRecords)) : null,
         op === 'create' ? receiptKits(out.vault_id, p.destination)

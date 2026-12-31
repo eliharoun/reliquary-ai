@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { folderSaveMatches, inventory, search, notice, safe, savedReceiptMatches, savedModel,
-  savedRuntimeDrive, packReviewMatches, packReceiptMatches } from '../desktop/library.mjs'
+  savedRuntimeDrive, packReviewMatches, packReceiptMatches, savedProviderEligible,
+  savedProviderState } from '../desktop/library.mjs'
 import { inspectAllScope, inspectAllResults, inspectAllCurrent, backupSummary } from '../desktop/library.mjs'
 import { adoptionMatches, adoptionReceiptMatches } from '../desktop/library.mjs'
 import { validRecordReport, recordDrive } from '../desktop/library.mjs'
@@ -783,6 +784,64 @@ test('single-model receipts bind the reviewed operation and drive, including res
   assert.ok(!savedReceiptMatches(resumed,{...hub,input:{action:'hub',use_hf_token:true}},drive))
   assert.ok(!savedReceiptMatches(out,{...web,input:{action:'web',alternative:{}}},drive))
   assert.ok(!savedReceiptMatches(null,null,null))
+})
+
+test('single GGUF receipts open only their confirmed ready copy on the fresh destination', () => {
+  const drive={id:evidenceVault,path:'/vault',free:1024,trashed:false,purging:false}
+  const id=evidencePin.model, other=id.replace('5678','9999'), content_id=evidenceDigest
+  const revision='1'.repeat(40), repo='test/sample', name='sample'
+  const weight={path:'q4.gguf',role:'weights',algorithm:'sha256',hash:'a'.repeat(64),size:900}
+  const card={path:'README.md',role:'card',algorithm:'git-blob-sha1',hash:'b'.repeat(40),size:100}
+  const remote={revision,source_url:'https://huggingface.co/'+repo+'/tree/'+revision,
+    variant:'gguf',selected:[weight,card],bytes:1000,missing:['template'],licence_review:{summary:'ok'}}
+  const plan={version:1,caller:'desktop',effect:'costly',vault_id:drive.id,destination:drive.path,
+    plan_id:id.replace('5678','abcd'),plan_hash:'f'.repeat(64),network:true,offline:false,
+    disclosure:false,execution:false,trust_change:false,permanent:false,copy_bytes:1000,download_bytes:1000,
+    input:{action:'hub',name,repo,revision,variant:weight.path},remote}
+  const out={vault_id:drive.id,model_id:id,operation_id:plan.plan_id,reused_bytes:240}
+  const eligible=(p=plan,r=out)=>savedProviderEligible(drive,[drive],p,r)
+  assert.ok(eligible())
+  for(const change of [{variant:'archive'},{variant:'original'},{bytes:900},
+    {selected:[card]},{selected:[weight,{...card,role:'weights'}]},
+    {selected:[{...weight,path:'weights.safetensors'},card]},{revision:'2'.repeat(40)}])
+    assert.ok(!eligible({...plan,remote:{...remote,...change}}))
+  assert.ok(!eligible({...plan,input:{...plan.input,variant:'archive'}}))
+  for(const role of ['projector','helper','adapter','base','ambiguous','unknown'])
+    assert.ok(!eligible({...plan,remote:{...remote,selected:[weight,{...card,role}]}}))
+  assert.ok(!eligible(plan,{...out,model_ids:[id,other]}))
+  assert.ok(!eligible(plan,{...out,operation_id:other}))
+  const files=remote.selected.map(f=>({path:f.path,size:f.size,sha256:f.algorithm==='sha256'?f.hash:content_id}))
+  const pack={...plan,input:{...plan.input,expected:files,variant:'gguf'},copy_bytes:0,download_bytes:0,
+    remote:{...remote,reuse:{model_id:id}}}
+  const reused={...out,reused_bytes:1000}
+  assert.ok(packReceiptMatches(reused,pack,drive,[{source:'huggingface',repo,variant:'gguf',revision,files}]))
+  assert.ok(eligible(pack,reused))
+  assert.ok(!eligible(pack,{...reused,model_id:other}))
+  const copy={id,name:'custom',originalName:name,location:'sample/111111111111-gguf',content_id,
+    total_bytes:1000,confirmed:true}
+  const older={...copy,id:other,location:'sample/older'}
+  const group={current_vault:drive.id,content_id,current_models:[
+    {model_id:other,status:'changed'},{model_id:id,status:'never_checked'}]}
+  const ready={purpose:'ready',incomplete_chat:false,files:2,matched:2}
+  const library={id:drive.id,models:[older,copy],groups:[group],evidence:{[id]:ready,[other]:ready}}
+  function state(l=library,d=drive,p=plan,r=out){
+    return savedProviderState(d,[d],p,r,l,savedModel(inventory(l),id))
+  }
+  assert.equal(state(),'check')
+  assert.equal(state(library,drive,pack,reused),'check')
+  assert.equal(state({...library,models:[older]}),null)
+  assert.equal(state({...library,models:[older,copy,copy]}),null)
+  assert.equal(state({...library,id:other}),null)
+  for(const change of [{path:'/elsewhere'},{free:null},{trashed:true}])
+    assert.equal(state(library,{...drive,...change}),null)
+  for(const change of [{confirmed:false},{originalName:'another'},{content_id:'wrong'},
+    {total_bytes:900},{location:older.location}])
+    assert.equal(state({...library,models:[older,{...copy,...change}]}),null)
+  for(const change of [{purpose:'archive'},{incomplete_chat:true}])
+    assert.equal(state({...library,evidence:{[id]:{...ready,...change}}}),'inspect')
+  for(const facts of [null,{...ready,files:3},{...ready,matched:1},{...ready,incomplete_chat:null}])
+    assert.equal(state({...library,evidence:{[id]:facts}}),null)
+  assert.equal(state({...library,groups:[{...group,current_models:[{model_id:id,status:'changed'}]}]}),'inspect')
 })
 
 test('a saved model must still exist exactly once, even when a different copy heads its group', () => {

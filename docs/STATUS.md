@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Open local provider checks directly from single GGUF download receipts · 31 December 2026
+
+D883 139 JavaScript tests passed, including duplicate copies and individual pack reuse. A fresh 1280835840 byte Qwen3.5 2B trial verified the native download receipt shortcut with only list before returning to helper inventory, the offline saved copy and independent hash. A separate native flow imported the same weights into isolated signed Ollama. Verified gallery and CLI answers, scoped inventory, two native chats, explicit unload, unchanged files and no history. No bundled runtime or default helper qualification. ARM64 workspace tests passed on 0703012c.
+
 ## 2.6 • Retire abandoned owner sockets during startup and buffered reply delivery · 31 December 2026
 
 D882 Both retained-descriptor regressions failed before the fix. All ten private vault chat tests and three diagnostic relay tests passed with HTTPS enabled. Combined checks under D881. Native Linux runs still pending.
