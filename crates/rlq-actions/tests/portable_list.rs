@@ -492,6 +492,43 @@ mod transactions {
         Ok(())
     }
 
+    fn write_engine_recovery(dir: &std::path::Path, sorted_names: &[&str]) -> TestResult {
+        use rlq_repair::Error::Invalid;
+        use std::io::{Cursor, Read};
+
+        let mut sums = String::new();
+        let mut files = Vec::new();
+        let mut lengths = Vec::new();
+        for name in sorted_names {
+            let bytes = fs::read(dir.join(name))?;
+            let hash = rlq_vault::records::digest(&bytes);
+            sums.push_str(&format!("{hash}  {name}\n"));
+            lengths.push(bytes.len() as u64);
+            files.push(bytes);
+        }
+        let mut index = Vec::new();
+        let mut recovery = Vec::new();
+        rlq_repair::encode(
+            &lengths,
+            |i, offset, buf| {
+                let start = usize::try_from(offset).map_err(|_| Invalid)?;
+                let mut data = files.get(i).and_then(|f| f.get(start..)).ok_or(Invalid)?;
+                data.read_exact(buf)?;
+                Ok(())
+            },
+            &mut recovery,
+            &mut index,
+            &mut Cursor::new(Vec::new()),
+        )?;
+        let repair = dir.join("repair");
+        fs::create_dir(&repair)?;
+        fs::write(dir.join("SHA256SUMS"), sums)?;
+        fs::write(repair.join("index.bin"), &index)?;
+        fs::write(repair.join("index.copy.bin"), &index)?;
+        fs::write(repair.join("recovery.bin"), recovery)?;
+        Ok(())
+    }
+
     #[test]
     fn portable_engines_requires_one_signed_commit_for_source_and_target() -> TestResult {
         use rlq_actions::portable_verified_engines;
@@ -550,6 +587,42 @@ mod transactions {
             result.pointer("/engine_versions/0/inventories/0/static_dependencies"),
             Some(&json!("unresolved"))
         );
+        let mut expected = result;
+        let source_flag = "/engine_versions/0/source/recovery_verified";
+        let target_flag = "/engine_versions/0/inventories/0/recovery_verified";
+        assert_eq!(expected.pointer(target_flag), Some(&json!(false)));
+        write_engine_recovery(&version, &["source.tar.gz"])?;
+        *expected.pointer_mut(source_flag).ok_or("source recovery")? = json!(true);
+        assert_eq!(verify(), Ok(expected.clone()));
+        write_engine_recovery(
+            &target,
+            &["payload/LICENSE", "payload/bin/llama-server.exe"],
+        )?;
+        *expected.pointer_mut(target_flag).ok_or("target recovery")? = json!(true);
+        assert_eq!(verify(), Ok(expected.clone()));
+        for dir in [&version, &target] {
+            for member in [
+                "SHA256SUMS",
+                "repair/index.bin",
+                "repair/index.copy.bin",
+                "repair/recovery.bin",
+            ] {
+                let path = dir.join(member);
+                let original = fs::read(&path)?;
+                fs::remove_file(&path)?;
+                assert_eq!(verify(), Err(Fault::Damage));
+                let mut corrupted = original.clone();
+                *corrupted.last_mut().ok_or("empty recovery artifact")? ^= 1;
+                fs::write(&path, corrupted)?;
+                assert_eq!(verify(), Err(Fault::Damage));
+                fs::write(&path, original)?;
+            }
+            let extra = dir.join("repair/unexpected");
+            fs::write(&extra, b"inert")?;
+            assert_eq!(verify(), Err(Fault::Damage));
+            fs::remove_file(extra)?;
+            assert_eq!(verify(), Ok(expected.clone()));
+        }
         fs::write(version.join("source.tar.gz"), vec![0; archive.len()])?;
         assert_eq!(verify(), Err(Fault::Damage));
         assert!(!root.join(".reliquary/lock").exists());

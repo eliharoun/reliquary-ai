@@ -1,5 +1,5 @@
-//! Read-only runtime integrity checks. Matching a supplied inventory key
-//! confers no execution authority and does not validate recovery or linkage.
+//! Read-only runtime integrity checks. Recovery is checked independently
+//! for each signed set. Neither this nor static imports authorize execution.
 use super::{Fault, Result, evidence_error, export_path};
 use rlq_engine::archive::{
     PortableError, PortableInspectionError, inspect_portable_engine, verify_portable_source,
@@ -51,10 +51,13 @@ pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
             let checked = verify_portable_source(&version, key, &raw, &sig, archive)
                 .map_err(inventory_error)?;
             let (bytes, digest) = checked.files.get("source.tar.gz").ok_or(Fault::Damage)?;
+            let recovery = reader
+                .recovery(&version, None, &checked.files)
+                .map_err(package_error)?;
             source = Some(json!({
                 "manifest_sha256":checked.manifest_sha256,"commit":checked.commit,
                 "asset_bytes":bytes, "asset_sha256":digest,
-                "publisher_digest":checked.publisher_digest, "execution":false,"recovery_verified":false
+                "publisher_digest":checked.publisher_digest, "execution":false,"recovery_verified":recovery
             }));
             commit = Some(checked.commit);
         }
@@ -74,11 +77,14 @@ pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
             {
                 return Err(Fault::Damage);
             }
+            let recovery = reader
+                .recovery(&version, Some(target), &checked.files)
+                .map_err(package_error)?;
             inventories.push(json!({
                 "target":target, "manifest_sha256":checked.manifest_sha256,
                 "static_dependencies":dependencies,
                 "commit":checked.commit, "files":checked.files.len(),
-                "publisher_digest":checked.publisher_digest, "execution":false,"recovery_verified":false
+                "publisher_digest":checked.publisher_digest, "execution":false,"recovery_verified":recovery
             }));
             commit = Some(checked.commit);
         }

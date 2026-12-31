@@ -843,8 +843,15 @@ After hashing each target file, inspect declared dependencies on the same
 held file and recheck its identity. Use the same PE, ELF and Mach-O parsers
 as the installed inventory. Report `static_dependencies` separately for each
 target. A match covers declared references only. Unresolved or unsupported
-imports cannot establish readiness. Neither recovery data nor cache trust
-is checked here.
+imports cannot establish readiness. Cache trust is outside this check.
+
+For each source and target, report `recovery_verified` independently.
+When both `SHA256SUMS` and the repair directory are absent, report false.
+When present, derive the expected checksums and repair hashes again
+from the signed bytes in canonical file order. Validate both copies of
+the index and the recovery stream. Reject partial, inconsistent or
+changed evidence for the entire listing. Check the snapshot again before
+returning. No repair, receipt import or cache creation is performed.
 The reader caps a single verification at 65,536 payload entries across
 all versions, counting both files and directories. Above this limit it
 stops without returning partial results.

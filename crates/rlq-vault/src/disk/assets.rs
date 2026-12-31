@@ -1,6 +1,7 @@
 //! Frozen repair geometry for an independently authenticated payload.
 //! Never derive authority from co-located checksums or parity.
 use super::*;
+use crate::asset_seal;
 mod receipt;
 mod repair;
 pub use repair::AssetCheck;
@@ -29,26 +30,7 @@ impl Assets {
         )
     }
     fn build(files: BTreeMap<String, (u64, String)>, source: bool) -> Result<Self> {
-        let prefix = if source { "" } else { "payload/" };
-        ensure(
-            !files.is_empty()
-                && files.len() <= 4096
-                && crate::paths::distinct(files.keys().map(String::as_str)),
-        )?;
-        let mut sums = String::new();
-        let mut sizes = Vec::new();
-        for (path, (size, hash)) in &files {
-            ensure(
-                crate::paths::valid(path)
-                    && path.len() <= 512
-                    && *size > 0
-                    && hash.len() == 64
-                    && hash.bytes().all(|v| matches!(v,b'0'..=b'9'|b'a'..=b'f')),
-            )?;
-            sums.push_str(&format!("{hash}  {prefix}{path}\n"));
-            sizes.push(*size);
-        }
-        let layout = Layout::new(&sizes).map_err(|_| BAD)?;
+        let (layout, sums) = asset_seal::prepare(&files, source)?;
         Ok(Self {
             files,
             source,
@@ -70,24 +52,20 @@ impl Assets {
     /// Regenerate trusted expectations from the signed inputs without
     /// writing to the vault. Only the recovery shard hashes are buffered.
     pub fn recheck(self, root: &Directory) -> Result<AssetProof> {
-        let n = self.layout.recovery_bytes() / rlq_repair::BLOCK as u64;
-        let bytes = n.checked_mul(32).filter(|v| *v <= 16 << 20).ok_or(BAD)?;
-        let mut hashes = Vec::new();
-        hashes
-            .try_reserve_exact(usize::try_from(bytes).map_err(|_| BAD)?)
-            .map_err(|_| BAD)?;
         let payload = if self.source {
             None
         } else {
             Some(root.child("payload")?)
         };
         let snapshot = self.snapshot(payload.as_ref().unwrap_or(root))?;
-        let proof = self.encode(
-            snapshot,
-            &mut io::sink(),
-            &mut io::sink(),
-            &mut io::Cursor::new(hashes),
-        )?;
+        let (sums, seal) =
+            asset_seal::regenerate(&self.files, self.source, |name, offset, out| {
+                snapshot
+                    .read_exact(name, offset, out)
+                    .map_err(Failure::from)
+            })?;
+        ensure(snapshot.files == Self::inventory(snapshot.dir, self.source)?)?;
+        let proof = AssetProof { sums, seal };
         proof.verify(root)?;
         Ok(proof)
     }
@@ -125,30 +103,17 @@ impl Assets {
         index: &mut impl io::Write,
         spool: &mut (impl io::Write + io::Read + io::Seek),
     ) -> Result<AssetProof> {
-        let entries = self.files.iter().collect::<Vec<_>>();
-        let lengths = entries.iter().map(|(_, (n, _))| *n).collect::<Vec<_>>();
-        let mut sha = Sha256::new();
-        let seal = rlq_repair::encode(
-            &lengths,
-            |i, offset, out| {
-                use rlq_repair::Error;
-                let (path, (size, hash)) = entries.get(i).ok_or(Error::Invalid)?;
+        let seal = asset_seal::encode(
+            &self.files,
+            |path, offset, out| {
                 snapshot
                     .read_exact(path, offset, out)
-                    .map_err(scan::decoder_error)?;
-                sha.update(&*out);
-                if offset.checked_add(out.len() as u64) == Some(*size)
-                    && hex_digest(sha.finalize_reset().into()) != *hash
-                {
-                    return Err(Error::Invalid);
-                }
-                Ok(())
+                    .map_err(Failure::from)
             },
             recovery,
             index,
             spool,
-        )
-        .map_err(scan::Error::from)?;
+        )?;
         let after = Self::inventory(snapshot.dir, self.source)?;
         ensure(snapshot.files == after)?;
         Ok(AssetProof {

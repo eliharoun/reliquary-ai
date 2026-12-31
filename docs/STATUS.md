@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Verify Windows runtime recovery files against signed payloads · 30 December 2026
+
+D829 An early build preceded the new recovery module. Final host workspace passed 801 with 74 ignored, including signed source and target recovery, altered checksums, missing and changed indexes, parity and late file replacement. Runtime inventory, engine installation matrix and conversion kit passed. Formatting, policy, language, schema, native and Windows cross-Clippy, deny and diff passed. Windows CI passed D828. Native D829 verification and gates remain pending.
+
 ## 2.1 • Inspect signed runtime dependencies offline on Windows · 30 December 2026
 
 D828 The initial CLI regression failed on missing dependency reporting. Narrowed the graph interface to held files after a visibility error. All five snapshot and ten portable action tests passed. Mac-hosted signed Mach-O, ELF and PE inventory and cache suites passed including 136 invalid ELF and PE layouts. Full locked workspace passed 798 with 74 ignored. Native and Windows cross-Clippy, policy, language, formatting, schema, deny and diff passed. Native Windows and recovery verification remain pending.

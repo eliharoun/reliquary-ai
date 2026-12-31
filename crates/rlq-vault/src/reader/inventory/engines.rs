@@ -6,6 +6,7 @@ use crate::fsx::windows_read::{Id, checked_digest};
 #[cfg(unix)]
 use crate::{disk::checked_digest, fsx::Object as Id};
 use std::path::Path;
+mod recovery;
 
 type Folders = BTreeMap<String, (Vec<String>, bool)>;
 type Members = Vec<(String, bool, Id)>;
@@ -24,7 +25,7 @@ fn directory(parent: &Directory, members: &[(String, bool, Id)], name: &str) -> 
     Ok(dir)
 }
 
-// Bind the exact directory entries (including opaque repair directories)
+// Bind the exact directory entries (including repair directory identities)
 // and the stamps of regular files. Never trust case-insensitive lookup.
 #[derive(PartialEq, Eq)]
 struct Layer {
@@ -63,7 +64,18 @@ impl Layer {
 
 struct Target {
     layer: Layer,
-    payload: Option<blake3::Hash>,
+    payload: Option<CheckedPayload>,
+}
+
+struct CheckedPayload {
+    tree: blake3::Hash,
+    inventory: blake3::Hash,
+}
+
+fn inventory_hash(files: &Expected) -> Result<blake3::Hash> {
+    let mut hash = blake3::Hasher::new();
+    serde_json::to_writer(&mut hash, files).map_err(|_| BAD)?;
+    Ok(hash.finalize())
 }
 
 struct Inspection<'a> {
@@ -81,6 +93,7 @@ pub struct EngineSnapshot {
     releases: BTreeMap<String, Layer>,
     folders: Folders,
     targets: BTreeMap<(String, String), Target>,
+    repairs: BTreeMap<(String, Option<String>), Layer>,
     remaining: usize,
 }
 
@@ -133,6 +146,7 @@ impl EngineSnapshot {
             releases,
             folders,
             targets: BTreeMap::new(),
+            repairs: BTreeMap::new(),
             remaining: MAX_ENTRIES,
         })
     }
@@ -225,7 +239,10 @@ impl EngineSnapshot {
             .ok_or(BAD)?;
         ensure(record.payload.is_none() && Layer::capture(&dir, 5)? == record.layer)?;
         let inspection = Inspection { files, inspect };
-        record.payload = Some(record.scan(&dir, Some(inspection), &mut self.remaining)?);
+        record.payload = Some(CheckedPayload {
+            tree: record.scan(&dir, Some(inspection), &mut self.remaining)?,
+            inventory: inventory_hash(files)?,
+        });
         Ok(())
     }
 
@@ -233,11 +250,12 @@ impl EngineSnapshot {
         let mut remaining = MAX_ENTRIES;
         for ((version, name), record) in &self.targets {
             let dir = self.target(version, name)?;
-            if let Some(hash) = record.payload {
-                ensure(record.scan(&dir, None, &mut remaining)? == hash)?;
+            if let Some(checked) = &record.payload {
+                ensure(record.scan(&dir, None, &mut remaining)? == checked.tree)?;
             }
             ensure(record.layer == Layer::capture(&dir, 5)?)?;
         }
+        self.verify_repairs()?;
         for (version, layer) in &self.releases {
             let (dir, _) = self.release(version)?;
             ensure(*layer == Layer::capture(&dir, 64)?)?;
@@ -480,6 +498,95 @@ mod tests {
             let changed = inspect(&mut |_, _| assert!(fs::write(&server, b"changed").is_ok()));
             assert!(changed.is_err());
             assert_eq!(fs::read(server)?, b"changed");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn portable_engine_recovery_rechecks_artifacts_after_other_reads() -> Result<()> {
+        trial(|drive, root| {
+            let release = root.join("v1.0.0");
+            let name = "windows-x64-cpu";
+            let package = release.join(name);
+            fs::create_dir_all(package.join("payload"))?;
+            let data = b"inert";
+            let digest = records::digest(data);
+            fs::write(package.join("payload/server.exe"), data)?;
+            fs::write(release.join("source.tar.gz"), data)?;
+            for (dir, record) in [(&package, "engine.json"), (&release, "source.json")] {
+                fs::write(dir.join(record), b"raw")?;
+                fs::write(dir.join(format!("{record}.sig")), b"sig")?;
+            }
+            let mut recovery = Vec::new();
+            let mut index = Vec::new();
+            rlq_repair::encode(
+                &[data.len() as u64],
+                |_, _, out| {
+                    out.copy_from_slice(data);
+                    Ok(())
+                },
+                &mut recovery,
+                &mut index,
+                &mut io::Cursor::new(Vec::new()),
+            )
+            .map_err(scan::Error::from)?;
+            for (dir, selection, path, prefix) in [
+                (&package, Some(name), "server.exe", "payload/"),
+                (&release, None, "source.tar.gz", ""),
+            ] {
+                let files =
+                    Expected::from([(path.to_owned(), (data.len() as u64, digest.clone()))]);
+                let check = || {
+                    let mut view = EngineSnapshot::open(drive, version, target)?;
+                    view.manifest("v1.0.0", selection)?;
+                    if let Some(id) = selection {
+                        view.payload("v1.0.0", id, &files)?;
+                    } else {
+                        view.source("v1.0.0")?;
+                    }
+                    let present = view.recovery("v1.0.0", selection, &files)?;
+                    view.verify()?;
+                    Ok::<_, Failure>((view, present))
+                };
+                assert!(!check()?.1);
+                let sums = dir.join("SHA256SUMS");
+                fs::write(&sums, format!("{digest}  {prefix}{path}\n"))?;
+                assert!(check().is_err());
+                let repair = dir.join("repair");
+                fs::create_dir(&repair)?;
+                let artifacts = [
+                    sums,
+                    repair.join("index.bin"),
+                    repair.join("index.copy.bin"),
+                    repair.join("recovery.bin"),
+                ];
+                fs::write(repair.join("index.bin"), &index)?;
+                fs::write(repair.join("recovery.bin"), &recovery)?;
+                assert!(check().is_err());
+                fs::write(repair.join("index.copy.bin"), &index)?;
+                let displaced = drive.join("old");
+                for artifact in artifacts {
+                    let (view, present) = check()?;
+                    assert!(present);
+                    fs::rename(&artifact, &displaced)?;
+                    fs::copy(&displaced, &artifact)?;
+                    assert!(view.verify().is_err());
+                    let mut bytes = fs::read(&artifact)?;
+                    *bytes.last_mut().ok_or(BAD)? ^= 1;
+                    fs::write(&artifact, bytes)?;
+                    assert!(check().is_err());
+                    fs::rename(&displaced, &artifact)?;
+                }
+                let (view, _) = check()?;
+                fs::rename(&repair, &displaced)?;
+                fs::create_dir(&repair)?;
+                for item in fs::read_dir(&displaced)? {
+                    let item = item?;
+                    fs::rename(item.path(), repair.join(item.file_name()))?;
+                }
+                fs::remove_dir(displaced)?;
+                assert!(view.verify().is_err() && check()?.1);
+            }
             Ok(())
         })
     }

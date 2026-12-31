@@ -2757,6 +2757,15 @@ fn text(data: &Value) -> String {
         let metadata = data.get("metadata_only") == Some(&Value::Bool(true));
         let signed_portable = data.get("metadata_only") == Some(&Value::Bool(false))
             && data.get("execution") == Some(&Value::Bool(false));
+        let recovery = |record: &Value| {
+            t(
+                match record.get("recovery_verified").and_then(Value::as_bool) {
+                    Some(true) => "engine-recovery-checked",
+                    Some(false) => "engine-recovery-absent",
+                    None => "engine-recovery-unknown",
+                },
+            )
+        };
         if signed_portable {
             out.push_str(&format!("\n{}", t("engine-offline-boundary")));
         }
@@ -2778,8 +2787,12 @@ fn text(data: &Value) -> String {
                 }
                 continue;
             }
-            if signed_portable && row.get("source").is_some_and(Value::is_object) {
-                out.push_str(&format!("\n{}", t("engine-offline-source")));
+            if signed_portable && let Some(source) = row.get("source").filter(|v| v.is_object()) {
+                out.push_str(&format!(
+                    "\n{}\n{}",
+                    t("engine-offline-source"),
+                    recovery(source)
+                ));
             }
             if row.get("source_commit_matched") == Some(&Value::Bool(true)) {
                 out.push_str(&format!("\n{}", t("engine-source-matched")));
@@ -2789,6 +2802,7 @@ fn text(data: &Value) -> String {
                     if let Some(target) = item.get("target").and_then(Value::as_str) {
                         out.push_str(&format!("\n{}  {}", safe(target), t("engines-payload")));
                         if signed_portable {
+                            out.push_str(&format!("\n{}", recovery(item)));
                             if let Some(digest) =
                                 item.get("manifest_sha256").and_then(Value::as_str)
                             {
@@ -3180,9 +3194,9 @@ fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
     }
     assert!(!plain.contains(&t("engines-payload")));
     let signed = json!({"metadata_only":false,"execution":false,"engine_versions":[{
-        "version":"v1.2.3","source":{"execution":false},"inventories":[{
+        "version":"v1.2.3","source":{"execution":false,"recovery_verified":true},"inventories":[{
             "target":"windows-x64-cpu","manifest_sha256":"a".repeat(64),"execution":false,
-            "static_dependencies":"unresolved"
+            "static_dependencies":"unresolved","recovery_verified":false
         }]
     }]});
     let checked = output(&success("engines.list", signed, &[]), false, false);
@@ -3196,6 +3210,16 @@ fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
         assert!(checked.contains(&t(label)));
     }
     assert!(checked.contains(&"a".repeat(64)));
+    assert!(checked.contains(&format!(
+        "{}\n{}",
+        t("engine-offline-source"),
+        t("engine-recovery-checked")
+    )));
+    assert!(checked.contains(&format!(
+        "{}\n{}",
+        t("engines-payload"),
+        t("engine-recovery-absent")
+    )));
     for label in [
         "engine-folder-only",
         "engine-imports-match",
@@ -3208,13 +3232,24 @@ fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
         ("unsupported", "engine-imports-unsupported"),
     ] {
         let details = json!({"metadata_only":false,"execution":false,"engine_versions":[{
-            "version":"v1.2.3","inventories":[{
-                "target":"windows-x64-cpu","static_dependencies":status,"execution":false
+            "version":"v1.2.3","source":{"execution":false,"recovery_verified":false},"inventories":[{
+                "target":"windows-x64-cpu","static_dependencies":status,"execution":false,
+                "recovery_verified":true
             }]
         }]});
         let result = output(&success("engines.list", details, &[]), false, false);
         assert!(result.contains(&t(label)));
         assert!(result.contains(&t("engine-offline-boundary")));
+        assert!(result.contains(&format!(
+            "{}\n{}",
+            t("engine-offline-source"),
+            t("engine-recovery-absent")
+        )));
+        assert!(result.contains(&format!(
+            "{}\n{}",
+            t("engines-payload"),
+            t("engine-recovery-checked")
+        )));
         assert!(!result.contains(&t("engine-imports-unresolved")));
     }
     Ok(())

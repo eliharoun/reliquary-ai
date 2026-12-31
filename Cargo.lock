@@ -1901,6 +1901,7 @@ dependencies = [
  "rlq-engine",
  "rlq-fit",
  "rlq-model",
+ "rlq-repair",
  "rlq-source",
  "rlq-vault",
  "schemars",

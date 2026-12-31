@@ -81,7 +81,15 @@ archive offline. It also compares the libraries each program declares with
 the signed files and recognised system libraries. If a reference cannot be
 resolved, keep the package offline and obtain a complete copy from the
 publisher. A match cannot tell you which libraries the system will load.
-This command does not check recovery data, run files or look for updates.
+No runtime files are executed and no update check is made.
+
+Read the recovery result separately for the source archive and each target.
+**Recovery data is absent** means the signed files matched, but this copy
+has no repair files for that set. Keep another verified copy. When recovery
+files are present, the check regenerates the expected values from the signed
+files in memory and checks both indexes, the checksums and the recovery
+blocks. Incomplete or damaged recovery files stop the check. Nothing is
+written to the drive.
 
 In a bundle you have independently verified, **Start on Windows.cmd**
 runs the same inspection without `--dry-run`. It reports that chat is

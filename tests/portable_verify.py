@@ -108,7 +108,9 @@ def windows_engines(root, build, env, snapshot):
             if plain:
                 if signed:
                     assert b"Payload matches the inventory signed by the supplied key." in proc.stdout
-                    assert b"Recovery data was not checked. No execution is authorized." in proc.stdout
+                    assert b"No execution is authorized." in proc.stdout
+                    sets = sum(len(row["inventories"]) + int(row["source_present"]) for row in verified_rows)
+                    assert proc.stdout.count(b"Recovery data is absent.") == sets
                     assert (b"The program or its declared dependencies could not be verified for this target. "
                             b"Do not run it.") in proc.stdout
                     assert b"Folder names only" not in proc.stdout
@@ -224,6 +226,21 @@ def windows_engines(root, build, env, snapshot):
     verified_rows = [dict(rows[0], inventories=[windows], source=source)]
     listing(*flags)
     listing(*flags, plain=True)
+    for directory in (release, target):
+        repair = directory / "repair"
+        sums = directory / "SHA256SUMS"
+        repair.mkdir()
+        listing(*flags, code=6)
+        sums.write_bytes(b"private_invalid")
+        for name in ("index.bin", "index.copy.bin", "recovery.bin"):
+            (repair / name).write_bytes(b"private_invalid")
+        listing(*flags, code=6)
+        for name in ("index.bin", "index.copy.bin", "recovery.bin"):
+            (repair / name).unlink()
+        repair.rmdir()
+        listing(*flags, code=6)
+        sums.unlink()
+    listing(*flags)
     archive.write_bytes(bytes(source["asset_bytes"]))
     listing(*flags, code=6)
     listing()
