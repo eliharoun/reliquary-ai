@@ -1398,7 +1398,7 @@ cargo test --offline --locked -p rlq-engine --lib \
 
 Require **one passed test**. A zero-test run on another architecture provides no evidence. The test verifies the pinned digest during staging and checks that the private file stays at mode 0600. It exercises both server and image-set checks with the expected team and an unrelated team and checks cleanup. Require a separate comparison under the same sandbox. The expected team must exit 0 and the unrelated team must exit 3 with a requirement failure. A timeout, missing exit code, generic permission denial or integrity error cannot establish a publisher mismatch.
 
-An integrity control failure means the offline verifier could not confirm the signed control even before a team match could establish publisher identity. A missing or different local build also blocks the trial at setup. Keep launch disabled in either case. A successful check outside the sandbox cannot substitute for this result. On failure the test runs six additional observations against the same staged file under the same sandbox. It reports only the phase, exit code and a fixed category from up to 4 KiB of diagnostics per invocation. These observations cannot authorise launch. The Apple silicon trial on 30 December 2026 reported the following results.
+An integrity control failure means the offline verifier could not confirm the signed control even before a team match could establish publisher identity. A missing or different local build also blocks the trial at setup. Keep launch disabled in either case. A successful check outside the sandbox cannot substitute for this result. On failure the test runs ten additional observations against the same staged file under the same sandbox. It reports only the phase, exit code and a fixed category from up to 4 KiB of diagnostics per invocation. These observations cannot authorise launch. The Apple silicon trial on 31 December 2026 reported the following results.
 
 | Phase | Exit | Category |
 | --- | --- | --- |
@@ -1408,6 +1408,10 @@ An integrity control failure means the offline verifier could not confirm the si
 | Verify explicit never requirement | 1 | invalid-signature |
 | Verify expected team | 1 | invalid-signature |
 | Verify unrelated team | 1 | invalid-signature |
+| Display arm64 signature | 0 | authority-unavailable |
+| Strictly verify arm64 | 1 | invalid-signature |
+| Display x86_64 signature | 0 | authority-unavailable |
+| Strictly verify x86_64 | 1 | invalid-signature |
 
 The ad hoc test under the same policy accepted the always requirement and rejected the never requirement with exit 3 and a requirement failure. On the pinned image, even the always requirement failed with an integrity error. The team results cannot establish that the verifier distinguished the teams. The exact cause remains unknown.
 

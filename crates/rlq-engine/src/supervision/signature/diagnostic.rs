@@ -81,6 +81,26 @@ fn observe(path: &Path, phase: &'static str, args: &[&str]) -> io::Result<Observ
 
 const VERIFY: [&str; 3] = ["--verify", "--strict", "--all-architectures"];
 
+// Display otherwise defaults to the host slice while verification checks
+// all slices. Observe each independently on the same unmodified image.
+pub(super) fn slices(
+    path: &Path,
+    stable: impl Fn() -> io::Result<()>,
+) -> io::Result<[Observation; 4]> {
+    let check = |phase, arch, mode, option| {
+        stable()?;
+        let result = observe(path, phase, &[mode, option, "--architecture", arch]);
+        stable()?;
+        result
+    };
+    Ok([
+        check("arm64-display", "arm64", "--display", "--verbose=4")?,
+        check("arm64-verify", "arm64", "--verify", "--strict")?,
+        check("x86_64-display", "x86_64", "--display", "--verbose=4")?,
+        check("x86_64-verify", "x86_64", "--verify", "--strict")?,
+    ])
+}
+
 // These observations must run independently of the designated check. The
 // production verifier deliberately stops at the first failed requirement.
 pub(super) fn controls(
@@ -164,6 +184,7 @@ pub(super) fn inspect(
     stable()?;
     phases.push(observe(path, "designated", &VERIFY)?);
     phases.extend(controls(path, &stable)?);
-    phases.extend(teams(path, team, other, stable)?);
+    phases.extend(teams(path, team, other, &stable)?);
+    phases.extend(slices(path, stable)?);
     Ok(phases)
 }

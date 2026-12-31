@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Distinguish per-architecture Mac signature failures under isolation · 31 December 2026
+
+D860 The thin arm64 fixture passed including refusal of its missing Intel slice. The focused signature run under the required policy exited 101 with four tests passing and the pinned offline_developer_id_control failing. Both pinned slices reported unavailable authority and invalid signature on strict verification. This rules out failure confined to one slice. Publisher verification and standalone Mac launch remain blocked.
+
 ## 4.4 • Withhold drive space from model-only inventory questions · 31 December 2026
 
 D859 The initial preview regression failed before the change. Focused eligibility, preview and disclosure checks, 36 receipt tests, local provider fixtures, gallery inventory and memory, CLI Ask and both native WebKit provider fixtures passed. Six synthetic runs with 1,800 exchanges and the retry audit passed. Fresh real-model qualification and independent review remain pending.

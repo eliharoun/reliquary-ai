@@ -262,8 +262,11 @@ fn offline_developer_id_control() -> Result<(), Box<dyn std::error::Error>> {
     };
     let report = if let Some(reason) = failure {
         // Supplemental observations cannot turn a failure into a pass.
-        let phases = diagnostic::inspect(&code.program().path, TEAM, WRONG, stable)
-            .map_err(|error| error.kind());
+        let phases = diagnostic::inspect(&code.program().path, TEAM, WRONG, || {
+            tree.verify_data_guarded(&root, &files, stable)
+                .map_err(|e| io::Error::from(e.0))
+        })
+        .map_err(|error| error.kind());
         Some(format!("{reason} {phases:?}"))
     } else {
         // Production collapses nonzero exits into permission denied. Require
@@ -370,15 +373,24 @@ fn offline_signature_contract() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(target_arch = "aarch64")]
             {
                 let path = &code.program().path;
-                let [always, never] = diagnostic::controls(path, || {
+                let stable = || -> io::Result<()> {
                     tree.verify(&root).map_err(|_| DENY)?;
                     if path.metadata()?.mode() & 0o7777 != 0o600 {
                         return Err(DENY.into());
                     }
                     Ok(())
-                })?;
+                };
+                let [always, never] = diagnostic::controls(path, stable)?;
                 assert_eq!(always, ("always", Some(0), "other"));
                 assert_eq!(never, ("never", Some(3), "requirement-failed"));
+                // The compiler fixture is thin arm64. Absent slices must
+                // fail both operations, even if the native one succeeds.
+                let [display, verify, absent_display, absent_verify] =
+                    diagnostic::slices(path, stable)?;
+                assert_eq!(display, ("arm64-display", Some(0), "other"));
+                assert_eq!(verify, ("arm64-verify", Some(0), "other"));
+                assert!(absent_display.1.is_some_and(|code| code != 0));
+                assert!(absent_verify.1.is_some_and(|code| code != 0));
             }
             // A syntax error in the real expression must not masquerade
             // as successful rejection of an ad hoc signature.
