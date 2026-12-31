@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Validate complete tool disclosures and reply schemas in helper receipts · 31 December 2026
+
+D879 40 private audit tests passed. Both synthetic CLI providers passed. Six synthetic CPU runs verified 1800 loopback exchanges, 100 retries, observer refusals and matching independent scores. The signed scenario checked all 12 grants in 25 inspections and rejected changed descriptions and swapped handles. HTTPS test Clippy passed. No candidate qualification.
+
 ## 4.3 • Recheck LM Studio placement after Ask and verify interruption receipts · 31 December 2026
 
 D878 138 Node checks passed. Native WebKit trials passed both LM Studio picker routes with synthetic stalled requests, genuine disconnects and withheld interrupt or cancellation acknowledgements. Ollama stalled chat and fresh memory review also passed. No external provider contact or live inference in these fixtures.

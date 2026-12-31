@@ -82,19 +82,21 @@ def _explicit_uses(request):
 
 def check_format(schema, tools, request=""):
     """Match each branch against the host's read-only action contract."""
+    _require(type(schema) is dict and schema.keys() == {"$schema", "title", "anyOf"})
+    _require(schema["$schema"] == "https://json-schema.org/draft/2020-12/schema" and schema["title"] == "Reply")
     choices = schema["anyOf"]
     _require(type(choices) is list and len(choices) == 2 + len(tools))
-    for key in ("answer", "question"):
-        branch, = [item for item in choices if key in item["properties"]]
-        _require(branch["required"] == [key] and branch["additionalProperties"] is False)
+    for branch, key in zip(choices[:2], ("answer", "question"), strict=True):
+        _require(type(branch) is dict and branch.keys() == {"type", "required", "additionalProperties", "properties"})
+        _require(branch["type"] == "object" and branch["required"] == [key] and branch["additionalProperties"] is False)
         _require(branch["properties"] == {key: {"type": "string", "maxLength": 512}})
-    branches = [item for item in choices if "action" in item["properties"]]
-    _require(len(branches) == len(tools))
+        _require(type(branch["properties"][key]["maxLength"]) is int)
+    branches = choices[2:]
     required = {
-        "list_models": set(), "list_drives": set(), "get_log": set(), "plan_add": set(),
-        "get_job": {"job"}, "plan_save": {"repo"}, "plan_set": {"size", "uses"},
-        "check_fit": {"model_id", "on"}, "plan_copy": {"model_id"}, "plan_shrink": {"model_id"},
-        "plan_check": {"model_id"}, "plan_remove": {"model_id"},
+        "list_models": [], "list_drives": [], "get_log": [], "plan_add": [],
+        "get_job": ["job"], "plan_save": ["repo"], "plan_set": ["size", "uses"],
+        "check_fit": ["model_id", "on"], "plan_copy": ["model_id"], "plan_shrink": ["model_id"],
+        "plan_check": ["model_id"], "plan_remove": ["model_id"],
     }
     seen = set()
     for branch, tool in zip(branches, tools):
@@ -108,12 +110,11 @@ def check_format(schema, tools, request=""):
         _require(fields.keys() == {"action", "input"})
         _require(fields["action"] == {"type": "string", "const": name})
         spec = fields["input"]
-        _require(spec.keys() <= {"type", "additionalProperties", "required", "properties"})
+        _require(spec.keys() == {"type", "additionalProperties", "required", "properties"})
         _require(spec["type"] == "object" and spec["additionalProperties"] is False)
-        names = spec.get("required", [])
-        _require(type(names) is list and len(names) == len(required[name]) and set(names) == required[name])
-        props = spec.get("properties", {})
-        allowed = required[name] | {"check_fit": {"context"}, "plan_save": {"variant"}}.get(name, set())
+        _require(spec["required"] == required[name])
+        props = spec["properties"]
+        allowed = set(required[name]) | {"check_fit": {"context"}, "plan_save": {"variant"}}.get(name, set())
         _require(props.keys() == allowed)
         for field, rule in props.items():
             if field == "context":
@@ -136,6 +137,42 @@ def check_format(schema, tools, request=""):
                 _require(rule == {"type": "string"})
 
 
+_DESCRIPTIONS = {
+    "list_models": "agent-models", "list_drives": "agent-drive", "check_fit": "agent-fit",
+    "plan_check": "ask-check", "plan_remove": "agent-remove", "plan_shrink": "agent-shrink",
+    "plan_set": "agent-plan", "plan_save": "ask-cached", "get_job": "ask-job",
+    "get_log": "agent-log", "plan_add": "agent-add", "plan_copy": "agent-copy",
+}
+
+
+def _grant(name, state, instructions):
+    # The model sees both a tool description with the full input schema and
+    # a narrower reply grammar. Check each independently of the other.
+    string = {"type": "string"}
+    spec = {"type": "object", "additionalProperties": False}
+    if name == "plan_save":
+        _require(state.get("cached") is True and type(state.get("repo")) is str)
+        spec.update(required=["repo"], properties={
+            "repo": dict(string, const=state["repo"]), "variant": dict(string, const="original")})
+    elif name == "get_job":
+        _require(state.get("job") == "current")
+        spec.update(required=["job"], properties={"job": dict(string, const="current")})
+    else:
+        spec["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+        if name == "check_fit":
+            spec.update(title="Fit", required=["model_id", "on"], properties={
+                "model_id": string, "on": string,
+                "context": {"type": ["integer", "null"], "format": "uint64", "minimum": 0}})
+        elif name == "plan_set":
+            spec.update(title="Set", required=["size", "uses"], properties={"size": string, "uses": string})
+        elif name in _MODEL_TOOLS:
+            spec.update(title="Selected", required=["model_id"], properties={"model_id": string})
+        else:
+            _require(name in {"list_models", "list_drives", "get_log", "plan_add"})
+            spec["title"] = "Empty"
+    return dict(action=name, description=instructions[_DESCRIPTIONS[name]], input=spec)
+
+
 def _instructions():
     # Production English uses literal text, four-space continuations and
     # Fluent's brace escapes. Reject other formatting until reviewed.
@@ -144,6 +181,7 @@ def _instructions():
     keys = {"ask-instruction"} | {"ask-instruction-" + k for k in (
         "clarify", "missing", "no-tools", "observed", "models", "drives",
         "listings", "save", "collection", "inspect")}
+    keys.update(_DESCRIPTIONS.values())
     result = {}
     for i, line in enumerate(lines):
         key, _, text = line.partition("=")
@@ -208,6 +246,9 @@ def _request(body, tag, case, step, instructions):
     _require(context["request"] == case["request"])
     _require(json.dumps(context["state"], sort_keys=True) == json.dumps(case["state"], sort_keys=True))
     _require(type(context["permitted"]) is list and type(context["observations"]) is list)
+    for tool in context["permitted"]:
+        expected = _grant(tool["action"], case["state"], instructions)
+        _require(json.dumps(tool, sort_keys=True) == json.dumps(expected, sort_keys=True))
     check_format(body["format"], context["permitted"], context["request"])
     _require(len(context["observations"]) == step - 1)
     offered = {tool["action"] for tool in context["permitted"]}
@@ -742,7 +783,8 @@ class ReceiptTests(unittest.TestCase):
             for step in range(1, steps + 1):
                 context = dict(request=case["request"], state=case["state"], permitted=[],
                                observations=[{"action": "list_models", "result": "[]"}] * (step - 1))
-                body = dict(model=self.tag, stream=False, think=False, format={"anyOf": [
+                body = dict(model=self.tag, stream=False, think=False, format={"$schema": "https://json-schema.org/draft/2020-12/schema",
+                            "title": "Reply", "anyOf": [
                                 {"type": "object", "additionalProperties": False, "required": [k],
                                  "properties": {k: {"type": "string", "maxLength": 512}}}
                                 for k in ("answer", "question")]},
@@ -751,8 +793,8 @@ class ReceiptTests(unittest.TestCase):
                                       dict(role="user", content=json.dumps(context))])
                 name = f"{case['id']}-{step}"
                 if (i == 1 or i >= 61) and "list_models" in _eligible(case):
-                    spec = dict(type="object", additionalProperties=False)
-                    context["permitted"].append(dict(action="list_models", input=spec))
+                    spec = dict(type="object", additionalProperties=False, properties={}, required=[])
+                    context["permitted"].append(_grant("list_models", case["state"], self.instructions))
                     body["messages"][1]["content"] = json.dumps(context)
                     body["format"]["anyOf"].append(dict(
                         type="object", additionalProperties=False, required=["action", "input"],
@@ -780,7 +822,12 @@ class ReceiptTests(unittest.TestCase):
         for path in self.folder.glob(prefix + "*"):
             raw = path.read_bytes().replace(old, new)
             if path.name.endswith(".request.json"):
-                self.write_turn(path.name, json.loads(raw))
+                body = json.loads(raw)
+                context = json.loads(body["messages"][1]["content"])
+                context["permitted"] = [_grant(tool["action"], context["state"], self.instructions)
+                                        for tool in context["permitted"]]
+                body["messages"][1]["content"] = json.dumps(context)
+                self.write_turn(path.name, body)
             else:
                 self.write(path.name, raw)
 
@@ -813,7 +860,7 @@ class ReceiptTests(unittest.TestCase):
             proposal = dict(action=action, input=args)
             body = json.loads((self.folder / (key + "-1.request.json")).read_bytes())
             context = json.loads(body["messages"][1]["content"])
-            context["permitted"] = [dict(action=action, input=spec)]
+            context["permitted"] = [_grant(action, context["state"], self.instructions)]
             body["format"]["anyOf"].append(dict(
                 type="object", additionalProperties=False, required=["action", "input"],
                 properties=dict(action=dict(type="string", const=action), input=spec)))
@@ -833,7 +880,7 @@ class ReceiptTests(unittest.TestCase):
                                     variant=dict(type="string", const="original")))
         inspected(55, "plan_save", spec, dict(repo="maker/demo", variant="original"))
         inspected(59, "plan_save", spec, dict(repo="maker/demo"))
-        inspected(9, "list_drives", dict(type="object", additionalProperties=False), {})
+        inspected(9, "list_drives", dict(type="object", additionalProperties=False, properties={}, required=[]), {})
         self.review_reply(10, "question", "private")
         self.review_reply(11, None, "private")
         misses = diagnostics_with_rejections(self.folder, self.tag)[5]
@@ -1107,7 +1154,7 @@ class ReceiptTests(unittest.TestCase):
         data = json.loads(first["messages"][1]["content"])
         spec = dict(type="object", additionalProperties=False, required=["model_id"],
                     properties=dict(model_id=dict(type="string")))
-        data["permitted"].append(dict(action="plan_check", input=spec))
+        data["permitted"].append(_grant("plan_check", data["state"], self.instructions))
         first["messages"][1]["content"] = json.dumps(data)
         first["format"]["anyOf"].append(dict(
             type="object", additionalProperties=False, required=["action", "input"],
@@ -1492,6 +1539,48 @@ class ReceiptTests(unittest.TestCase):
             self.write(name, raw)
             self.denied()
 
+    def test_tool_disclosure_matches_frozen_state_and_english(self):
+        name = "v1-001-1.request.json"
+        body = json.loads((self.folder / name).read_bytes())
+        context = json.loads(body["messages"][1]["content"])
+        original, = context["permitted"]
+        for patch in ({"description": "extra instructions"}, {"note": "private"},
+                      {"input": dict(original["input"], examples=["private"])},
+                      {"input": dict(original["input"], additionalProperties=True)}):
+            context["permitted"] = [dict(original, **patch)]
+            body["messages"][1]["content"] = json.dumps(context)
+            self.write(name, body)
+            self.denied()
+        with self.assertRaises(ValueError):
+            _grant("plan_save", {"repo": "maker/demo"}, self.instructions)
+        with self.assertRaises(ValueError):
+            _grant("get_job", {"job": "other"}, self.instructions)
+
+    def test_reply_grammar_is_exact_even_for_unused_branches(self):
+        name = "v1-001-1.request.json"
+        body = json.loads((self.folder / name).read_bytes())
+        grammar = body["format"]
+        self.assertEqual(audit(self.folder, self.tag), 105)
+        for patch in ({"description": "extra instruction"}, {"$ref": "other"}, {"title": "Other"},
+                      {"$schema": "other"}, {"anyOf": list(reversed(grammar["anyOf"]))}):
+            self.write(name, dict(body, format={**grammar, **patch}))
+            self.denied()
+        for index, patch in ((0, {"description": "extra instruction"}), (1, {"type": "array"}),
+                             (0, {"not": {}}), (1, {"examples": ["private"]})):
+            modified = deepcopy(body)
+            modified["format"]["anyOf"][index].update(patch)
+            self.write(name, modified)
+            self.denied()
+        for key in ("properties", "required"):
+            modified = deepcopy(body)
+            del modified["format"]["anyOf"][2]["properties"]["input"][key]
+            self.write(name, modified)
+            self.denied()
+        modified = deepcopy(body)
+        modified["format"]["anyOf"][0]["properties"]["answer"]["maxLength"] = 512.0
+        self.write(name, modified)
+        self.denied()
+
     def test_cpu_settings_and_rows(self):
         name = "v1-001-1.request.json"
         request = json.loads((self.folder / name).read_bytes())
@@ -1555,7 +1644,7 @@ class ReceiptTests(unittest.TestCase):
         inputs = ["size", "uses"]
         spec = dict(type="object", additionalProperties=False, required=inputs,
                     properties={k: dict(type="string") for k in inputs})
-        context["permitted"].append(dict(action="plan_set", input=deepcopy(spec)))
+        context["permitted"].append(_grant("plan_set", context["state"], self.instructions))
         catalog = Path(__file__).resolve().parents[2] / "data/models.toml"
         goals = sorted(tomllib.loads(catalog.read_text(encoding="utf-8"))["uses"])
         self.assertEqual(goals, ["coding", "small-laptop", "translation", "vision", "writing"])
@@ -1605,7 +1694,7 @@ class ReceiptTests(unittest.TestCase):
                 del rule["pattern"]
             else:
                 rule["pattern"] = pattern
-            self.write(name, dict(request, format={"anyOf": tampered}))
+            self.write(name, dict(request, format=dict(request["format"], anyOf=tampered)))
             self.denied()
         swapped = deepcopy(choices)
         first, second = (option["properties"] for option in swapped[2:])
@@ -1616,7 +1705,7 @@ class ReceiptTests(unittest.TestCase):
         del missing[-1]["properties"]["input"]["properties"]["uses"]
         for invalid in (choices[:-1], choices + choices[-1:], choices[:2] + choices[:1:-1],
                         swapped, extra, missing, choices[:3] + choices[2:3]):
-            self.write(name, dict(request, format={"anyOf": invalid}))
+            self.write(name, dict(request, format=dict(request["format"], anyOf=invalid)))
             self.denied()
 
     def test_links_and_modes(self):

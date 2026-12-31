@@ -555,6 +555,13 @@ python3 -B tests/cpu_fixtures.py
 python3 -B tests/cpu_scenario.py
 ```
 
+The signed scenario checks all 12 tool definitions against independent
+expectations derived from the English resources and frozen case state.
+The private audit checks each offered description and input schema
+separately from the narrower reply grammar. It rejects changed metadata,
+extra instructions and reordered reply branches even if the model never
+used the affected tool.
+
 After the run, the private audit compares each host-validated action
 and its exact arguments with the frozen suite. It reports matches among
 the 70 cases that expect actions. A completed request can still have

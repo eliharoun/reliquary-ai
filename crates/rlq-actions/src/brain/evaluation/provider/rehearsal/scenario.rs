@@ -66,6 +66,11 @@ fn signed_previews() -> Result<()> {
     let root = std::path::PathBuf::from(env::var_os("RLQ_CPU_FIXTURE").ok_or(Fault::Missing)?);
     let fixture = Scenario::open(&root)?;
     let guard = fixture.scope.dialogue_guard()?;
+    let expected = env::var("RLQ_TEST_GRANTS").map_err(|_| Fault::Missing)?;
+    let expected = records::parse(expected.as_bytes()).map_err(|_| Fault::Invalid)?;
+    let grants = expected.as_object().ok_or(Fault::Invalid)?;
+    assert_eq!(grants.len(), 12);
+    let mut seen = std::collections::BTreeSet::new();
     let mut count = 0;
     for case in suite()?.into_iter().skip(35).take(25) {
         let state = case.state();
@@ -111,6 +116,16 @@ fn signed_previews() -> Result<()> {
                 .get("permitted")
                 .and_then(Value::as_array)
                 .ok_or(Fault::Invalid)?;
+            for tool in tools {
+                let name = tool
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .ok_or(Fault::Invalid)?;
+                if grants.get(name) != Some(tool) {
+                    return Err(Fault::Changed);
+                }
+                seen.insert(name.to_owned());
+            }
             if let Some(grants) = state.get("permitted") {
                 assert_eq!(tools.len(), 1);
                 assert_eq!(
@@ -163,6 +178,7 @@ fn signed_previews() -> Result<()> {
         count += 1;
     }
     assert_eq!(count, 25);
+    assert_eq!(seen.len(), grants.len());
     for hidden in fixture
         .private
         .iter()

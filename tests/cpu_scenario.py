@@ -13,6 +13,7 @@ import helper_residency
 from unittest.mock import patch
 
 from contracts.live_ollama import server_environment
+from contracts.cpu_rehearsal import _cases, _DESCRIPTIONS, _eligible, _grant, _instructions
 from contracts.trial_watch import watch
 from helper_residency import check_cpu_options, test_binary
 
@@ -79,6 +80,17 @@ def exercise():
         root = Path(tmp).resolve()
         ids = prepare(root)
         env = dict(os.environ, RELIQUARY_OFFLINE="1", RLQ_CPU_FIXTURE=str(root), **ids)
+        # The synthetic suite binds a single cached repository and job alias.
+        # Pass the independent expectation only to this offline test harness.
+        messages = _instructions()
+        grants = {}
+        for case in _cases():
+            for action in _eligible(case):
+                expected = _grant(action, case["state"], messages)
+                assert grants.setdefault(action, expected) == expected
+        assert grants.keys() == _DESCRIPTIONS.keys()
+        env["RLQ_TEST_GRANTS"] = json.dumps(grants)
+        env["RELIQUARY_LANGUAGE"] = "en"
         test = [harness, "brain::evaluation::provider::rehearsal::scenario::signed_previews",
                 "--exact", "--ignored"]
         def snapshot():
@@ -91,13 +103,18 @@ def exercise():
             if output.returncode or "1 passed" not in output.stdout:
                 raise RuntimeError("Signed previews failed")
             assert before == snapshot()
+            grants["list_models"]["description"] = "wrong description"
+            rejected = subprocess.run(test, env=dict(env, RLQ_TEST_GRANTS=json.dumps(grants)),
+                                      timeout=30, capture_output=True, text=True)
+            assert rejected.returncode != 0 and "1 failed" in rejected.stdout
+            assert before == snapshot()
             for key in ids:
                 changed = dict(env)
                 changed[key] = ids["RLQ_TRIAL_JOB" if key != "RLQ_TRIAL_JOB" else "RLQ_TRIAL_SAVE"]
                 rejected = subprocess.run(test, env=changed, timeout=30, capture_output=True, text=True)
                 assert rejected.returncode != 0 and "1 failed" in rejected.stdout
                 assert before == snapshot()
-        print("25 offline inspections completed with signed grants. Swapped handles refused.")
+        print("25 offline inspections completed with signed grants. All 12 tool definitions checked. Changed description and swapped handles refused.")
 
 
 if __name__ == "__main__":
