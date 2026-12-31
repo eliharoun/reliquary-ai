@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Bind LM Studio Ask to the selected inventory entry across turns · 31 December 2026
+
+D922 The previous CLI failed the synthetic LM Studio regression. After rebuilding, both local provider suites passed including variant changes, changed context before retry, unrelated inventory updates and existing Ollama cases. No installed LM Studio was available for live testing.
+
 ## 3.8 • Compare and save pinned chat and publisher editions in Browse · 31 December 2026
 
 D921 The first native test found a duplicate transfer. After fixing reuse, disposable CLI, gallery worker and native tests passed including stale consent, changed weights, projector replacement, partial retry, offline startup and exact receipt selection. Public metadata checks for all four pairs and the image option passed without payloads. The Mac window stored 1456700928 bytes from the two pinned SmolVLM repositories, opened the original and passed both offline checks. A separate running verifier matched the exact two and thirteen file inventories and hashes. Integrated those extra checks in the opt-in script during the trial. Did not run the model or repeat the live download. Older pack and source tests, full native smoke and 149 Node tests passed. Updated the Browse screenshot.

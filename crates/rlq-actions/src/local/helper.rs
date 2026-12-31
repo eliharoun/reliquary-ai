@@ -357,7 +357,15 @@ impl Context {
             verify()?;
             let raw = exchange(endpoint, None).map_err(|_| Fault::Offline)?;
             let doc = records::parse(&raw).map_err(|_| Fault::Invalid)?;
-            let current = loaded_selection(provider, model, &doc)?;
+            let selected = loaded_row(provider, model, &doc)?;
+            // An LM Studio instance ID and model key can survive a change
+            // of variant or loaded configuration. Bind only that row, so
+            // inventory changes for unrelated models do not cancel a turn.
+            let current = if provider == "lmstudio" {
+                (digest(selected.row)?, None)
+            } else {
+                (selected.identity.to_owned(), selected.context)
+            };
             if identity.get_or_insert_with(|| current.clone()) != &current {
                 return Err(Fault::Changed);
             }
@@ -403,6 +411,19 @@ pub(crate) fn loaded_selection(
     model: &str,
     doc: &Value,
 ) -> Result<(String, Option<std::num::NonZeroU32>)> {
+    let selected = loaded_row(provider, model, doc)?;
+    Ok((selected.identity.to_owned(), selected.context))
+}
+
+#[cfg(feature = "https")]
+struct LoadedRow<'a> {
+    identity: &'a str,
+    context: Option<std::num::NonZeroU32>,
+    row: &'a Value,
+}
+
+#[cfg(feature = "https")]
+fn loaded_row<'a>(provider: &str, model: &str, doc: &'a Value) -> Result<LoadedRow<'a>> {
     if remote(doc) || doc.get("error").is_some() || !matches!(provider, "ollama" | "lmstudio") {
         return Err(Fault::Restricted);
     }
@@ -473,7 +494,12 @@ pub(crate) fn loaded_selection(
         } else {
             None
         };
-        if found.replace((identity.to_owned(), context)).is_some() {
+        let selected = LoadedRow {
+            identity,
+            context,
+            row: item,
+        };
+        if found.replace(selected).is_some() {
             return Err(Fault::Restricted);
         }
     }

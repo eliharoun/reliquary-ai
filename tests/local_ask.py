@@ -7,6 +7,7 @@ import os
 import pty
 import select
 import subprocess
+import sys
 import tempfile
 import time
 from delegation import client,approve
@@ -31,7 +32,7 @@ def trial(root,provider,port,inventory,chat):
         if mode == "check":
             return "sentinel " + saved["model_id"]
         if mode in ("inventory", "changed", "listed-check", "wrong-id", "limit", "rejected-target",
-                    "invented-capacity", "previews"):
+                    "invented-capacity", "previews", "lm-variant", "lm-unrelated"):
             return "List my models and drives. sentinel"
         return "sentinel"
 
@@ -76,6 +77,18 @@ def trial(root,provider,port,inventory,chat):
             if mode=="name-conflict":
                 item["name"]="other"
             payload={"models":[item]}
+            if mode.startswith("lm-"):
+                assert provider == "lmstudio"
+                instance, = item["loaded_instances"]
+                instance["config"] = {"context_length": 512}
+                item.update(publisher="owner", size_bytes=2048, selected_variant="first")
+                if mode == "lm-variant" and len(requests) > 1:
+                    item["selected_variant"] = "second"
+                if mode == "lm-retry" and len(requests) == 4:
+                    instance["config"]["context_length"] = 4096
+                if mode == "lm-unrelated":
+                    payload["models"].insert(0, dict(type="llm", key="other", loaded_instances=[],
+                                                    size_bytes=100 + len(requests)))
             if mode=="inventory-error" or (mode=="late-error" and len(requests)>1):
                 payload["error"]="inventory unavailable"
             if mode=="conflicting-key":
@@ -181,7 +194,7 @@ def trial(root,provider,port,inventory,chat):
                     reply = {"action":listing, "input":{}}
             if mode=="deny":
                 reply={"action":"apply_plan","input":{}}
-            if mode in ("inventory","changed") and not ctx["observations"]:
+            if mode in ("inventory","changed","lm-variant","lm-unrelated") and not ctx["observations"]:
                 reply={"action":"list_models","input":{}}
             if mode in ("list_models","list_drives") and not ctx["observations"]:
                 reply={"action":mode,"input":{}}
@@ -233,7 +246,7 @@ def trial(root,provider,port,inventory,chat):
                 msg["metadata"]={"source":[{"remote_host":"external"}]}
             if mode=="ordinary-text":
                 msg["content"]=json.dumps({"answer":"remote_host cloud"})
-            if mode in ("malformed-reply", "context-retry", "context-retry-change") and len(requests)==2:
+            if mode in ("malformed-reply", "context-retry", "context-retry-change", "lm-retry") and len(requests)==2:
                 msg["content"]="{"
             envelope={"model":model,"done":True,"done_reason":"stop","message":msg} if provider=="ollama" else {
                 "model":model,"choices":[{"finish_reason":"stop","message":msg}]}
@@ -281,6 +294,8 @@ def trial(root,provider,port,inventory,chat):
             assert b"sentinel" not in p.stdout+p.stderr
             if mode=="check" and code==6:
                 assert json.loads(p.stdout)["error"]["code"]=="DAMAGED"
+            if mode.startswith("lm-") and code == 4:
+                assert json.loads(p.stdout)["error"]["code"] == "PLAN_CHANGED"
             data = json.loads(p.stdout).get("data")
             if code == 0:
                 first = data["first_actions"]
@@ -417,6 +432,17 @@ def trial(root,provider,port,inventory,chat):
             mode="conflicting-key"
             run(code=10)
             assert requests==[(inventory,None)]
+            # Routing ID and key stay constant. Do not forward the listing
+            # or repeat the prompt to a changed model or instance.
+            mode = "lm-variant"
+            run("--allow-inventory", code=4)
+            assert [r[0] for r in requests] == [inventory, chat, inventory]
+            mode = "lm-retry"
+            run(code=4)
+            assert [r[0] for r in requests] == [inventory, chat, inventory, inventory]
+            mode = "lm-unrelated"
+            assert run("--allow-inventory")["reply"] == {"answer": "ok"}
+            assert [r[0] for r in requests] == [inventory, chat, inventory] * 2
         for mode in ("unknown","remote","remote-inventory","nested-inventory","inventory-error"):
             run(code=10)
             assert requests==[(inventory,None)]
@@ -579,6 +605,8 @@ def trial(root,provider,port,inventory,chat):
         print(provider,"scope, local selection, read-only inspection, retry, redirects and bounds passed")
 
 
+if sys.argv[1:] not in ([], ["--lmstudio"]):
+    raise SystemExit("usage: local_ask.py [--lmstudio]")
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     subprocess.run(["target/debug/rlq","--vault",root/"vault","vault","create","--yes"],
@@ -604,6 +632,7 @@ with tempfile.TemporaryDirectory() as tmp:
         return {p:p.stat().st_mtime_ns for p in root.rglob("*")}
     (root/"replacement").mkdir(mode=0o700)
     before=snapshot()
-    trial(root,"ollama",11434,"/api/ps","/api/chat")
+    if not sys.argv[1:]:
+        trial(root,"ollama",11434,"/api/ps","/api/chat")
     trial(root,"lmstudio",1234,"/api/v1/models","/v1/chat/completions")
     assert before==snapshot()
