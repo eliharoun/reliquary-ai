@@ -3242,10 +3242,19 @@ func smoke(_ host: Host) {
       for(const text of ['First question','Second question']){
         enter(text)
         click('.ollamaSend')
-        await wait(()=>one('.vaultChat .ollamaPrompt:enabled'))
+        await wait(()=>one('.vaultChat .ollamaTranscript[aria-busy="false"]'))
         if(prompt.value||one('.ollamaTranscript img')||
           !one('.ollamaTranscript').textContent.includes('<img src=x>'+text))throw Error('incorrect chat reply')
+        if(text==='First question'&&(prompt.disabled||prompt.hidden))throw Error('premature chat limit')
       }
+      const send=one('.ollamaSend')
+      if(!prompt.disabled||!prompt.hidden||!send.hidden||!send.disabled||
+        !one('.ollamaProgress').textContent.includes('size limit')||
+        one('.ollamaTranscript').textContent.length<352000||
+        !one('.ollamaTranscript').textContent.includes('First question'))throw Error('missing chat limit')
+      enter('Must not send')
+      if(!send.disabled)throw Error('chat limit bypass')
+      send.click()
       click('.vaultChatEnd')
       await wait(()=>!one('dialog[open]'))
       if(one('.ollamaTranscript')||one('dialog').textContent.includes('question'))throw Error('retained chat')
@@ -3253,6 +3262,7 @@ func smoke(_ host: Host) {
       click('.reviewVaultChat')
       await wait(()=>one('.vaultChat .ollamaPrompt:enabled'))
       const last=one('.ollamaPrompt')
+      if(last.value||one('.ollamaTranscript').textContent)throw Error('new chat inherited prior turns')
       last.value='Rejected replay'
       last.dispatchEvent(new Event('input'))
       click('.ollamaSend')

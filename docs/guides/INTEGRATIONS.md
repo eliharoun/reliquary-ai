@@ -315,7 +315,7 @@ and earlier turns even when Reliquary AI history is off. The [Qwen walkthrough](
 
 If Ollama has released the model since you loaded it, choose **Review loading this model** when the check reports it is missing from memory. Check the tag and context, then type `LOAD 127.0.0.1:11434` to approve loading only. You can cancel without loading anything. Start chat separately once the model is loaded.
 
-The Mac app keeps this conversation in memory only, even if history is enabled. Sessions last up to an hour or 16 turns. Each message can use up to 8,192 UTF-8 bytes. A long conversation can reach the size limit sooner. If the session expires or the model changes, compare it again before reconnecting. Clearing the window cannot remove data already sent to Ollama.
+The Mac app keeps this conversation in memory only, even if history is enabled. Sessions last up to an hour or 16 turns. Each message can use up to 8,192 UTF-8 bytes. If the encoded conversation exceeds 512 KiB, the app hides the message box and keeps the replies visible until you clear the chat or the session expires. Read or copy what you need before starting a new chat. If the session expires or the model changes, compare it again before reconnecting. Clearing the window cannot remove data already sent to Ollama.
 
 If you see a warning that Reliquary AI couldn't confirm the session ended, quit and reopen the app before starting another chat. Check Ollama separately if you also want to unload the model.
 
@@ -339,7 +339,10 @@ cookie and a second value kept in that page. Reloading the page loses
 that value. Stop the session in the terminal and start a new one to reconnect.
 End the session on the page or press Ctrl+C in the terminal. Closing the
 tab alone may leave the listener running until the one-hour limit.
-Terminal chat accepts `/help`, `/new`, `/save` and `/quit`. To save a
+Terminal chat accepts `/help`, `/new`, `/save` and `/quit`. After 16 replies
+or when the conversation exceeds 512 KiB of encoded history, the terminal
+warns you before the next prompt. You can still use commands. Use `/new`
+to clear the conversation and start again. To save a
 conversation, enable local history before starting, omit `--no-history`
 and approve the requested save in the terminal. Clearing the page only
 clears the displayed conversation.

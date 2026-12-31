@@ -66,7 +66,10 @@ def exercise(root):
     expect(launch, False)
     expect(launch, status(0, 0))
     for i, text in enumerate(("First question", "Second question")):
+        # Valid second reply under 512 KiB raw, over the history cap after JSON escaping.
+        chunks = ['" ' * 22000] * 8 if i else []
         expect(dict(op="vaultturn", **binding, id=ticket(i), prompt=text), status(i+1, i+1),
+               *(dict(delta=dict(id=ticket(i), text=chunk)) for chunk in chunks),
                dict(delta=dict(id=ticket(i), text="<img src=x>")),
                dict(delta=dict(id=ticket(i), text=text)))
     expect(dict(op="vaultend", **binding, id=ticket(2)), True)

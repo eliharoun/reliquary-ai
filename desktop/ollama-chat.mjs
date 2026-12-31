@@ -162,8 +162,13 @@ export function vaultPromptValid(text) {
   return ollamaPromptValid(text)
 }
 
+export function chatHistoryLimit(turn, bytes) {
+  if (turn >= 16) return 'ollamaLimit'
+  return bytes > 524288 ? 'chatHistoryLimit' : null
+}
+
 export function ollamaStream(id, append) {
-  let frames = 0, size = 0, valid = true
+  let frames = 0, size = 0, replyBytes = 0, valid = true
   return {
     accept(event) {
       if (!valid || event?.id !== id || Object.keys(event).length !== 2 ||
@@ -173,10 +178,17 @@ export function ollamaStream(id, append) {
         valid = false
         return false
       }
+      // Count JSON-escaped UTF-8 without retaining a second copy of the reply.
+      replyBytes += chatEncoder.encode(JSON.stringify(event.text)).length - 2
       append(event.text)
       return true
     },
     complete: () => valid && frames > 0,
+    historyBytes(previous, prompt) {
+      // Both workers check the compact array of completed [prompt, reply] pairs.
+      const separator = previous === 2 ? 0 : 1
+      return previous + separator + chatEncoder.encode(JSON.stringify([prompt, ''])).length + replyBytes
+    },
   }
 }
 
@@ -698,6 +710,8 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
   const deadline = Date.now() + 3600000
   const timer = setTimeout(() => end(expired), 3600000)
   let id = inquiry?.id, turn = 0, stream, pending = false, ending, closing = false, interrupt, idleTicket
+  let historyBytes = 2 // []
+  const limit = () => chatHistoryLimit(turn, historyBytes)
   const status = el('span', 'ollamaProgress', vault ? w.vaultChatStarting : w.ollamaConnecting)
   status.role = 'status'
   const log = el('div', 'ollamaTranscript')
@@ -729,7 +743,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
   const restart = button(w.ollamaNewChat, () => endForReview(restart, ollamaChatReview, w.ollamaRestartFailed), 'ollamaNewChat')
   const ask = button(w.ollamaEndAsk, () => endForReview(ask, providerAskReview, w.ollamaEndAskFailed), 'ollamaEndAsk')
   const send = primary(w.ollamaSend, () => {
-    if (pending || ending || turn >= 16 || !send.isConnected || !valid(prompt.value)) return
+    if (pending || ending || limit() || !send.isConnected || !valid(prompt.value)) return
     if (stale()) return end(expired)
     const text = prompt.value
     prompt.value = ''
@@ -751,7 +765,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     const invalid = !!prompt.value && !valid(prompt.value)
     error.textContent = invalid ? (vault ? w.vaultChatInvalid : w.ollamaInvalidPrompt) : ''
     prompt.setAttribute('aria-invalid', String(invalid))
-    send.disabled = pending || !!ending || invalid || !prompt.value
+    send.disabled = pending || !!ending || !!limit() || invalid || !prompt.value
   }
   prompt.onkeydown = event => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.isComposing) {
@@ -807,6 +821,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     if (stale() || !reply || Object.keys(reply).length !== 1 ||
       !matches(reply.result, {...fields, context, turn:next}, seen) ||
       (next && !stream.complete())) return end(failed)
+    if (next) historyBytes = stream.historyBytes(historyBytes, message.prompt)
     stream = null
     log.setAttribute('aria-busy', 'false')
     id = reply.result.id
@@ -819,12 +834,13 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     forget.hidden = false
     restart.hidden = vault || turn === 0
     manage.hidden = ask.hidden = vault
-    status.textContent = turn === 16 ? w.ollamaLimit : format('ollamaTurns', {turn})
-    prompt.hidden = send.hidden = turn === 16
-    if (turn < 16) {
+    const full = limit()
+    status.textContent = full ? w[full] : format('ollamaTurns', {turn})
+    prompt.hidden = send.hidden = !!full
+    if (!full) {
       prompt.disabled = false
       prompt.focus({preventScroll:true})
-    } else forget.focus({preventScroll:true})
+    } else log.focus({preventScroll:true})
   }
 
   function clearChat(reason) {

@@ -34,6 +34,7 @@ where
     S: Iterator<Item = std::result::Result<Value, Denied>>,
 {
     let mut turns = Vec::<[String; 2]>::new();
+    let mut full = false;
     message(&mut out, "terminal-chat-help")?;
     if save.is_none() {
         message(&mut out, "terminal-no-history")?;
@@ -65,6 +66,7 @@ where
             }
             Input::New => {
                 turns.clear();
+                full = false;
                 message(&mut out, "terminal-new")?;
                 continue;
             }
@@ -87,12 +89,7 @@ where
         if prompt.chars().any(crate::is_display_control) || prompt.encode_utf16().count() > 16384 {
             return Err(Fault::Invalid);
         }
-        if turns.len() >= 16
-            || serde_json::to_vec(&turns)
-                .map_err(|_| Fault::Invalid)?
-                .len()
-                > 524288
-        {
+        if full {
             message(&mut out, "terminal-limit")?;
             continue;
         }
@@ -120,6 +117,14 @@ where
         display(&mut out, "\n")?;
         budget.finish().map_err(|_| Fault::Invalid)?;
         turns.push([prompt.into(), reply]);
+        full = turns.len() >= 16
+            || serde_json::to_vec(&turns)
+                .map_err(|_| Fault::Invalid)?
+                .len()
+                > 524288;
+        if full {
+            message(&mut out, "terminal-limit")?;
+        }
     }
 }
 
@@ -127,6 +132,57 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn warns_before_the_next_prompt_and_keeps_commands_available() -> Result<()> {
+        let gate = Gateway::new(8642, "sample").map_err(|_| Fault::Invalid)?;
+        for (count, chunk, pieces) in [(16, "a", 1), (1, "é", 9)] {
+            let mut output = Vec::new();
+            let mut calls = 0;
+            let mut saved = 0;
+            let input = format!(
+                "{}ignored\n/save\n/new\nfresh\n/quit\n",
+                "q\n".repeat(count)
+            );
+            terminal_chat(
+                &gate,
+                input.as_bytes(),
+                &mut output,
+                |request| {
+                    calls += 1;
+                    if calls > count {
+                        let body = request.body.ok_or(Fault::Invalid)?;
+                        assert_eq!(
+                            body.get("messages"),
+                            Some(&json!([{"role":"user","content":"fresh"}]))
+                        );
+                    }
+                    let text = if calls <= count && pieces > 1 {
+                        chunk.repeat(30000)
+                    } else {
+                        "done".into()
+                    };
+                    Ok((0..pieces).map(move |i| {
+                        let finish = (i + 1 == pieces).then_some("stop");
+                        Ok(json!({"choices":[{"delta":{"content":text},"finish_reason":finish}]}))
+                    }))
+                },
+                Some(&mut |turns| {
+                    saved = turns.len();
+                    Ok(())
+                }),
+                || false,
+            )?;
+            assert_eq!((calls, saved), (count + 1, count));
+            let output = String::from_utf8(output).map_err(|_| Fault::Invalid)?;
+            let warning = translate("terminal-limit").ok_or(Fault::Invalid)?;
+            assert!(output.contains(&format!(
+                "{}\n{warning}\n> ",
+                if pieces > 1 { "é" } else { "done" }
+            )));
+        }
+        Ok(())
+    }
 
     #[test]
     fn commands_and_isolation() -> Result<()> {

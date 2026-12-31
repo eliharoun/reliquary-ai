@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Preserve completed chat at the history limit and warn before another prompt · 31 December 2026
+
+D900 The old terminal and Mac UI failed the new regressions. Four focused terminal tests, 143 combined Node checks and native Mac vault and provider suites passed, including escaped chunks, a fresh session, replay rejection and Stop. Combined D899 and D900 locked workspace run exited 0 with 830 passes and 75 ignored. Formatting, lint, policy, English, schema, diff and dependency checks passed. Live Qwen was verified on D898 before this chat limit change. Native Windows and formal gates remain pending.
+
 ## 1.12 • Interrupt Windows restore before and during staging · 31 December 2026
 
 D899 Windows cross-Clippy, seven portable tests, fifteen evidence tests and formatting passed. Native execution awaits Windows CI. Updated the acceptance inventory to 17 named checks. The preceding D894 to D898 macOS workspace run exited 0 with 829 passes and 75 ignored. The fresh Qwen3.5 2B trial passed download, independent hash checks, receipt, isolated import, Ask, chat, unload and offline lookup with no saved history. This supersedes the pending local reruns under D897 and D898.

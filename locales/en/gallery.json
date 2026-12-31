@@ -1312,6 +1312,7 @@
   "ollamaResponding": "Ollama is responding…",
   "ollamaTurns": "{turn} of 16 turns",
   "ollamaLimit": "16 turns complete",
+  "chatHistoryLimit": "This chat has reached its size limit. Start a new chat to continue.",
   "ollamaStopped": "Chat stopped. The conversation has been cleared from this window.",
   "ollamaRecheck": "Recheck Ollama copy",
   "ollamaRecheckHint": "Ollama may still have the model loaded. Choose the folder again to compare the copy before reviewing a separate unload request.",

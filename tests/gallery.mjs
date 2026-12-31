@@ -2253,7 +2253,7 @@ test('private cache review binds the original, target, signer, action and destin
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, ollamaImportFailureKey, providerObservedContext, providerLoadOffer, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {askEstimatePageMatches, askPreviewMatches, canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
-  ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireProviderSession,
+  ollamaSessionMatches, ollamaStream, chatHistoryLimit, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireProviderSession,
   lmstudioRecheckFields, ollamaRecheckContext, providerInterruptConfirmed, providerActionRecovery} from '../desktop/ollama-chat.mjs'
 
 test('cached Ask pages bind one inquiry, provider and offset to unexpired signed estimates', () => {
@@ -2680,6 +2680,26 @@ test('Ollama prompts are bounded by UTF-8 bytes and deltas are ordered plain tex
     const check = ollamaStream('request', () => assert.fail())
     assert.ok(!check.accept(bad))
     assert.ok(!check.complete())
+  }
+})
+
+test('both chat engines keep completed replies visible at the serialized history limit', () => {
+  for (const extra of [0, 1]) {
+    let bytes = 2
+    const turns = []
+    const complete = (prompt, ...chunks) => {
+      const stream = ollamaStream('turn', () => {})
+      for (const text of chunks) assert.ok(stream.accept({id:'turn', text}))
+      assert.ok(stream.complete())
+      bytes = stream.historyBytes(bytes, prompt)
+      turns.push([prompt, chunks.join('')])
+      assert.equal(bytes, Buffer.byteLength(JSON.stringify(turns)))
+    }
+    complete('🧪\t"Hello"\n', 'é\\', '"\n', 'سلام')
+    const overhead = Buffer.byteLength(JSON.stringify([...turns, ['Next', '']]))
+    complete('Next', 'x'.repeat(524288 - overhead + extra))
+    assert.equal(chatHistoryLimit(2, bytes), extra ? 'chatHistoryLimit' : null)
+    assert.equal(chatHistoryLimit(16, bytes), 'ollamaLimit')
   }
 })
 
