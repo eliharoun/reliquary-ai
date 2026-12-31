@@ -591,6 +591,13 @@ tools. The same response format applies when a retry already has no tools.
 For an external request, the new review shows the reduced permissions and
 requires fresh approval. The host checks permissions again at dispatch.
 
+Run the rehearsal from the checkout used to build the trial binary.
+The audit compares every system message with the English instruction
+for that turn’s available tools and prior observations. Altered wording,
+stale retries and mismatched follow-ups invalidate the receipts. Keep
+the exact revision with the review notes and collect fresh evidence
+after changing prompts or disclosure rules.
+
 Only independent review can determine whether a question was useful or
 an answer actually declined a request. No semantic verdict, effect attestation or
 qualification history is created. Use a separately supervised campaign for scoring.

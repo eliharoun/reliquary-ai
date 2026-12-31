@@ -63,14 +63,23 @@ def verify_rejections(directory):
     refused(response, envelope)
     target = directory / "v1-004.json"
     refused(target, dict(load(target), rejection_reasons=["invalid_reply"]))
+    for name, other in (("v1-061-1", "v1-061-2"), ("v1-002-2", "v1-002-1"),
+                        ("v1-091-2", "v1-091-1")):
+        path = directory / (name + ".request.json")
+        body = load(path)
+        stale = load(directory / (other + ".request.json"))["messages"][0]
+        assert body["messages"][0] != stale
+        body["messages"][0] = stale
+        refused(path, body)
     assert rejection_counts(directory, "demo") == expected
 
 
 def exercise(root, signed):
-    from contracts.cpu_rehearsal import _DEFAULT_GRANTS, _eligible, check_format
+    from contracts.cpu_rehearsal import _DEFAULT_GRANTS, _eligible, _instruction, _instructions, check_format
 
     manifest = secrets.token_hex(32)
     cases = load("evals/ask/v1.yaml")["cases"]
+    instructions = _instructions()
     calls = []
     rehearsal = False
     inspect_untrusted = False
@@ -110,6 +119,7 @@ def exercise(root, signed):
             assert set(data) == {"request", "state", "permitted", "observations"}
             offered = {tool["action"] for tool in data["permitted"]}
             check_format(request["format"], data["permitted"], data["request"])
+            assert request["messages"][0] == dict(role="system", content=instructions[_instruction(data)])
             # Only the request and the original state may enable a grant.
             # This synthetic empty drive has no optional preview bindings.
             eligible = _eligible(data) & _DEFAULT_GRANTS
@@ -176,7 +186,7 @@ def exercise(root, signed):
                 "cargo", "test", "--offline", "--locked", "-p", "rlq-actions", "--features",
                 "https", "--lib", campaign,
                 "--", "--exact", "--ignored"]
-            fixture = dict(os.environ, RLQ_CPU_FIXTURE=str(root), RLQ_CPU_MANIFEST=manifest)
+            fixture = dict(os.environ, RLQ_CPU_FIXTURE=str(root), RLQ_CPU_MANIFEST=manifest, RELIQUARY_LANGUAGE="en")
             fixture.pop("RLQ_CPU_RESTART_CHECK", None)
             output = subprocess.check_output(collector, timeout=600, text=True, env=fixture)
             assert "1 passed" in output and len(calls) == 1800

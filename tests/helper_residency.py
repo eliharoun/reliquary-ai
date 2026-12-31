@@ -122,7 +122,7 @@ def exercise(root, model, *, rehearsal=False, review_replies=False, weight_diges
                                RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
                     env.pop("RLQ_CPU_REHEARSAL", None)
                     if rehearsal:
-                        env.update(grants, RLQ_CPU_REHEARSAL="1", RELIQUARY_OFFLINE="1")
+                        env.update(grants, RLQ_CPU_REHEARSAL="1", RELIQUARY_OFFLINE="1", RELIQUARY_LANGUAGE="en")
                     with observe(observer, pid) as (before_task, finish):
                         assert runner(server, weight)[0] == pid
                         identity = sha256(f"{RUNNER_HASH}:{pid}:{before_task[2]}:{before_task[3]}".encode()).digest()

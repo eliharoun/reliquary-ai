@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Bind each CPU rehearsal turn to the exact English instruction · 31 December 2026
+
+D863 All 38 CPU receipt tests passed. The signed synthetic provider completed six runs, 1,800 exchanges, all 100 retry checks, hostile inspection review, monitor loss and restart refusal. The independent and CLI scores matched. Synthetic results cannot qualify a helper. A fresh Qwen trial stopped before download because the local port was occupied. A bounded retry cleared the port check. Live evidence remains pending.
+
 ## 2.3 • Replay server response captures with the watcher validators · 31 December 2026
 
 D862 Twelve focused Rust tests passed with one signed handoff ignored. The example and gateway Clippy passed. Synthetic executable checks returned 0 on matching formats, 1 on trailing stream data and 2 for a malformed envelope or extra argument. No actual server captures or execution qualification.

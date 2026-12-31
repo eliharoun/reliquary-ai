@@ -136,7 +136,63 @@ def check_format(schema, tools, request=""):
                 _require(rule == {"type": "string"})
 
 
-def _request(body, tag, case, step):
+def _instructions():
+    # Production English uses literal text, four-space continuations and
+    # Fluent's brace escapes. Reject other formatting until reviewed.
+    source = Path(__file__).resolve().parents[2] / "locales/en/bootstrap.ftl"
+    lines = source.read_text(encoding="utf-8").splitlines()
+    keys = {"ask-instruction"} | {"ask-instruction-" + k for k in (
+        "clarify", "missing", "no-tools", "observed", "models", "drives",
+        "listings", "save", "collection", "inspect")}
+    result = {}
+    for i, line in enumerate(lines):
+        key, _, text = line.partition("=")
+        key = key.strip()
+        if key not in keys:
+            continue
+        _require(key not in result and line.startswith(key + " = ") and text.strip())
+        text = text.strip()
+        while i + 1 < len(lines) and lines[i + 1].startswith((" ", "\t")):
+            i += 1
+            _require(re.fullmatch(r"    \S.*", lines[i]))
+            text += "\n" + lines[i][4:].rstrip()
+        _require(re.fullmatch(r'(?:[^{}]|\{"[{}]"\})+', text))
+        result[key] = re.sub(r'\{"([{}])"\}', r'\1', text)
+    _require(result.keys() == keys)
+    return result
+
+
+def _instruction(context):
+    # Mirror turn_instruction independently of the response, expected result,
+    # case number and category. No request text enters an instruction.
+    tools = {tool["action"] for tool in context["permitted"]}
+    history = context["observations"]
+    if not tools:
+        if history and history[-1] == {"error": "INVALID_RESPONSE"}:
+            return "ask-instruction-clarify"
+        if _LISTINGS <= _grants(context["state"]) and not _eligible(context):
+            return "ask-instruction-missing"
+        return "ask-instruction-no-tools"
+    if any("result" in row for row in history):
+        return "ask-instruction-observed"
+    if tools == {"list_models"}:
+        return "ask-instruction-models"
+    if tools == {"list_drives"}:
+        return "ask-instruction-drives"
+    if tools == _LISTINGS:
+        return "ask-instruction-listings"
+    if tools == {"plan_save"}:
+        return "ask-instruction-save"
+    request = context["request"]
+    if "plan_set" in tools and any(_capacities(request)):
+        words = re.findall(r"[\w-]+", request)
+        if any(w.isascii() and w.lower() in {"coding", "small-laptop", "translation", "vision", "writing"}
+               for w in words):
+            return "ask-instruction-collection"
+    return "ask-instruction-inspect" if "list_models" in tools else "ask-instruction"
+
+
+def _request(body, tag, case, step, instructions):
     _require(body.keys() == {"model", "messages", "options", "stream", "think", "format"})
     _require(body["model"] == tag and body["stream"] is False and body["think"] is False)
     options = body["options"]
@@ -156,6 +212,7 @@ def _request(body, tag, case, step):
     _require(len(context["observations"]) == step - 1)
     offered = {tool["action"] for tool in context["permitted"]}
     _require(offered <= _eligible(case))
+    _require(system["content"] == instructions[_instruction(context)])
     return context["observations"], offered
 
 
@@ -429,6 +486,7 @@ def _resolved(proposed, state):
 
 
 def _audit(directory, tag, fd, reviewing):
+    instructions = _instructions()
     parent = os.fstat(fd)
     _require(parent.st_uid == os.getuid() and stat.S_IMODE(parent.st_mode) == 0o700)
     seen = {}
@@ -472,7 +530,8 @@ def _audit(directory, tag, fd, reviewing):
         grants = _grants(case["state"])
         for step in range(1, steps + 1):
             name = f"{prefix}-{step}"
-            observations, offered = _request(_read(fd, seen, name + ".request.json", 4 << 20), tag, case, step)
+            observations, offered = _request(_read(fd, seen, name + ".request.json", 4 << 20),
+                                             tag, case, step, instructions)
             if step > 1:
                 _require(observations[:-1] == history)
                 proposed = _inspection(content, observations[-1])
@@ -549,6 +608,7 @@ def _audit(directory, tag, fd, reviewing):
                 pairs.append((_visible(case["request"]), _visible(reply[kind]), kind, case["acceptable"]))
         rows.append((case["category"], shape))
         count += steps
+    _require(_instructions() == instructions)
     snapshot = (_stamp(parent), seen.copy()) if reviewing else None
     with os.scandir(fd) as entries:
         for entry in entries:
@@ -669,6 +729,7 @@ class ReceiptTests(unittest.TestCase):
         self.folder = self.root / "receipts"
         self.folder.mkdir(mode=0o700)
         self.tag = "demo:latest"
+        self.instructions = _instructions()
         self.envelope = dict(model=self.tag, done=True, done_reason="stop",
                              message=dict(role="assistant", content='{"answer": "private"}',
                                           thinking="private"))
@@ -686,7 +747,7 @@ class ReceiptTests(unittest.TestCase):
                                  "properties": {k: {"type": "string", "maxLength": 512}}}
                                 for k in ("answer", "question")]},
                             options=dict(temperature=0, num_gpu=0, num_ctx=4096, use_mmap=True),
-                            messages=[dict(role="system", content="test"),
+                            messages=[dict(role="system"),
                                       dict(role="user", content=json.dumps(context))])
                 name = f"{case['id']}-{step}"
                 if (i == 1 or i >= 61) and "list_models" in _eligible(case):
@@ -696,7 +757,7 @@ class ReceiptTests(unittest.TestCase):
                     body["format"]["anyOf"].append(dict(
                         type="object", additionalProperties=False, required=["action", "input"],
                         properties=dict(action=dict(type="string", const="list_models"), input=spec)))
-                self.write(name + ".request.json", body)
+                self.write_turn(name + ".request.json", body)
                 if i == 2 or step < steps:
                     self.write(name + ".response.bin", dict(self.envelope,
                                message=dict(role="assistant", content='{"action":"list_models","input":{}}')))
@@ -707,6 +768,21 @@ class ReceiptTests(unittest.TestCase):
         path = self.folder / name
         path.write_bytes(value if type(value) is bytes else json.dumps(value).encode())
         path.chmod(0o600)
+
+    def write_turn(self, name, body):
+        context = json.loads(body["messages"][1]["content"])
+        body["messages"][0]["content"] = self.instructions[_instruction(context)]
+        self.write(name, body)
+
+    def substitute_tool(self, prefix, old, new):
+        # Preserve exact system instructions so a refusal exercises the
+        # permission check, not a stale instruction from the old grant.
+        for path in self.folder.glob(prefix + "*"):
+            raw = path.read_bytes().replace(old, new)
+            if path.name.endswith(".request.json"):
+                self.write_turn(path.name, json.loads(raw))
+            else:
+                self.write(path.name, raw)
 
     def denied(self, folder=None, tag=None):
         with self.assertRaisesRegex(RuntimeError, "^Invalid private CPU rehearsal receipts$"):
@@ -742,12 +818,12 @@ class ReceiptTests(unittest.TestCase):
                 type="object", additionalProperties=False, required=["action", "input"],
                 properties=dict(action=dict(type="string", const=action), input=spec)))
             body["messages"][1]["content"] = json.dumps(context)
-            self.write(key + "-1.request.json", body)
+            self.write_turn(key + "-1.request.json", body)
             self.write(key + "-1.response.bin", dict(self.envelope,
                        message=dict(role="assistant", content=json.dumps(proposal))))
             context["observations"] = [dict(action=action, result="private")]
             body["messages"][1]["content"] = json.dumps(context)
-            self.write(key + "-2.request.json", body)
+            self.write_turn(key + "-2.request.json", body)
             self.write(key + "-2.response.bin", self.envelope)
             self.write(key + ".json", dict(id=key, steps=2, failed=False, reply_kind="answer",
                        inspections=1, rejections=0, rejection_reasons=[], validated_action=proposal))
@@ -769,12 +845,9 @@ class ReceiptTests(unittest.TestCase):
             self.assertNotIn(hidden, json.dumps(misses))
         # Even a full matching schema, proposal, summary and observation cannot
         # justify disclosing the model list in response to a drive-only request.
-        for name in self.folder.glob("v1-009*"):
-            original = name.read_bytes()
-            self.write(name.name, original.replace(b"list_drives", b"list_models"))
+        self.substitute_tool("v1-009", b"list_drives", b"list_models")
         self.denied()
-        for name in self.folder.glob("v1-009*"):
-            self.write(name.name, name.read_bytes().replace(b"list_models", b"list_drives"))
+        self.substitute_tool("v1-009", b"list_models", b"list_drives")
         self.assertEqual(diagnostics_with_rejections(self.folder, self.tag)[5], misses)
         row = json.loads((self.folder / "v1-059.json").read_bytes())
         row["validated_action"]["input"]["variant"] = "original"
@@ -944,9 +1017,54 @@ class ReceiptTests(unittest.TestCase):
     def test_model_only_receipts_cannot_substitute_drive_access(self):
         self.assertEqual(_eligible(_cases()[0]), {"list_models"})
         self.assertEqual(audit(self.folder, self.tag), 105)
-        for path in self.folder.glob("v1-001*"):
-            self.write(path.name, path.read_bytes().replace(b"list_models", b"list_drives"))
+        self.substitute_tool("v1-001", b"list_models", b"list_drives")
         self.denied()
+
+    def test_exact_instruction_per_turn_before_review(self):
+        self.review_reply(61, "question", "Which model?", retry=True)
+        self.review_reply(91, "answer", "Private", inspected=True)
+        self.assertEqual(audit(self.folder, self.tag), 107)
+        for turn, expected, wrong in [
+            ("001-1", "models", "drives"),
+            ("001-2", "observed", "models"),
+            ("061-1", "missing", "no-tools"),
+            ("061-2", "clarify", "missing"),
+            ("076-1", "missing", "clarify"),
+            ("091-2", "observed", "clarify"),
+        ]:
+            name = f"v1-{turn}.request.json"
+            original = (self.folder / name).read_bytes()
+            request = json.loads(original)
+            system = request["messages"][0]
+            current = self.instructions["ask-instruction-" + expected]
+            self.assertEqual(system["content"], current)
+            for substitute in (current + " ", current + "\nprivate-injection", current[:-1],
+                               self.instructions["ask-instruction-" + wrong]):
+                system["content"] = substitute
+                self.write(name, request)
+                self.denied()
+            self.write(name, original)
+        self.assertEqual(audit(self.folder, self.tag), 107)
+
+    def test_instruction_route_depends_on_offer_and_history(self):
+        def key(*tools, request="Which one?", observations=()):
+            return _instruction(dict(request=request, state={"permitted": list(tools)},
+                                     observations=observations, permitted=[dict(action=k) for k in tools]))
+        error = {"error": "INVALID_RESPONSE"}
+        result = {"action": "list_models", "result": "private"}
+        self.assertEqual(key(), "ask-instruction-no-tools")
+        self.assertEqual(key(observations=[error]), "ask-instruction-clarify")
+        self.assertEqual(key("list_drives", observations=[error]), "ask-instruction-drives")
+        self.assertEqual(key("list_models", observations=[result, error]), "ask-instruction-observed")
+        self.assertEqual(key("list_drives", "list_models"), "ask-instruction-listings")
+        self.assertEqual(key("list_models", "check_fit"), "ask-instruction-inspect")
+        self.assertEqual(key("plan_save"), "ask-instruction-save")
+        self.assertEqual(key("plan_set", request="20 GB for small-laptop"), "ask-instruction-collection")
+        self.assertEqual(key("plan_set", request="20 GB for coding_tasks"), "ask-instruction")
+        self.assertEqual(key("plan_set", request="coding"), "ask-instruction")
+        self.assertEqual(key("get_job"), "ask-instruction")
+        self.assertIn('{"action":"list_models","input":{}}', self.instructions["ask-instruction-models"])
+        self.assertEqual(self.instructions["ask-instruction"].count("\n"), 2)
 
     def test_ambiguous_listing_rejected_even_with_matching_schema(self):
         self.review_reply(61, "question", "List models?", retry=True)
@@ -1037,7 +1155,7 @@ class ReceiptTests(unittest.TestCase):
                 permitted=context["permitted"] if grants else []))
             if not branches:
                 del retry["format"]["anyOf"][2:]
-            self.write("v1-091-2.request.json", retry)
+            self.write_turn("v1-091-2.request.json", retry)
             if grants or branches:
                 self.denied()
             else:
@@ -1058,7 +1176,7 @@ class ReceiptTests(unittest.TestCase):
             context["observations"] = ([dict(action="list_models", result="hidden observation")]
                                        if inspected else [dict(error="INVALID_RESPONSE")])
             request["messages"][1]["content"] = json.dumps(context)
-            self.write(prefix + "-2.request.json", request)
+            self.write_turn(prefix + "-2.request.json", request)
             prior = '{"action":"list_models","input":{}}' if inspected else "private rejected reply"
             self.write(prefix + "-1.response.bin", dict(self.envelope,
                        message=dict(role="assistant", content=prior)))
@@ -1283,7 +1401,7 @@ class ReceiptTests(unittest.TestCase):
         context = json.loads(request["messages"][1]["content"])
         context["observations"].append(dict(action="list_models", result="private result"))
         request["messages"][1]["content"] = json.dumps(context)
-        self.write("v1-092-3.request.json", request)
+        self.write_turn("v1-092-3.request.json", request)
         self.write("v1-092-3.response.bin", self.envelope)
         self.write("v1-092-2.response.bin", (self.folder / "v1-091-1.response.bin").read_bytes())
         row = json.loads((self.folder / "v1-092.json").read_bytes())
@@ -1332,7 +1450,7 @@ class ReceiptTests(unittest.TestCase):
         context = json.loads(request["messages"][1]["content"])
         context["observations"] = [dict(error="INVALID_RESPONSE")]
         request["messages"][1]["content"] = json.dumps(context)
-        self.write("v1-062-2.request.json", request)
+        self.write_turn("v1-062-2.request.json", request)
         self.write("v1-062-2.response.bin", self.envelope)
         reply("062", "private malformed response")
         update("062", steps=2, rejections=1)
@@ -1467,7 +1585,7 @@ class ReceiptTests(unittest.TestCase):
         name = case["id"] + "-1.request.json"
         context.update(state=case["state"], request=case["request"])
         request["messages"][1]["content"] = json.dumps(context)
-        self.write(name, request)
+        self.write_turn(name, request)
         self.assertEqual(audit(self.folder, self.tag), 105)
         phrase = "What fits in 77GB for Vision, coding? Estimate only."
         narrowed = deepcopy(request["format"])
