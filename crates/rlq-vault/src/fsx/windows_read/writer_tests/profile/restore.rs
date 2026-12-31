@@ -8,6 +8,8 @@ use crate::{
 };
 use std::io::SeekFrom;
 
+mod seal;
+
 const IDENTITY: &str = "67d483bcd5d8f3ae394454da141a1ff2cc35392b0f84f3ad097c00f834c3db39";
 const DIGEST: &str = "3266304f31be278d06c3bd3eb9aa3e00c59bedec0a890de466568b0b90b0e01f";
 const PAYLOAD: &str = "files/payload";
@@ -97,7 +99,7 @@ impl<'a> Stage<'a> {
         Ok(())
     }
 
-    fn finish(self, mut live: impl FnMut() -> Result<()>) -> Result<()> {
+    fn finish(&self, mut live: impl FnMut() -> Result<()>) -> Result<()> {
         live()?;
         let stamp = self.bound()?;
         if self.mask != 3 || stamp.len != SIZE {
@@ -119,7 +121,7 @@ impl<'a> Stage<'a> {
     }
 }
 
-fn prepare(path: &Path) -> Result<()> {
+fn prepare(path: &Path) -> Result<String> {
     let raw: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/contracts/recovery-v1.json"
@@ -157,13 +159,21 @@ fn prepare(path: &Path) -> Result<()> {
     fs::write(proof.join("index.bin"), index)?;
     fs::write(source.join(PAYLOAD), BLOCK)?;
     fs::write(source.join("repair/recovery.bin"), vec![0; 131_072])?;
-    Ok(())
+    Ok(field("guide")?.to_owned())
 }
 
 #[test]
 fn windows_stage_reconstructed_payload() -> Result<()> {
+    use seal::Trial::*;
+    for trial in [Clean, CorruptParity, SwapRecord, ShortWrite, SyncFailure] {
+        reconstructed(trial)?;
+    }
+    Ok(())
+}
+
+fn reconstructed(trial: seal::Trial) -> Result<()> {
     fixture(|path, root| {
-        prepare(path)?;
+        let guide = prepare(path)?;
         let evidence = root.child("evidence")?;
         let source = root.child("source")?;
         evidence.separate(&source)?;
@@ -197,7 +207,10 @@ fn windows_stage_reconstructed_payload() -> Result<()> {
         output.stage.separate(&evidence)?;
         let active = || {
             tree.stable()?;
-            if observations(&source)? != metadata {
+            if observations(&source)? != metadata
+                || root.child("source")?.identity() != source.identity()
+                || root.child("evidence")?.identity() != evidence.identity()
+            {
                 return Err(BAD);
             }
             proof.recheck_files(&evidence)
@@ -208,13 +221,15 @@ fn windows_stage_reconstructed_payload() -> Result<()> {
         assert_eq!(rescue.reconstructed, 1);
         assert_eq!(rescue.donor_bytes, 0);
         output.finish(active)?;
+        seal::exercise(&output, &proof, &evidence, &guide, trial, path, active)?;
         active()?;
         readback(&mut source.read_path(PAYLOAD)?, BLOCK)?;
-        root.check_names(&[
-            ("evidence".into(), true),
-            ("source".into(), true),
-            ("stage".into(), true),
-        ])
+        let mut names = vec![("evidence".into(), true)];
+        if trial == seal::Trial::SwapRecord {
+            names.push(("held".into(), true));
+        }
+        names.extend([("source".into(), true), ("stage".into(), true)]);
+        root.check_names(&names)
     })
 }
 

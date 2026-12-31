@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Verify a complete Windows recovery seal in disposable staging · 31 December 2026
+
+D869 The Windows fixture now checks intact recovery, changed parity, equal-byte record replacement, short writes and sync failure. Windows cross-Clippy and 15 evidence tests passed. Combined checks passed formatting, policy, language, schema, Clippy, dependency policy and offline workspace tests with 821 passed and 75 ignored. Native Windows execution and durability remain pending.
+
 ## 4.6 • Retain the previous Ask guidance after the paired Qwen comparison · 31 December 2026
 
 D868 The isolated Qwen3.5 2B comparison exited 0 with 24 exchanges at 4096 tokens, zero reported VRAM, clean unload and unchanged files. All 12 unrelated tasks used answer but all 12 unclear vault tasks also used answer. Zero pairs matched both expected fields against four for D867. This did not warrant a new frozen-suite trial. Restored the original locale byte for byte and reran language checks, 38 CPU audit tests and both Rust guidance and paired disclosure checks successfully. No semantic assessment or qualification.
