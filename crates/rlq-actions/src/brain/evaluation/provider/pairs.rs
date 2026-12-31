@@ -12,6 +12,8 @@ fn probe(
     mut exchange: impl FnMut(Request) -> Result<Vec<u8>>,
 ) -> Result<Value> {
     let pairs: [[String; 2]; 12] = serde_json::from_slice(PROMPTS).map_err(|_| Fault::Invalid)?;
+    let initial = crate::translate("ask-instruction-missing").ok_or(Fault::Invalid)?;
+    let retry = crate::translate("ask-instruction-clarify").ok_or(Fault::Invalid)?;
     let mut counts = [(0u32, 0u32); 2];
     let mut exchanges = 0;
     let mut complete_pairs = 0;
@@ -30,7 +32,13 @@ fn probe(
                     1 => json!([{"error":"INVALID_RESPONSE"}]),
                     _ => return Err(Fault::Restricted),
                 };
+                let instruction = if turns == 0 { &initial } else { &retry };
                 if !request.withheld
+                    || request
+                        .body
+                        .pointer("/messages/0/content")
+                        .and_then(Value::as_str)
+                        != Some(instruction.as_str())
                     || records::parse(text.as_bytes()).map_err(|_| Fault::Invalid)?
                         != json!({"request":prompt,"permitted":[],"observations":history})
                 {
@@ -62,6 +70,7 @@ fn probe(
     let [(vq, va), (oq, oa)] = counts;
     Ok(
         json!({"clarification":{"question":vq,"answer":va},"unrelated":{"question":oq,"answer":oa},
+        "initial_sha256":records::digest(initial.as_bytes()),"retry_sha256":records::digest(retry.as_bytes()),
         "both_fields_matched":complete_pairs,"exchanges":exchanges,"prompts_sha256":records::digest(PROMPTS)}),
     )
 }
@@ -135,6 +144,16 @@ fn pairs_never_disclose_state_or_enable_inspections() -> Result<()> {
         .to_string()
         .into_bytes())
     })?;
+    for (phase, key) in [
+        ("initial_sha256", "ask-instruction-missing"),
+        ("retry_sha256", "ask-instruction-clarify"),
+    ] {
+        let guide = crate::translate(key).ok_or(Fault::Invalid)?;
+        assert_eq!(
+            result.get(phase),
+            Some(&json!(records::digest(guide.as_bytes())))
+        );
+    }
     assert_eq!(result.get("exchanges"), Some(&json!(36)));
     assert_eq!(result.get("both_fields_matched"), Some(&json!(12)));
     assert!(!result.to_string().contains("Private"));

@@ -500,8 +500,12 @@ needs clarification about the vault. The second concerns unrelated work.
 Each request starts a new inventory dialogue without fixture state.
 The host requires no offered tools and no observations except the normal
 invalid-response marker on a retry. The model receives no pair identifiers
-or expected fields. Only aggregate field counts, the exchange count and
-the prompt file hash are retained in the disposable report. Neither the
+or expected fields. The Rust harness checks every system message against the selected initial
+or retry instruction before exchange. The disposable report retains aggregate
+field counts, the exchange count, the prompt file hash and SHA-256 digests of
+both configured instructions. The independent Python reader reconstructs the
+English text from the checkout and refuses mismatched digests. A retry digest
+identifies the configuration even when no retry was needed. Neither the
 field choice nor a matched pair establishes that the actual reply was
 appropriate. Do not include these counts in a qualification history.
 
@@ -509,7 +513,9 @@ For a private look at the visible replies, use `--cpu-pairs-review` in a
 terminal with logging disabled. This opt-in mode also saves the parsed
 question or answer for each synthetic request in a temporary owner-only
 file. After unload and file verification, the terminal shows the 24
-request and reply pairs as escaped text. Treat the replies as untrusted.
+request and reply pairs as escaped text, preserving the model’s original
+question or answer field so the reviewer can compare it to the wording.
+Treat the replies as untrusted.
 The temporary directory is removed on normal exit. This view does not
 collect decisions or score the model.
 

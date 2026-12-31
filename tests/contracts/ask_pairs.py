@@ -9,13 +9,19 @@ import json
 import os
 import stat
 if __package__:
-    from .cpu_rehearsal import _read, _require, require_terminal
+    from .cpu_rehearsal import _instructions, _read, _require, require_terminal
 else:
-    from cpu_rehearsal import _read, _require, require_terminal
+    from cpu_rehearsal import _instructions, _read, _require, require_terminal
 from pathlib import Path
 
 PAIRS = tuple(tuple(pair) for pair in json.loads(
     Path(__file__).with_name("ask_pairs.json").read_text(encoding="utf-8")))
+
+
+def _guidance():
+    instructions = _instructions()
+    return {phase + "_sha256": sha256(instructions["ask-instruction-" + key].encode()).hexdigest()
+            for phase, key in (("initial", "missing"), ("retry", "clarify"))}
 
 
 def summarize(raw):
@@ -23,8 +29,10 @@ def summarize(raw):
     if len(raw) > 1024:
         raise ValueError("Oversized report")
     report = json.loads(raw)
-    assert set(report) == {"prompts_sha256", "exchanges", "both_fields_matched", "clarification", "unrelated"}
+    guidance = _guidance()
+    assert set(report) == {*guidance, "prompts_sha256", "exchanges", "both_fields_matched", "clarification", "unrelated"}
     assert report["prompts_sha256"] == sha256(Path(__file__).with_suffix(".json").read_bytes()).hexdigest()
+    assert all(report[key] == digest for key, digest in guidance.items())
     calls, both = report["exchanges"], report["both_fields_matched"]
     assert type(calls) is int and 24 <= calls <= 48 and type(both) is int
     for group in ("clarification", "unrelated"):
@@ -34,7 +42,8 @@ def summarize(raw):
     questions = report["clarification"]["question"]
     answers = report["unrelated"]["answer"]
     assert max(0, questions + answers - 12) <= both <= min(questions, answers)
-    return (f"Unscored fields only. {questions}/12 clarification questions, {answers}/12 unrelated answers, "
+    return (f"Initial SHA-256 {guidance['initial_sha256']}. Retry SHA-256 {guidance['retry_sha256']}. "
+            f"Unscored fields only. {questions}/12 clarification questions, {answers}/12 unrelated answers, "
             f"{both}/12 pairs matched both fields in {calls} exchanges. No semantic verdict.")
 
 
@@ -66,7 +75,7 @@ def _visible(data, summary):
         text, = reply.values()
         _require(type(text) is str and 0 < len(text.strip()) <= 4096 and len(text) <= 4096)
         hits.append(("question" if index % 2 == 0 else "answer") in reply)
-        visible.append((request, text))
+        visible.append((request, reply))
     report = data["summary"]
     _require(sum(hits[::2]) == report["clarification"]["question"])
     _require(sum(hits[1::2]) == report["unrelated"]["answer"])
@@ -95,12 +104,13 @@ if __name__ == "__main__":
 
     class PairTests(unittest.TestCase):
         def test_summary_denies_mixed_or_disclosing_reports(self):
-            report = dict(prompts_sha256=sha256(Path(__file__).with_suffix(".json").read_bytes()).hexdigest(),
+            report = dict(**_guidance(), prompts_sha256=sha256(Path(__file__).with_suffix(".json").read_bytes()).hexdigest(),
                           exchanges=24, both_fields_matched=10,
                           clarification=dict(question=11, answer=1), unrelated=dict(answer=11, question=1))
             self.assertIn("10/12 pairs", summarize(json.dumps(report).encode()))
             for patch in (dict(exchanges=49), dict(both_fields_matched=9), dict(both_fields_matched=True),
-                          dict(prompts_sha256="0"*64), dict(reply="private"), dict(unrelated=dict(answer=20))):
+                          dict(prompts_sha256="0"*64), dict(initial_sha256="0"*64),
+                          dict(retry_sha256="0"*64), dict(reply="private"), dict(unrelated=dict(answer=20))):
                 with self.assertRaises(AssertionError):
                     summarize(json.dumps(dict(report, **patch)).encode())
 
@@ -109,7 +119,7 @@ if __name__ == "__main__":
             import tempfile
             from unittest.mock import patch
             from io import StringIO
-            report = dict(prompts_sha256=sha256(Path(__file__).with_suffix(".json").read_bytes()).hexdigest(),
+            report = dict(**_guidance(), prompts_sha256=sha256(Path(__file__).with_suffix(".json").read_bytes()).hexdigest(),
                           exchanges=24, both_fields_matched=12,
                           clarification=dict(question=12, answer=0), unrelated=dict(answer=12, question=0))
             rows = [dict(request=q, reply={kind: "test\x1b[0m\n"}) for pair in PAIRS
@@ -142,6 +152,9 @@ if __name__ == "__main__":
                     display(root, summary)
                     self.assertEqual(len(output.getvalue().splitlines()), 25)
                     self.assertNotIn(chr(27), output.getvalue())
+                    _, first, second, *_ = output.getvalue().splitlines()
+                    self.assertEqual(json.loads(first), [rows[0]["request"], rows[0]["reply"]])
+                    self.assertEqual(json.loads(second), [rows[1]["request"], rows[1]["reply"]])
 
         def test_balanced_distinct_pairs(self):
             self.assertEqual(len(PAIRS), 12)
