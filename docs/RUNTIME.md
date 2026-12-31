@@ -1449,6 +1449,22 @@ An integrity control failure means the offline verifier could not confirm the si
 
 The ad hoc test under the same policy accepted the always requirement and rejected the never requirement with exit 3 and a requirement failure. On the pinned image, even the always requirement failed with an integrity error. The team results cannot establish that the verifier distinguished the teams. The exact cause remains unknown.
 
+For a second publisher control, run the following on the matching macOS
+build. The test pins the exact length and digest of `/usr/bin/true` and
+copies it as inert data into a disposable session. It never runs the copy.
+
+```sh
+cargo test --offline --locked -p rlq-engine --lib \
+  supervision::signature::diagnostic::offline_apple_signature_control -- --ignored --exact
+```
+
+Confirm one test actually ran. A different OS image cannot serve as this
+control. On the test Mac, display reported unavailable authority and all
+four strict checks reported an untrusted chain, including the unconditional
+requirement. This also affects a system image under the isolated verifier.
+It does not identify the cause of the Developer ID failure or authorise
+any executable.
+
 Keep the cache and staged libraries at 0600. The private Apple Silicon watcher starts with a separate 0600 session server. It verifies the selected bytes and probes isolation with the trusted worker while the server is still data. Only after the entire staged set passes the publisher checks may the watcher request owner read and execute (0500) on the session server. Require the signed program role, the exact staged identity, the llama-server leaf, a thin arm64 Mach-O executable header and the approved digest. Check the digest on the open file before and after the mode change, honour cancellation and recheck the complete session tree. Permit no further copies or second activation. The filesystem operation changes permissions only. The private watcher owns the trust decision.
 
 Before the first session copy, capture the local model pin and its file

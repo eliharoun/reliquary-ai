@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Distinguish isolated Apple signature chain failures in inert controls · 31 December 2026
+
+D874 Three signature unit checks passed. Both opt-in live controls failed with overall exit 101. The Apple control reported an untrusted chain on all strict checks. Developer ID still reported invalid signature. Display reported unavailable authority for both. This does not establish a common cause. The ad hoc test was excluded from this run. Bundled launch stays disabled.
+
 ## 4.6 • Inspect synthetic Qwen replies after verified unload · 31 December 2026
 
 D873 Four paired tests, 38 rehearsal tests, both Rust guidance checks and the signed 25-inspection trial passed. Live Qwen reviewed 24 synthetic requests at 4096 tokens with zero reported VRAM and clean unload. Four pairs matched both fields. Some unrelated requests received questions and some replies copied irrelevant examples, including one structurally matching refusal. No qualification.

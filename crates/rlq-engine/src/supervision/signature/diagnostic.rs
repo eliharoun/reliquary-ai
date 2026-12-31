@@ -18,6 +18,18 @@ fn reports_only_fixed_categories() {
     );
     assert_eq!(category(b"secret\xff"), "other");
     assert_eq!(category(b"unexpected Authority=(unavailable)"), "other");
+    assert_eq!(
+        category(b"/private/file: internal error in Code Signing subsystem\n"),
+        "signing-internal"
+    );
+    assert_eq!(
+        category(b"/private/file: CSSMERR_TP_NOT_TRUSTED\n"),
+        "chain-untrusted"
+    );
+    assert_eq!(
+        category(b"/private/file: code object is not signed at all\n"),
+        "unsigned"
+    );
 }
 
 fn category(data: &[u8]) -> &'static str {
@@ -30,6 +42,17 @@ fn category(data: &[u8]) -> &'static str {
         }
         if line.ends_with(b": code failed to satisfy specified code requirement(s)") {
             return "requirement-failed";
+        }
+        if line.ends_with(b": internal error in Code Signing subsystem")
+            || line.ends_with(b": errSecInternalComponent")
+        {
+            return "signing-internal";
+        }
+        if line.ends_with(b": CSSMERR_TP_NOT_TRUSTED") {
+            return "chain-untrusted";
+        }
+        if line.ends_with(b": code object is not signed at all") {
+            return "unsigned";
         }
     }
     "other"
@@ -80,6 +103,57 @@ fn observe(path: &Path, phase: &'static str, args: &[&str]) -> io::Result<Observ
 }
 
 const VERIFY: [&str; 3] = ["--verify", "--strict", "--all-architectures"];
+
+// Distinguish a general failure to verify signed images from one specific
+// to Developer ID. This pin identifies inert test data on one OS build.
+#[test]
+#[ignore = "requires pinned Apple system image and offline Apple signature verification"]
+fn offline_apple_signature_control() -> Result<(), Box<dyn std::error::Error>> {
+    const PIN: &str = "992b5b0b10daacf8a8a22704fb31d3134754a85df429976b587f046cdccf3afd";
+    const NAME: &str = "bin/llama-server";
+    let input = Directory::absolute(Path::new("/usr/bin"))?.read("true")?;
+    let stamp = Stamp::read(&input)?;
+    assert_eq!(stamp.len, 84_032);
+    let temp = std::env::temp_dir().canonicalize()?;
+    let mut tree = SessionTree::new(&Directory::absolute(&temp)?)?;
+    let root = temp.join(tree.name());
+    tree.copy(NAME, input, stamp, PIN, || false)?;
+    let files = BTreeMap::from([(NAME.to_owned(), (stamp.len, PIN.to_owned()))]);
+    let path = root.join(NAME);
+    let stable = || {
+        tree.verify_data_guarded(&root, &files, || Ok(()))
+            .map_err(|e| io::Error::from(e.0))
+    };
+    let check = |phase, args: &[&str]| {
+        stable()?;
+        let observation = observe(&path, phase, args);
+        stable()?;
+        observation
+    };
+    let display = check("display", &["--display", "--verbose=4"])?;
+    let strict = check("designated", &VERIFY)?;
+    let [always, never] = controls(&path, stable)?;
+    let mut args = VERIFY.to_vec();
+    args.push("-R=anchor apple");
+    let apple = check("apple", &args)?;
+    tree.remove()?;
+    assert!(!root.try_exists()?);
+    let phases = [display, strict, always, never, apple];
+    assert!(
+        matches!(
+            phases,
+            [
+                ("display", Some(0), "other"),
+                ("designated", Some(0), "other"),
+                ("always", Some(0), "other"),
+                ("never", Some(3), "requirement-failed"),
+                ("apple", Some(0), "other"),
+            ]
+        ),
+        "{phases:?}"
+    );
+    Ok(())
+}
 
 // Display otherwise defaults to the host slice while verification checks
 // all slices. Observe each independently on the same unmodified image.
