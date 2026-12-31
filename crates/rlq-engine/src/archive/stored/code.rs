@@ -32,6 +32,7 @@ pub(crate) struct SelectedCode {
     server: Asset,
     libraries: Vec<Asset>,
     required: BTreeSet<usize>,
+    required_system: BTreeSet<String>,
 }
 
 impl SelectedCode {
@@ -70,6 +71,7 @@ impl SelectedCode {
         }
         Ok(Self {
             required,
+            required_system: data.required_system.clone(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             review: None,
             location: Location::Missing,
@@ -158,7 +160,7 @@ impl SelectedCode {
         }
         self.verify_cache(payload)?;
         snapshot.check_home(home).map_err(|_| Deny)?;
-        let current = select(
+        let (current, code) = selection::select_files(
             versions,
             home,
             &old.target,
@@ -169,6 +171,7 @@ impl SelectedCode {
         .map_err(|_| Deny)?
         .ok_or(Deny)?;
         if !current.cache_verified
+            || code.required_system() != self.required_system()
             || current.commit != old.commit
             || current.version != old.version
             || current.target != old.target
@@ -207,6 +210,10 @@ impl SelectedCode {
     }
     pub(crate) fn libraries(&self) -> &[Asset] {
         &self.libraries
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn required_system(&self) -> &BTreeSet<String> {
+        &self.required_system
     }
     // Indices survive rebinding from the cache to the disposable session.
     pub(crate) fn required_libraries(&self) -> impl Iterator<Item = &Asset> {
@@ -330,6 +337,7 @@ impl SelectedCode {
             server,
             libraries,
             required: BTreeSet::new(),
+            required_system: BTreeSet::new(),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             review: None,
             location: Location::Fixture,
@@ -360,7 +368,9 @@ fn code_paths_are_relative_and_bound_once() -> std::io::Result<()> {
     assert!(set.stage_peak(0, Path::new("")).is_err());
     assert!(set.stage_peak(u64::MAX, Path::new("")).is_err());
     set.required.insert(0);
+    set.required_system.insert("libc.so.6".into());
     set.bind(&root)?;
+    assert_eq!(set.required_system(), &BTreeSet::from(["libc.so.6".into()]));
     assert!(
         set.required_libraries()
             .map(|a| &a.path)

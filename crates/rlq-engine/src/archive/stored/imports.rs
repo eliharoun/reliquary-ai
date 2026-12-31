@@ -189,7 +189,12 @@ impl<'a> Review<'a> {
         }
         Some(Self::Other(data))
     }
-    pub(super) fn inspect(&mut self, path: &str, file: &dyn ReadAt) -> Option<BTreeSet<&'a str>> {
+    pub(super) fn inspect(
+        &mut self,
+        path: &str,
+        file: &dyn ReadAt,
+        system: &mut BTreeSet<&'static str>,
+    ) -> Option<BTreeSet<&'a str>> {
         let data = match self {
             Self::Apple(a) => return a.inspect(path, file),
             Self::Other(d) => d,
@@ -214,7 +219,7 @@ impl<'a> Review<'a> {
         let required = if data.windows {
             data.pe(&mut image, path, program)?
         } else {
-            data.elf(&mut image, path, program)?
+            data.elf(&mut image, path, program, system)?
         };
         data.remaining = remaining;
         Some(required)
@@ -245,7 +250,13 @@ impl<'a> Imports<'a> {
         }
     }
 
-    fn elf(&self, image: &mut Image<'_>, path: &str, program: bool) -> Option<BTreeSet<&'a str>> {
+    fn elf(
+        &self,
+        image: &mut Image<'_>,
+        path: &str,
+        program: bool,
+        system: &mut BTreeSet<&'static str>,
+    ) -> Option<BTreeSet<&'a str>> {
         // ELF64 little-endian. Use PT_LOAD and PT_DYNAMIC, never section
         // names or assumed file offsets for virtual addresses.
         let h = image.read(0, 64)?;
@@ -356,7 +367,10 @@ impl<'a> Imports<'a> {
             if !imports.insert(leaf) || !rlq_vault::paths::component(leaf) {
                 return None;
             }
-            if !self.system(leaf) {
+            // Retain the trusted allowlist entry, never a search path from the image.
+            if let Some(&name) = super::ELF_SYSTEM.iter().find(|&&name| name == leaf) {
+                system.insert(name);
+            } else {
                 let other = *self.libraries.get(leaf)?;
                 required.insert(other);
                 if path == other || !roots.contains(folder(other)) {
@@ -566,7 +580,7 @@ mod tests {
                     manifest.target = target.into();
                     let mut parser = Review::new(&manifest).ok_or(Payload)?;
                     assert_eq!(
-                        parser.inspect("bin/llama-server.exe", input),
+                        parser.inspect("bin/llama-server.exe", input, &mut BTreeSet::new()),
                         (matched && target == "windows-x64-cpu").then(BTreeSet::new)
                     );
                 }

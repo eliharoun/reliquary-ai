@@ -10,7 +10,11 @@ pub(super) struct Grant {
     pub(super) execute: bool,
 }
 
-#[derive(Clone, Default)]
+mod system;
+#[cfg(target_os = "linux")]
+pub(super) use system::System;
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Policy {
     files: BTreeMap<PathBuf, Grant>,
     worker: bool,
@@ -113,16 +117,8 @@ impl Policy {
     // Shared with executable map inspection so a restricted process cannot
     // supply the search directories or introduce a new system dependency.
     pub(super) fn system() -> io::Result<(Self, PathBuf)> {
-        let (interpreter, multiarch) = match std::env::consts::ARCH {
-            "x86_64" => ("/lib64/ld-linux-x86-64.so.2", "/usr/lib/x86_64-linux-gnu"),
-            "aarch64" => ("/lib/ld-linux-aarch64.so.1", "/usr/lib/aarch64-linux-gnu"),
-            _ => return Err(DENY.into()),
-        };
-        let loader = trusted_system(Path::new(interpreter)).ok_or(DENY)?;
-        let mut policy = Self::default();
-        policy.add(&loader, regular(&loader)?, true)?;
-        policy.libraries(multiarch, crate::archive::stored::ELF_SYSTEM)?;
-        Ok((policy, loader))
+        let system = System::capture()?;
+        Ok((system.policy, system.loader))
     }
     fn libraries(&mut self, multiarch: &str, names: &[&str]) -> io::Result<()> {
         for folder in [multiarch, "/usr/lib64", "/usr/lib", "/lib64", "/lib"] {

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Bind Linux readiness to the captured startup libraries · 30 December 2026
+
+D846 Linux policy, mapping and stored archive subsets passed 30 tests with two ignored on macOS. All 31 gateway socket tests passed. Engine Clippy passed for Linux x86_64 and aarch64 with and without gateway-http. Native Linux startup remains pending. Combined locked macOS workspace exited 0 with 816 passed and 74 ignored. Format, workspace and HTTPS gallery Clippy, policy, language, schema, diff and cargo deny exited 0.
+
 ## 4.6 • Retain the previous Ask guidance after CPU regression · 30 December 2026
 
 D845 A fresh pinned Qwen3.5 2B rehearsal exited 0 with 170 exchanges, 70 exact actions and no inspection for vague or unrelated cases. All 15 vague requests used questions, but all 15 unrelated cases also used questions, worse than eight misses in D841. The provider unloaded and files were unchanged. The 813-test combined workspace run included this experimental wording locally. Restored the D841 text before rebuilding the workspace and HTTPS gallery. The focused guidance test, policy, language and diff passed after restoration. No helper qualification.

@@ -8,6 +8,7 @@ pub(in crate::archive) struct Graph<'a> {
     parser: Option<imports::Review<'a>>,
     tool: Option<macho::Review<'a>>,
     edges: Edges<'a>,
+    system: BTreeMap<&'a str, BTreeSet<&'static str>>,
     tool_edges: Edges<'a>,
     remaining: usize,
     tool_remaining: usize,
@@ -17,6 +18,7 @@ pub(in crate::archive) struct Graph<'a> {
 pub(in crate::archive) struct Summary {
     pub(in crate::archive) static_dependencies: DependencyStatus,
     pub(in crate::archive) required: BTreeSet<String>,
+    pub(in crate::archive) required_system: BTreeSet<String>,
     pub(in crate::archive) server_startup_bytes: Option<u64>,
     pub(in crate::archive) quantizer_imports: Option<BTreeSet<String>>,
     pub(in crate::archive) quantizer_startup_bytes: Option<u64>,
@@ -41,6 +43,7 @@ impl<'a> Graph<'a> {
             parser,
             tool,
             edges: BTreeMap::new(),
+            system: BTreeMap::new(),
             tool_edges: BTreeMap::new(),
             remaining: 65536,
             tool_remaining: 65536,
@@ -65,10 +68,14 @@ impl<'a> Graph<'a> {
             }
         }
         if let Some(parser) = self.parser.as_mut() {
-            match parser.inspect(path, file) {
+            let mut system = BTreeSet::new();
+            match parser.inspect(path, file, &mut system) {
                 Some(required) if required.len() <= self.remaining => {
                     self.remaining -= required.len();
                     self.edges.insert(path, required);
+                    if !system.is_empty() {
+                        self.system.insert(path, system);
+                    }
                 }
                 _ => self.parser = None,
             }
@@ -123,9 +130,17 @@ impl<'a> Graph<'a> {
             .find(|f| matches!(f.role, Role::Server));
         // A CUDA server can need imports supplied by a separate archive.
         let standalone = !target.ends_with("-cuda") && !target.ends_with("-cudart");
+        let mut required_system = BTreeSet::new();
         let (required, server_startup_bytes) = match server {
             Some(image) if self.parser.is_some() => {
                 let names = startup_imports(&image.path, &self.edges).ok_or(Payload)?;
+                // Only the server and its eager bundled dependency closure
+                // contribute system names. A tool may have a different closure.
+                for name in std::iter::once(&image.path).chain(&names) {
+                    if let Some(imports) = self.system.get(name.as_str()) {
+                        required_system.extend(imports.iter().map(|&leaf| leaf.to_owned()));
+                    }
+                }
                 let size = standalone.then(|| bytes(image, &names)).transpose()?;
                 (names, size)
             }
@@ -152,6 +167,7 @@ impl<'a> Graph<'a> {
         Ok(Summary {
             static_dependencies,
             required,
+            required_system,
             server_startup_bytes,
             quantizer_imports,
             quantizer_startup_bytes,
@@ -290,6 +306,113 @@ mod tests {
         assert_eq!(graph.status(), Err(Payload));
         graph.image("bin/llama-server.exe", &Vec::new());
         assert_eq!(graph.status(), Ok(DependencyStatus::Unresolved));
+        Ok(())
+    }
+
+    // Synthetic ELF headers and dynamic strings only. No code or loader.
+    #[cfg(unix)]
+    fn elf(program: bool, imports: &[&str]) -> Vec<u8> {
+        let mut names = b"\0$ORIGIN\0".to_vec();
+        let mut table = vec![(29_u64, 1_u64)];
+        for name in imports {
+            table.push((1, names.len() as u64));
+            names.extend_from_slice(name.as_bytes());
+            names.push(0);
+        }
+        table.extend([(5, 768), (10, names.len() as u64), (0, 0)]);
+        let dynamic = table.len() as u64 * 16;
+        let loader = b"/lib64/ld-linux-x86-64.so.2\0";
+        let mut data = b"\x7fELF\x02\x01\x01".to_vec();
+        data.resize(16, 0);
+        data.extend(3u16.to_le_bytes());
+        data.extend(62u16.to_le_bytes());
+        data.extend(1u32.to_le_bytes());
+        data.extend(896u64.to_le_bytes());
+        data.extend(64u64.to_le_bytes());
+        data.resize(52, 0);
+        for value in [64u16, 56, if program { 4 } else { 3 }] {
+            data.extend(value.to_le_bytes());
+        }
+        data.resize(64, 0);
+        let mut header = |kind: u32, flags: u32, offset: u64, size: u64, alignment: u64| {
+            data.extend(kind.to_le_bytes());
+            data.extend(flags.to_le_bytes());
+            for value in [offset, offset, 0, size, size, alignment] {
+                data.extend(value.to_le_bytes());
+            }
+        };
+        header(1, 5, 0, 1024, 4096);
+        header(2, 4, 512, dynamic, 8);
+        header(0x6474_e551, 6, 0, 0, 16);
+        if program {
+            header(3, 4, 320, loader.len() as u64, 1);
+            data.resize(320, 0);
+            data.extend(loader);
+        }
+        data.resize(512, 0);
+        for (tag, value) in table {
+            data.extend(tag.to_le_bytes());
+            data.extend(value.to_le_bytes());
+        }
+        data.resize(768, 0);
+        data.extend(names);
+        data.resize(1024, 0);
+        data
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn elf_system_imports_follow_only_the_server_closure() -> Result<(), Failure> {
+        for last in ["libm.so.6", "undeclared.so"] {
+            let mut m: Manifest =
+                serde_json::from_slice(include_bytes!("stage/tar.json")).map_err(|_| Payload)?;
+            m.target = "linux-x64-cpu".into();
+            m.asset = "llama-v1.2.3-bin-ubuntu-x64.tar.gz".into();
+            m.files.retain(|file| matches!(file.role, Role::Notice));
+            let mut blobs = BTreeMap::new();
+            for (path, role, content) in [
+                (
+                    "llama-server",
+                    Role::Server,
+                    elf(true, &["first.so", "libc.so.6"]),
+                ),
+                (
+                    "first.so",
+                    Role::Library,
+                    elf(false, &["last.so", "libdl.so.2"]),
+                ),
+                ("last.so", Role::Library, elf(false, &[last, "libc.so.6"])),
+                ("llama-cli", Role::Cli, elf(true, &["libpthread.so.0"])),
+                ("llama-quantize", Role::Quantizer, elf(true, &["tool.so"])),
+                ("tool.so", Role::Library, elf(false, &["librt.so.1"])),
+            ] {
+                m.files.push(File {
+                    path: path.into(),
+                    role,
+                    size: content.len() as u64,
+                    sha256: records::digest(&content),
+                });
+                blobs.insert(path, content);
+            }
+            let inv = m.inventory(&m.release, &m.target)?;
+            let mut graph = Graph::new(&m)?;
+            for (path, bytes) in blobs {
+                graph.image(path, &bytes);
+            }
+            let checked = graph.finish(&inv)?;
+            if last == "undeclared.so" {
+                assert_eq!(checked.static_dependencies, DependencyStatus::Unresolved);
+                assert!(checked.required_system.is_empty());
+            } else {
+                assert_eq!(checked.static_dependencies, DependencyStatus::Matched);
+                assert_eq!(
+                    checked.required_system,
+                    BTreeSet::from(["libc.so.6".into(), "libdl.so.2".into(), "libm.so.6".into()])
+                );
+                assert_eq!(checked.server_startup_bytes, Some(3 * 1024));
+                assert_eq!(checked.quantizer_startup_bytes, Some(2 * 1024));
+            }
+        }
         Ok(())
     }
 

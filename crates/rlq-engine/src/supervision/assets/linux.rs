@@ -136,6 +136,26 @@ fn executable_map_contract() {
     );
     let required = BTreeSet::from([lib.to_owned()]);
     let accepts = |s: &str| review(s.as_bytes(), app, ld, &allowed, &required, true).is_some();
+    // An allowed system library is optional only until the signed ELF
+    // startup graph requires it. Path and object identity must both match.
+    let system = "/usr/lib/libc.so.6";
+    let mut files = allowed.clone();
+    files.insert(system.into(), (8, 1, 99));
+    let all = BTreeSet::from([lib.to_owned(), system.to_owned()]);
+    let mapped = format!("{base}5000-6000 r-xp 0000 08:01 99    {system}\n");
+    assert!(review(base.as_bytes(), app, ld, &files, &all, true).is_none());
+    assert!(review(mapped.as_bytes(), app, ld, &files, &all, true).is_some());
+    assert!(
+        review(
+            mapped.replace(" 99 ", " 98 ").as_bytes(),
+            app,
+            ld,
+            &files,
+            &all,
+            true
+        )
+        .is_none()
+    );
     assert!(accepts(&valid));
     assert!(review(base.as_bytes(), app, ld, &allowed, &required, false).is_some());
     assert!(review(valid.as_bytes(), app, ld, &allowed, &required, false).is_none());
@@ -241,10 +261,11 @@ mod native {
         fn linux_snapshot(&self) -> Option<()> {
             let files = &self.assets.files;
             let program = files.first()?;
-            let (system, loader) = crate::supervision::linux_files::Policy::system().ok()?;
-            let loader = loader.to_str()?;
+            let system = &self.assets.system;
+            system.check().ok()?;
+            let loader = system.loader.to_str()?;
             let mut allowed = BTreeMap::new();
-            for (path, grant) in system.entries() {
+            for (path, grant) in system.policy.entries() {
                 allowed.insert(
                     path.to_str()?.to_owned(),
                     identity(grant.id.device, grant.id.inode),
@@ -266,7 +287,8 @@ mod native {
                     &self.assets.required,
                     cfg!(target_arch = "x86_64"),
                 )
-            })
+            })?;
+            system.check().ok()
         }
 
         pub(in crate::supervision) fn comparison_peak(&self) -> Option<u64> {

@@ -37,6 +37,8 @@ impl Held {
 }
 
 pub(super) struct Assets {
+    #[cfg(target_os = "linux")]
+    system: linux_files::System,
     files: Vec<Held>,
     trust: Option<rlq_vault::disk::ModelTrust>,
     stage: Stage,
@@ -133,15 +135,32 @@ impl Assets {
                 stamp,
             });
         }
+        #[cfg(target_os = "linux")]
+        let system = linux_files::System::capture()?;
+        #[cfg(target_os = "linux")]
+        let system_paths = system.required(spec.code.required_system())?;
+        #[cfg(all(target_os = "linux", not(feature = "gateway-http")))]
+        drop(system_paths);
+        #[cfg(feature = "gateway-http")]
+        let required = {
+            #[cfg(target_os = "linux")]
+            let mut paths = system_paths;
+            #[cfg(not(target_os = "linux"))]
+            let mut paths = BTreeSet::new();
+            for lib in spec.code.required_libraries() {
+                if !paths.insert(lib.path.to_str().ok_or(DENY)?.to_owned()) {
+                    return Err(DENY.into());
+                }
+            }
+            paths
+        };
         let assets = Self {
+            #[cfg(target_os = "linux")]
+            system,
             #[cfg(feature = "gateway-http")]
             rejected: std::sync::OnceLock::new(),
             #[cfg(feature = "gateway-http")]
-            required: spec
-                .code
-                .required_libraries()
-                .map(|lib| lib.path.to_str().map(str::to_owned).ok_or(DENY))
-                .collect::<Result<_, _>>()?,
+            required,
             stage,
             trust,
             files,
@@ -156,7 +175,8 @@ impl Assets {
         key: &std::path::Path,
         credential: &AccessFile,
     ) -> io::Result<linux_files::Policy> {
-        let (mut policy, _) = linux_files::Policy::system()?;
+        self.system.check()?;
+        let mut policy = self.system.policy.clone();
         for (i, held) in self.files.iter().enumerate() {
             held.check()?;
             policy.add(
@@ -259,6 +279,8 @@ impl Assets {
             .map_err(|_| DENY)?
             .to_str()
             .ok_or(DENY)?;
+        #[cfg(target_os = "linux")]
+        self.system.check()?;
         held.stamp = tree
             .arm_session_server(
                 root,
@@ -317,6 +339,8 @@ impl Assets {
         if let Some(trust) = &self.trust {
             trust.verify().map_err(|_| DENY)?;
         }
+        #[cfg(target_os = "linux")]
+        self.system.check()?;
         self.files.iter().try_for_each(Held::check)?;
         self.generation.verify().map_err(|_| DENY.into())
     }

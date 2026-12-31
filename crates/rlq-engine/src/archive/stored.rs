@@ -216,6 +216,7 @@ pub fn verify(
 struct Checked {
     quantizer_imports: Option<BTreeSet<String>>,
     required: BTreeSet<String>,
+    required_system: BTreeSet<String>,
     roles: Vec<File>,
     proof: Option<rlq_vault::disk::assets::AssetProof>,
     stamps: BTreeMap<String, Stamp>,
@@ -303,6 +304,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
     let dependencies::Summary {
         static_dependencies,
         required,
+        required_system,
         quantizer_imports,
         quantizer_startup_bytes,
         ..
@@ -315,6 +317,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
     Ok(Checked {
         quantizer_imports,
         required,
+        required_system,
         roles: m.files,
         proof,
         stamps,
