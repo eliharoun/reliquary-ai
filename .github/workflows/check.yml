@@ -64,21 +64,8 @@ jobs:
       - name: Check that noexec profiles cannot stage a server
         if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' && runner.os == 'Linux' }}
         run: |
-          python3 -B - <<'PY'
-          import os, subprocess, tempfile
-          if not os.statvfs("/dev/shm").f_flag & os.ST_NOEXEC:
-              print("::warning::SKIPPED noexec profile test. No suitable mount.")
-          else:
-              with tempfile.TemporaryDirectory(dir="/dev/shm") as folder:
-                  case = "fsx::directory::session_tree::lease::noexec_profile_permits_storage_only"
-                  result = subprocess.run(["cargo", "test", "--offline", "--locked", "-p", "rlq-vault",
-                                           "--lib", "--", "--exact", "--ignored", case, "--color=never"],
-                                          env=dict(os.environ, RLQ_TEST_NOEXEC=folder),
-                                          check=True, text=True, stdout=subprocess.PIPE)
-                  if f"test {case} ... ok" not in result.stdout.splitlines():
-                      raise SystemExit("Missing native noexec test result")
-                  print("Native noexec profile test passed")
-          PY
+          python3 -B tests/linux_noexec_test.py
+          python3 -B tests/linux_noexec.py
       - name: Review signed inert runtime sets and native Linux CPU loader resolution
         if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' && runner.os == 'Linux' }}
         run: |

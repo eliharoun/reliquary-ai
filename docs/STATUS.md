@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Check trusted Linux scratch mounts for noexec coverage · 31 December 2026
+
+D886 Seven portable tests passed for mount selection, descriptor checks, replacement, cleanup and exact native result handling. Combined checks under D884. Native Linux mount availability remains pending.
+
 ## 1.12 • Estimate recovery space offline from a signed export · 31 December 2026
 
 D885 The original utility rejected the new trial. Rebuilt offline portable verification and five focused Rust tests passed on macOS, including invalid inputs, modified signatures, reserve arithmetic and help. Windows cross-Clippy passed. See D884 for combined checks. Native Windows results pending.
