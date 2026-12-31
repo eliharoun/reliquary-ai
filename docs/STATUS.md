@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Interrupt Windows restore reconciliation after each parent sync · 31 December 2026
+
+D907 Windows x64 cross-Clippy, seven portable and fifteen evidence tests passed. The native restart case awaits CI. Power loss and production writes remain unqualified.
+
 ## 3.8 • Find bundled models by alternate spellings and GGUF filename · 31 December 2026
 
 D906 The new filter regression failed before the change. All 145 combined Node tests passed and native Mac Browse refresh passed with no extra requests. Combined D904 through D906 locked offline workspace passed with 831 passed, 75 ignored and zero failures. Formatting, policy, English, Clippy, schemas and cargo deny passed. Hosted checks pending.

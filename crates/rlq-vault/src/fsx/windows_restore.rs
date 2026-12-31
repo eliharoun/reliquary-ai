@@ -18,6 +18,7 @@ mod members {
 const IDENTITY: &str = "67d483bcd5d8f3ae394454da141a1ff2cc35392b0f84f3ad097c00f834c3db39";
 const WORKER: &str = "windows::metadata::restore::publication_worker";
 const STAGING_WORKER: &str = "windows::metadata::restore::staging_worker";
+const RECOVERY_WORKER: &str = "windows::metadata::restore::recovery_worker";
 const INTENT: &str = ".rlq-restore-01a2bbb8-aed9-7654-a5f4-aae526fb928d.intent";
 const UNPUBLISHED: &str = "01a2bbb8-aed9-7654-a5f4-aae526fb928d";
 const SAVED: &str = "Recovered";
@@ -212,6 +213,18 @@ fn binding(root: &File, parent: &File, seal: &Seal, moved: bool) -> Result<Strin
     if observed(parent, absent)?.is_some() {
         return Err(BAD);
     }
+    let digest = sealed_identity(root, parent, seal, current)?;
+    if observed(parent, absent)?.is_some() {
+        return Err(BAD);
+    }
+    exact_members(parent, &[LOCK, INTENT, current])?;
+    private_parent(root, parent)?;
+    Ok(digest)
+}
+
+// Also used to inspect a preserved result when a conflicting sibling
+// prohibits reconciliation. Only binding() checks absence of that sibling.
+fn sealed_identity(root: &File, parent: &File, seal: &Seal, current: &str) -> Result<String> {
     let dir = child(parent, current)?;
     let files = child(&dir, "files")?;
     let repair = child(&dir, "repair")?;
@@ -232,12 +245,9 @@ fn binding(root: &File, parent: &File, seal: &Seal, moved: bool) -> Result<Strin
     if id(&child(&dir, "files")?)? != id(&files)?
         || id(&child(&dir, "repair")?)? != id(&repair)?
         || id(&child(parent, current)?)? != id(&dir)?
-        || observed(parent, absent)?.is_some()
     {
         return Err(BAD);
     }
-    exact_members(parent, &[LOCK, INTENT, current])?;
-    private_parent(root, parent)?;
     Ok(records::digest(format!("{ids:?}").as_bytes()))
 }
 
@@ -456,6 +466,52 @@ fn reacquire(
     Guard::reacquire(parent, key)
 }
 
+fn reconcile_saved(
+    root: &File,
+    parent: &File,
+    seal: &Seal,
+    expected: &str,
+    key: Id,
+    synced: impl Fn(bool),
+) -> Result {
+    let guard = reacquire(root, parent, seal, true, expected, key)?;
+    let flush = |second| -> Result {
+        sync(root, "models", parent)?;
+        synced(second);
+        Ok(())
+    };
+    promotion_order::recover(
+        || {
+            guard.verify(parent)?;
+            if binding(root, parent, seal, true)? != expected {
+                return Err(BAD);
+            }
+            guard.verify(parent)
+        },
+        || flush(false),
+        || flush(true),
+    )
+}
+
+#[test]
+#[ignore = "only the restore controller supplies the published identity"]
+fn recovery_worker() -> Result {
+    let Some(root) = worker_root("-restore")? else {
+        return Ok(());
+    };
+    let parent = reopen(&root, "models", CREATE | READ_CONTROL)?;
+    let seal = reconstruct()?;
+    let key = lock_id(&parent)?;
+    let expected = binding(&root, &parent, &seal, true)?;
+    let stop_after_second = !before_cut(&expected)?;
+    reconcile_saved(&root, &parent, &seal, &expected, key, |second| {
+        if second == stop_after_second {
+            std::process::exit(if second { AFTER } else { BEFORE });
+        }
+    })?;
+    Err(BAD)
+}
+
 #[derive(Clone, Copy)]
 enum Change {
     None,
@@ -582,9 +638,76 @@ fn interrupted_staging(seal: &Seal, partial: bool) -> Result {
     })
 }
 
+// Interrupt reconciliation itself. The two durability steps use the same
+// parent for this sibling move. Neither stage creation nor rename is allowed
+// on this path, even if a prior recovery worker died without a response.
+fn interrupted_recovery(seal: &Seal) -> Result {
+    owned_trial("restore", |path, t| {
+        let (key, expected) = prepare(&t.root, &t.destination, seal)?;
+        let ticket = intent(&t.destination)?;
+        drop((t.destination, t.stage));
+        exit_child(path, WORKER, &expected, true)?;
+        let reopen_verified = || -> Result<(File, File, Vec<u8>)> {
+            let root = open_root(path)?;
+            let parent = reopen(&root, "models", CREATE | READ_CONTROL)?;
+            assert_eq!(id(&root)?, id(&t.root)?);
+            assert_eq!(binding(&root, &parent, seal, true)?, expected);
+            assert_eq!(intent(&parent)?, ticket);
+            let (lock, token) = inspect(&parent, LOCK)?.ok_or(BAD)?;
+            assert_eq!(lock, key);
+            records::id(std::str::from_utf8(&token).map_err(|_| BAD)?).map_err(|_| BAD)?;
+            Ok((root, parent, token))
+        };
+        let (_, _, mut previous) = reopen_verified()?;
+        for second_sync in [false, true] {
+            exit_child(path, RECOVERY_WORKER, &expected, second_sync)?;
+            let (_, _, token) = reopen_verified()?;
+            assert!(token != previous);
+            previous = token;
+        }
+        // Restart twice more from new handles, completing all readback and
+        // flush checks each time. Neither restart can consume this plan again.
+        for _ in 0..2 {
+            let (root, parent, token) = reopen_verified()?;
+            assert!(token == previous);
+            reconcile_saved(&root, &parent, seal, &expected, key, |_| {})?;
+            let (_, _, token) = reopen_verified()?;
+            assert!(token != previous);
+            previous = token;
+            assert!(matches!(
+                stage(&parent, INTENT, plan(&parent)?.as_bytes()),
+                Err(Failure(io::ErrorKind::AlreadyExists, ..))
+            ));
+        }
+
+        // A returning stage name makes the outcome ambiguous. Do not take
+        // a new writer token, sync, promote or remove either directory.
+        let (root, parent, _) = reopen_verified()?;
+        let saved = child(&parent, SAVED)?;
+        let other = windows_acl::create_profile(&parent, UNPUBLISHED, CREATE)?;
+        let sentinel = identity(&stage(&other, "foreign", DATA)?)?;
+        let flushed = Cell::new(false);
+        assert_eq!(
+            reconcile_saved(&root, &parent, seal, &expected, key, |_| flushed.set(true)),
+            Err(BAD)
+        );
+        assert!(!flushed.get());
+        assert!(inspect(&parent, LOCK)? == Some((key, previous)));
+        assert_eq!(intent(&parent)?, ticket);
+        exact_members(&parent, &[INTENT, LOCK, SAVED, UNPUBLISHED])?;
+        assert_eq!(observed(&parent, UNPUBLISHED)?, Some(id(&other)?));
+        exact_members(&other, &["foreign"])?;
+        assert_eq!(inspect(&other, "foreign")?, Some((sentinel, DATA.to_vec())));
+        assert_eq!(observed(&parent, SAVED)?, Some(id(&saved)?));
+        assert_eq!(sealed_identity(&root, &parent, seal, SAVED)?, expected);
+        Ok(())
+    })
+}
+
 #[test]
 fn restart_sealed_restore() -> Result {
     let seal = reconstruct()?;
+    interrupted_recovery(&seal)?;
     for partial in [false, true] {
         interrupted_staging(&seal, partial)?;
     }
