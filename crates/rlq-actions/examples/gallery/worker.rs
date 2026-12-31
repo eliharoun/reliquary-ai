@@ -717,6 +717,12 @@ enum Request {
         expected: String,
         donors: String,
     },
+    Testrecovery {
+        model: String,
+        evidence: String,
+        expected: String,
+        donors: String,
+    },
     Emergency {
         model: String,
         evidence: String,
@@ -2823,6 +2829,16 @@ impl Session {
                 let from: Vec<String> =
                     serde_json::from_str(&donors).map_err(|_| Fault::Invalid)?;
                 return independent_check_with_donors(&model, &evidence, &expected, &from);
+            }
+            Request::Testrecovery {
+                model,
+                evidence,
+                expected,
+                donors,
+            } => {
+                let from: Vec<String> =
+                    serde_json::from_str(&donors).map_err(|_| Fault::Invalid)?;
+                return independent_recovery_test(&model, &evidence, &expected, &from);
             }
             Request::Emergency {
                 model,

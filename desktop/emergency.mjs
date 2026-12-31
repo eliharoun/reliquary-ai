@@ -19,27 +19,65 @@ function coverageWindows(rows, missing) {
   return total === missing ? counts : null
 }
 
-export function donorCoverageMatches(reply,s) {
-  const r = s.report, c = reply?.donor_coverage
+// WebKit may reorder fields. Compare the file details the user reviewed,
+// even if the replacement damage has exactly the same block count.
+function sameRecoveryRows(a,b) {
+  return a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+    a.every((row,i) => row === b[i] || (row && b[i] && typeof row === 'object' &&
+      typeof b[i] === 'object' && Object.keys(row).length === Object.keys(b[i]).length &&
+      Object.keys(row).every(k => Object.hasOwn(b[i],k) && row[k] === b[i][k]))))
+}
+
+function primaryMatches(reply,s) {
+  const r = s.report
   const id = value => typeof value === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
   const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
-  if (!c || Object.keys(c).length !== 3 || !Array.isArray(s.donors) ||
-    c.donors !== s.donors.length || c.donors < 1 || c.donors > 32 ||
+  if (!reply || !Array.isArray(s.donors) || typeof r?.intact !== 'boolean' ||
     !digest(s.expected) || r?.identity_sha256 !== s.expected || r.altered !== false ||
     !id(r.pin?.model) || !id(r.pin.vault) || !['fingerprint','content','record'].every(k => digest(r.pin[k])) ||
     !['vault','model','fingerprint','content','record'].every(k => reply.pin?.[k] === r.pin[k]) ||
-    !['identity_sha256','altered','intact','damaged_blocks','repair_blocks_damaged','deficit',
+    !['affected_files','seal_issues','index_valid'].every(k => sameRecoveryRows(r[k],reply[k])) ||
+    !['omitted_files','unexpected_files','differing_files','identity_sha256','altered','intact','damaged_blocks','repair_blocks_damaged','deficit',
       'external_index'].every(k => r[k] === reply[k])) return false
-  const combined = coverageWindows(c.deficit_windows,c.missing_blocks)
-  if (!combined || (r.intact && c.missing_blocks)) return false
   // A donor can supply the only authenticated index. In that case the
   // original inspection still has no per-window figures to compare.
   if (r.deficit === null) return r.deficit_windows === null && reply.deficit_windows === null
   const before = coverageWindows(r.deficit_windows,r.deficit)
   const after = coverageWindows(reply.deficit_windows,reply.deficit)
-  return !!before && !!after && [...before].every(([k,n]) => after.get(k) === n) &&
-    [...combined].every(([k,n]) => n <= (before.get(k) ?? 0))
+  return !!before && !!after && [...before].every(([k,n]) => after.get(k) === n)
+}
+
+export function donorCoverageMatches(reply,s) {
+  const r = s.report, c = reply?.donor_coverage
+  if (!primaryMatches(reply,s) || !c || Object.keys(c).length !== 3 ||
+    c.donors !== s.donors.length || c.donors < 1 || c.donors > 32) return false
+  const combined = coverageWindows(c.deficit_windows,c.missing_blocks)
+  if (!combined || (r.intact && c.missing_blocks)) return false
+  if (r.deficit === null) return true
+  const before = coverageWindows(r.deficit_windows,r.deficit)
+  return [...combined].every(([k,n]) => n <= (before.get(k) ?? 0))
+}
+
+export function recoveryTestMatches(reply,s) {
+  const trial = reply?.recovery_test
+  if (!trial || Object.keys(trial).length !== 2 || !Array.isArray(s.donors)) return false
+  if (s.donors.length ? !donorCoverageMatches(reply,s) :
+      !primaryMatches(reply,s) || 'donor_coverage' in reply || reply.deficit === null) return false
+  const missing = s.donors.length ? reply.donor_coverage.missing_blocks : reply.deficit
+  const count = trial.reconstructed_blocks
+  if (missing > 0) return !reply.intact && trial.blocks_verified === false && count === null
+  return trial.blocks_verified === true && Number.isSafeInteger(count) && count >= 0 &&
+    (!reply.intact || count === 0) && (reply.damaged_blocks === null ||
+      (Number.isSafeInteger(reply.damaged_blocks) && count <= reply.damaged_blocks))
+}
+
+function recoveryTestView(t) {
+  return el('section','workItem recoveryTest',
+    t.blocks_verified ? el('div','recoveryTestPassed',success(w.recoveryTestPassed),
+      fact(w.recoveryTestCount,t.reconstructed_blocks)) :
+      el('div','recoveryTestShort',warning(w.recoveryTestShort)),
+    el('p','muted',w.recoveryTestNote))
 }
 
 function donorCoverageView(c) {
@@ -84,7 +122,7 @@ async function emergencyRestore() {
     return button(title, async () => {
       const path = await request('emergencyPick', { role }, null)
       if (!path) return
-      s.coverage = null
+      s.coverage = s.trial = null
       if (role === 'donor') s.donors.push(path)
       else s[role] = path
       if (role === 'evidence') s.model = null
@@ -135,9 +173,23 @@ async function emergencyRestore() {
   }
   function options() {
     const r = s.report
+    const test = button(w.testRecovery, async () => {
+      if (busy || !test.isConnected) return
+      s.coverage = s.trial = null
+      const reply = await request('testrecovery', { expected:s.expected }, w.ready,
+        error => startFailure(error, options, w.coverageRetry))
+      if (!reply) return
+      if (!recoveryTestMatches(reply,s)) return problem('PLAN_CHANGED')
+      s.trial = reply.recovery_test
+      s.coverage = reply.donor_coverage
+      options()
+      const result = dialog.querySelector('.recoveryTest')
+      result.tabIndex = -1
+      result.focus()
+    }, 'testRecovery')
     const inspect = button(w.inspectDonors, async () => {
       if (busy || !inspect.isConnected || !s.donors.length) return
-      s.coverage = null
+      s.coverage = s.trial = null
       const reply = await request('inspectdonors', { expected: s.expected }, w.ready, (error) =>
         startFailure(error, options, w.coverageRetry))
       if (!reply) return
@@ -149,7 +201,7 @@ async function emergencyRestore() {
       result.focus()
     }, 'inspectDonors')
     const preview = primary(w.previewEmergency, async () => {
-      s.coverage = null
+      s.coverage = s.trial = null
       const p = await request('emergency', { expected: s.expected }, w.pending, (reply) =>
         startFailure(reply, options))
       if (!p) return
@@ -180,7 +232,7 @@ async function emergencyRestore() {
           const label = format('donorNumber', { number: index + 1 })
           const remove = button(w.remove, async () => {
             if (await request('emergencyRemove', { index: String(index) }, null)) {
-              s.coverage = null
+              s.coverage = s.trial = null
               s.donors.splice(index, 1)
               options()
             }
@@ -191,6 +243,9 @@ async function emergencyRestore() {
         actions(s.donors.length < 32 ? pick('donor', w.addSealed, 'addSealed') : null,
           s.donors.length ? inspect : null),
         s.coverage ? donorCoverageView(s.coverage) : s.donors.length ? el('p','muted',w.coverageCheck) : null,
+        ...(s.donors.length || r.deficit !== null ? [
+          el('p','',w.recoveryTestHelp), actions(test), s.trial ? recoveryTestView(s.trial) : null
+        ] : []),
         el('p', '', w.emergencyOutput), actions(pick('folder', w.pickOutput, 'pickOutput')),
         s.folder ? fact(w.destination, s.folder + '/Recovered model') : null,
       ] : []),

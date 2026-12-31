@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Test recovery from the Mac app before choosing a destination · 31 December 2026
+
+D855 The new renderer check initially failed for a missing export. All 132 gallery and chat JavaScript tests passed after implementation. The first native test read stale state before the picker completed. After waiting for the selected row, two native runs passed including the final file-detail check. The worker exercised a shortage, two parity reconstructions, no-write snapshots, stale plan refusal and separate restoration. After restoring the D841 guidance, the locked workspace passed 816 tests with 74 ignored. Native recovery and duplicate-copy workflows, portable verification, format, Clippy, language, policy, schema and diff passed again. Windows job 163783974643 on 831699e passed all five D847 staging cases and acknowledged the journal flush. This does not qualify durability or enable writes.
+
 ## 4.6 • Keep the prior Ask instructions after mixed CPU results · 31 December 2026
 
 D854 A fresh isolated Qwen3.5 2B CPU trial exited 0 with 100 unscored cases, 170 exchanges, 70 exact actions and unchanged files after unloading. All 15 unrelated cases used answer, but only eight of 15 vague cases used question. Seven structural misses exceed the five allowed even before semantic review. No qualification. Restored the original text, rebuilt and passed the focused guidance test and static checks.

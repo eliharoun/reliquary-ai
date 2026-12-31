@@ -140,7 +140,7 @@ private struct EmergencySelection {
       fields["folder"] = folder
     } else if op == "inspectdonors" {
       guard !donors.isEmpty else { return nil }
-    } else if op != "inspectsealed" {
+    } else if op != "inspectsealed" && op != "testrecovery" {
       return nil
     }
     if op != "inspectsealed" {
@@ -1914,9 +1914,9 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
       emergency = EmergencySelection()
-    case "inspectsealed", "inspectdonors", "emergency":
+    case "inspectsealed", "inspectdonors", "testrecovery", "emergency":
       guard request.count == 2, let expected = request["expected"],
-        op != "inspectdonors" || valid("expected", "[a-f0-9]{64}"),
+        !["inspectdonors", "testrecovery"].contains(op) || valid("expected", "[a-f0-9]{64}"),
         let prepared = emergency.prepare(op, expected: expected)
       else {
         replyHandler(["error": "INVALID_INPUT"], nil)

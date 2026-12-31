@@ -1289,7 +1289,35 @@ test('rescue approval binds the ordered donors to a new copy on the selected spa
     { backup: { ...plan.backup, content_id: 'other' } }]) assert.ok(!matches(change))
 })
 
-import { emergencyMatches, emergencyDigest, donorCoverageMatches } from '../desktop/emergency.mjs'
+import { emergencyMatches, emergencyDigest, donorCoverageMatches, recoveryTestMatches } from '../desktop/emergency.mjs'
+
+test('reconstruction results must agree with the original inspection and combined deficit', () => {
+  const pin = JSON.parse(JSON.parse(readFileSync(new URL('./contracts/recovery-v1.json', import.meta.url)))['identity.json']).pin
+  const expected = 'a'.repeat(64)
+  const report = {pin, identity_sha256:expected, intact:false, altered:false, damaged_blocks:3,
+    repair_blocks_damaged:0, external_index:true, deficit:1, deficit_windows:[{window:0,blocks:1}]}
+  const check = (patch, donors=[]) => recoveryTestMatches({...report,...patch},{report,expected,donors})
+  const short = {blocks_verified:false, reconstructed_blocks:null}
+  const pass = {blocks_verified:true, reconstructed_blocks:2}
+  const donor_coverage = {donors:1,missing_blocks:0,deficit_windows:[]}
+  assert.ok(check({recovery_test:short}))
+  assert.ok(!check({recovery_test:pass}))
+  assert.ok(!check({recovery_test:short, altered:true}))
+  assert.ok(!check({recovery_test:short, pin:{...pin,record:expected}}))
+  assert.ok(!check({recovery_test:short, deficit_windows:[]}))
+  assert.ok(!check({recovery_test:short, unexpected_files:1}))
+  const affected_files = [{path:'files/one',reason:'changed',actual_bytes:42,expected_bytes:42}]
+  const prior = {...report,affected_files}
+  assert.ok(!recoveryTestMatches({...prior,recovery_test:short,
+    affected_files:[{...affected_files[0],path:'files/two'}]}, {expected,report:prior,donors:[]}))
+  const good = {donor_coverage,recovery_test:pass}
+  assert.ok(check(good,['one']))
+  assert.ok(!check(good))
+  assert.ok(!check(good,['one','two']))
+  for (const invalid of [short, null, {...pass,extra:true}, {...pass,blocks_verified:1},
+    ...[null,-1,4,1.1,'1'].map(reconstructed_blocks => ({...pass,reconstructed_blocks}))])
+    assert.ok(!check({...good,recovery_test:invalid},['one']))
+})
 
 test('read-only donor coverage stays bound to the independent inspection and distinct blocks', () => {
   const pin = JSON.parse(JSON.parse(readFileSync(new URL('./contracts/recovery-v1.json', import.meta.url)))['identity.json']).pin

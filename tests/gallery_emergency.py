@@ -41,6 +41,7 @@ def exercise(root):
     shutil.copytree(model, donor)
     inspect = dict(op="inspectsealed", model=str(model), evidence=str(proof), expected=expected)
     coverage = dict(inspect, op="inspectdonors", donors=json.dumps([str(donor)]))
+    trial = dict(inspect, op="testrecovery", donors="[]")
     restore = dict(inspect, op="emergency", folder=str(folder), donors="[]")
 
     # Simulate a registered mount path now occupied by an unrelated empty folder.
@@ -83,7 +84,8 @@ def exercise(root):
         before = snapshot(root)
         report = send(**inspect)
         assert report["intact"] and report["identity_sha256"] == expected
-        for fields in (inspect, coverage, restore):
+        assert send(**trial) == dict(report, recovery_test=dict(blocks_verified=True, reconstructed_blocks=0))
+        for fields in (inspect, coverage, restore, trial):
             send(**{k: v for k, v in fields.items() if k != "expected"}, error="INVALID_INPUT")
             for value in (None, "", "A" * 64, expected[1:], "g" * 64):
                 send(**dict(fields, expected=value), error="INVALID_INPUT")
@@ -95,6 +97,7 @@ def exercise(root):
                        json.dumps([str(model)]), json.dumps([str(donor)] * 2), '["relative"]'):
             send(**dict(restore, donors=values), error="INVALID_INPUT")
             send(**dict(coverage, donors=values), error="INVALID_INPUT")
+            send(**dict(trial, donors=values), error="INVALID_INPUT")
         send(**dict(coverage, donors="[]"), error="INVALID_INPUT")
         send(**dict(coverage, folder=str(folder)), error="INVALID_INPUT")
         for path in (unused, proof, model, donor / "files", vault / "models"):
@@ -110,12 +113,19 @@ def exercise(root):
         report = send(**inspect)
         assert not report["intact"] and report["damaged_blocks"] == 3
         assert report["external_index"] and report["deficit"] == 1
+        assert send(**trial) == dict(report, recovery_test=dict(blocks_verified=False, reconstructed_blocks=None))
         assert send(**coverage) == dict(report, donor_coverage=dict(
             donors=1, missing_blocks=0, deficit_windows=[]))
         assert before == snapshot(root) and not unused.exists()
         failure = send(**restore, error="DAMAGED")
         assert failure["deficit_windows"] == [dict(window=0, blocks=1)]
         restore["donors"] = json.dumps([str(donor)])
+        held = send(**restore)
+        combined = send(**dict(trial, donors=restore["donors"]))
+        assert combined == dict(report, donor_coverage=dict(donors=1, missing_blocks=0, deficit_windows=[]),
+                                recovery_test=dict(blocks_verified=True, reconstructed_blocks=2))
+        approve(held, "PLAN_USED")
+        assert before == snapshot(root) and not unused.exists()
         held = send(**restore)
         assert send(**coverage)["donor_coverage"]["missing_blocks"] == 0
         approve(held, "PLAN_USED")

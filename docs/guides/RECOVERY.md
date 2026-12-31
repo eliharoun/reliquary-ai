@@ -256,8 +256,9 @@ You can check and restore a sealed folder even on a Mac with no registered drive
 2. Click **Choose sealed model**. Select the folder containing `files` and `repair`, usually under `models` in the original vault. Do not select the weights file or the entire vault.
 3. Choose **Check against records**. You can close the report without writing anything. If the records conflict, keep the original files and locate the matching export.
 4. Use **Add a backup folder** for each additional sealed copy of the same signed record, up to 32. Choose **Check combined coverage** to see whether the copies cover the damaged blocks before choosing a destination. If the check shows a shortage, add a copy with intact blocks in the listed repair window and check again. A zero shortage means you can try a restore. Your original remains unchanged.
-5. Choose a private destination folder outside any vault on healthy storage. The app will create **Recovered model** inside it. If that name already exists, choose another parent folder.
-6. Choose **Review folder restore**. Check the paths, digest and required space. **Cancel** returns to the selection without writing. **Restore new copy** creates and checks the recovered folder.
+5. Choose **Test recovery** to try rebuilding missing blocks in memory. The app needs a verified repair index in the records or one of the selected copies. A successful check leaves the damage report in place. No files have been restored yet.
+6. Choose a private destination folder outside any vault on healthy storage. The app will create **Recovered model** inside it. If that name already exists, choose another parent folder.
+7. Choose **Review folder restore**. Check the paths, digest and required space. **Cancel** returns to the selection without writing. **Restore new copy** creates and checks the recovered folder.
 
 The destination parent must belong to you and deny access to other users. If you need a fresh private folder, replace `HealthyDrive` with the name of your mounted drive and run the following in Terminal. Choose the newly created **Recovery** folder in the picker. If that folder already exists, choose a new name.
 
