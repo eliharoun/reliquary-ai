@@ -79,6 +79,25 @@ fn observe(path: &Path, phase: &'static str, args: &[&str]) -> io::Result<Observ
     Ok((phase, status.code(), category(&bytes)))
 }
 
+const VERIFY: [&str; 3] = ["--verify", "--strict", "--all-architectures"];
+
+// These observations must run independently of the designated check. The
+// production verifier deliberately stops at the first failed requirement.
+pub(super) fn controls(
+    path: &Path,
+    stable: impl Fn() -> io::Result<()>,
+) -> io::Result<[Observation; 2]> {
+    let check = |phase, rule| {
+        let mut args = VERIFY.to_vec();
+        args.push(rule);
+        stable()?;
+        let result = observe(path, phase, &args);
+        stable()?;
+        result
+    };
+    Ok([check("always", "-R=always")?, check("never", "-R=never")?])
+}
+
 pub(super) fn inspect(
     path: &Path,
     team: &str,
@@ -86,15 +105,15 @@ pub(super) fn inspect(
     stable: impl Fn() -> io::Result<()>,
 ) -> io::Result<Vec<Observation>> {
     let mut phases = Vec::new();
-    let verify = ["--verify", "--strict", "--all-architectures"];
     stable()?;
     phases.push(observe(path, "display", &["--display", "--verbose=4"])?);
     stable()?;
-    phases.push(observe(path, "designated", &verify)?);
+    phases.push(observe(path, "designated", &VERIFY)?);
+    phases.extend(controls(path, &stable)?);
     for (phase, id) in [("expected-team", team), ("other-team", other)] {
         stable()?;
         let rule = format!("-R={}", developer_requirement(id)?);
-        let mut args = verify.to_vec();
+        let mut args = VERIFY.to_vec();
         args.push(&rule);
         phases.push(observe(path, phase, &args)?);
     }

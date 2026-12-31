@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Distinguish offline integrity errors from requirement rejection · 30 December 2026
+
+D838 After correcting the expected ad hoc refusal exit from 1 to 3, offline_signature_contract passed. The pinned offline_developer_id_control still failed (combined command exit 101). Both explicit rules return invalid-signature on the signed image, unlike the distinct ad hoc results. This rules out a team comparison as the first failure. Keep launch blocked. Combined workspace passed 810 with 74 ignored. Format, Clippy, schema, policy, language, diff and deny checks passed.
+
 ## 4.4 • Verify a single cached estimate with Qwen in the native gallery · 30 December 2026
 
 D837 Two temporary worker runs stopped at import. The shared ancestor failed the worker trust requirements. Preflight accepted the checkout and rejected shared locations. From the checkout the pinned Qwen3.5 2B gallery download, independent digest, isolated Ollama import, scoped CLI and native Ask, exact 25 byte estimate after one inspection, separate chats, unload and unchanged snapshots passed with exit 0. No history persisted. Pin checks, policy, language and diff passed. The D836 combined workspace and Clippy checks cover the unchanged Rust sources. Separate browser mode was off. No default helper, bundled engine or gate qualification claimed.

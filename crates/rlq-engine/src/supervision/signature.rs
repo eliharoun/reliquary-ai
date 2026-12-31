@@ -358,6 +358,19 @@ fn offline_signature_contract() -> Result<(), Box<dyn std::error::Error>> {
             assert!(matches!(stopped,Err(e) if e.kind()==io::ErrorKind::Interrupted));
             result?;
             assert!(verify_set(&code, &tree, &root, "never", || Ok(())).is_err());
+            #[cfg(target_arch = "aarch64")]
+            {
+                let path = &code.program().path;
+                let [always, never] = diagnostic::controls(path, || {
+                    tree.verify(&root).map_err(|_| DENY)?;
+                    if path.metadata()?.mode() & 0o7777 != 0o600 {
+                        return Err(DENY.into());
+                    }
+                    Ok(())
+                })?;
+                assert_eq!(always, ("always", Some(0), "other"));
+                assert_eq!(never, ("never", Some(3), "requirement-failed"));
+            }
             // A syntax error in the real expression must not masquerade
             // as successful rejection of an ad hoc signature.
             let requirement = developer_requirement("A1B2C3D4E5")?;
