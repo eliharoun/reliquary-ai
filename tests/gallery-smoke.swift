@@ -809,7 +809,7 @@ func smoke(_ host: Host) {
       if(current?.offline!==offline||current.collection.id!==drive)throw Error('lost worker on invalid refresh')
       click('[data-page=sources]')
       const filter=one('.sourceFind input')
-      for(const query of ['Qwen 3.5','Qwen3.5','unsloth/Qwen3.5-2B-GGUF']){
+      for(const query of ['Qwen 3.5','Qwen3.5','unsloth/Qwen3.5-2B-GGUF','Qwen3.5-2B-Q4_K_M.gguf','qwen-3.5 Q4KM']){
         filter.value=query
         filter.dispatchEvent(new Event('input'))
         const cards=document.querySelectorAll('.sourceCard')

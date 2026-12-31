@@ -3992,6 +3992,24 @@ test('model library pages stay bounded and filter by local folder or snapshot', 
 import { initialOption, modelOptions } from '../desktop/library.mjs'
 import { starterModels } from '../desktop/sources.mjs'
 
+test('local Browse matches pinned filenames, formats and common variant spellings only', () => {
+  const all = starterModels()
+  const repos = query => starterModels(query).map(m => m.repo)
+  const ggufs = all.filter(m => m.repo.endsWith('-GGUF'))
+  assert.deepEqual(starterModels('   '), all)
+  for (const query of ['GGUF', '.gguf'])
+    assert.deepEqual(starterModels(query), ggufs)
+  for (const row of all.filter(m => m.file))
+    assert.deepEqual(starterModels(row.file.toUpperCase()), [row])
+  assert.deepEqual(repos('qwen-3.5 gguf q4km'), ['unsloth/Qwen3.5-2B-GGUF'])
+  assert.deepEqual(repos('DeepSeekR1 Q4-K-M'), ['unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF'])
+  assert.deepEqual(repos('Qwen 2.5 0.5B q4_k_m'), ['Qwen/Qwen2.5-0.5B-Instruct-GGUF'])
+  assert.deepEqual(repos('SmolLM2 Q8-0'), ['bartowski/SmolLM2-135M-Instruct-GGUF'])
+  assert.deepEqual(starterModels('raisonnement', {reasonUse:'Raisonnement'}), starterModels('DeepSeek'))
+  for (const query of ['DeepSeek Q8_0', 'Qwen3.5-2B-Q5_K_M.gguf', 'SmolLM2 GGUF safetensors', '___'])
+    assert.deepEqual(starterModels(query), [])
+})
+
 test('small chat cards select only the exact file from the tested revision', () => {
   for (const [repo, revision, file] of [
     ['unsloth/Qwen3.5-2B-GGUF', 'f6d5376be1edb4d416d56da11e5397a961aca8ae',

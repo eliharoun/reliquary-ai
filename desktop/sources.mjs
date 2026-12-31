@@ -61,9 +61,19 @@ const catalog = [
     'smallUse',
   ],
 ]
-export function starterModels() {
+export function starterModels(query = '', labels = {}) {
+  // Match alternate spellings locally. Keep decimal points in versions and sizes,
+  // and never change the repo, revision or filename passed to the picker.
+  const compact = text => text.replace(/[\s_-]+/g, '')
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    .map(term => compact(term === '.gguf' ? 'gguf' : term))
   return catalog.map(([name, variant, repo, revision, preferred, use, file]) =>
     ({name, variant, repo, revision, preferred, use, file}))
+    .filter(({name, variant, repo, use, file}) => {
+      const fields = [name, variant, repo, labels[use], file].filter(Boolean)
+        .map(field => compact(field.toLowerCase()))
+      return terms.every(term => term && fields.some(field => field.includes(term)))
+    })
 }
 
 let offline = true,
@@ -239,13 +249,7 @@ function sourcePage(title) {
       heading.append(el('h2', '', w.curated), el('span', 'muted', w.bundled))
       const grid = el('div', 'grid sourceGrid')
       content.append(grid)
-      for (const {name, variant, repo, revision, preferred, use, file} of starterModels()) {
-        const match = field.value
-          .trim()
-          .toLowerCase()
-          .split(/\s+/)
-          .every((s) => [name, variant, repo, w[use]].join(' ').toLowerCase().includes(s))
-        if (!match) continue
+      for (const {name, variant, repo, revision, preferred, use, file} of starterModels(field.value, w)) {
         const open = button(
           cover({ name, content_id: revision }),
           () => repository({ repo, revision, preferred, file }),

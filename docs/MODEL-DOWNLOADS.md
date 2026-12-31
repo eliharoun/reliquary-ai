@@ -28,7 +28,7 @@ Use the estimate for your own drive and file selection. If you see `NOT_ENOUGH_S
 ## Use the gallery
 
 1. From the repository root, run `./desktop/run`. The first build may need to fetch dependencies. In **Drives**, select a vault or choose **Create a vault**. Check the destination and free space.
-2. Open **Browse** or **Save a model**. The starter catalog and artwork are bundled. The model files download only after approval. Typing filters them on this Mac. Reopening Browse always returns to this catalog.
+2. Open **Browse** or **Save a model**. The starter catalog and artwork are bundled. The model files download only after approval. Typing filters them on this Mac. Try `DeepSeekR1 Q4KM` or paste a featured filename such as `Qwen3.5-2B-Q4_K_M.gguf`. Reopening Browse always returns to this catalog.
 3. Pick a starter such as **Qwen 2.5** or **DeepSeek R1 Distill** to request files for a pinned Hugging Face revision. The DeepSeek card uses an Unsloth conversion. For original weights, enter `deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B` and choose **Open repository**.
 4. Choose the desired file set. A GGUF selection includes all required shards. **Original Safetensors** can be much larger. **Entire repository** can include multiple copies in different formats. To keep only certain paths or skip extra formats, [filter the file list](guides/SOURCES.md#select-files-and-pin-a-revision).
 5. Optionally open [**Download speed and hours**](guides/SOURCES.md#limit-download-speed-or-set-a-schedule) to limit bandwidth or schedule the transfer.

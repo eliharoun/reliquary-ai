@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.8 • Find bundled models by alternate spellings and GGUF filename · 31 December 2026
+
+D906 The new filter regression failed before the change. All 145 combined Node tests passed and native Mac Browse refresh passed with no extra requests. Combined D904 through D906 locked offline workspace passed with 831 passed, 75 ignored and zero failures. Formatting, policy, English, Clippy, schemas and cargo deny passed. Hosted checks pending.
+
 ## 2.7 • Check the exact local tag once after an interrupted Ollama import · 31 December 2026
 
 D905 Three disconnect and fourteen interrupted import cases passed, including replay and changed identities. Native Mac checks passed for picker cancellation and both comparison outcomes. Isolated Ollama 0.35.1 passed the synthetic GGUF import, independent copy, match and tamper tests.
