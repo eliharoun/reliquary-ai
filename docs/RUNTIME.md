@@ -366,6 +366,15 @@ The optional browser variables above add a private session without saving.
 This trial covers a particular local provider and model. It grants no
 built-in runtime approval or general helper qualification.
 
+To test the download receipt shortcut in one Mac window, run
+`python3 -B tests/live_starters.py --receipt-chat` with port 11434 free.
+This downloads the same Qwen2.5 selection into a disposable vault. At the
+receipt, the test chooses **Check Ollama or LM Studio** and verifies
+the selected model offline before import. It reviews import
+and memory use separately, chats at a context of 512 tokens, unloads
+and checks the archive again. The test uses a private Ollama store and
+leaves chat history off.
+
 ### Check Qwen3.5 2B with and without inventory access
 
 Use the same Apple silicon setup and leave port 11434 free. This test

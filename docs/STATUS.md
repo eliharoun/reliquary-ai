@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.8 • Test first-run Qwen 2.5 from Browse through chat in one Mac window · 31 December 2026
+
+D919 A fresh 491416231 byte Qwen2.5 0.5B Q4_K_M selection passed the live native receipt workflow with isolated Ollama. Independent weight digest, private copy, Paris answer, empty loaded inventory, unchanged archive and no history verified.
+
 ## 2.7 • Reject competing response fields in streamed Ollama chat · 31 December 2026
 
 D918 The prior stream parser failed the new regression. Six focused HTTPS tests passed after the fix. Live Qwen 2.5 chat passed in the gallery.

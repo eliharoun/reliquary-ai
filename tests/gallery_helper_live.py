@@ -94,7 +94,7 @@ def receipt_chat(root, vault, env, drive, *, catalog=False):
 
 
 def run_receipt(root, vault, env, drive, trial, pin, inspect, *, catalog=False):
-    if not __debug__ or trial not in ("qwen35", "deepseek"):
+    if not __debug__ or trial not in ("qwen25", "qwen35", "deepseek"):
         raise RuntimeError("Requires a pinned model and enabled assertions")
     from contracts.live_ollama import fingerprint, isolated_server, own
     from contracts.switch_gallery import SwitchingGallery

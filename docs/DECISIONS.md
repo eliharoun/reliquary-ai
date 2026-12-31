@@ -930,3 +930,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D916 2026-12-31 | 2.1 | Run the shared blind comparison and mixed eligibility checks on both Linux architectures before the Mac quantizer cases. Verify that the drill leaves the fixture unchanged. |
 | D917 2026-12-31 | 2.5 | Require successful nonblocking connects before and after the worker. Check socket type, link count, device, inode and change time across both contacts. Send no resolver query. Keep DNS isolation untested. |
 | D918 2026-12-31 | 2.7 | Refuse competing choices, deltas, text, response and nested message fields before releasing any buffered assistant text. |
+| D919 2026-12-31 | 3.8 | Reuse the private provider trial for the pinned starter selection. Verify the receipt, blank consent and exact archived entry before import. Check separate provider weights, chat, unload and the original again. |

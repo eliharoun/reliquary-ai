@@ -12,7 +12,8 @@ let trialImports: [String: (digest: String, bytes: Int)] = [
 func smoke(_ host: Host) {
   let deepSeek = CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--deepseek-journey"
   let catalogQwen = CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--qwen35-catalog-journey"
-  let starterJourney = deepSeek || catalogQwen
+  let qwen25 = CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--qwen25-journey"
+  let starterJourney = deepSeek || catalogQwen || qwen25
   let journey = starterJourney || (CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--qwen35-journey")
   let receiptSteps = starterJourney ? ["list", "repository", "hub", "approve", "list"]
     : ["list", "helpers", "helperdownload", "approve", "list"]
@@ -164,7 +165,14 @@ func smoke(_ host: Host) {
     let downloading = host.process
     let saving = starterJourney || CommandLine.arguments[2] == "--starter-save"
     let args: [String: Any]
-    if catalogQwen {
+    if qwen25 {
+      guard let pin = trialImports["--ollama-qwen-import"] else { exit(10) }
+      args = ["repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+              "revision": "9217f5db79a29953eb74d5343926648285ec7e67",
+              "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf", "digest": pin.digest,
+              "size": pin.bytes, "total": 491416231, "saving": true, "journey": true,
+              "expectedDrive": CommandLine.arguments[4]]
+    } else if catalogQwen {
       guard let pin = trialImports["--ollama-qwen35-import"] else { exit(10) }
       args = ["repo": "unsloth/Qwen3.5-2B-GGUF",
               "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
@@ -1963,11 +1971,11 @@ func smoke(_ host: Host) {
     return
   }
   func exerciseOllama(_ modelID: String) {
-    let mode = deepSeek ? "--ollama-deepseek-import" : "--ollama-qwen35-import"
+    let mode = deepSeek ? "--ollama-deepseek-import" : qwen25 ? "--ollama-qwen-import" : "--ollama-qwen35-import"
     let pin = trialImports[journey ? mode : CommandLine.arguments[2]]
     let importing = pin != nil
     let inventoryTrial = CommandLine.arguments[2] == "--ollama-inventory"
-    let askQwen35 = (journey && !deepSeek) || CommandLine.arguments[2] == "--ollama-qwen35-import"
+    let askQwen35 = (journey && mode == "--ollama-qwen35-import") || CommandLine.arguments[2] == "--ollama-qwen35-import"
     let publicModel = importing || ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2])
     let estimateID = CommandLine.arguments[2] == "--ollama-memory" || inventoryTrial
       ? ProcessInfo.processInfo.environment["RLQ_TEST_ESTIMATE_ID"] ?? "" : ""
@@ -6043,7 +6051,7 @@ host.pick = {
     let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
     return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path
   }
-  if CommandLine.arguments.count == 5, trialImports[CommandLine.arguments[2]] != nil || ["--qwen35-journey", "--qwen35-catalog-journey", "--deepseek-journey"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, trialImports[CommandLine.arguments[2]] != nil || ["--qwen25-journey", "--qwen35-journey", "--qwen35-catalog-journey", "--deepseek-journey"].contains(CommandLine.arguments[2]) {
     guard picks == 1 else { return nil }
     return CommandLine.arguments[3]
   }
