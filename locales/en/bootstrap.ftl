@@ -322,6 +322,8 @@ kit-windows = Reliquary AI offline recovery (experimental Windows verification)
     Add --identity-sha256 HASH to check the digest you saved separately.
     With both evidence and the saved hash, add --from DONOR for each of up to
     32 other copies. The exit code still describes the original model.
+    With --vault, add --from-vault DRIVE to find the same model ID on
+    another drive. Both donor options count toward the limit of 32.
     With evidence and the saved hash, add --test-recovery to check data
     blocks in memory using a signed index. Donor folders are optional.
     Windows restore is unavailable. Use a supported Unix host for restoration.
@@ -339,6 +341,8 @@ kit = Reliquary AI offline recovery
     To check combined coverage without writing files, use verify with
     --evidence EVIDENCE_FOLDER --identity-sha256 HASH --from DONOR.
     Repeat --from for up to 32 copies. The exit code describes the original.
+    With --vault, add --from-vault DRIVE to find the same model ID on
+    another drive. Both donor options count toward the limit of 32.
     With evidence and the saved hash, add --test-recovery to check data
     blocks in memory using a signed index. Donor folders are optional.
     rlq-recover restore MODEL_FOLDER --evidence EVIDENCE_FOLDER --to NEW_FOLDER

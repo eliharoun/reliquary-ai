@@ -288,6 +288,14 @@ rlq-recover verify $ModelId --vault 'E:\' --evidence 'C:\ReleaseRecords\Model' -
 
 This read-only check needs no local profile. Keep the evidence and any `--from` donor folders outside the selected vault. You can add `--test-recovery` to check reconstruction without saving files. If the catalogue is missing or lists the same ID twice, inspect the exact sealed folder with the evidence and digest instead.
 
+If a backup vault contains the same signed model, add `--from-vault` with the root of that vault. The utility finds the model by ID even if its folder name differs. This example tests reconstruction in memory without writing to either drive.
+
+```powershell
+rlq-recover verify $ModelId --vault 'E:\' --from-vault 'F:\' --evidence 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest --test-recovery
+```
+
+You can combine `--from-vault` and `--from` for up to 32 additional copies. Use separate, non-overlapping locations. Each vault must identify exactly one copy of the model, with the same signed record and signer. A re-import under a different ID does not qualify. The exit code still describes the primary copy. [Read the recovery test result](#test-recovery-without-writing-files) before deciding whether to restore.
+
 #### Estimate space before choosing a recovery drive
 
 Use the evidence export and the SHA-256 of `identity.json` you kept separately. You can estimate space even when the original drive is disconnected. Supply the destination filesystem’s allocation unit in bytes. For example, for a 4 KiB allocation unit, run

@@ -4877,6 +4877,8 @@ struct Kit {
     model: String,
     #[arg(long, requires = "identity_sha256")]
     vault: Option<String>,
+    #[arg(long, requires = "vault")]
+    from_vault: Vec<String>,
     #[arg(long, group = "identity_input")]
     evidence: Option<String>,
     #[arg(long, group = "identity_input", requires = "identity_sha256")]
@@ -4939,12 +4941,13 @@ fn recovery(k: Kit) -> Result<(u8, Value)> {
             return Err(Fault::Invalid);
         }
         let report = if let Some(vault) = k.vault.as_deref() {
-            independent_vault_check(
+            independent_vault_group(
                 vault,
                 &k.model,
                 k.evidence.as_deref().ok_or(Fault::Invalid)?,
                 k.identity_sha256.as_deref().ok_or(Fault::Invalid)?,
                 &k.from,
+                &k.from_vault,
                 k.test_recovery,
             )?
         } else {
@@ -5019,6 +5022,25 @@ fn donor_checks_require_independent_evidence_before_filesystem_access() -> Resul
     assert!(verify(&["--identity-sha256", &"0".repeat(64)]).is_err());
     let kit = verify(&["--evidence", "proof", "--identity-sha256", &"0".repeat(64)])?;
     assert_eq!(kit.from, ["first", "second"]);
+    let flags = [
+        "--evidence",
+        "proof",
+        "--identity-sha256",
+        &"0".repeat(64),
+        "--from-vault",
+        "backup",
+        "--from-vault",
+        "other",
+    ];
+    assert!(verify(&flags).is_err());
+    let with_vault = Kit::try_parse_from(
+        args.iter()
+            .chain(&flags)
+            .copied()
+            .chain(["--vault", "primary"]),
+    )
+    .map_err(|_| Fault::Invalid)?;
+    assert_eq!(with_vault.from_vault, ["backup", "other"]);
     assert!(verify(&["--test-recovery", "--evidence", "proof"]).is_err());
     assert!(verify(&["--test-recovery", "--identity-sha256", &"0".repeat(64)]).is_err());
     Ok(())

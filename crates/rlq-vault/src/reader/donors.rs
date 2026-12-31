@@ -149,7 +149,7 @@ pub fn verify_with_donors(
     expected: &str,
     donors: &[&Path],
 ) -> Result<(Check, bool, Vec<scan::WindowDeficit>)> {
-    let report = verify_group(model, evidence, expected, donors, false, None, || Ok(()))?;
+    let report = verify_group(model, evidence, expected, donors, false, &[], || Ok(()))?;
     Ok((report.check, report.external, report.shortages))
 }
 
@@ -168,7 +168,7 @@ pub fn test_recovery(
     expected: &str,
     donors: &[&Path],
 ) -> Result<RecoveryTest> {
-    verify_group(model, evidence, expected, donors, true, None, || Ok(()))
+    verify_group(model, evidence, expected, donors, true, &[], || Ok(()))
 }
 
 pub(super) struct Selected<'a> {
@@ -183,33 +183,49 @@ pub(super) fn verify_group(
     expected: &str,
     donors: &[&Path],
     trial: bool,
-    selected: Option<Selected<'_>>,
+    selected: &[Selected<'_>],
     before_recheck: impl FnOnce() -> Result<()>,
 ) -> Result<RecoveryTest> {
-    ensure(donors.len() <= 32 && (selected.is_some() || trial || !donors.is_empty()))?;
+    ensure(donors.len() <= 32 && (!selected.is_empty() || trial || !donors.is_empty()))?;
+    ensure(selected.len() <= donors.len() + 1)?;
     let folder = Directory::absolute(evidence)?;
-    if let Some(entry) = &selected {
+    for entry in selected {
         entry.vault.separate(&folder)?;
     }
     let proof = Proof::read(&folder)?;
     ensure(expected == proof.identity_sha256)?;
-    if let Some(entry) = &selected {
+    if let Some(entry) = selected.first() {
         ensure(entry.pin == &proof.pin)?;
+    }
+    // A backup may live under another vault UUID. The signed record itself
+    // must match exactly. restore_reader also checks all four replicas using
+    // the independent evidence, never the donor descriptor as authority.
+    for donor in selected.iter().skip(1) {
+        ensure(
+            *donor.pin
+                == Pin {
+                    vault: donor.pin.vault,
+                    ..proof.pin.clone()
+                },
+        )?;
     }
     let paths = || std::iter::once(model).chain(donors.iter().copied());
     let mut roots = Vec::new();
     for (index, path) in paths().enumerate() {
         let dir = Directory::absolute(path)?;
-        if let Some(entry) = &selected {
-            if index == 0 {
-                ensure(entry.model.identity() == dir.identity())?;
-            } else {
-                entry.vault.separate(&dir)?;
-            }
+        // Vault selections precede bare donor folders. Check separation at
+        // the vault boundary, including aliases not evident in path text.
+        if let Some(entry) = selected.get(index) {
+            ensure(entry.model.identity() == dir.identity())?;
         }
         dir.separate(&folder)?;
-        for other in &roots {
+        for (i, other) in roots.iter().enumerate() {
             dir.separate(other)?;
+            if let Some(previous) = selected.get(i) {
+                previous
+                    .vault
+                    .separate(selected.get(index).map_or(&dir, |entry| entry.vault))?;
+            }
         }
         roots.push(dir);
     }
@@ -353,7 +369,7 @@ fn donor_review_rechecks_all_named_inputs() -> std::result::Result<(), Box<dyn s
         ] {
             let member = file.strip_prefix(&root)?;
             let mut replaced = false;
-            let result = verify_group(&source, &proof, &digest, &[&donor], trial, None, || {
+            let result = verify_group(&source, &proof, &digest, &[&donor], trial, &[], || {
                 let old = root.join("previous");
                 fs::rename(&file, &old)?;
                 fs::copy(&old, &file)?;
@@ -398,6 +414,35 @@ fn donor_review_rechecks_all_named_inputs() -> std::result::Result<(), Box<dyn s
         assert!(verify().is_err());
         fs::remove_file(previous)?;
     }
+    // Keep a distinct donor catalogue live. Replacing its descriptor or
+    // selected record with the same bytes must invalidate its prior view.
+    let backup = root.join("backup");
+    fs::create_dir_all(backup.join(".reliquary"))?;
+    let descriptor = backup.join(".reliquary/vault.json");
+    fs::write(&descriptor, field("vault")?)?;
+    fs::create_dir_all(backup.join("models/other"))?;
+    let moved = backup.join("models/other/peer");
+    fs::rename(&donor, &moved)?;
+    let primary = inventory::inventory_unconfirmed(&vault)?;
+    let model_id = primary
+        .records()
+        .first()
+        .ok_or("missing model")?
+        .pin
+        .model
+        .to_string();
+    for file in [descriptor, moved.join("model.json")] {
+        let peers = [inventory::inventory_unconfirmed(&backup)?];
+        let verify =
+            || primary.verify_evidence_with_vaults(&model_id, &proof, &digest, &[], &peers, true);
+        assert_eq!(verify()?.reconstructed_blocks, Some(0));
+        let old = root.join("previous");
+        fs::rename(&file, &old)?;
+        fs::copy(&old, &file)?;
+        assert!(verify().is_err());
+        fs::remove_file(old)?;
+    }
+    drop(primary);
     fs::remove_dir_all(root)?;
     Ok(())
 }

@@ -524,6 +524,43 @@ def donor_checks(root, run):
     selected = [model_id, "--vault", vault, *args[1:]]
     assert run("verify", *selected) == clean
     assert run("verify", *selected, plain=True) == run("verify", *args, plain=True)
+    # Select a separate vault by the signed UUID even at a different location.
+    backup = shutil.copytree(vault, root / "private_backup")
+    moved = backup / "models/other/moved"
+    moved.parent.mkdir()
+    (backup / model.relative_to(vault)).rename(moved)
+    descriptor = backup / ".reliquary/vault.json"
+    descriptor.write_bytes(descriptor.read_bytes().replace(
+        clean["pin"]["vault"].encode(), b"01957efe-3b88-7111-8a4e-5a439f1d5181"))
+    peer = ["--from-vault", backup]
+    assert run("verify", *selected, *peer) == run("verify", *selected, "--from", moved)
+    refused(*args, *peer)
+    refused(*selected, "--from-vault", vault)
+    refused(*selected, *peer, *peer)
+    refused(*selected, *peer, "--from", moved)
+    refused(*selected, *peer, "--from-vault", moved)
+    refused(*selected, "--from-vault", backup.name)
+    refused(*selected, *peer, *(flag for n in range(32) for flag in ("--from", root / str(n))))
+    refused(*selected, *peer, "--yes")
+    run("restore", *selected, *peer, "--to", root / "unwanted", code=2)
+    original = descriptor.read_bytes()
+    signer = json.loads(original)["public_key"]
+    wrong = json.loads(Path("tests/contracts/kit-v1.json").read_bytes())["key"]
+    assert signer != wrong
+    descriptor.write_bytes(original.replace(signer.encode(), wrong.encode()))
+    refused(*selected, *peer, code=6)
+    descriptor.write_bytes(original)
+    moved.rename(backup / "missing")
+    refused(*selected, *peer, code=3)
+    (backup / "missing").rename(moved)
+    ambiguous = shutil.copytree(moved, moved.parent / "duplicate")
+    refused(*selected, *peer, code=6)
+    shutil.rmtree(ambiguous)
+    replica = moved / "repair/model.json.sig.copy"
+    original = replica.read_bytes()
+    replica.write_bytes(b"broken")
+    refused(*selected, *peer, code=6)
+    replica.write_bytes(original)
     refused(model_id, "--vault", vault)
     refused(model_id, "--vault", vault, "--evidence", proof)
     for invalid in ("sample", model, model_id.upper(), model_id[:8]):
@@ -581,6 +618,18 @@ def donor_checks(root, run):
     (model / "files/payload").write_bytes(b"x" * 65537)
     (left / "files/payload").write_bytes(bytes(65536) + b"x")
     (right / "files/payload").write_bytes(b"x" * 65536 + bytes(1))
+    shutil.copyfile(left / "files/payload", moved / "files/payload")
+    shutil.copyfile(left / "repair/recovery.bin", moved / "repair/recovery.bin")
+    second = shutil.copytree(vault, root / "private_second")
+    shutil.copyfile(right / "files/payload", second / model.relative_to(vault) / "files/payload")
+    for flags in ([], ["--test-recovery"]):
+        assert run("verify", *selected, *peer, *flags, code=6) == run(
+            "verify", *selected, "--from", left, *flags, code=6)
+        complete = run("verify", *selected, "--from", left, "--from", right, *flags, code=6)
+        for extra in (["--from", right], ["--from-vault", second]):
+            assert run("verify", *selected, *peer, *extra, *flags, code=6) == complete
+    assert run("verify", *selected, *peer, code=6, plain=True) == run(
+        "verify", *selected, "--from", left, code=6, plain=True)
     same = shutil.copytree(left, root / "private_same")
     damaged = run("verify", *args, code=6)["inspection"]
     assert run("verify", *selected, code=6)["inspection"] == damaged
@@ -609,6 +658,8 @@ def donor_checks(root, run):
     assert trial["inspection"] == dict(
         damaged, donor_coverage=dict(donors=1, missing_blocks=0, deficit_windows=[]),
         recovery_test=dict(blocks_verified=True, reconstructed_blocks=1))
+    shutil.copyfile(parity, moved / "repair/recovery.bin")
+    assert run("verify", *selected, *peer, "--test-recovery", code=6) == trial
     parity.write_bytes(broken)
 
     # Simulate a separately pinned index-free export. Only the last donor's

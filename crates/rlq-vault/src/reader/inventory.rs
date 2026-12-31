@@ -397,20 +397,60 @@ impl Connected {
         donors: &[&std::path::Path],
         trial: bool,
     ) -> Result<donors::RecoveryTest> {
+        self.verify_evidence_with_vaults(id, evidence, expected, donors, &[], trial)
+    }
+
+    /// Resolve the same signed UUID independently in each donor inventory.
+    /// Keep all descriptors and selections alive until the last recheck.
+    pub fn verify_evidence_with_vaults(
+        &self,
+        id: &str,
+        evidence: &std::path::Path,
+        expected: &str,
+        donors: &[&std::path::Path],
+        vaults: &[Connected],
+        trial: bool,
+    ) -> Result<donors::RecoveryTest> {
+        ensure(donors.len().saturating_add(vaults.len()) <= 32)?;
         self.selected(id, |entry, dir, path| {
-            donors::verify_group(
-                path,
-                evidence,
-                expected,
-                donors,
-                trial,
-                Some(donors::Selected {
-                    vault: &self.drive.root,
-                    model: dir,
-                    pin: &entry.pin,
-                }),
-                || self.verify(),
-            )
+            let recheck = || {
+                for vault in vaults {
+                    vault.verify()?;
+                }
+                self.verify()
+            };
+            let mut held = Vec::new();
+            for vault in vaults {
+                vault.verify()?;
+                let peer = vault
+                    .records
+                    .iter()
+                    .find(|e| e.pin.model.to_string() == id)
+                    .ok_or(Failure::io(io::ErrorKind::NotFound))?;
+                let (folder, name) = vault.read_entry(peer, |_, dir, path| {
+                    let held = Directory::absolute(path)?;
+                    ensure(held.identity() == dir.identity())?;
+                    Ok((held, path.to_owned()))
+                })?;
+                held.push((&vault.drive.root, &peer.pin, folder, name));
+            }
+            let mut selected = vec![donors::Selected {
+                vault: &self.drive.root,
+                model: dir,
+                pin: &entry.pin,
+            }];
+            let mut paths = Vec::new();
+            for (vault, pin, model, name) in &held {
+                selected.push(donors::Selected { vault, model, pin });
+                paths.push(name.as_path());
+            }
+            paths.extend_from_slice(donors);
+            let report =
+                donors::verify_group(path, evidence, expected, &paths, trial, &selected, recheck)?;
+            for vault in vaults {
+                vault.verify()?;
+            }
+            Ok(report)
         })
     }
     fn read_check(entry: &ListedRecord, path: &std::path::Path) -> Result<Check> {

@@ -326,8 +326,29 @@ pub fn independent_vault_check(
     donors: &[String],
     trial: bool,
 ) -> Result<serde_json::Value> {
+    independent_vault_group(vault, model, evidence, expected, donors, &[], trial)
+}
+
+/// Verify one signed model with explicit sealed folders and/or vault roots.
+#[cfg(any(unix, windows))]
+pub fn independent_vault_group(
+    vault: &str,
+    model: &str,
+    evidence: &str,
+    expected: &str,
+    donors: &[String],
+    donor_vaults: &[String],
+    trial: bool,
+) -> Result<serde_json::Value> {
     rlq_vault::records::id(model).map_err(|_| Fault::Invalid)?;
-    independent_group(model, evidence, expected, donors, trial, Some(vault))
+    independent_group(
+        model,
+        evidence,
+        expected,
+        donors,
+        trial,
+        Some((vault, donor_vaults)),
+    )
 }
 
 #[cfg(any(unix, windows))]
@@ -337,16 +358,20 @@ fn independent_group(
     expected: &str,
     donors: &[String],
     trial: bool,
-    vault: Option<&str>,
+    vault: Option<(&str, &[String])>,
 ) -> Result<serde_json::Value> {
-    if donors.len() > 32 || (vault.is_none() && !trial && donors.is_empty()) {
+    let (primary, peers) = vault.unwrap_or((model, &[]));
+    let count = donors.len().saturating_add(peers.len());
+    if count > 32 || (vault.is_none() && !trial && donors.is_empty()) {
         return Err(Fault::Invalid);
     }
     validate_identity_digest(expected)?;
-    let root = export_path(vault.unwrap_or(model))?;
+    let root = export_path(primary)?;
     let evidence = export_path(evidence)?;
     let mut paths = vec![root];
-    for path in std::iter::once(Ok(evidence)).chain(donors.iter().map(|d| export_path(d))) {
+    for path in
+        std::iter::once(Ok(evidence)).chain(donors.iter().chain(peers).map(|d| export_path(d)))
+    {
         let path = path?;
         if paths
             .iter()
@@ -356,7 +381,10 @@ fn independent_group(
         }
         paths.push(path);
     }
-    let donors = paths.get(2..).ok_or(Fault::Invalid)?;
+    let (donors, peers) = paths
+        .get(2..)
+        .and_then(|paths| paths.split_at_checked(donors.len()))
+        .ok_or(Fault::Invalid)?;
     let (check, external, windows, reconstructed) = if trial || vault.is_some() {
         let result = if vault.is_some() {
             let drive = rlq_vault::inventory_unconfirmed(root).map_err(evidence_error)?;
@@ -367,7 +395,11 @@ fn independent_group(
             {
                 return Err(Fault::Missing);
             }
-            drive.verify_evidence(model, evidence, expected, donors, trial)
+            let vaults = peers
+                .iter()
+                .map(|path| rlq_vault::inventory_unconfirmed(path).map_err(evidence_error))
+                .collect::<Result<Vec<_>>>()?;
+            drive.verify_evidence_with_vaults(model, evidence, expected, donors, &vaults, trial)
         } else {
             rlq_vault::test_recovery(root, evidence, expected, donors)
         }
@@ -389,9 +421,11 @@ fn independent_group(
     })?;
     let mut report = independent_report(&check, external, expected)?;
     let fields = report.as_object_mut().ok_or(Fault::Invalid)?;
-    if !donors.is_empty() {
-        fields.insert("donor_coverage".into(),
-            serde_json::json!({"donors":donors.len(),"missing_blocks":missing,"deficit_windows":windows}));
+    if count != 0 {
+        fields.insert(
+            "donor_coverage".into(),
+            serde_json::json!({"donors":count,"missing_blocks":missing,"deficit_windows":windows}),
+        );
     }
     if trial {
         fields.insert(

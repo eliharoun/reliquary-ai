@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Select recovery donors by vault and model identity · 31 December 2026
+
+D904 Portable verification passed with four replicas, replacement and overlap checks, and mixed signer refusal. Windows cross-Clippy passed without default features. The full cross-build was blocked by native aws-lc-sys compilation. Native Windows qualification remains pending.
+
 ## 2.6 • Preserve exact browser replies and refuse oversized conversation saves · 31 December 2026
 
 D902 Browser regressions reproduced text loss and oversized save offers. The terminal regression initially reached the save callback twice. The fix passed five terminal tests, 143 Node tests and the real Chrome disposable test with and without history, including exact second-turn context and saved bytes. The combined D901 to D903 offline workspace exited 0 with 832 passed and 75 ignored. Formatting, policy, English, Clippy, schemas, diff and dependency checks passed. Publisher controls are separate under D903.
