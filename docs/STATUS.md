@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Retire source workers after manual checks and recover cancelled imports · 31 December 2026
+
+D891 140 Node checks passed. Native refresh and pack fixtures passed over isolated TLS. The refresh test uses a synthetic estimate and cancels before contacting a provider. It checks replacement, edits, symlink refusal, offline and invalid requests, manual source review, cancellation and relaunch guidance. Real native Work Offline transition, pending review retirement and cancellation passed. Combined checks under D890.
+
 ## 1.12 • Exercise Windows recovery restart around sealed directory publication · 31 December 2026
 
 D890 Seven portable promotion tests, 15 evidence parser tests, Windows MSVC cross-Clippy and standalone formatting passed. New native restart and power-loss tests pending. Combined D890 to D893 workspace rerun after concurrent edits passed with 828 tests, 75 ignored, zero failures including documentation builds. Formatting, language, policy, schema comparison, Clippy, dependency and whitespace checks exited 0.

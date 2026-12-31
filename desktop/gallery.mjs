@@ -173,9 +173,9 @@ let sourceWorkerUsed = false
 async function request(op, fields = {}, text = w.working, edit) {
   if (busy) return
   busy = true
-  if (!offline && onlineOps.has(op)) sourceWorkerUsed = true
-  if (op === 'list' && sourceWorkerUsed) fields = {...fields, fresh:'1'}
   const online = onlineOps.has(op) || (op === 'approve' && operation?.online)
+  if (!offline && online && !operation?.ollama) sourceWorkerUsed = true
+  if (op === 'list' && sourceWorkerUsed) fields = {...fields, fresh:'1'}
   try {
     if (text) {
       const status = el('div', 'progress', online ? w.contact : w.wait, el('progress', ''))
@@ -191,6 +191,14 @@ async function request(op, fields = {}, text = w.working, edit) {
       if ((op === 'installclient' && edit === clientSetupFailure) ||
           (op === 'changeclient' && edit === clientChangeFailure) ||
           (op === 'approve' && edit === clientWriteFailure)) return edit(reply)
+      if (reply.error === 'WORKER_STOPPED') {
+        // Keep the destination and possible leftovers on an interrupted import.
+        if (op === 'approve' && operation?.ollama && edit) return edit(reply)
+        const message = el('p', 'error workerStopped', w.WORKER_STOPPED)
+        message.role = 'alert'
+        sheet(w.failed, message, actions(close()))
+        return
+      }
       if (op === 'servetext' && reply.error === 'SOURCE_RESTRICTED') {
         sheet(w.servingUnavailable, el('p', 'error', w.servingRequirements),
           el('p', 'muted', safe(reply.error)), actions(close()))
@@ -299,7 +307,11 @@ async function request(op, fields = {}, text = w.working, edit) {
     if (edit && op === 'approve' && operation?.ollama && !reply.result)
       return edit({error:'CHECK_INCOMPLETE'})
     if (op === 'direct' || op === 'alternative') return {plan:reply.result,sourceDigest:reply.source_digest}
-    if (op === 'list' && reply.result) sourceWorkerUsed = false
+    if (op === 'list') {
+      if (typeof reply.result?.offline !== 'boolean' || !Array.isArray(reply.result.drives) ||
+          (fields.fresh && reply.result.offline)) return problem('CHECK_INCOMPLETE')
+      sourceWorkerUsed = false
+    }
     return reply.result
   } catch {
     if (op === 'rememberhub') return { error: 'CHECK_INCOMPLETE' }

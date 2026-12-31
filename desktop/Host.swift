@@ -1318,11 +1318,40 @@ struct ChatLocation {
   }
 }
 
+// URL resource properties may be cached. Observe a freshly opened regular
+// file at each launch boundary, including a transition to offline mode.
+struct GalleryWorkerIdentity: Equatable {
+  let device: dev_t, inode: ino_t, mode: mode_t, owner: uid_t, group: gid_t, size: off_t
+  let changeSeconds: Int, changeNanos: Int, modifiedSeconds: Int, modifiedNanos: Int
+
+  init(_ executable: URL) throws {
+    guard executable.isFileURL else { throw CocoaError(.fileReadUnknown) }
+    let fd = Darwin.open(executable.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+    guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
+    defer { Darwin.close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    device = info.st_dev
+    inode = info.st_ino
+    mode = info.st_mode
+    owner = info.st_uid
+    group = info.st_gid
+    size = info.st_size
+    changeSeconds = info.st_ctimespec.tv_sec
+    changeNanos = info.st_ctimespec.tv_nsec
+    modifiedSeconds = info.st_mtimespec.tv_sec
+    modifiedNanos = info.st_mtimespec.tv_nsec
+  }
+}
+
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
   NSApplicationDelegate, NSMenuItemValidation
 {
   private(set) var process = Process(), input = Pipe(), output = Pipe()
-  private var workerIdentity: NSObjectProtocol?
+  private var workerIdentity: GalleryWorkerIdentity?
+  private var workerStopped = false
 
   // A macOS resolver can retain channels after HTTPS. Start with new pipes
   // only at a read-only list boundary, never during approval or execution.
@@ -1334,8 +1363,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     try input.fileHandleForWriting.close()
     for _ in 0..<200 where old.isRunning { Thread.sleep(forTimeInterval: 0.025) }
     guard !old.isRunning, old.terminationReason == .exit, old.terminationStatus == 0,
-      let current = try executable.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
-      workerIdentity.isEqual(current)
+      try GalleryWorkerIdentity(executable) == workerIdentity
     else { throw CocoaError(.fileReadUnknown) }
     try output.fileHandleForReading.close()
     let next = Process(), send = Pipe(), receive = Pipe()
@@ -1344,6 +1372,14 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     next.standardInput = send
     next.standardOutput = receive
     try next.run()
+    do {
+      guard try GalleryWorkerIdentity(executable) == workerIdentity, next.isRunning else {
+        throw CocoaError(.fileReadUnknown)
+      }
+    } catch {
+      try? send.fileHandleForWriting.close()
+      throw error
+    }
     DispatchQueue.main.sync {
       self.process = next
       self.input = send
@@ -1357,7 +1393,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   private var offlineFailure = ""
 
   @MainActor private var canSwitchOffline: Bool {
-    !busy && !retiring && window?.attachedSheet == nil && process.isRunning
+    !busy && !retiring && !workerStopped && window?.attachedSheet == nil && process.isRunning
       && process.environment?["RELIQUARY_OFFLINE"] != "1"
   }
 
@@ -1395,7 +1431,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         guard !process.isRunning, process.terminationReason == .exit,
           process.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
         let next = Host()
-        try next.start(forceOffline: true)
+        guard let workerIdentity else { throw CocoaError(.fileReadUnknown) }
+        try next.start(forceOffline: true, expectedWorker: workerIdentity)
         host = next
         NSApp.delegate = next
         window.delegate = nil
@@ -1497,7 +1534,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     recoveryCopy.verifySelection(labels, window: window)
   }
   #endif
-  func start(forceOffline: Bool = false) throws {
+  func start(forceOffline: Bool = false, expectedWorker: GalleryWorkerIdentity? = nil) throws {
     struct MenuLabels: Decodable {
       let brand, aboutApp, hideApp, quitApp: String
       let workOffline, offline, offlineRestart, offlineRestartNote, offlineRestartFailed: String
@@ -1581,10 +1618,17 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       environment["RELIQUARY_OFFLINE"] = "1"
       process.environment = environment
     }
-    workerIdentity = try process.executableURL?.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+    guard let executable = process.executableURL else { throw CocoaError(.fileReadUnknown) }
+    let identity = try GalleryWorkerIdentity(executable)
+    guard expectedWorker == nil || expectedWorker == identity else { throw CocoaError(.fileReadUnknown) }
+    workerIdentity = identity
     process.standardInput = input
     process.standardOutput = output
     try process.run()
+    guard try GalleryWorkerIdentity(executable) == identity else {
+      try? input.fileHandleForWriting.close()
+      throw CocoaError(.fileReadUnknown)
+    }
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "library")
@@ -1661,14 +1705,6 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       replyHandler(nil, "INVALID_INPUT")
       return
     }
-    let freshList = op == "list" && request["fresh"] == "1"
-    if freshList {
-      guard Set(request.keys).isSubset(of: ["op", "drive", "fresh"]) else {
-        replyHandler(["error": "INVALID_INPUT"], nil)
-        return
-      }
-      request.removeValue(forKey: "fresh")
-    }
     // The signed media picker grants only the next kit preview a path.
     let media = kitFolder
     kitFolder = nil
@@ -1680,6 +1716,21 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     func valid(_ field: String, _ pattern: String) -> Bool {
       guard let text = request[field], text.utf8.count <= 64 else { return false }
       return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
+    }
+    guard !workerStopped, process.isRunning else {
+      replyHandler(["error": "WORKER_STOPPED"], nil)
+      return
+    }
+    let freshList = op == "list" && request["fresh"] != nil
+    if freshList {
+      guard request["fresh"] == "1", Set(request.keys).isSubset(of: ["op", "drive", "fresh"]),
+        request["drive"] == nil || valid("drive", id),
+        process.environment?["RELIQUARY_OFFLINE"] != "1", process.arguments == nil
+      else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      request.removeValue(forKey: "fresh")
     }
     let location = ReportLocation(request)
     let chatLocation = ChatLocation(request)
@@ -2446,7 +2497,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       DispatchQueue.main.async {
         self.diagnosticActive = false
         self.busy = false
-        replyHandler(nil, "CHECK_INCOMPLETE")
+        self.workerStopped = true
+        replyHandler(["error": "WORKER_STOPPED"], nil)
       }
     }
   }

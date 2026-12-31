@@ -399,6 +399,29 @@ def trial(root, server):
         def approve(plan, **kwargs):
             return send("approve", hash=plan["plan_hash"], **kwargs)
 
+        if "--native-refresh" in sys.argv:
+            from gallery_host import compile_host
+            approve(send("create", folder=str(root), name="Travel"))
+            drive = send("list")["collection"]["id"]
+            first = approve(send("hub", repo=REPO, revision=SECOND_REV, variant="gguf"))
+            worker.stdin.close()
+            assert worker.wait(timeout=10) == 0
+            before = len(requests)
+            compile_host(root, dict(env, RLQ_REFRESH_SMOKE="1"))
+            for offline in ("1", "0"):
+                subprocess.run(
+                    [root / "preview", root, "--source-refresh", drive, first["model_id"]],
+                    env=dict(env, RELIQUARY_OFFLINE=offline), check=True, timeout=85,
+                )
+                # The fixture's main differs from the saved pin. Check both
+                # metadata responses in order, with no new downloads.
+                revisions = [] if offline == "1" else ["main", SECOND_REV]
+                assert requests[before:] == [
+                    (f"/api/models/{REPO}/revision/{rev}?blobs=true", None) for rev in revisions
+                ]
+            assert payloads == [chat_path]
+            return
+
         if "--native-packs" in sys.argv:
             from gallery_packs import native_receipts
             approve(send("create", folder=str(root), name="Travel"))
@@ -807,7 +830,9 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(
         trial(root, server)
     finally:
         server.shutdown()
-if "--native-packs" in sys.argv:
+if "--native-refresh" in sys.argv:
+    print("Gallery native worker refresh checks passed over disposable local TLS.")
+elif "--native-packs" in sys.argv:
     print("Gallery native pack checks passed over disposable local TLS.")
 elif "--source-checks" in sys.argv:
     print("Gallery source checks and offline daily permissions passed. Large previews excluded.")

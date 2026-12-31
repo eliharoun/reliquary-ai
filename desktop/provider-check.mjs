@@ -288,7 +288,7 @@ function ollamaReviewButtons(model, candidate, context, inquiry, cancel) {
   ]
 }
 
-async function planOllama(model, {provider, inputs}, edit) {
+async function planOllama(model, {provider, inputs}, edit, refreshed = false) {
   if (busy || !canImportOllama(provider, offline)) return
   if (!Number.isSafeInteger(inputs?.context) || inputs.context < 1 || inputs.context > 4294967295)
     return problem('PLAN_CHANGED')
@@ -296,13 +296,17 @@ async function planOllama(model, {provider, inputs}, edit) {
   // A search can also precede import without an intervening download.
   if (sourceWorkerUsed) {
     return reload(drive.id, 'models', model.id, model.content_id, copy => {
-      if (sourceWorkerUsed || !copy.confirmed) return problem('PLAN_CHANGED')
-      return planOllama(copy, {provider, inputs}, () => providerForm(copy, null, inputs.context))
+      if (sourceWorkerUsed || offline || !fitCopyMatches(drive,model,active,copy) ||
+          copy.total_bytes !== model.total_bytes) return problem('PLAN_CHANGED')
+      return planOllama(copy, {provider, inputs}, () => providerForm(copy, null, inputs.context), true)
     })
   }
   const fields = {drive:drive.id, model:model.id, context:String(inputs.context)}
   const folder = await request('ollamafolder', fields, null)
-  if (!folder) return
+  if (folder === undefined) return
+  // Refresh replaced the estimate with a loading sheet. On an explicit
+  // picker dismissal, offer the same context without repeating a request.
+  if (folder === '') return refreshed ? edit() : undefined
   if (active !== drive || offline || typeof folder !== 'string' || !folder.startsWith('/')) {
     await request('cancel', {}, null)
     return problem('PLAN_CHANGED')

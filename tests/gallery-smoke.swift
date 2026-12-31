@@ -723,6 +723,75 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--source-refresh" {
+    let old = host.process
+    let offline = ProcessInfo.processInfo.environment["RELIQUARY_OFFLINE"] == "1"
+    let probe = dir.appendingPathComponent("worker-stamp")
+    do {
+      // Inert files only. A same-size replacement must not pass a cached URL check.
+      let bytes = Data("fixture".utf8)
+      try bytes.write(to: probe, options: .withoutOverwriting)
+      let stamp = try GalleryWorkerIdentity(probe)
+      try bytes.write(to: probe, options: .atomic)
+      let newer = try GalleryWorkerIdentity(probe)
+      guard stamp != newer else { exit(10) }
+      try Data("changed data".utf8).write(to: probe)
+      guard try GalleryWorkerIdentity(probe) != newer else { exit(10) }
+      try FileManager.default.removeItem(at: probe)
+      try FileManager.default.createSymbolicLink(at: probe, withDestinationURL: dir.appendingPathComponent("ca.pem"))
+      guard (try? GalleryWorkerIdentity(probe)) == nil else { exit(10) }
+      try FileManager.default.removeItem(at: probe)
+    } catch { exit(10) }
+    var attempts = 0
+    host.pick = {
+      attempts += 1
+      guard attempts == 1, host.process !== old, !old.isRunning, old.terminationStatus == 0 else { exit(10) }
+      return nil
+    }
+    check("""
+      await wait(()=>one('.tile'))
+      const post=fields=>window.webkit.messageHandlers.library.postMessage({op:'list',...fields})
+      for(const fields of [{fresh:'1',drive:'bad'},{fresh:'0'},{fresh:'1',extra:'unexpected'},
+        ...(offline?[{fresh:'1',drive}]:[])]){
+        if((await post(fields)).error!=='INVALID_INPUT')throw Error('accepted invalid refresh')
+      }
+      const current=(await post({drive})).result
+      if(current?.offline!==offline||current.collection.id!==drive)throw Error('lost worker on invalid refresh')
+      if(!offline){
+        click('[data-page=sources]')
+        click('.sourceChanges')
+        await wait(()=>one('.checkSources'))
+        click('.checkSources')
+        await wait(()=>one('.approveSources'))
+        click('.approveSources')
+        await wait(()=>one('.sourceObservation'))
+        click('dialog .actions button')
+        await wait(()=>!one('dialog[open]'))
+        click('[data-page=models]')
+        window.smokeEstimate(model)
+        click('.ollamaImport')
+        await wait(()=>one('.providerTokens'))
+        if(one('.providerTokens').value!=='512'||!one('dialog').textContent.includes(model)||
+           one('dialog .progress,.ollamaReview'))throw Error('cancel left stale import controls')
+      }
+      """, arguments: ["offline":offline, "drive":CommandLine.arguments[3], "model":CommandLine.arguments[4]]) {
+        let expected = ["list","list"] + (offline ? [] : [
+          "sourcehistory","sourcealerts","checksources","approve","list","ollamafolder"])
+        guard host.process.isRunning, attempts == (offline ? 0 : 1), observedOperations == expected,
+          (host.process === old) == offline else { print(observedOperations); exit(10) }
+        host.process.terminate()
+        host.process.waitUntilExit()
+        check("""
+          await window.smokeRefresh()
+          if(!one('dialog .workerStopped')||one('dialog .progress')||
+             document.querySelectorAll('dialog .actions button').length!==1)throw Error('dead worker retry')
+          """) {
+          guard observedOperations == expected else { exit(10) }
+          exit(0)
+        }
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--drill-export" {
     let drillScenario = """
       await wait(()=>one('.tile'))

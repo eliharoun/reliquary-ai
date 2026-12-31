@@ -115,6 +115,21 @@ def compile_host(root, env):
 ''' + dispatch_reply)
     if "RLQ_FIXTURE_PORT" in env:
         host = host.replace("target/debug/examples/gallery", "target/fixture-gallery")
+        if env.get("RLQ_REFRESH_SMOKE") == "1":
+            # Supply only the estimate UI, independent of installed software.
+            # The test picker cancels before any import request.
+            host = host.replace(end, """
+            window.smokeEstimate = id => {
+              const copy = savedModel(rows,id)
+              const provider = {engine:'ollama',weight_match:null,installation_checked:true,
+                tested_cli_version:'0.35.1',import_approved:false,requires_drive:false,
+                weight_copy_bytes:copy.total_bytes}
+              showProviderReport(copy,{engine:'ollama',mode:'copy',vault_id:active.id,
+                report:{model_id:id,provider,inputs:{context:512,weight_bytes:copy.total_bytes}}},
+                null,()=>providerForm(copy))
+            }
+            window.smokeRefresh = () => reload(active.id)
+            """ + end)
     elif "RLQ_SMOKE_BUNDLE" in env:
         host = host.replace(
             "target/debug/examples/gallery",

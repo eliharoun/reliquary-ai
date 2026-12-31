@@ -683,6 +683,7 @@
   "NOT_ENOUGH_SPACE": "There isn’t enough available space.",
   "INVALID_INPUT": "Check the name and folder. Use a short lowercase model name with letters, numbers or hyphens.",
   "CHECK_INCOMPLETE": "The operation could not be confirmed. Check the drive and permissions.",
+  "WORKER_STOPPED": "Reliquary AI lost contact with its local worker. Quit and reopen the app, then check your files before trying again.",
   "DAMAGED": "The check found damage. Keep the original and check your backups.",
   "VAULT_BUSY": "Another operation is using this drive.",
   "IDENTITY_UNCONFIRMED": "The model identity could not be confirmed.",
