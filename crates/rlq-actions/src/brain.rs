@@ -188,7 +188,9 @@ impl Provider {
         let incompatible = |row: &Value| {
             row.get("error").is_some()
                 || row.get("stop_reason").is_some()
-                || row.get("delta").is_some()
+                || ["delta", "text", "response"]
+                    .iter()
+                    .any(|key| row.get(key).is_some())
                 || ["tool_calls", "function_call", "refusal", "images"]
                     .iter()
                     .any(|k| row.get(*k).is_some_and(|v| !v.is_null()))
@@ -198,7 +200,8 @@ impl Provider {
         }
         let message = match self {
             Provider::Ollama => {
-                if doc.get("done") != Some(&Value::Bool(true))
+                if doc.get("choices").is_some()
+                    || doc.get("done") != Some(&Value::Bool(true))
                     || doc.get("done_reason").and_then(Value::as_str) != Some("stop")
                 {
                     return Err(Fault::Invalid);
@@ -214,7 +217,12 @@ impl Provider {
                 else {
                     return Err(Fault::Invalid);
                 };
-                if one.get("finish_reason").and_then(Value::as_str) != Some("stop")
+                if doc.get("message").is_some()
+                    || one.get("choices").is_some()
+                    || one
+                        .get("index")
+                        .is_some_and(|index| index.as_u64() != Some(0))
+                    || one.get("finish_reason").and_then(Value::as_str) != Some("stop")
                     || incompatible(one)
                     || [doc, one]
                         .iter()
@@ -228,6 +236,8 @@ impl Provider {
         .ok_or(Fault::Invalid)?;
         if message.get("role").and_then(Value::as_str) != Some("assistant")
             || incompatible(message)
+            || message.get("message").is_some()
+            || message.get("choices").is_some()
             || ["done", "done_reason", "finish_reason"]
                 .iter()
                 .any(|k| message.get(*k).is_some())
@@ -476,14 +486,7 @@ fn run(
         // A missing, ambiguous or foreign identity is a transport failure.
         // Only a reply inside a verified envelope may consume the retry.
         let doc = crate::strict_object(&raw).map_err(|_| Fault::Restricted)?;
-        let conflicting = match provider {
-            Provider::Ollama => "choices",
-            Provider::LmStudio => "message",
-        };
-        if doc.get("model").and_then(Value::as_str) != Some(model)
-            || remote(&doc)
-            || doc.get(conflicting).is_some()
-        {
+        if doc.get("model").and_then(Value::as_str) != Some(model) || remote(&doc) {
             return Err(Fault::Restricted);
         }
         let content = provider.content(&doc).map_err(|_| Fault::Restricted)?;
@@ -701,7 +704,15 @@ fn reject_incomplete_or_ambiguous_envelopes() {
             .content(&json!({"done":true,"done_reason":"stop","message":message}))
             .is_ok()
     );
+    for field in ["choices", "response", "delta", "text"] {
+        let row = json!({"done":true,"done_reason":"stop","message":message,(field):[choice]});
+        assert!(Provider::Ollama.content(&row).is_err(), "{field}");
+    }
     for extra in [
+        json!({"index":1}),
+        json!({"index":"0"}),
+        json!({"text":"second reply"}),
+        json!({"choices":[choice]}),
         json!({"delta":{}}),
         json!({"stop_reason":"length"}),
         json!({"error":"partial"}),
@@ -716,6 +727,10 @@ fn reject_incomplete_or_ambiguous_envelopes() {
                 .content(&json!({"choices":[mixed]}))
                 .is_err()
         );
+    }
+    for field in ["message", "response", "text"] {
+        let row = json!({"choices":[choice],(field):message});
+        assert!(Provider::LmStudio.content(&row).is_err(), "{field}");
     }
     if let Some(obj) = message.as_object_mut() {
         obj.insert("tool_calls".into(), json!([{}]));

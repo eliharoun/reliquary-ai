@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Reject conflicting Ask payloads before interpreting a proposal · 31 December 2026
+
+D920 Parser regression failed before the change. Six focused tests and both synthetic terminal provider suites passed. Combined D916 through D920 workspace exited 0 with 832 passed and 76 ignored. All 148 Node tests, formatting, policy, language, schemas, Clippy and dependency checks passed. Live LM Studio, helper qualification and acceptance gates remain pending.
+
 ## 3.8 • Test first-run Qwen 2.5 from Browse through chat in one Mac window · 31 December 2026
 
 D919 A fresh 491416231 byte Qwen2.5 0.5B Q4_K_M selection passed the live native receipt workflow with isolated Ollama. Independent weight digest, private copy, Paris answer, empty loaded inventory, unchanged archive and no history verified.
