@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Cancel stalled Ollama desktop turns when the gallery disappears · 31 December 2026
+
+D887 The disposable real worker closed its stalled socket on stdin EOF without SIGUSR1, returned only CANCELLED and exited without retry, disk changes or a reusable ticket. Two source, twelve loaded-provider and one diagnostic owner-pipe tests passed. Added Apple silicon CI coverage. Combined checks under D884.
+
 ## 2.6 • Check trusted Linux scratch mounts for noexec coverage · 31 December 2026
 
 D886 Seven portable tests passed for mount selection, descriptor checks, replacement, cleanup and exact native result handling. Combined checks under D884. Native Linux mount availability remains pending.

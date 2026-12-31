@@ -4,11 +4,14 @@ use super::*;
 use rlq_engine::{
     gateway::Gateway,
     provider::{Mode, tested_cli},
+    supervision::GalleryOwner,
 };
 use rlq_source::local_chat;
+use std::rc::Rc;
 
 pub struct DesktopConversation {
     proof: DesktopLoaded,
+    owner: Rc<GalleryOwner>,
     started: Instant,
     ticket: String,
     gateway: Gateway,
@@ -78,17 +81,20 @@ impl DesktopLoaded {
         {
             return Err(Fault::Restricted);
         }
+        let owner = Rc::new(GalleryOwner::capture().map_err(|_| Fault::Cancelled)?);
         self.verify(cx)?;
         self.root.require_local_write()?;
         let gateway = Gateway::new(cx.gateway_port(None)?, model).map_err(|_| Fault::Restricted)?;
         let session = DesktopConversation {
             proof: self,
+            owner: owner.clone(),
             gateway,
             started: Instant::now(),
             ticket: Uuid::now_v7().to_string(),
             turns: Vec::new(),
         };
-        session.verify(cx)?;
+        local_chat::while_owned(move || owner.live(), || session.verify(cx))
+            .map_err(transport)??;
         Ok(session)
     }
 }
@@ -103,7 +109,9 @@ impl DesktopConversation {
         if self.started.elapsed() >= Duration::from_secs(3600) {
             return Err(Fault::Expired);
         }
-        if crate::transfer_cancellation().load(std::sync::atomic::Ordering::Acquire) {
+        if !self.owner.live()
+            || crate::transfer_cancellation().load(std::sync::atomic::Ordering::Acquire)
+        {
             return Err(Fault::Cancelled);
         }
         Ok(())
@@ -139,6 +147,9 @@ impl DesktopConversation {
             return Err(Fault::Expired);
         }
         rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        if !self.owner.live() {
+            return Err(Fault::Cancelled);
+        }
         proof.id = Uuid::now_v7().to_string();
         proof.created = Instant::now();
         let report = json!({"id":ticket,"vault_id":drive,"model_id":model,
@@ -148,17 +159,32 @@ impl DesktopConversation {
     }
 
     pub fn send(
-        mut self,
+        self,
         cx: &Context,
         ticket: &str,
         drive: &str,
         model: &str,
         prompt: String,
-        mut display: impl FnMut(&str) -> Result<()>,
+        display: impl FnMut(&str) -> Result<()>,
     ) -> Result<Self> {
         if self.ticket != ticket || self.proof.drive != drive || self.proof.model != model {
             return Err(Fault::Changed);
         }
+        let owner = self.owner.clone();
+        local_chat::while_owned(
+            move || owner.live(),
+            || self.turn(cx, model, prompt, display),
+        )
+        .map_err(transport)?
+    }
+
+    fn turn(
+        mut self,
+        cx: &Context,
+        model: &str,
+        prompt: String,
+        mut display: impl FnMut(&str) -> Result<()>,
+    ) -> Result<Self> {
         if !prompt_ok(&prompt)
             || self.turns.len() >= 16
             || serde_json::to_vec(&self.turns)

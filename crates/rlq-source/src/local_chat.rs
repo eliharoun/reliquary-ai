@@ -4,18 +4,98 @@ use reqwest::{Client, header};
 use serde_json::Value;
 use std::time::Duration;
 
+thread_local! {
+    static OWNER: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn poll() -> Result<()> {
+    crate::hub::poll()?;
+    OWNER.with(|slot| {
+        let owner = slot.try_borrow().map_err(|_| Error::Restricted)?;
+        if owner.as_ref().is_some_and(|live| !live()) {
+            return Err(Error::Cancelled);
+        }
+        Ok(())
+    })
+}
+
+/// Add an owner check for one synchronous dialogue, including inventory
+/// exchanges and stalled response reads on its current-thread runtime.
+pub fn while_owned<T>(live: impl Fn() -> bool + 'static, work: impl FnOnce() -> T) -> Result<T> {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            OWNER.with(|slot| drop(slot.take()));
+        }
+    }
+    OWNER.with(|slot| {
+        let mut current = slot.try_borrow_mut().map_err(|_| Error::Restricted)?;
+        if current.is_some() {
+            return Err(Error::Restricted);
+        }
+        *current = Some(Box::new(live));
+        Ok(())
+    })?;
+    let _reset = Reset;
+    poll()?;
+    let result = work();
+    poll()?;
+    Ok(result)
+}
+
 // Keep the original request future and timeout across polls. Recreating the
 // request here could submit the same prompt twice.
 async fn interruptible<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     let mut pending = std::pin::pin!(work);
     loop {
-        crate::hub::poll()?;
+        poll()?;
         if let Ok(result) = tokio::time::timeout(Duration::from_millis(75), pending.as_mut()).await
         {
-            crate::hub::poll()?;
+            poll()?;
             return result;
         }
     }
+}
+
+#[test]
+fn owner_loss_prevents_dispatch_and_interrupts_a_stalled_exchange() -> Result<()> {
+    use std::{cell::Cell, rc::Rc};
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|_| Error::Unavailable)?;
+    let active = Rc::new(Cell::new(true));
+    let observed = active.clone();
+    let mut starts = 0;
+    let result = while_owned(
+        move || observed.get(),
+        || {
+            assert_eq!(while_owned(|| true, || ()), Err(Error::Restricted));
+            let reply = runtime.block_on(async {
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    interruptible(async {
+                        starts += 1;
+                        active.set(false);
+                        std::future::pending::<Result<()>>().await
+                    }),
+                )
+                .await
+            });
+            assert!(matches!(reply, Ok(Err(Error::Cancelled))));
+            let retry = runtime.block_on(interruptible(async {
+                starts += 1;
+                Ok(())
+            }));
+            assert_eq!(retry, Err(Error::Cancelled));
+        },
+    );
+    assert_eq!(result, Err(Error::Cancelled));
+    assert_eq!(starts, 1);
+    assert_eq!(while_owned(|| false, || starts += 1), Err(Error::Cancelled));
+    assert_eq!(starts, 1);
+    while_owned(|| true, || ())?;
+    poll()
 }
 
 #[test]

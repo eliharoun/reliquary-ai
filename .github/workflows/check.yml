@@ -204,6 +204,9 @@ jobs:
           python3 -B tests/gallery_provider_search.py
           python3 -B tests/gallery_duplicate.py
           python3 -B tests/gallery_loaded.py
+          if [[ "$RUNNER_ARCH" == "ARM64" ]]; then
+            python3 -B tests/gallery_chat.py
+          fi
           RLQ_RETAINED_GALLERY_TEST=1 cargo test --offline --locked -p rlq-vault --lib disk::publish::tests::c01_c06_c07_c08_c16 -- --exact
           python3 -B tests/manage.py
       - name: Build isolated HTTPS gallery fixtures for Unix workers

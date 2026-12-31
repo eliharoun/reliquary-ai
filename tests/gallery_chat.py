@@ -104,6 +104,18 @@ def chat_server(row):
             self.wfile.write(part[:17])
             self.wfile.write(part[17:])
             self.wfile.flush()
+            if mode == "owner-loss":
+                # Withhold the stop frame. Only a client disconnect can
+                # release this wait successfully, never a server-side close.
+                self.connection.settimeout(12)
+                self.server.awaiting_eof.set()
+                try:
+                    if self.connection.recv(1):
+                        raise AssertionError("Unexpected request data during stalled turn")
+                except ConnectionResetError:
+                    pass
+                self.server.disconnected.set()
+                return
             stalled = mode == "stall" or (self.server.stall_second and len(self.server.chats) == 2)
             if stalled:
                 self.server.started.set()
@@ -121,6 +133,7 @@ def chat_server(row):
         server.mode, server.during, server.stall_second = "valid", None, False
         server.stall_marker = None
         server.started, server.resume = threading.Event(), threading.Event()
+        server.awaiting_eof, server.disconnected = threading.Event(), threading.Event()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -334,8 +347,29 @@ def exercise(root):
         # A seventeenth send cannot disclose anything, even with a valid ID.
         send("ollamaturn", **ticket, prompt="secret-prompt-over-limit", refuse=True)
         spent(ticket)
-        worker.stdin.close()
-        assert worker.wait(timeout=10) == 0
+        # The gallery can disappear without sending SIGUSR1. A stalled
+        # response must lose its socket and ticket before the normal timeout.
+        ticket = start()
+        before, count = snapshot(), len(server.chats)
+        server.mode = "owner-loss"
+        request = dict(op="ollamaturn", **ticket, prompt="secret-prompt-owner-loss")
+        worker.stdin.write((json.dumps(request) + "\n").encode())
+        try:
+            assert server.awaiting_eof.wait(timeout=10)
+            assert not server.disconnected.is_set()
+            calls = server.calls.copy()
+            assert calls[-1] == "/api/chat" and len(server.chats) == count + 1
+            deadline = time.monotonic() + 4
+            worker.stdin.close()
+            assert server.disconnected.wait(timeout=4), "Worker retained a stalled response after owner EOF"
+            assert worker.wait(timeout=max(0, deadline - time.monotonic())) == 0
+            assert json.loads(worker.stdout.read()) == {"error": "CANCELLED"}
+            assert server.calls == calls and len(server.chats) == count + 1
+            assert snapshot() == before
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(timeout=5)
     assert not (state / "chat-history").exists()
     for path in root.rglob("*"):
         if path.is_file():
@@ -345,4 +379,4 @@ def exercise(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp).resolve())
-    print("Gallery Ollama consent, streamed turns, trust rechecks, cancellation and replay passed")
+    print("Gallery Ollama consent, streamed turns, trust rechecks, cancellation, owner loss and replay passed")
