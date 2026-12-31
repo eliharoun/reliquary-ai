@@ -1396,7 +1396,7 @@ cargo test --offline --locked -p rlq-engine --lib \
   supervision::signature::offline_developer_id_control -- --ignored --exact
 ```
 
-Require **one passed test**. A zero-test run on another architecture provides no evidence. The test verifies the pinned digest during staging and checks that the private file stays at mode 0600. It exercises both server and image-set checks with the expected team and an unrelated team and checks cleanup. The command fails if the expected publisher cannot be verified or the unrelated team succeeds.
+Require **one passed test**. A zero-test run on another architecture provides no evidence. The test verifies the pinned digest during staging and checks that the private file stays at mode 0600. It exercises both server and image-set checks with the expected team and an unrelated team and checks cleanup. Require a separate comparison under the same sandbox. The expected team must exit 0 and the unrelated team must exit 3 with a requirement failure. A timeout, missing exit code, generic permission denial or integrity error cannot establish a publisher mismatch.
 
 An integrity control failure means the offline verifier could not confirm the signed control even before a team match could establish publisher identity. A missing or different local build also blocks the trial at setup. Keep launch disabled in either case. A successful check outside the sandbox cannot substitute for this result. On failure the test runs six additional observations against the same staged file under the same sandbox. It reports only the phase, exit code and a fixed category from up to 4 KiB of diagnostics per invocation. These observations cannot authorise launch. The Apple silicon trial on 30 December 2026 reported the following results.
 

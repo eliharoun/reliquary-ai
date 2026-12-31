@@ -98,6 +98,60 @@ pub(super) fn controls(
     Ok([check("always", "-R=always")?, check("never", "-R=never")?])
 }
 
+pub(super) fn teams(
+    path: &Path,
+    team: &str,
+    other: &str,
+    stable: impl Fn() -> io::Result<()>,
+) -> io::Result<[Observation; 2]> {
+    if team == other {
+        return Err(DENY.into());
+    }
+    let check = |phase, id| {
+        let rule = format!("-R={}", developer_requirement(id)?);
+        let mut args = VERIFY.to_vec();
+        args.push(&rule);
+        stable()?;
+        let result = observe(path, phase, &args);
+        stable()?;
+        result
+    };
+    Ok([check("expected-team", team)?, check("other-team", other)?])
+}
+
+// A general integrity failure does not demonstrate a publisher mismatch.
+pub(super) fn distinguishes_teams(result: &io::Result<[Observation; 2]>) -> bool {
+    matches!(
+        result,
+        Ok([
+            ("expected-team", Some(0), "other"),
+            ("other-team", Some(3), "requirement-failed")
+        ])
+    )
+}
+
+#[test]
+fn requires_distinct_publisher_evidence() {
+    let good = ("expected-team", Some(0), "other");
+    let wrong = ("other-team", Some(3), "requirement-failed");
+    assert!(distinguishes_teams(&Ok([good, wrong])));
+    for rejected in [
+        ("other-team", Some(1), "invalid-signature"),
+        ("other-team", Some(1), "requirement-failed"),
+        ("other-team", Some(3), "other"),
+        ("other-team", Some(0), "other"),
+        ("other-team", None, "requirement-failed"),
+        ("never", Some(3), "requirement-failed"),
+    ] {
+        assert!(!distinguishes_teams(&Ok([good, rejected])));
+    }
+    assert!(!distinguishes_teams(&Ok([
+        ("expected-team", Some(1), "invalid-signature"),
+        wrong
+    ])));
+    assert!(!distinguishes_teams(&Err(io::ErrorKind::TimedOut.into())));
+}
+
 pub(super) fn inspect(
     path: &Path,
     team: &str,
@@ -110,13 +164,6 @@ pub(super) fn inspect(
     stable()?;
     phases.push(observe(path, "designated", &VERIFY)?);
     phases.extend(controls(path, &stable)?);
-    for (phase, id) in [("expected-team", team), ("other-team", other)] {
-        stable()?;
-        let rule = format!("-R={}", developer_requirement(id)?);
-        let mut args = VERIFY.to_vec();
-        args.push(&rule);
-        phases.push(observe(path, phase, &args)?);
-    }
-    stable()?;
+    phases.extend(teams(path, team, other, stable)?);
     Ok(phases)
 }

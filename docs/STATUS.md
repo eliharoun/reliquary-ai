@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Require specific wrong-team evidence in the Mac publisher control · 30 December 2026
+
+D849 The five-test signature run exited 1 with four passing tests including the ad hoc contract and new diagnostic checks. The pinned offline_developer_id_control still failed before team discrimination with invalid-signature on both explicit controls and both teams. Native launch remains blocked.
+
 ## 2.7 • Offer a separate load review when Ollama releases a model · 30 December 2026
 
 D848 All 13 focused loaded tests and 130 JavaScript tests passed. Local gallery inventory and memory suites and native WebKit chat checks passed with disposable providers, including cancellation and separate load consent. Updated the live review to require the inventory operation and large-file deadline before the second host build. The fresh 1,280,835,840-byte Qwen3.5 2B trial exited 0. Verified the download, offline entry, private import, inventory absence, separate load approval, gallery and CLI answers, scoped Ask, native chats, unchanged stored files and unload without history. This used isolated Ollama, not a bundled runtime. Combined checks under D846.

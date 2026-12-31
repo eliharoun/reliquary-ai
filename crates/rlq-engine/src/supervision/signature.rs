@@ -260,12 +260,21 @@ fn offline_developer_id_control() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    // Supplemental observations cannot turn a failure into a pass.
-    let report = failure.map(|reason| {
+    let report = if let Some(reason) = failure {
+        // Supplemental observations cannot turn a failure into a pass.
         let phases = diagnostic::inspect(&code.program().path, TEAM, WRONG, stable)
             .map_err(|error| error.kind());
-        format!("{reason} {phases:?}")
-    });
+        Some(format!("{reason} {phases:?}"))
+    } else {
+        // Production collapses nonzero exits into permission denied. Require
+        // specific evidence that the independent wrong-team check failed on
+        // the requirement itself, not an unrelated signature or tool error.
+        let phases = diagnostic::teams(&code.program().path, TEAM, WRONG, stable);
+        (!diagnostic::distinguishes_teams(&phases)).then(|| {
+            let phases = phases.map_err(|error| error.kind());
+            format!("publisher comparison inconclusive {phases:?}")
+        })
+    };
     let unchanged = stable();
     tree.remove()?;
     assert!(!root.try_exists()?);
