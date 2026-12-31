@@ -528,6 +528,11 @@ of asking for clarification. The audit checks the inspection and rejection
 counts against the observation history and the final JSON field against
 the host record.
 
+The incompatible prose counts include any inspection, failure or wrong
+reply field. A vague request needs a question. An unrelated task needs
+an answer declining it. An inspection-free retry can still use the required
+field. Only an independent reviewer can judge what those replies mean.
+
 The private rehearsal records one reason per rejected turn, in order.
 The audit checks each label against the recorded response, request and
 available tools before reporting aggregate counts by case category.

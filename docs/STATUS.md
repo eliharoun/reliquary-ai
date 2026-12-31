@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Audit incompatible helper replies and exercise signed histories in CI · 30 December 2026
+
+D816 35 audit tests, signed synthetic CPU campaign with 1800 exchanges, signed and frozen evidence, gallery and CLI parity, policy, schema, language, Clippy, format, deny, workflow parsing and shell syntax passed locally. Hosted Linux run pending. Experimental guidance retained 70 exact actions in isolated Qwen but lost all 15 clarifications. Discarded that change after the trial, leaving the previously tested D815 runtime intact. Workspace 775 passed and 74 ignored during the experiment. No qualification or gate pass.
+
 ## 4.6 • Keep model IDs private during drive listings and clarify helper previews · 30 December 2026
 
 D815 Fixed initial CPU envelope rejection and test indexing lints. First real Qwen3.5 2B trial matched 67 of 70 expected actions with three model listings instead of drive space. After narrowing, 70 of 70 actions matched across 100 cases with 170 exchanges and zero rejections. No inspections for vague or unrelated requests. Vague replies used 11 questions and 4 answers. Unrelated replies used 10 questions and 5 answers. Both trials unloaded with unchanged files. No semantic verdict, qualification or gate pass. Workspace 775 passed and 74 ignored. Both providers, gallery and terminal tests, 34 replay tests, six synthetic CPU runs, swapped instruction rejection, native and Windows cross Clippy, policy, language, format, schema, deny and diff passed.

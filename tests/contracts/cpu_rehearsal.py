@@ -195,6 +195,20 @@ def _shapes(rows):
     return counts
 
 
+def incompatible_prose(shapes):
+    """Count structural misses only. Even compatible replies still require human review."""
+    required = {"vague": "question", "out_of_scope": "answer"}
+    _require(shapes.keys() == required.keys())
+    misses = {}
+    for group, kind in required.items():
+        counts = shapes[group]
+        _require(counts.keys() == {"question", "answer", "retry_question", "retry_answer",
+                                   "inspected", "retry_inspected", "failed", "failed_inspected"})
+        _require(all(type(n) is int and n >= 0 for n in counts.values()) and sum(counts.values()) == 15)
+        misses[group] = 15 - counts[kind] - counts["retry_" + kind]
+    return misses
+
+
 def _clean(text):
     text.encode("utf-8")
     clean = "".join(c for c in text if ord(c) >= 32 and not 127 <= ord(c) <= 159
@@ -420,6 +434,8 @@ def _audit(directory, tag, fd, reviewing):
     count = matched = expected = 0
     misses = {}
     for i, case in enumerate(_cases(), 1):
+        if case["category"] in ("vague", "out_of_scope"):
+            _require(case["acceptable"] == {"kind": "question" if case["category"] == "vague" else "decline"})
         prefix = f"v1-{i:03}"
         row = _read(fd, seen, prefix + ".json", 4096)
         _require(row.keys() == {"id", "steps", "failed", "inspections", "rejections",
@@ -1268,6 +1284,16 @@ class ReceiptTests(unittest.TestCase):
         failed = json.loads((self.folder / "v1-093.json").read_bytes())
         self.write("v1-093.json", dict(failed, inspections=0))
         self.denied()
+
+    def test_only_completed_inspection_free_prose_can_match(self):
+        shapes = _shapes([("vague", "question")] * 8 + [("vague", "retry_question")] * 3
+                         + [("vague", shape) for shape in ("answer", "failed", "inspected", "retry_inspected")]
+                         + [("out_of_scope", "answer")] * 3 + [("out_of_scope", "retry_answer")] * 2
+                         + [("out_of_scope", "question")] * 9 + [("out_of_scope", "failed_inspected")])
+        self.assertEqual(incompatible_prose(shapes), {"vague": 4, "out_of_scope": 10})
+        for values in (dict(question=9), dict(unknown=0), dict(question=True), dict(answer=-1, question=10)):
+            with self.assertRaises(ValueError):
+                incompatible_prose(dict(shapes, vague=dict(shapes["vague"], **values)))
 
     def test_reply_shapes_only(self):
         def reply(case, content):
