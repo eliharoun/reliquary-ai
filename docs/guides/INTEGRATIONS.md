@@ -48,9 +48,9 @@ that copy. Both models answered the question after import in the Mac
 app and again in two fresh chats using the existing copy. The 512-token
 context is for this short test. Check memory requirements again for longer conversations.
 
-For **Qwen3.5 2B**, open **Drives → Manage → Local AI helpers**.
-Choose **Review helper download** for Unsloth’s
-`Qwen3.5-2B-Q4_K_M.gguf` or **Find verified copy** if you already saved it.
+For **Qwen3.5 2B**, open **Browse** and select **Qwen 3.5 · 2B · Q4_K_M · GGUF**.
+Review Unsloth’s `Qwen3.5-2B-Q4_K_M.gguf` and approve the download.
+If you already saved it, use **Drives → Manage → Local AI helpers → Find verified copy** instead.
 Follow steps 3–5 with that copy. The pinned file answered the same question
 after import and in two fresh chats on Apple silicon.
 

@@ -4,11 +4,12 @@
 
 Use the gallery on macOS or the CLI on macOS and Linux. They share registered vaults when you use the [same profile](guides/CLI.md#find-your-profile). If you’ve already set `RLQ` and `V` in your terminal, skip to [choosing a model](#choose-one-model).
 
-**For a first download**, choose one of these cards in **Browse**. All three open a pinned revision and preselect one GGUF file.
+**For a first download**, choose one of these cards in **Browse**. Each opens a pinned revision and preselects one GGUF file.
 
 - **SmolLM2 · 135M · Q8_0 · GGUF** downloads about 145 MB from bartowski, a third-party uploader. Choose the separate **Safetensors** card for the original files from HuggingFaceTB.
 - **Qwen 2.5 Instruct · 0.5B · Q4_K_M · GGUF** downloads about 491 MB from Qwen. Follow the [Mac chat walkthrough](guides/INTEGRATIONS.md#try-qwen-in-the-mac-app) to use this copy with Ollama.
 - **DeepSeek R1 Distill · 1.5B · Q4_K_M** downloads about 1.12 GB from Unsloth. Look for `DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf` in the review. The download includes a model card and configuration file.
+- **Qwen 3.5 · 2B · Q4_K_M · GGUF** downloads about 1.28 GB from Unsloth. Check that `Qwen3.5-2B-Q4_K_M.gguf` is selected. The same file is also listed under **Local AI helpers**. You only need to save it once.
 
 A quantized version such as Q4_K_M uses fewer bits per weight to reduce file size. For the publisher’s original files, check the repository owner as well as the format. Keep another copy of anything irreplaceable.
 
@@ -82,6 +83,16 @@ These examples require internet access. If you previously enabled offline mode, 
 ```
 
 The built-in chat selection currently points to [Qwen2.5 1.5B Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF). Use `original` for the original selection or `both` to keep two separate archives. The chat selection describes a file format. Saving does not launch a model.
+
+For the **Qwen 3.5** card, use `qwen3.5` as the name. To select the exact file and revision used in the Mac walkthrough, run the following commands instead.
+
+```sh
+REPO="unsloth/Qwen3.5-2B-GGUF"
+REV="f6d5376be1edb4d416d56da11e5397a961aca8ae"
+FILE="Qwen3.5-2B-Q4_K_M.gguf"
+"$RLQ" --vault "$V" save "$REPO" --revision "$REV" --variant "$FILE" --dry-run
+"$RLQ" --vault "$V" save "$REPO" --revision "$REV" --variant "$FILE"
+```
 
 ### DeepSeek
 

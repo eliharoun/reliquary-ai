@@ -11,8 +11,10 @@ let trialImports: [String: (digest: String, bytes: Int)] = [
 ]
 func smoke(_ host: Host) {
   let deepSeek = CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--deepseek-journey"
-  let journey = deepSeek || (CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--qwen35-journey")
-  let receiptSteps = deepSeek ? ["list", "repository", "hub", "approve", "list"]
+  let catalogQwen = CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--qwen35-catalog-journey"
+  let starterJourney = deepSeek || catalogQwen
+  let journey = starterJourney || (CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--qwen35-journey")
+  let receiptSteps = starterJourney ? ["list", "repository", "hub", "approve", "list"]
     : ["list", "helpers", "helperdownload", "approve", "list"]
   guard host.window.title == "Reliquary AI",
     let menu = NSApp.mainMenu?.items.first?.submenu,
@@ -158,11 +160,18 @@ func smoke(_ host: Host) {
     guard let id = readLine(), UUID(uuidString: id)?.uuidString.lowercased() == id else { exit(10) }
     exerciseOllama(id)
   }
-  if deepSeek || (CommandLine.arguments.count == 9 && ["--starter-review", "--starter-save"].contains(CommandLine.arguments[2])) {
+  if starterJourney || (CommandLine.arguments.count == 9 && ["--starter-review", "--starter-save"].contains(CommandLine.arguments[2])) {
     let downloading = host.process
-    let saving = deepSeek || CommandLine.arguments[2] == "--starter-save"
+    let saving = starterJourney || CommandLine.arguments[2] == "--starter-save"
     let args: [String: Any]
-    if deepSeek {
+    if catalogQwen {
+      guard let pin = trialImports["--ollama-qwen35-import"] else { exit(10) }
+      args = ["repo": "unsloth/Qwen3.5-2B-GGUF",
+              "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+              "file": "Qwen3.5-2B-Q4_K_M.gguf", "digest": pin.digest,
+              "size": pin.bytes, "total": 1280899899, "saving": true, "journey": true,
+              "expectedDrive": CommandLine.arguments[4]]
+    } else if deepSeek {
       guard let pin = trialImports["--ollama-deepseek-import"] else { exit(10) }
       args = ["repo": "unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF",
               "revision": "3cb4d15544a2a5e07439592b9a0965b6445fbd34",
@@ -205,6 +214,8 @@ func smoke(_ host: Host) {
         const companions=repo==='unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF'?[
           ['README.md','card',24744,'739a38fd3f86b86c04444cdfce3eb8370661f109'],
           ['config.json','config',679,'68c044b63c894bc0c3d334a44bed2856d6d6815d'],
+        ]:repo==='unsloth/Qwen3.5-2B-GGUF'?[
+          ['README.md','card',64059,'2780db422ff7e0da439d56b040e67cd53d931222'],
         ]:repo==='Qwen/Qwen2.5-0.5B-Instruct-GGUF'?[
           ['LICENSE','licence',11343,'6634c8cc3133b3848ec74b9f275acaaa1ea618ab'],
           ['README.md','card',4856,'6c5b52e47b307cc84626fe22508f95e1cf617488'],
@@ -249,7 +260,7 @@ func smoke(_ host: Host) {
         await wait(()=>!one('dialog[open]'))
       }
       """, arguments: args) {
-        if deepSeek {
+        if starterJourney {
           continueReceipt(downloading)
           return
         }
@@ -796,8 +807,17 @@ func smoke(_ host: Host) {
       }
       const current=(await post({drive})).result
       if(current?.offline!==offline||current.collection.id!==drive)throw Error('lost worker on invalid refresh')
+      click('[data-page=sources]')
+      const filter=one('.sourceFind input')
+      for(const query of ['Qwen 3.5','Qwen3.5','unsloth/Qwen3.5-2B-GGUF']){
+        filter.value=query
+        filter.dispatchEvent(new Event('input'))
+        const cards=document.querySelectorAll('.sourceCard')
+        if(cards.length!==1||cards[0].disabled!==offline||
+           !['Qwen 3.5','2B · Q4_K_M · GGUF','unsloth'].every(text=>cards[0].textContent.includes(text)))
+          throw Error('wrong local Qwen selection')
+      }
       if(!offline){
-        click('[data-page=sources]')
         click('.sourceChanges')
         await wait(()=>one('.checkSources'))
         click('.checkSources')
@@ -1607,14 +1627,14 @@ func smoke(_ host: Host) {
       await wait(()=>!one('dialog[open]'))
       click('[data-page=models]')
       click('[data-page=sources]')
-      if(document.querySelectorAll('.sourceCard').length!==6)throw Error('reset')
+      if(document.querySelectorAll('.sourceCard').length!==7)throw Error('reset')
       enter('demo')
       click('.sourceFind .primary')
       await wait(()=>document.querySelectorAll('.sourceList article').length===8)
       click('.online')
       await wait(()=>one('.sourceTabs button'))
       click('.sourceList .subhead > button')
-      if(document.querySelectorAll('.sourceCard').length!==6)throw Error('catalog return')
+      if(document.querySelectorAll('.sourceCard').length!==7)throw Error('catalog return')
       enter('https://huggingface.co/synthetic/input/resolve/main/missing.gguf')
       click('.sourceFind .primary')
       await wait(()=>one('dialog .variant'))
@@ -5273,7 +5293,7 @@ func smoke(_ host: Host) {
     click('nav button:first-child')
     click('.title .primary')
     await wait(()=>one('.sourceGrid'))
-    if(document.querySelectorAll('.sourceCard').length!==6)throw Error('catalog')
+    if(document.querySelectorAll('.sourceCard').length!==7)throw Error('catalog')
     const term=one('.sourceFind input')
     term.value='deepseek'
     term.dispatchEvent(new Event('input'))
@@ -5867,7 +5887,7 @@ host.pick = {
     let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
     return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path
   }
-  if CommandLine.arguments.count == 5, trialImports[CommandLine.arguments[2]] != nil || ["--qwen35-journey", "--deepseek-journey"].contains(CommandLine.arguments[2]) {
+  if CommandLine.arguments.count == 5, trialImports[CommandLine.arguments[2]] != nil || ["--qwen35-journey", "--qwen35-catalog-journey", "--deepseek-journey"].contains(CommandLine.arguments[2]) {
     guard picks == 1 else { return nil }
     return CommandLine.arguments[3]
   }

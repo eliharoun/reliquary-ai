@@ -3970,6 +3970,8 @@ import { starterModels } from '../desktop/sources.mjs'
 
 test('small chat cards select only the exact file from the tested revision', () => {
   for (const [repo, revision, file] of [
+    ['unsloth/Qwen3.5-2B-GGUF', 'f6d5376be1edb4d416d56da11e5397a961aca8ae',
+      'Qwen3.5-2B-Q4_K_M.gguf'],
     ['Qwen/Qwen2.5-0.5B-Instruct-GGUF', '9217f5db79a29953eb74d5343926648285ec7e67',
       'qwen2.5-0.5b-instruct-q4_k_m.gguf'],
     ['bartowski/SmolLM2-135M-Instruct-GGUF', '09816acd5d99df7be770d85ea30822623dab342c',

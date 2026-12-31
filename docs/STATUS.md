@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.8 • Open the pinned Qwen 3.5 2B chat model directly from Browse · 31 December 2026
+
+D901 The missing card and unsupported trial failed first. The new native offline and online filters passed with no added network calls. Both the CLI family and exact repository dry runs succeeded with canonical temporary paths. A fresh public download from Browse passed file, revision, size, digest and companion checks, receipt, isolated import, load, Ask, chat, unload, no history and offline lookup. Native Windows CI on 416c0a47 passed restart_sealed_restore. Linux namespace trials were skipped for missing setpriv options or denied user mapping.
+
 ## 2.6 • Preserve completed chat at the history limit and warn before another prompt · 31 December 2026
 
 D900 The old terminal and Mac UI failed the new regressions. Four focused terminal tests, 143 combined Node checks and native Mac vault and provider suites passed, including escaped chunks, a fresh session, replay rejection and Stop. Combined D899 and D900 locked workspace run exited 0 with 830 passes and 75 ignored. Formatting, lint, policy, English, schema, diff and dependency checks passed. Live Qwen was verified on D898 before this chat limit change. Native Windows and formal gates remain pending.

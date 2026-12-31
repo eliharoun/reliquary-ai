@@ -27,6 +27,15 @@ const catalog = [
     'DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf',
   ],
   [
+    'Qwen 3.5',
+    '2B · Q4_K_M · GGUF',
+    'unsloth/Qwen3.5-2B-GGUF',
+    'f6d5376be1edb4d416d56da11e5397a961aca8ae',
+    null,
+    'chatUse',
+    'Qwen3.5-2B-Q4_K_M.gguf',
+  ],
+  [
     'Qwen Coder',
     '1.5B · Q4_K_M',
     'Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF',

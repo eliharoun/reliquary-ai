@@ -25,10 +25,12 @@ def check_pins():
     for digest in trial.WEIGHTS:
         for flag in ("--download", "--cpu-preflight", "--cpu-pairs", "--cpu-pairs-review", "--cpu-rehearsal", "--cpu-review"):
             assert trial.selection([flag, digest]) == digest
+    assert trial.selection(["--catalog-chat", trial.DIGEST]) == trial.DIGEST
     assert trial.selection(["--receipt-chat", trial.DIGEST]) == trial.DIGEST
     assert trial.selection(["--save-and-chat", trial.DIGEST]) == trial.DIGEST
     for args in ([], ["--download"], ["--download", trial.GEMMA, trial.DIGEST],
-                 ["--cpu-review", "0" * 64], ["--save-and-chat", trial.GEMMA], ["--receipt-chat", trial.GEMMA], ["--unknown", trial.GEMMA]):
+                 ["--cpu-review", "0" * 64], ["--save-and-chat", trial.GEMMA], ["--receipt-chat", trial.GEMMA],
+                 ["--catalog-chat", trial.GEMMA], ["--unknown", trial.GEMMA]):
         try:
             trial.selection(args)
         except SystemExit:

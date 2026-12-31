@@ -1,4 +1,8 @@
-"""Disposable Mac helper trial. Only --download omits isolated local inference."""
+"""Disposable Mac helper trial. Only --download omits isolated local inference.
+
+Use --catalog-chat with the Qwen digest to start in Browse. --receipt-chat
+starts from Local AI helpers. Each downloads a separate disposable copy.
+"""
 import hashlib
 import json
 import os
@@ -33,8 +37,8 @@ def check_import_worker(worker):
 
 def selection(args):
     if len(args) != 2 or args[1] not in WEIGHTS or args[0] not in (
-        "--download", "--save-and-chat", "--receipt-chat", "--cpu-preflight", "--cpu-pairs", "--cpu-pairs-review", "--cpu-rehearsal", "--cpu-review"
-    ) or (args[0] in ("--save-and-chat", "--receipt-chat") and args[1] != DIGEST):
+        "--download", "--save-and-chat", "--receipt-chat", "--catalog-chat", "--cpu-preflight", "--cpu-pairs", "--cpu-pairs-review", "--cpu-rehearsal", "--cpu-review"
+    ) or (args[0] in ("--save-and-chat", "--receipt-chat", "--catalog-chat") and args[1] != DIGEST):
         raise SystemExit("Choose a trial and an exact pinned SHA-256. The chat trial requires Qwen.")
     return args[1]
 
@@ -82,14 +86,14 @@ def verify_saved(root, vault, env, drive, digest=DIGEST):
     return model
 
 
-def receipt_chat(root, vault, env, drive):
+def receipt_chat(root, vault, env, drive, *, catalog=False):
     model = run_receipt(root, vault, env, drive, "qwen35", (DIGEST, WEIGHTS[DIGEST][1]),
-                        lambda: verify_entry(vault, env, DIGEST))
+                        lambda: verify_entry(vault, env, DIGEST), catalog=catalog)
     assert verify_saved(root, vault, env, drive) == model
     print("Single-window Qwen download, receipt, import, answer and unload passed")
 
 
-def run_receipt(root, vault, env, drive, trial, pin, inspect):
+def run_receipt(root, vault, env, drive, trial, pin, inspect, *, catalog=False):
     if not __debug__ or trial not in ("qwen35", "deepseek"):
         raise RuntimeError("Requires a pinned model and enabled assertions")
     from contracts.live_ollama import fingerprint, isolated_server, own
@@ -106,7 +110,8 @@ def run_receipt(root, vault, env, drive, trial, pin, inspect):
             assert not list(models.glob("manifests/**/latest"))
 
         require_empty()
-        with subprocess.Popen([root / "preview", root, f"--{trial}-journey", models, drive],
+        route = "qwen35-catalog" if catalog and trial == "qwen35" else trial
+        with subprocess.Popen([root / "preview", root, f"--{route}-journey", models, drive],
                               env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as window:
             try:
                 if not select.select([window.stdout], [], [], 1500)[0] or window.stdout.read(128) != b"CHECK_RECEIPT\n":
@@ -154,7 +159,7 @@ def main():
         raise SystemExit("Online review requires offline mode off.")
     if b"RLQ_FIXTURE_PORT" in Path("target/debug/examples/gallery").read_bytes():
         raise SystemExit("Build the ordinary HTTPS gallery first")
-    journey = sys.argv[1] == "--receipt-chat"
+    journey = sys.argv[1] in ("--receipt-chat", "--catalog-chat")
     chat = journey or sys.argv[1] == "--save-and-chat"
     cpu = reviewing or sys.argv[1] in ("--cpu-preflight", "--cpu-pairs", "--cpu-pairs-review", "--cpu-rehearsal")
     if chat:
@@ -176,7 +181,7 @@ def main():
 
         drive = offline(vault, env, "vault", "create", "--yes")["vault_id"]
         if journey:
-            return receipt_chat(root, vault, env, drive)
+            return receipt_chat(root, vault, env, drive, catalog=sys.argv[1] == "--catalog-chat")
         flag = "--download-qwen" if digest == DIGEST else "--download-gemma"
         subprocess.run([root / "preview", root, flag, drive],
                        env=env, check=True, timeout=1500)
