@@ -293,7 +293,7 @@ help-windows = Reliquary AI · Windows (experimental, read-only)
     rlq --vault DRIVE check MODEL --quick
     Quick checks compare file sizes without a previous full check.
     rlq --vault DRIVE check [MODEL] --no-repair
-    Matching files return exit 4 until you verify independent evidence.
+    Matching files return exit 4. Verify the vault identity separately.
     rlq --vault DRIVE check --drill
     Reads all models offline. No launch or trust proof. Returns exit 6.
     rlq --vault DRIVE vault kits [--verify-key KEY [--id ID]]

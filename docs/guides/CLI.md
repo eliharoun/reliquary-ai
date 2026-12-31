@@ -50,6 +50,17 @@ The preview estimates memory from model headers. It does not verify the
 model files or start chat. For a vault at the root of a drive, use
 `--vault E:\`. For a folder, leave off the trailing backslash.
 
+If two copies have the same name, use the **Model ID** shown under the
+copy you want. Replace `MODEL_ID` to check that copy without repairing it.
+
+```powershell
+.\rlq.exe check MODEL_ID --no-repair --vault "E:\My Vault"
+```
+
+A match against the vault’s own records returns exit code 4 because
+the identity remains unconfirmed. Damaged files return code 6. Check
+the identity against independent evidence before relying on this copy.
+
 In a bundle you have independently verified, **Start on Windows.cmd**
 runs the same inspection without `--dry-run`. It reports that chat is
 unavailable and exits with code 6. Run the preview in PowerShell to keep

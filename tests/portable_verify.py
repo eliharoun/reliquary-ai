@@ -81,6 +81,7 @@ def windows_kits(root, build, env, snapshot):
 def windows_fit(root, build, env, snapshot):
     # The signed metadata and two inert GGUF shards come from tests/fit.py.
     fixture = json.loads(Path("tests/contracts/fit-v1.json").read_bytes())
+    model_id = json.loads(fixture["model"])["id"]
     vault = root / "fit"
     model = vault / "models/sample/archive"
     (vault / ".reliquary").mkdir(parents=True)
@@ -134,6 +135,7 @@ def windows_fit(root, build, env, snapshot):
             # budget independently, then compare all stable report fields.
             assert not report["measured"] and not report["hypothetical"]
             row, = report["estimates"]
+            assert row["model_id"] == model_id
             assert row["chat_input"] == "unconfirmed" and row["weight_files"] == 2
             hardware = report["hardware"]
             total = hardware["total_bytes"]
@@ -155,6 +157,21 @@ def windows_fit(root, build, env, snapshot):
         expected = checked(invoke("--vault", vault))
         assert checked(open_vault("--dry-run", status=0)) == expected
         assert checked(open_vault(status=6)) == expected
+        # The launcher uses plain open. Its full ID must also select that copy
+        # by itself, without a profile or a verified runtime.
+        for command, status in [(("open",), 6), (("open", "--dry-run"), 0),
+                                (("fit", model_id), 0)]:
+            result = subprocess.run([(build / alias).resolve(), "--plain", *command, "--vault", vault],
+                                    cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            assert result.returncode == status, (alias, command, result.returncode)
+            assert snapshot() == before and not (root / "unused").exists()
+            output = result.stderr if status else result.stdout
+            assert output.splitlines().count(f"Model ID  {model_id}".encode()) == 1
+            assert b"The model identity is unconfirmed." in output
+            assert b"Memory estimates only. No model was run or timed." in output
+            if command[0] == "open":
+                assert b"Chat is unavailable. No model was started." in output
+                assert (b"NO_VERIFIED_RUNTIME" in output) == (status == 6)
         for flags in [("--yes",), ("--permanently",), ("--yes", "--apply-plan", "missing.json"),
                       ("--kit", root / "absent", "--kit-key", "invalid")]:
             open_vault(*flags, status=2)
@@ -181,6 +198,7 @@ def windows_full_checks(root, build, env, snapshot, status, fault):
             continue
         row, = error["inspection"]["checks"]
         assert row == check("sample")["inspection"]
+        assert row == check(row["model"]["id"])["inspection"]
         assert not row["intact"] and not row["model"]["confirmed"] and not row["repair_candidate"]
         assert row["integrity_matches"] == (status == 4)
         if status == 4:

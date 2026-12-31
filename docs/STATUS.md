@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.8 • Distinguish same-name copies in portable fit reviews · 30 December 2026
+
+D820 A failing duplicate-name regression now passes for both success and refusal output. Both local CLI aliases passed offline fit, zero writes and mixed drill checks. Windows MSVC cross-Clippy passed. Native Windows launcher and read-only selector assertions await CI.
+
 ## 3.8 • Require separate helper observer and runtime publisher keys · 30 December 2026
 
 D819 Focused Rust tests, frozen and disposable signed histories across both CLI names and gallery, native Mac warning and cancellation, and Clippy passed. Inert runtime fixtures covered matching and differing manifests without execution. Independent real evaluation remains pending.

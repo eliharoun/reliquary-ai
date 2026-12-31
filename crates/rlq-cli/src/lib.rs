@@ -2624,6 +2624,9 @@ fn text(data: &Value) -> String {
                     out.push_str(&format!("\n{}", safe(value)));
                 }
             }
+            if let Some(id) = row.get("model_id").and_then(Value::as_str) {
+                out.push_str(&format!("\n{}  {}", t("copy-id"), safe(id)));
+            }
             let state = match row.get("chat_input").and_then(Value::as_str) {
                 Some("archive_only") => "fit-archive",
                 Some("incomplete") => "fit-incomplete",
@@ -3072,6 +3075,25 @@ fn windows_open(o: &Options) -> Result<(u8, Value)> {
                 "inspection":report,"safe":t("safe"),"next":["rlq --vault DRIVE check --drill"]}
         }),
     ))
+}
+
+#[test]
+fn portable_plain_distinguishes_copies_even_without_an_estimate() {
+    let report = json!({"estimates":[
+        {"name":"Same","variant":"q4","chat_input":"unconfirmed","model_id":"first"},
+        {"name":"Same","variant":"q4","chat_input":"unconfirmed","model_id":"second",
+         "context_exceeded":{"requested":512,"maximum":128}}
+    ]});
+    for value in [
+        success("open", report.clone(), &[]),
+        json!({"error":{"inspection":report}}),
+    ] {
+        let plain = output(&value, false, false);
+        for id in ["first", "second"] {
+            assert_eq!(plain.matches(&format!("{}  {id}", t("copy-id"))).count(), 1);
+        }
+        assert_eq!(plain.matches(&t("fit-unconfirmed")).count(), 2);
+    }
 }
 
 #[test]
