@@ -4,7 +4,6 @@ use super::*;
 use std::io::Seek;
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 
-const MAX_BYTES: usize = 8192;
 // FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT. Custom options override
 // fs_at's no-follow default, so keep both restrictions explicit.
 const FILE_NO_FOLLOW: u32 = 0x40 | 0x0020_0000;

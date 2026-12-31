@@ -45,6 +45,7 @@ PROMOTION = (
     "windows::metadata::changed_review",
     "windows::metadata::changed_private_access",
     "windows::metadata::writer_contention",
+    "windows::metadata::restore::restart_sealed_restore",
     "windows::metadata::lost_response",
     "windows::metadata::exit_before_metadata",
     METADATA_PROBE,

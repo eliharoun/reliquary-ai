@@ -46,6 +46,7 @@ fn trial(label: &str, run: impl FnOnce(&Path, &Trial) -> Result) -> Result {
 }
 
 mod handles {
+    const MAX_BYTES: usize = 8192;
     include!("windows_metadata_io.rs");
 }
 use handles::{identity, inspect, stage};
@@ -231,3 +232,7 @@ include!("windows_metadata_restart.rs");
 include!("windows_metadata_worker.rs");
 include!("windows_metadata_permissions.rs");
 include!("windows_metadata_lock.rs");
+
+mod restore {
+    include!("windows_restore.rs");
+}

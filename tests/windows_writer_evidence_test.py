@@ -112,9 +112,10 @@ class WindowsEvidence(unittest.TestCase):
                         self.assertIn(f"{name} {explanation}", log)
                     self.assertNotIn("PASS " + FLUSH_PROBE, log)
                     self.assertNotIn("PASS " + RECOVERY_PROBE, log)
-                    self.assertEqual(log.count("PASS "), 20)
+                    self.assertEqual(log.count("PASS "), 21)
 
     def test_promotion_requires_all_metadata_publication_cases(self):
+        self.assertIn("windows::metadata::restore::restart_sealed_restore", PROMOTION)
         self.assertIn("windows_acl::exact_private_descriptors_only", PROMOTION)
         self.assertIn("metadata_order::publication_requires_stable_review_and_readback", PROMOTION)
         self.assertIn("metadata_order::restart_requires_exact_records", PROMOTION)

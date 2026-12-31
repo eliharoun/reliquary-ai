@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Exercise Windows recovery restart around sealed directory publication · 31 December 2026
+
+D890 Seven portable promotion tests, 15 evidence parser tests, Windows MSVC cross-Clippy and standalone formatting passed. New native restart and power-loss tests pending. Combined D890 to D893 workspace rerun after concurrent edits passed with 828 tests, 75 ignored, zero failures including documentation builds. Formatting, language, policy, schema comparison, Clippy, dependency and whitespace checks exited 0.
+
 ## 4.3 • Keep the window open and isolate provider imports after online browsing · 31 December 2026
 
 D889 Before the fix Qwen import approval returned UNSUPPORTED and a disposable search changed the channel probe exit from 73 to 1. With the fix a fresh 1280835840 byte Qwen3.5 2B download, independent hash and identity check, receipt, isolated Ollama 0.35.1 import, load, question, private chat and unload passed in one WebKit window. Verified separate blob, empty memory, absent history and unchanged offline archive. Native pack, source and chat regressions, 140 JS tests and 25 signed inspections passed. Combined checks under D884. No built-in runtime approval or gate change.
