@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Require owner access before staging a Linux server · 31 December 2026
+
+D870 Regression checks for each missing owner permission passed on the Mac with no leftover children. Linux x86_64 and aarch64 cross-Clippy passed. Native Linux trial pending.
+
 ## 1.12 • Verify a complete Windows recovery seal in disposable staging · 31 December 2026
 
 D869 The Windows fixture now checks intact recovery, changed parity, equal-byte record replacement, short writes and sync failure. Windows cross-Clippy and 15 evidence tests passed. Combined checks passed formatting, policy, language, schema, Clippy, dependency policy and offline workspace tests with 821 passed and 75 ignored. Native Windows execution and durability remain pending.

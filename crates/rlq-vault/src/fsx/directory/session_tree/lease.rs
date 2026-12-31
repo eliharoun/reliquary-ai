@@ -10,15 +10,47 @@ fn server_mount(flags: fs::StatVfsMountFlags) -> Result<()> {
     ensure(!flags.intersects(Flags::NOEXEC | Flags::RDONLY))
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn server_profile(home: &Directory) -> Result<()> {
+    // A private profile may be readable but not writable. Creating and
+    // checking session children needs all three owner permissions.
+    home.require_local_write()?;
+    ensure(home.file.metadata()?.mode() & 0o777 == 0o700)
+}
+
 #[cfg(target_os = "linux")]
 impl Directory {
     /// Check the held profile directory where a private server would be
     /// staged. Passive cache copies and vault storage do not need execution.
     pub fn require_server_storage(&self) -> Result<()> {
-        self.require_local_write()?;
+        server_profile(self)?;
         server_mount(fs::fstatvfs(&self.file)?.f_flag)?;
         self.verify()
     }
+}
+
+#[test]
+fn linux_server_profile_requires_owner_access() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let name = crate::fsx::temporary()?;
+    let home = Directory::absolute(&tmp)?.mkdir(&name)?;
+    server_profile(&home)?;
+    for mode in [
+        Mode::RUSR | Mode::XUSR,
+        Mode::RUSR | Mode::WUSR,
+        Mode::WUSR | Mode::XUSR,
+    ] {
+        fs::fchmod(&home.file, mode)?;
+        home.require_local_write()?;
+        assert!(server_profile(&home).is_err());
+        #[cfg(target_os = "linux")]
+        assert!(home.require_server_storage().is_err());
+    }
+    fs::fchmod(&home.file, Mode::RWXU)?;
+    server_profile(&home)?;
+    assert!(home.entries()?.is_empty());
+    std::fs::remove_dir(tmp.join(name))?;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
