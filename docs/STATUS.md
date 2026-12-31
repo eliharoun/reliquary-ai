@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.8 • Compare and save pinned chat and publisher editions in Browse · 31 December 2026
+
+D921 The first native test found a duplicate transfer. After fixing reuse, disposable CLI, gallery worker and native tests passed including stale consent, changed weights, projector replacement, partial retry, offline startup and exact receipt selection. Public metadata checks for all four pairs and the image option passed without payloads. The Mac window stored 1456700928 bytes from the two pinned SmolVLM repositories, opened the original and passed both offline checks. A separate running verifier matched the exact two and thirteen file inventories and hashes. Integrated those extra checks in the opt-in script during the trial. Did not run the model or repeat the live download. Older pack and source tests, full native smoke and 149 Node tests passed. Updated the Browse screenshot.
+
 ## 4.4 • Reject conflicting Ask payloads before interpreting a proposal · 31 December 2026
 
 D920 Parser regression failed before the change. Six focused tests and both synthetic terminal provider suites passed. Combined D916 through D920 workspace exited 0 with 832 passed and 76 ignored. All 148 Node tests, formatting, policy, language, schemas, Clippy and dependency checks passed. Live LM Studio, helper qualification and acceptance gates remain pending.

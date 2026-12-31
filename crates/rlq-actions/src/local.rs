@@ -1635,7 +1635,7 @@ impl Context {
                 let mut remaining = 16usize << 20;
                 for request in crate::remote::batch(&input)? {
                     let (_, snapshot, mut details) = resolve(&v, &request, self.caller != "cli")?;
-                    self.review_reuse(&v, &catalogue, &request, &snapshot, &mut details)?;
+                    self.review_reuse(&v, &catalogue, &input, &request, &snapshot, &mut details)?;
                     file_limits::remote(&v.staging, &details)?;
                     if let Input::Family { alias, variant } = &input
                         && variant == "images"
@@ -1666,7 +1666,7 @@ impl Context {
                 let v = self.open()?;
                 file_limits::before_resolution(&v)?;
                 let (_, snapshot, mut details) = resolve(&v, &input, self.caller != "cli")?;
-                self.review_reuse(&v, &catalogue, &input, &snapshot, &mut details)?;
+                self.review_reuse(&v, &catalogue, &input, &input, &snapshot, &mut details)?;
                 file_limits::remote(&v.staging, &details)?;
                 let peak = pack::peak(&details)?;
                 copy_bytes = details.download_bytes();
@@ -2944,7 +2944,7 @@ impl Context {
                         &permitted,
                     )
                     .map_err(failure)?;
-                    self.review_reuse(&v, &catalogue, request, &snapshot, &mut details)?;
+                    self.review_reuse(&v, &catalogue, input, request, &snapshot, &mut details)?;
                     if &details != reviewed {
                         return Err(Fault::Changed);
                     }

@@ -1583,7 +1583,8 @@ impl Approval {
                     | Input::GatewayPort { .. }
                     | Input::Undo
             )
-            || (matches!(plan.input, Input::PackSave { .. }) && !plan.network)
+            || (matches!(plan.input, Input::PackSave { .. } | Input::Family { .. })
+                && !plan.network)
         {
             return Err(Fault::Restricted);
         }
@@ -1604,6 +1605,16 @@ impl Approval {
                 && pack.models.iter().zip(&plan.pack_items).all(|(entry, item)|
                     entry.source == "huggingface" && entry.revision == item.revision
                     && !entry.files.is_empty() && entry.files.len() == item.selected.len()));
+        #[cfg(feature = "https")]
+        let download = download
+            || matches!(&plan.input, Input::Family { alias, variant }
+            if plan.remote.is_none() && crate::catalogue::family_requests(alias, variant)
+                .is_ok_and(|requests| (1..=2).contains(&requests.len())
+                    && requests.len() == plan.pack_items.len()
+                    && requests.iter().zip(&plan.pack_items).all(|(request, item)|
+                        matches!(request, Input::Hub { repo, revision, use_hf_token:false, cached_token:false, .. }
+                            if !item.selected.is_empty() && revision == &item.revision
+                            && item.source_url == format!("https://huggingface.co/{repo}/tree/{revision}")))));
         if plan.caller != "desktop"
             || plan.offline == download
             || plan.network != download

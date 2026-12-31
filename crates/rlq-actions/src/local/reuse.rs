@@ -16,6 +16,7 @@ impl Context {
         &self,
         v: &Vault,
         catalogue: &Catalogue,
+        parent: &Input,
         request: &Input,
         snapshot: &Snapshot,
         plan: &mut RemotePlan,
@@ -23,7 +24,8 @@ impl Context {
         // Scoped callers retain their separate inventory and transfer grants.
         if self.caller != "cli"
             && !(self.caller == "desktop"
-                && matches!(request, Input::Hub { expected, .. } if !expected.is_empty()))
+                && (matches!(parent, Input::Family { .. })
+                    || matches!(request, Input::Hub { expected, .. } if !expected.is_empty())))
         {
             return Ok(());
         }

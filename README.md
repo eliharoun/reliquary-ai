@@ -42,6 +42,8 @@ For your first vault, choose a new folder on APFS (macOS) or a local filesystem 
 3. Check the selected file and choose **Review download**. Check the uploader, license, revision, size, and destination. Select **Download to** followed by your vault’s name to approve.
 4. On the receipt, choose **Open saved model** and select **Check files**. Look for **Files matched**.
 
+Want the publisher’s original files too? Choose [**Compare editions**](docs/guides/SOURCES.md#compare-editions-in-the-mac-app) under Qwen 2.5 1.5B, Qwen Coder, Qwen 3.5 or SmolVLM. You can check both sizes before choosing what to keep.
+
 Want to chat? On Apple silicon with the tested Ollama 0.35.1 build, [try Qwen 0.5B in the Mac app](docs/guides/INTEGRATIONS.md#try-qwen-in-the-mac-app). The walkthrough uses a separate local copy and keeps the vault original intact.
 
 Already have the files? In **Browse**, choose **Import folder** to preserve them or [**Import chat GGUF**](docs/guides/SOURCES.md#import-a-local-gguf-for-chat-checks) to check a local model for offline chat.

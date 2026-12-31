@@ -60,7 +60,98 @@ const catalog = [
     'original',
     'smallUse',
   ],
+  [
+    'SmolVLM',
+    '500M · Q8_0 · GGUF',
+    'ggml-org/SmolVLM-500M-Instruct-GGUF',
+    '72e986006ef53e37cdd3f6d4241c90b0f01df376',
+    null,
+    'visionUse',
+    'SmolVLM-500M-Instruct-Q8_0.gguf',
+  ],
 ]
+
+// These are the publisher counterparts to the specific bundled cards.
+// A free-form search result cannot supply a family alias or a revision.
+const editions = new Map([
+  ['Qwen/Qwen2.5-1.5B-Instruct-GGUF', ['qwen','Qwen/Qwen2.5-1.5B-Instruct',
+    '989aa7980e4cf806f80c7fef2b1adb7bc71aa306','qwen2.5-1.5b-instruct-q4_k_m.gguf']],
+  ['Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF', ['qwen-coder','Qwen/Qwen2.5-Coder-1.5B-Instruct',
+    '2e1fd397ee46e1388853d2af2c993145b0f1098a','qwen2.5-coder-1.5b-instruct-q4_k_m.gguf']],
+  ['unsloth/Qwen3.5-2B-GGUF', ['qwen3.5','Qwen/Qwen3.5-2B','15852e8c16360a2fea060d615a32b45270f8a8fc']],
+  ['ggml-org/SmolVLM-500M-Instruct-GGUF', ['smolvlm','HuggingFaceTB/SmolVLM-500M-Instruct',
+    '753c1752602b5e739af7a7fa6947a635051897a3',null,'mmproj-SmolVLM-500M-Instruct-f16.gguf']],
+])
+
+export function editionPins(card) {
+  const row = editions.get(card.repo)
+  if (!row || !catalog.some(c => c[2] === card.repo && c[3] === card.revision && c[6] === card.file)) return null
+  const [alias,original,revision,weight,projector] = row
+  return {alias,original,revision,maker:original.split('/')[0],file:weight || card.file,projector}
+}
+
+export function editionChoices(card, info) {
+  const pin = editionPins(card)
+  if (!pin || info?.family?.alias !== pin.alias || !Array.isArray(info.choices) || info.choices.length !== 2) return null
+  const {both_bytes:both,images_extra_bytes:extra} = info.family
+  const [chat,original] = info.choices
+  if (chat?.repo !== card.repo || chat.revision !== card.revision ||
+      original?.repo !== pin.original || original.revision !== pin.revision ||
+      !info.choices.every(m => m.creator === pin.maker && m.uploader === m.repo.split('/')[0] &&
+        m.unofficial === (m.creator !== m.uploader) && m.restricted === false &&
+        (m.licence === null || typeof m.licence === 'string') && typeof m.licence_review?.summary === 'string' &&
+        Number.isSafeInteger(m.bytes) && m.bytes > 0) ||
+      !Number.isSafeInteger(both) || both !== chat.bytes + original.bytes ||
+      (pin.projector ? !Number.isSafeInteger(extra) || extra <= 0 || !Number.isSafeInteger(chat.bytes + extra)
+        : extra !== null)) return null
+  const compact = {...chat,variant:'gguf',file:pin.file}
+  const full = {...original,variant:'original'}
+  const choice = (variant,bytes,models) => ({alias:pin.alias,variant,bytes,models})
+  return [
+    choice('chat', chat.bytes, [compact]),
+    ...(pin.projector ? [choice('images', chat.bytes + extra,
+      [{...compact,bytes:chat.bytes+extra,projector:pin.projector,extra}])] : []),
+    choice('original', original.bytes, [full]),
+    choice('both', both, [compact,full]),
+  ]
+}
+
+function compareEditions(card, pin) {
+  const drive = active
+  const current = () => drive === active && (!drive || drives.includes(drive)) && !offline
+  const load = primary(w.loadEditions, async () => {
+    if (!current() || busy || !load.isConnected) return
+    const info = await request('familyinfo', {alias:pin.alias}, w.fetchFiles)
+    if (!info) return
+    const options = editionChoices(card,info)
+    if (!current() || !options) return problem('PLAN_CHANGED')
+    const buttons = options.map(option => {
+      const pick = button(format('editionSize',{name:w['edition_' + option.variant],size:bytes(option.bytes)}),
+        () => {
+          if (drive && !busy && current() && pick.isConnected) return reviewFamily(drive,option)
+        }, 'editionChoice', 'arrow')
+      pick.disabled = !drive
+      pick.dataset.variant = option.variant
+      return pick
+    })
+    sheet(card.name, drive ? fact(w.drive,driveInfo(drive)) : warning(w.needVault),
+      ...info.choices.map((m,i) => el('section','workItem',
+        el('strong','',i ? w.edition_original : w.edition_chat),
+        fact(w.repository,m.repo), fact(w.creator,m.creator), fact(w.uploader,m.uploader),
+        m.unofficial ? warning(w.editionThirdParty) : null,
+        fact(w.licence,m.licence || w.unknown), el('p','muted',safe(m.licence_review.summary)),
+        fact(w.revision,m.revision))),
+      pin.projector ? el('p','',format('editionProjector',{size:bytes(info.family.images_extra_bytes)})) : null,
+      drive ? el('p','muted',w.editionReview) : null,el('div','driveChoices',...buttons),
+      actions(close(),drive ? null : primary(w.drives,pickDestination)))
+  })
+  load.classList.add('loadEditions')
+  load.disabled = !current()
+  sheet(w.compareEditions, el('h3','',card.name), el('p','',w.editionHelp),
+    fact(w.edition_chat,card.repo),fact(w.edition_original,pin.original),
+    warning(offline ? w.offlineSources : w.editionContact),actions(close(),load))
+}
+
 export function starterModels(query = '', labels = {}) {
   // Match alternate spellings locally. Keep decimal points in versions and sizes,
   // and never change the repo, revision or filename passed to the picker.
@@ -79,7 +170,7 @@ export function starterModels(query = '', labels = {}) {
 let offline = true,
   browseQuery = '',
   listing = null
-const onlineOps = new Set(['checkengines', 'fetchengine', 'hub', 'recommend', 'helperdownload', 'reviewpack', 'direct', 'alternative', 'search', 'repository', 'browse'])
+const onlineOps = new Set(['familyinfo', 'reviewfamily', 'checkengines', 'fetchengine', 'hub', 'recommend', 'helperdownload', 'reviewpack', 'direct', 'alternative', 'search', 'repository', 'browse'])
 function interruptButton(checking = false) {
   const stop = button(
     checking ? w.stopCheck : w.stopRequest,
@@ -249,7 +340,8 @@ function sourcePage(title) {
       heading.append(el('h2', '', w.curated), el('span', 'muted', w.bundled))
       const grid = el('div', 'grid sourceGrid')
       content.append(grid)
-      for (const {name, variant, repo, revision, preferred, use, file} of starterModels(field.value, w)) {
+      for (const card of starterModels(field.value, w)) {
+        const {name, variant, repo, revision, preferred, use, file} = card
         const open = button(
           cover({ name, content_id: revision }),
           () => repository({ repo, revision, preferred, file }),
@@ -262,7 +354,15 @@ function sourcePage(title) {
         )
         open.setAttribute('aria-label', name + ' · ' + variant + ' · ' + w.viewFiles)
         open.disabled = offline
-        grid.append(open)
+        const pin = editionPins(card)
+        const row = el('div','sourceEdition',open)
+        if (pin) {
+          const compare = button(w.compareEditions, () => compareEditions(card,pin), 'link compareEditions')
+          compare.dataset.alias = pin.alias
+          compare.setAttribute('aria-label',w.compareEditions+' · '+name+' · '+variant)
+          row.append(compare)
+        }
+        grid.append(row)
       }
       if (!grid.childElementCount) grid.append(el('p', 'empty muted', w.noLocalMatch))
     }

@@ -1014,6 +1014,15 @@ dialog .addCollection {
   margin-top: 4px;
   font-weight: 400;
 }
+.sourceEdition {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sourceEdition .compareEditions {
+  align-self: flex-start;
+}
 .sourceCard,
 .candidate {
   display: flex;

@@ -339,6 +339,16 @@ enum Request {
         term: String,
     },
     #[cfg(feature = "https")]
+    Familyinfo {
+        alias: String,
+    },
+    #[cfg(feature = "https")]
+    Reviewfamily {
+        drive: String,
+        alias: String,
+        variant: String,
+    },
+    #[cfg(feature = "https")]
     Repository {
         repo: String,
         revision: String,
@@ -938,7 +948,13 @@ impl Session {
         )
     }
     fn active_model_context(&self, drive: &str, model: &str) -> Result<Context> {
-        if !picker_id(drive) || !picker_id(model) {
+        if !picker_id(model) {
+            return Err(Fault::Invalid);
+        }
+        self.active_context(drive)
+    }
+    fn active_context(&self, drive: &str) -> Result<Context> {
+        if !picker_id(drive) {
             return Err(Fault::Invalid);
         }
         if self.selected.as_deref().ok_or(Fault::Missing)? != drive {
@@ -1801,6 +1817,17 @@ impl Session {
                     _ => return Err(Fault::Invalid),
                 };
                 return Ok(json!(desktop_search(None, recent)?));
+            }
+            #[cfg(feature = "https")]
+            Request::Familyinfo { alias } => return Ok(json!(DesktopReview::family_info(&alias)?)),
+            #[cfg(feature = "https")]
+            Request::Reviewfamily {
+                drive,
+                alias,
+                variant,
+            } => {
+                let review = DesktopReview::family(self.active_context(&drive)?, alias, variant)?;
+                return self.present_for_drive(&drive, review);
             }
             #[cfg(feature = "https")]
             Request::Search { term } => return Ok(json!(desktop_search(Some(&term), false)?)),
@@ -2761,6 +2788,9 @@ impl Session {
                     return clear_history(&self.home, &plan, grant);
                 }
                 let review = pending.ok_or(Fault::Replay)?;
+                if matches!(review.plan().input, Input::Family { .. }) {
+                    self.active_context(review.plan().vault_id.as_deref().ok_or(Fault::Changed)?)?;
+                }
                 if let Input::Adopt { model, .. } = &review.plan().input {
                     let id = review.plan().vault_id.as_deref().ok_or(Fault::Changed)?;
                     self.active_model_context(id, model)?;
@@ -3305,4 +3335,33 @@ fn location_requires_one_bounded_named_object() -> io::Result<()> {
     padded.push(b' ');
     assert!(location_request(padded.as_slice()).is_err());
     Ok(())
+}
+
+#[cfg(feature = "https")]
+#[test]
+fn family_requests_accept_only_catalogue_selectors() {
+    let drive = uuid::Uuid::now_v7().to_string();
+    let info = json!({"op":"familyinfo","alias":"qwen"});
+    let review = json!({"op":"reviewfamily","drive":drive,"alias":"qwen","variant":"both"});
+    for request in [info, review] {
+        assert!(serde_json::from_value::<Request>(request.clone()).is_ok());
+        for field in [
+            "repo",
+            "revision",
+            "use_hf_token",
+            "cached_token",
+            "include",
+            "files",
+        ] {
+            let mut altered = request.clone();
+            altered[field] = json!(true);
+            assert!(serde_json::from_value::<Request>(altered).is_err());
+        }
+    }
+    assert!(
+        serde_json::from_value::<Request>(json!({
+            "op":"reviewfamily","alias":"qwen","variant":"chat"
+        }))
+        .is_err()
+    );
 }

@@ -718,6 +718,163 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--smolvlm-editions" {
+    let original = host.process
+    check("""
+      click('[data-page=sources]')
+      await wait(()=>one('.compareEditions[data-alias=smolvlm]'))
+      click('.compareEditions[data-alias=smolvlm]')
+      click('.loadEditions')
+      await wait(()=>one('.editionChoice[data-variant=both]'),2400)
+      if(!one('.editionChoice[data-variant=images]'))throw Error('missing projector option')
+      click('.editionChoice[data-variant=both]')
+      await wait(()=>one('.approveFamily'),2400)
+      const review=[...document.querySelectorAll('dialog details')].at(-1)
+      review.querySelector('summary').click()
+      await wait(()=>review.querySelector('pre'))
+      const plan=JSON.parse(review.querySelector('pre').textContent)
+      const [chat,original]=plan.pack_items
+      const expected=['72e986006ef53e37cdd3f6d4241c90b0f01df376','753c1752602b5e739af7a7fa6947a635051897a3']
+      if(plan.vault_id!==drive||plan.execution!==false||plan.disclosure!==false||
+         plan.input.action!=='family'||plan.input.alias!=='smolvlm'||plan.input.variant!=='both'||
+         plan.download_bytes!==1456700928||plan.pack_items.length!==2||
+         !plan.pack_items.every((m,i)=>m.revision===expected[i]&&!m.reuse&&m.selected.every(f=>f.role!=='projector'))||
+         chat.selected.find(f=>f.role==='weights')?.hash!=='9d4612de6a42214499e301494a3ecc2be0abdd9de44e663bda63f1152fad1bf4'||
+         original.selected.find(f=>f.role==='weights'&&f.path==='model.safetensors')?.hash!==
+           'd05b567eeaf534e83d375551f068ed57b5f52d37c657197f644af5ef9db091a2')
+        throw Error('unrecognized editions')
+      click('.approveFamily')
+      await wait(()=>document.querySelectorAll('.savedFamilyEntry').length===2||one('dialog .error'),30000)
+      const entries=document.querySelectorAll('.savedFamilyEntry')
+      if(entries.length!==2||!entries[0].querySelector('.savedProvider')||entries[1].querySelector('.savedProvider'))
+        throw Error('missing independent receipt options')
+      click('dialog details summary')
+      await wait(()=>one('dialog details pre'))
+      const receipt=JSON.parse(one('dialog details pre').textContent)
+      if(receipt.operation_id!==plan.plan_id||receipt.vault_id!==drive||new Set(receipt.model_ids).size!==2)
+        throw Error('unverified receipt')
+      entries[1].querySelector('.openSaved').click()
+      await wait(()=>one('.inspectSaved'),3600)
+      if(!one('.identity').textContent.includes(receipt.model_ids[1]))throw Error('wrong original')
+      """, arguments:["drive":CommandLine.arguments[3]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard !original.isRunning, original.terminationStatus == 0, original !== host.process,
+          host.process.terminationStatus == 0, picks == 0,
+          observedOperations == ["list","familyinfo","reviewfamily","approve","list"]
+        else { exit(10) }
+        print("SmolVLM editions stored and publisher original opened")
+        exit(0)
+    }
+    return
+  }
+  if CommandLine.arguments.count == 3, CommandLine.arguments[2] == "--family-preview" {
+    check("""
+      click('[data-page=sources]')
+      await wait(()=>one('.compareEditions[data-alias=qwen]'))
+      click('.compareEditions[data-alias=qwen]')
+      await wait(()=>one('.loadEditions'))
+      click('.loadEditions')
+      await wait(()=>one('.editionChoice[data-variant=both]'))
+      if(document.querySelectorAll('.editionChoice:disabled').length!==3 ||
+          one('.editionChoice:enabled,.approveFamily') || !one('dialog .actions .primary'))
+        throw Error('missing destination guard')
+      """) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard observedOperations == ["list","familyinfo"], picks == 0,
+          host.process.terminationStatus == 0 else { exit(10) }
+        exit(0)
+    }
+    return
+  }
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--family-receipts" {
+    let original = host.process
+    let drive = CommandLine.arguments[3]
+    let revisions = Array(CommandLine.arguments[4...5])
+    func checkpoint(_ name: String) {
+      FileHandle.standardOutput.write(Data((name + "\n").utf8))
+      guard readLine() == "continue" else { exit(10) }
+    }
+    check("""
+      click('[data-page=sources]')
+      await wait(()=>one('.compareEditions[data-alias=qwen]'))
+      if(document.querySelectorAll('.sourceCard').length!==8||
+        !one('.compareEditions[data-alias=smolvlm]'))throw Error('missing edition comparison')
+      click('.compareEditions[data-alias=qwen]')
+      await wait(()=>one('.loadEditions'))
+      if(one('.editionChoice,.approveFamily'))throw Error('edition choices before consent')
+      """) {
+      guard observedOperations == ["list"] else { exit(10) }
+      checkpoint("LOCAL")
+      check("""
+        click('.loadEditions')
+        await wait(()=>one('.editionChoice[data-variant=both]'))
+        const pinned=()=>revisions.every(rev=>one('dialog').textContent.includes(rev))
+        if(!pinned()||!one('.editionChoice[data-variant=chat]')||
+           !one('.editionChoice[data-variant=original]')||one('.editionChoice[data-variant=images]'))
+          throw Error('incorrect pinned edition choices')
+        click('.editionChoice[data-variant=both]')
+        await wait(()=>one('.approveFamily'))
+        if(!pinned()||!one('.cancelFamily'))throw Error('missing review for both editions')
+        click('.cancelFamily')
+        await wait(()=>!one('dialog[open]'))
+        click('.compareEditions[data-alias=qwen]')
+        await wait(()=>one('.loadEditions'))
+        click('.loadEditions')
+        await wait(()=>one('.editionChoice[data-variant=both]'))
+        click('.editionChoice[data-variant=both]')
+        await wait(()=>one('.approveFamily'))
+        if(!pinned())throw Error('fresh review lost pins')
+        """, arguments: ["revisions": revisions]) {
+        checkpoint("REVIEW")
+        check("""
+          const openEdition=async index=>{
+            click('.approveFamily')
+            await wait(()=>document.querySelectorAll('.savedFamilyEntry').length===2)
+            const entries=[...document.querySelectorAll('.savedFamilyEntry')]
+            click('dialog details summary')
+            await wait(()=>one('dialog details pre'))
+            const receipt=JSON.parse(one('dialog details pre').textContent)
+            const ids=receipt.model_ids
+            if(receipt.vault_id!==drive||ids.length!==2||ids[0]===ids[1]||
+              !entries.every((entry,i)=>entry.textContent.includes(ids[i])&&entry.querySelector('.openSaved')))
+              throw Error('wrong family receipt')
+            entries[index].querySelector('.openSaved').click()
+            await wait(()=>one('.inspectSaved'))
+            const text=one('.identity').textContent
+            if(!text.includes(drive)||!text.includes(ids[index])||text.includes(ids[1-index])||
+              document.querySelectorAll('.tile').length!==2)throw Error('wrong edition opened')
+            return ids
+          }
+          const first=await openEdition(0)
+          click('dialog .actions button')
+          await wait(()=>!one('dialog[open]'))
+          click('[data-page=sources]')
+          click('.compareEditions[data-alias=qwen]')
+          await wait(()=>one('.loadEditions'))
+          click('.loadEditions')
+          await wait(()=>one('.editionChoice[data-variant=both]'))
+          click('.editionChoice[data-variant=both]')
+          await wait(()=>one('.approveFamily'))
+          const next=await openEdition(1)
+          if(!first.every((id,i)=>id===next[i]))throw Error('edition reuse changed identities')
+          """, arguments: ["drive": drive]) {
+          try? host.input.fileHandleForWriting.close()
+          host.process.waitUntilExit()
+          let review = ["familyinfo", "reviewfamily"]
+          let save = review + ["approve", "list"]
+          let expected = ["list"] + review + ["cancel"] + save + save
+          guard !original.isRunning, original.terminationStatus == 0, original !== host.process,
+            host.process.terminationStatus == 0, picks == 0, observedOperations == expected
+          else { print(observedOperations); exit(10) }
+          print("Native family comparison, cancellation, reuse and independent details passed")
+          exit(0)
+        }
+      }
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--pack-receipts" {
     let original = host.process
     var selections = 0
@@ -1635,14 +1792,14 @@ func smoke(_ host: Host) {
       await wait(()=>!one('dialog[open]'))
       click('[data-page=models]')
       click('[data-page=sources]')
-      if(document.querySelectorAll('.sourceCard').length!==7)throw Error('reset')
+      if(document.querySelectorAll('.sourceCard').length!==8)throw Error('reset')
       enter('demo')
       click('.sourceFind .primary')
       await wait(()=>document.querySelectorAll('.sourceList article').length===8)
       click('.online')
       await wait(()=>one('.sourceTabs button'))
       click('.sourceList .subhead > button')
-      if(document.querySelectorAll('.sourceCard').length!==7)throw Error('catalog return')
+      if(document.querySelectorAll('.sourceCard').length!==8)throw Error('catalog return')
       enter('https://huggingface.co/synthetic/input/resolve/main/missing.gguf')
       click('.sourceFind .primary')
       await wait(()=>one('dialog .variant'))
@@ -5457,7 +5614,7 @@ func smoke(_ host: Host) {
     click('nav button:first-child')
     click('.title .primary')
     await wait(()=>one('.sourceGrid'))
-    if(document.querySelectorAll('.sourceCard').length!==7)throw Error('catalog')
+    if(document.querySelectorAll('.sourceCard').length!==8)throw Error('catalog')
     const term=one('.sourceFind input')
     term.value='deepseek'
     term.dispatchEvent(new Event('input'))

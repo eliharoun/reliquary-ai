@@ -215,6 +215,11 @@ pub(crate) fn family_requests(alias: &str, variant: &str) -> Result<Vec<Input>> 
 
 #[cfg(feature = "https")]
 pub(crate) fn curated(term: &str, offline: bool) -> Result<Option<Search>> {
+    curated_for(term, offline, false)
+}
+
+#[cfg(feature = "https")]
+pub(crate) fn curated_for(term: &str, offline: bool, scoped: bool) -> Result<Option<Search>> {
     let Some(entry) = Guide::load()?
         .models
         .into_iter()
@@ -228,7 +233,11 @@ pub(crate) fn curated(term: &str, offline: bool) -> Result<Option<Search>> {
     for original in [false, true] {
         let images = !original && entry.files.iter().any(|f| f.role == "projector");
         let request = entry.request(original, images)?;
-        let (_, _, plan) = crate::remote::resolve(&request, offline)?;
+        let (_, _, plan) = if scoped {
+            crate::remote::resolve_for(&request, offline, true)?
+        } else {
+            crate::remote::resolve(&request, offline)?
+        };
         let extra = if images {
             let extra = entry.image_pair(&plan)?;
             images_extra_bytes = Some(extra);

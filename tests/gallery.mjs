@@ -4142,3 +4142,52 @@ test('a requested Ollama comparison needs a single complete receipt hint and pre
   for (const patch of [{source:'lmstudio'},{folder:'/other'},{verified:true},{item:'unrecognized'}])
     assert.equal(select({}, {...data,candidates:[rows[0],{...rows[1],...patch}]}),null)
 })
+
+import { editionPins, editionChoices } from '../desktop/sources.mjs'
+import { familyReviewMatches } from '../desktop/library.mjs'
+
+test('edition comparison binds both publisher revisions, exact choices and ordered receipts', () => {
+  const d = {id:'0193a000-1111-7000-8000-1111ccdd1234',path:'/test'}
+  const catalogFile = readFileSync(new URL('../data/models.toml', import.meta.url),'utf8')
+  const cards = starterModels().filter(m => editionPins(m))
+  assert.equal(cards.length,4)
+  for (const card of cards) {
+    const pin = editionPins(card)
+    const row = catalogFile.split('[[models]]').find(s => s.includes('alias = "'+pin.alias+'"'))
+    for (const [key,value] of Object.entries({repo:card.repo,revision:card.revision,original:pin.original,
+      original_revision:pin.revision,maker:pin.maker})) assert.ok(row.includes(key+' = "'+value+'"'))
+    const vision = pin.alias === 'smolvlm'
+    const choices = [card,{repo:pin.original,revision:pin.revision}].map(({repo,revision}) => ({
+      repo,revision,creator:pin.maker,uploader:repo.split('/')[0],restricted:false,bytes:10,
+      unofficial:repo.split('/')[0]!==pin.maker,licence:'custom',licence_review:{summary:'check'}}))
+    const info = {family:{alias:pin.alias,both_bytes:20,images_extra_bytes:vision?2:null},choices}
+    assert.equal(editionChoices(card,{...info,choices:[...choices].reverse()}),null)
+    assert.equal(editionChoices(card,{...info,family:{...info.family,both_bytes:19}}),null)
+    const options = editionChoices(card,info)
+    assert.deepEqual(options.map(o=>o.variant),vision?['chat','images','original','both']:['chat','original','both'])
+    for (const family of options) {
+      const {alias,variant,models} = family
+      const file = (role,path,size) => ({role,path,size,algorithm:'sha256',hash:'a'.repeat(64)})
+      const items = models.map(m=>({...m,missing:[],source_url:'https://huggingface.co/'+m.repo+'/tree/'+m.revision,
+        variant:m.repo===card.repo?'gguf':'original',selected:[file('weights',m.repo===card.repo?pin.file:'model.safetensors',10),
+          ...(variant==='images'?[file('projector',pin.projector,2)]:[])]}))
+      const p = {version:1,plan_id:d.id.replace('1234','bbbb'),plan_hash:'c'.repeat(64),caller:'desktop',
+        effect:'costly',destination:d.path,vault_id:d.id,input:{action:'family',alias,variant},network:true,
+        offline:false,execution:false,disclosure:false,trust_change:false,permanent:false,pack_items:items,
+        copy_bytes:family.bytes,download_bytes:family.bytes,peak_bytes:500,free_bytes:1000}
+      assert.ok(familyReviewMatches(p,d,family))
+      for(const patch of [{execution:true},{input:{...p.input,alias:'other'}},{input:{...p.input,token:true}},
+        {peak_bytes:undefined},{peak_bytes:-1},{free_bytes:1.5},{free_bytes:null},
+        {download_bytes:0},{pack_items:items.slice(1)},{remote:{}},{destination:'/changed'}])
+        assert.ok(!familyReviewMatches({...p,...patch},d,family))
+      for(const patch of [{revision:'f'.repeat(40)},{bytes:0},{licence:'other'},{selected:[]},{uploader:'other'},
+        {source_url:'https://example.org'},{reuse:{model_id:d.id}}])
+        assert.ok(!familyReviewMatches({...p,pack_items:[{...items[0],...patch},...items.slice(1)]},d,family))
+      const out = {vault_id:d.id,operation_id:p.plan_id,model_id:null,reused_bytes:0,
+        model_ids:models.map((_,i)=>d.id.replace('1234',i?'dddd':'eeee'))}
+      assert.ok(packReceiptMatches(out,p,d,models,family))
+      assert.ok(!packReceiptMatches({...out,model_ids:[]},p,d,models,family))
+      assert.ok(!packReceiptMatches(out,p,d,models))
+    }
+  }
+})

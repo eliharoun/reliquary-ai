@@ -78,6 +78,15 @@ The LM Studio parser has only synthetic coverage here.
 
 ## Archive files from Hugging Face
 
+### Compare editions in the Mac app
+
+1. Open **Browse** and choose **Compare editions** under one of the four models in the table below. You can read the two repository names offline.
+2. Choose **Check sizes online** to request public metadata from Hugging Face. Compare the uploader, revision and licence for each edition. This step downloads no weights.
+3. If you haven’t selected a vault, use **Drives** to choose one and reopen the comparison. Choose **Chat GGUF** for a compact copy, **Publisher original** for the original files, or **Both editions** to keep each separately. For SmolVLM, **GGUF with image projector** includes the matching image component. **Both editions** leaves that component out.
+4. Check the destination, download size and peak space before approving. Use **Open saved model** on the receipt to inspect each copy. If the transfer stops, compare the editions again. Reliquary AI checks existing copies before skipping their downloads.
+
+### Compare editions in the CLI
+
 Search by name without creating a vault. For a curated name, Reliquary AI requests public metadata for two pinned repositories on Hugging Face. Other names send the search term to the Hub. Search does not use your token or download weights.
 
 | Name | Chat selection | Original publisher |

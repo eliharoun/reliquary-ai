@@ -2,6 +2,7 @@
 import json
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import tomllib
@@ -171,6 +172,9 @@ class Origin(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+if not __debug__ or sys.argv[1:] not in ([], ["--gallery"], ["--native"]):
+    raise SystemExit("Enable assertions and optionally choose --gallery or --native")
+
 with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0),Origin) as server:
     root=Path(tmp).resolve()
     server.socket=tls(root).wrap_socket(server.socket,server_side=True)
@@ -188,6 +192,10 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0),O
         server.entries[repo]=("main","archive.gguf",fixture())
     threading.Thread(target=server.serve_forever,daemon=True).start()
     try:
-        run(root,server)
+        if sys.argv[1:]:
+            from gallery_family import exercise
+            exercise(root, server, model["repo"], native=sys.argv[1] == "--native")
+        else:
+            run(root,server)
     finally:
         server.shutdown()

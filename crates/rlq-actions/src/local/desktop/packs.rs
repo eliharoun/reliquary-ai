@@ -105,6 +105,20 @@ impl DesktopPack {
 }
 
 impl DesktopReview {
+    /// Public pinned editions only. Unknown aliases never trigger a Hub search.
+    #[cfg(feature = "https")]
+    pub fn family_info(alias: &str) -> Result<Search> {
+        crate::catalogue::curated_for(alias, false, true)?.ok_or(Fault::Invalid)
+    }
+
+    #[cfg(feature = "https")]
+    pub fn family(context: Context, alias: String, variant: String) -> Result<Self> {
+        let context = Self::online(context)?;
+        let plan = context.plan(Input::Family { alias, variant })?;
+        Approval::desktop(&plan)?;
+        Self::checked(context, plan)
+    }
+
     pub fn pack_export(context: Context, folder: PathBuf) -> Result<Self> {
         if context.caller != "desktop" || !context.offline || context.kit.is_some() {
             return Err(Fault::Restricted);
@@ -125,6 +139,32 @@ impl DesktopReview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "https")]
+    #[test]
+    fn family_editions_are_catalogue_only_and_anonymous() -> Result<()> {
+        assert!(matches!(
+            DesktopReview::family_info("owner/unlisted"),
+            Err(Fault::Invalid)
+        ));
+        let requests = crate::catalogue::family_requests;
+        assert!(requests("owner/unlisted", "chat").is_err());
+        assert!(requests("qwen", "archive").is_err());
+        assert!(requests("qwen", "images").is_err());
+        for (alias, variant, count) in [
+            ("qwen", "chat", 1),
+            ("qwen", "original", 1),
+            ("qwen", "both", 2),
+            ("smolvlm", "images", 1),
+        ] {
+            let batch = requests(alias, variant)?;
+            assert_eq!(batch.len(), count);
+            assert!(batch.iter().all(|request| matches!(request,
+                Input::Hub {use_hf_token:false, cached_token:false, revision, ..}
+                if crate::catalogue::hex(revision, 40))));
+        }
+        Ok(())
+    }
 
     fn fixture() -> Result<(PathBuf, Directory, String)> {
         let tmp = std::env::temp_dir()

@@ -273,7 +273,7 @@ async function request(op, fields = {}, text = w.working, edit) {
         return
       }
       if (operation?.packCount && reply.sealed?.length) {
-        interruptedPack(reply, operation.packCount)
+        interruptedPack(reply, operation.packCount, operation.family)
         return
       }
       if (op === 'packexport' && ['INVALID_INPUT', 'UNSUPPORTED'].includes(reply.error)) {

@@ -211,9 +211,56 @@ export function packReviewMatches(p,d,models) {
   return Number.isSafeInteger(download) && download === p.copy_bytes && download === p.download_bytes
 }
 
-export function packReceiptMatches(out,p,d,models) {
-  if (!packReviewMatches(p,d,models)) return false
-  if (models.length === 1) return savedReceiptMatches(out,p,d.id)
+export function familyReviewMatches(p,d,family) {
+  const input = p?.input
+  if (!family || !Array.isArray(family.models) || !family.models.length || family.models.length > 2 ||
+    !savedID(d?.id) || p?.vault_id !== d.id || p.destination !== d.path || p.version !== 1 ||
+    !savedID(p.plan_id) || p.plan_id === d.id || typeof p.plan_hash !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(p.plan_hash) ||
+    ![p.peak_bytes,p.free_bytes].every(n => Number.isSafeInteger(n) && n >= 0) ||
+    p.caller !== 'desktop' || p.effect !== 'costly' || p.network !== true || p.offline !== false ||
+    p.execution !== false || p.permanent !== false || p.disclosure !== false || p.trust_change !== false ||
+    ['remote','deletions','batch','kit','inverse','backup','removal','engine_damage','adoption','web_retry_bytes']
+      .some(key => key in p) || input?.action !== 'family' || input.alias !== family.alias ||
+    input.variant !== family.variant || Object.keys(input).length !== 3 ||
+    !Array.isArray(p.pack_items) || p.pack_items.length !== family.models.length) return false
+  let download = 0, total = 0
+  for (const [index,m] of family.models.entries()) {
+    const r = p.pack_items[index]
+    if (!r || r.source_url !== 'https://huggingface.co/'+m.repo+'/tree/'+m.revision ||
+      r.revision !== m.revision || r.variant !== m.variant || r.uploader !== m.uploader ||
+      r.creator !== m.creator || (r.licence ?? null) !== m.licence ||
+      r.licence_review?.summary !== m.licence_review.summary || !Array.isArray(r.missing) ||
+      !Array.isArray(r.selected) || r.bytes !== m.bytes ||
+      ('reuse' in r && (!savedID(r.reuse?.model_id) || r.reuse.model_id === d.id))) return false
+    let size = 0, weights = 0, projectors = 0
+    const paths = new Set()
+    for (const f of r.selected) {
+      if (!f || typeof f.path !== 'string' || !f.path || paths.has(f.path) ||
+        !Number.isSafeInteger(f.size) || f.size < 0 || typeof f.hash !== 'string' ||
+        !['sha256','git-blob-sha1','git-blob-sha256'].includes(f.algorithm) ||
+        !(f.algorithm === 'git-blob-sha1' ? /^[a-f0-9]{40}$/ : /^[a-f0-9]{64}$/).test(f.hash)) return false
+      paths.add(f.path)
+      size += f.size
+      if (f.role === 'weights') {
+        if (!f.size || (m.file ? f.path !== m.file : !f.path.endsWith('.safetensors'))) return false
+        weights++
+      }
+      if (f.role === 'projector') {
+        if (f.path !== m.projector || f.size !== m.extra) return false
+        projectors++
+      }
+    }
+    if (size !== r.bytes || !weights || (m.file && weights !== 1) || projectors !== Number(!!m.projector)) return false
+    total += size
+    if (!r.reuse) download += size
+  }
+  return Number.isSafeInteger(total) && total === family.bytes && download === p.copy_bytes && download === p.download_bytes
+}
+
+export function packReceiptMatches(out,p,d,models,family) {
+  if (family ? family.models !== models || !familyReviewMatches(p,d,family) : !packReviewMatches(p,d,models)) return false
+  if (!family && models.length === 1) return savedReceiptMatches(out,p,d.id)
   if (out?.operation_id !== p.plan_id || out.vault_id !== d.id || out.model_id !== null ||
     !Array.isArray(out.model_ids) || out.model_ids.length !== models.length ||
     !out.model_ids.every(savedID) || out.model_ids.includes(d.id) || new Set(out.model_ids).size !== models.length ||
@@ -239,9 +286,9 @@ function packModelName(repo) {
 
 // The worker appends a model ID per entry in review order, including reused
 // copies. Never infer a row from the group name, content or download order.
-export function savedPackState(d, drives, p, out, models, index, library, copy) {
-  if (!savedRuntimeDrive(d,drives,p,out) || !packReceiptMatches(out,p,d,models) ||
-      models.length < 2 || !Number.isInteger(index) || index < 0 || index >= models.length) return null
+export function savedPackState(d, drives, p, out, models, index, library, copy, family) {
+  if (!savedRuntimeDrive(d,drives,p,out) || !packReceiptMatches(out,p,d,models,family) ||
+      (!family && models.length < 2) || !Number.isInteger(index) || index < 0 || index >= models.length) return null
   const remote = p.pack_items[index]
   const state = savedCopyState(d,out.model_ids[index],remote,library,copy)
   if (!state) return null

@@ -233,6 +233,7 @@ jobs:
         run: |
           python3 -B tests/gallery_fetch.py
           python3 -B tests/gallery_sources.py
+          python3 -B tests/family.py --native
           python3 -B tests/gallery_sources.py --native-packs
           python3 -B tests/gallery_sources.py --native-refresh
       - name: Test offline agents and runtime inventories
@@ -300,6 +301,7 @@ jobs:
           fi
           python3 -B tests/pack_batch.py
           python3 -B tests/family.py
+          python3 -B tests/family.py --gallery
           python3 -B tests/engine_fetch.py
           python3 -B tests/checkpoint_gaps.py
           python3 -B tests/hub_scope.py
