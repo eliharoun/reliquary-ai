@@ -2048,6 +2048,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
+    if op == "askpreview" {
+      guard Set(request.keys) == ["op", "id", "drive", "model", "engine", "prompt", "scope"] else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     if op == "ollamaask" || op == "lmstudioask" {
       guard Set(request.keys) == ["op", "id", "drive", "model", "prompt", "scope", "confirmation"] else {
         replyHandler(["error": "INVALID_INPUT"], nil)

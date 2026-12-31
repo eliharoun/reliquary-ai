@@ -151,6 +151,15 @@ enum Request {
         confirmation: String,
     },
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Askpreview {
+        id: String,
+        drive: String,
+        model: String,
+        engine: String,
+        prompt: String,
+        scope: String,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     Lmstudioask {
         id: String,
         drive: String,
@@ -1368,6 +1377,24 @@ impl Session {
                 self.active_model_context(&drive, &model)?;
                 self.inquiry = Some(token);
                 return Ok(report);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Askpreview {
+                id,
+                drive,
+                model,
+                engine,
+                prompt,
+                scope,
+            } => {
+                let cx = self.active_model_context(&drive, &model)?;
+                let token = inquiry.ok_or(Fault::Replay)?;
+                let result =
+                    token.ask_preview(&cx, (&id, &drive, &model), &engine, &prompt, &scope)?;
+                self.active_model_context(&drive, &model)?;
+                // Preview is local. Preserve exactly the original deadline and consent state.
+                self.inquiry = Some(token);
+                return Ok(result);
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
             Request::Lmstudioask {

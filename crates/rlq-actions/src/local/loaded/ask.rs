@@ -30,6 +30,33 @@ fn allowed(name: &str) -> bool {
     )
 }
 
+fn permits(scope: &str, name: &str) -> bool {
+    match scope {
+        "models" => name == "list_models",
+        "drives" => name == "list_drives",
+        "inventory" => allowed(name),
+        _ => false,
+    }
+}
+
+fn question_look(cx: &Context, scope: &str) -> Result<Look> {
+    let look = match scope {
+        "models" | "drives" => Look::listing(cx.home.clone(), cx.vault.clone(), scope)?,
+        "inventory" | "question" => {
+            Look::new(cx.home.clone(), cx.vault.clone(), scope == "inventory")?.bind_helper()?
+        }
+        _ => return Err(Fault::Restricted),
+    };
+    if look
+        .helper_specs()
+        .iter()
+        .any(|spec| !permits(scope, spec.name))
+    {
+        return Err(Fault::Restricted);
+    }
+    Ok(look)
+}
+
 #[test]
 fn terminal_ask_requires_the_exact_question_and_disclosure_choice() {
     for (scope, phrase) in [
@@ -111,6 +138,50 @@ impl Context {
 }
 
 impl DesktopLoaded {
+    /// Describe the initial offer only. No service lookup, inspection,
+    /// renewed inquiry, or authorization can result from this preview.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub fn ask_preview(
+        &self,
+        cx: &Context,
+        selection: (&str, &str, &str),
+        engine: &str,
+        prompt: &str,
+        scope: &str,
+    ) -> Result<Value> {
+        let (id, drive, model) = selection;
+        if !matches!(self.origin, ReviewOrigin::Gallery)
+            || self.id != id
+            || self.drive != drive
+            || self.model != model
+        {
+            return Err(Fault::Restricted);
+        }
+        terminal_prompt(prompt, scope)?;
+        let verify = || -> Result<()> {
+            rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+            self.verify(cx)?;
+            self.root.require_local_write()?;
+            match (&self.target, engine) {
+                (Target::Lm { .. }, "lmstudio") if self.can_ask_lm() => (),
+                (Target::Ollama { .. }, "ollama") if ollama::port() == 11434 => {
+                    self.verify_installation()?
+                }
+                _ => return Err(Fault::Restricted),
+            }
+            self.verify_deadline()?;
+            rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
+        };
+        verify()?;
+        let look = question_look(cx, scope)?;
+        let actions = crate::brain::first_actions(&look, prompt)?;
+        look.verify_scope()?;
+        verify()?;
+        Ok(
+            json!({"id":id,"drive":drive,"model":model,"engine":engine,"scope":scope,"actions":actions}),
+        )
+    }
+
     fn before_approval(&self, cx: &Context) -> Result<()> {
         self.verify(cx)?;
         rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
@@ -197,21 +268,9 @@ impl DesktopLoaded {
         if self.id != id || self.drive != drive || self.model != model {
             return Err(Fault::Restricted);
         }
-        let inventory = validate(prompt, scope, confirmation, self.address())?;
+        validate(prompt, scope, confirmation, self.address())?;
         self.verify(cx)?;
-        let look = match scope {
-            "models" | "drives" => Look::listing(cx.home.clone(), cx.vault.clone(), scope)?,
-            _ => Look::new(cx.home.clone(), cx.vault.clone(), inventory)?.bind_helper()?,
-        };
-        let permits = |name: &str| match scope {
-            "models" => name == "list_models",
-            "drives" => name == "list_drives",
-            "inventory" => allowed(name),
-            _ => false,
-        };
-        if look.helper_specs().iter().any(|spec| !permits(spec.name)) {
-            return Err(Fault::Restricted);
-        }
+        let look = question_look(cx, scope)?;
         let local = || -> Result<()> {
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
             self.verify(cx)?;
@@ -306,7 +365,7 @@ impl DesktopLoaded {
                 entry
                     .get("action")
                     .and_then(Value::as_str)
-                    .filter(|name| permits(name))
+                    .filter(|name| permits(scope, name))
                     .ok_or(Fault::Restricted)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -435,4 +494,69 @@ fn listing_confirmation_cannot_cross_scopes_or_providers() {
             assert!(validate("hello", scope, &phrase, "other").is_err());
         }
     }
+}
+
+#[test]
+fn ask_preview_matches_the_initial_offer_without_calling_tools() -> Result<()> {
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = format!("rlq-question-{}", Uuid::now_v7());
+    Directory::absolute(&tmp)?.mkdir(&name)?;
+    let path = tmp.join(name);
+    let cx = Context::new(path.join("home"), path.join("vault"), true)?;
+    let create = cx.plan(Input::Create {
+        name: "demo".into(),
+    })?;
+    cx.apply(&create.input, &create, Approval::script(&create), |_| {})?;
+    let generation = cx.open()?.generation(&cx.vault)?;
+    assert!(question_look(&cx, "everything").is_err());
+    for (scope, prompt, expected) in [
+        ("question", "List models", vec![]),
+        ("models", "Hello", vec!["list_models"]),
+        ("drives", "Hello", vec!["list_drives"]),
+        ("inventory", "Hello", vec![]),
+        ("inventory", "How much space is free?", vec!["list_drives"]),
+        (
+            "inventory",
+            "List models",
+            vec!["list_models", "list_drives"],
+        ),
+        (
+            "inventory",
+            "Plan a set for 40 GB",
+            vec!["list_models", "list_drives", "plan_set"],
+        ),
+        (
+            "inventory",
+            "Check 01930fff-aaa0-7000-8000-000000000001",
+            vec![
+                "list_models",
+                "list_drives",
+                "check_fit",
+                "plan_check",
+                "plan_remove",
+                "plan_shrink",
+            ],
+        ),
+    ] {
+        let look = question_look(&cx, scope)?;
+        let offered = crate::brain::first_actions(&look, prompt)?;
+        assert_eq!(offered, expected);
+        let (reply, seen) = crate::brain::external_dialogue(&look, prompt, |context, _| {
+            let tools = context
+                .get("permitted")
+                .and_then(Value::as_array)
+                .ok_or(Fault::Invalid)?;
+            let names = tools
+                .iter()
+                .filter_map(|t| t.get("action").and_then(Value::as_str))
+                .collect::<Vec<_>>();
+            assert_eq!(names, offered);
+            Ok(br#"{"answer":"done"}"#.to_vec())
+        })?;
+        assert!(reply.is_some() && seen.is_empty());
+    }
+    generation.verify()?;
+    std::fs::remove_dir_all(path).map_err(|_| Fault::Storage)
 }

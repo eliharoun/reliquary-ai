@@ -134,6 +134,23 @@ export function ollamaAskValid(text) {
     Array.from(text).length <= 2000
 }
 
+function askAllowed(action, scope) {
+  return typeof action === 'string' && Object.hasOwn(askLabels, action) &&
+    (scope === 'inventory' || (scope === 'models' && action === 'list_models') ||
+      (scope === 'drives' && action === 'list_drives'))
+}
+
+export function askPreviewMatches(data, {id, drive, model, engine, prompt, scope}) {
+  if (![id,drive,model].every(chatTicket) || new Set([id,drive,model]).size !== 3 ||
+      !['ollama','lmstudio'].includes(engine) || !ollamaAskPhrase(scope,engine) || !ollamaAskValid(prompt) ||
+      data?.id !== id || data.drive !== drive || data.model !== model || data.engine !== engine ||
+      data.scope !== scope || Object.keys(data).length !== 6 || !Array.isArray(data.actions)) return false
+  const {actions} = data
+  return actions.length <= Object.keys(askLabels).length && new Set(actions).size === actions.length &&
+    (scope === 'inventory' || actions.length === (scope === 'question' ? 0 : 1)) &&
+    actions.every(action => askAllowed(action,scope))
+}
+
 function askSummaryMatches(summary, completed) {
   if (!summary || Object.keys(summary).length !== 5 || summary.completed_inspections !== completed) return false
   const {rejected_replies:rejected, approval_previews:approval, blocked_previews:blocked, unresolved} = summary
@@ -159,9 +176,7 @@ function askReplyMatches(data, fields, count) {
   const {scope} = fields
   if (data.scope !== scope || !ollamaAskPhrase(scope) ||
     !Array.isArray(data.inspections) || data.inspections.length > 6 ||
-    !data.inspections.every(a => typeof a === 'string' && Object.hasOwn(askLabels,a) &&
-      (scope === 'inventory' || (scope === 'models' && a === 'list_models') ||
-        (scope === 'drives' && a === 'list_drives')))) return false
+    !data.inspections.every(a => askAllowed(a,scope))) return false
   if (data.kind === 'limit') return Object.keys(data).length === count + 1 && data.text === '' &&
     (scope === 'inventory' || (data.summary?.approval_previews === 0 && data.summary.blocked_previews === 0)) &&
     askSummaryMatches(data.summary, data.inspections.length)
@@ -278,8 +293,11 @@ function ollamaAskButton(model, candidate, context, inquiry, cancel) {
 function providerAskReview(model, candidate, context, inquiry, cancel, engine = 'ollama') {
   const drive = active
   const lm = engine === 'lmstudio'
-  if (busy || !reviewing || offline || !chatTicket(inquiry?.id) ||
+  if (busy || !reviewing || offline || !drive || !chatTicket(inquiry?.id) ||
       inquiry.address !== (lm ? lmAskAddress : ollamaAddress)) return cancel()
+  const binding = {id:inquiry.id, drive:drive.id, model:model.id}
+  const current = () => !offline && active === drive && drive.id === binding.drive &&
+    model.id === binding.model && inquiry.id === binding.id
   const prompt = el('textarea', 'ollamaAskPrompt')
   prompt.rows = 3
   prompt.setAttribute('aria-describedby', 'askInvalid')
@@ -315,17 +333,59 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     field.setAttribute('autocorrect', 'off')
     field.spellcheck = false
   }
+  const previewResult = el('div', '')
+  previewResult.role = 'status'
+  let revision = 0, pending = false
+  const reset = () => {
+    revision++
+    typed.value = ''
+    previewResult.replaceChildren()
+  }
   const clear = () => {
-    prompt.value = typed.value = ''
+    reset()
+    prompt.value = ''
     for (const {radio,value} of choices) radio.checked = value === 'question'
     instruction.textContent = ''
     dialog.removeEventListener('close', clear)
   }
-  const back = button(w.cancel, () => { clear(); return cancel() }, 'ollamaAskCancel')
+  const back = button(w.cancel, () => {
+    if (pending || busy || !back.isConnected) return
+    clear()
+    return cancel()
+  }, 'ollamaAskCancel')
+  const preview = button(w.askPreview, async () => {
+    if (busy || pending || !reviewing || !preview.isConnected || preview.disabled || !dialog.open ||
+        !ollamaAskValid(prompt.value) || !selected()) return
+    if (!current()) return back.click()
+    const fields = {...binding,engine,prompt:prompt.value,scope:selected().value}
+    const submitted = revision
+    pending = prompt.disabled = typed.disabled = permissions.disabled = back.disabled = true
+    validate()
+    previewResult.replaceChildren(w.askPreviewWorking)
+    const data = await request('askpreview', fields, null)
+    pending = prompt.disabled = typed.disabled = permissions.disabled = back.disabled = false
+    if (!preview.isConnected || !dialog.open || !reviewing) return clear()
+    if (!current() || !askPreviewMatches(data, fields)) {
+      clear()
+      reviewing = false
+      await request('cancel', {}, null)
+      return problem('CHECK_INCOMPLETE')
+    }
+    if (submitted !== revision || fields.prompt !== prompt.value || fields.scope !== selected()?.value) {
+      changeScope()
+      return
+    }
+    previewResult.replaceChildren(el('section', 'workItem askPreviewResult',
+      el('h3', '', w.askPreviewFirst),
+      data.actions.length ? el('ul', '', ...data.actions.map(a =>
+        el('li', 'askPreviewAction', w.disclosureTools[a]))) : el('p', 'askPreviewNone', w.askPreviewNone),
+      data.scope === 'inventory' && data.actions.includes('list_models') ? el('p', '', w.askPreviewLater) : null))
+    validate()
+  }, 'askPreview')
   const valid = () => ollamaAskValid(prompt.value) && typed.value === ollamaAskPhrase(selected()?.value, engine)
   const send = primary(w.ollamaAskSend, async () => {
-    if (busy || !reviewing || !send.isConnected || send.disabled || !valid()) return
-    if (offline || active !== drive) return back.click()
+    if (busy || pending || !reviewing || !send.isConnected || send.disabled || !valid()) return
+    if (!current()) return back.click()
     reviewing = false
     send.disabled = true
     const fields = {id:inquiry.id, drive:drive.id, model:model.id, prompt:prompt.value,
@@ -339,11 +399,16 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     const invalid = !!prompt.value && !ollamaAskValid(prompt.value)
     error.textContent = invalid ? w.ollamaAskInvalid : ''
     prompt.setAttribute('aria-invalid', String(invalid))
-    send.disabled = !valid()
+    send.disabled = pending || !valid()
+    preview.disabled = pending || !selected() || !ollamaAskValid(prompt.value)
   }
-  prompt.oninput = typed.oninput = validate
+  prompt.oninput = () => { reset(); validate() }
+  typed.oninput = () => {
+    if (pending) typed.value = ''
+    validate()
+  }
   function changeScope() {
-    typed.value = ''
+    reset()
     const choice = selected()
     hint.textContent = choice?.description ?? ''
     instruction.textContent = choice ? format('ollamaMemoryType', {phrase:ollamaAskPhrase(choice.value, engine)}) : ''
@@ -357,7 +422,7 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     lm ? null : fact(w.item, candidate.item),
     fact(w.providerAddress, inquiry.address), fact(w.fitContext, context),
     el('p', '', lm ? w.lmstudioAskScope : w.ollamaAskScope), el('label', '', w.ollamaAskPrompt, prompt), error,
-    permissions, hint,
+    permissions, hint, actions(preview), el('p', 'muted', w.askPreviewLocal), previewResult,
     warning(lm ? w.lmstudioAskPrivacy : w.ollamaAskPrivacy), el('label', '', instruction, typed)), actions(back, send))
   back.focus({preventScroll:true})
 }

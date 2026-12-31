@@ -1654,6 +1654,11 @@ func smoke(_ host: Host) {
         if(!send.disabled)throw Error('inventory accepted drive consent')
         enter('.ollamaAskConfirmation','INVENTORY '+address)
         if(send.disabled)throw Error('inventory scope refused')
+        click('.askPreview')
+        await wait(()=>one('.askPreviewResult'),deadline)
+        if(document.querySelectorAll('.askPreviewAction').length!==2||
+           !one('.askPreviewResult').innerText.includes('List saved models')||send.disabled)
+          throw Error('lost first-turn listing preview')
         click('.ollamaAskSend')
         await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
         const panel=one('.ollamaAskResult')
@@ -1697,6 +1702,9 @@ func smoke(_ host: Host) {
         if(!send.disabled)throw Error('missing question consent')
         enter('.ollamaAskConfirmation','ASK '+address)
         if(scope.checked||send.disabled)throw Error('incorrect question scope')
+        click('.askPreview')
+        await wait(()=>one('.askPreviewNone'),deadline)
+        if(send.disabled||one('.askPreviewAction'))throw Error('unexpected question permission')
         click('.ollamaAskSend')
         await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
         privateResult=one('.ollamaAskResult')
@@ -1820,7 +1828,8 @@ func smoke(_ host: Host) {
           : lookup + ["cancel"] + (publicModel && !inventoryTrial ? ["providercheck"] : []) + lookup
         let turn = ["ollamachat", "ollamaturn", "ollamaend"]
         let chats = inventoryTrial ? [] : (restartTest ? turn + turn : turn)
-        let asks = askQwen35 ? ["ollamaask"] : (publicModel && !inventoryTrial ? [] : ["ollamaask", "ollamaask"])
+        let asks = askQwen35 ? ["askpreview", "ollamaask"] : (inventoryTrial
+          ? ["askpreview", "ollamaask", "ollamaask"] : (publicModel ? [] : ["ollamaask", "ollamaask"]))
         let expected = (publicModel ? ["list", "runcheck"] : ["list"]) +
           selection + ["ollamamemory"] + asks +
           chats + ["ollamamemory", "cancel"]
@@ -2164,9 +2173,28 @@ func smoke(_ host: Host) {
             if(field.value || !send.disabled)throw Error('inventory reused question consent')
             setField('.ollamaAskConfirmation','INVENTORY '+address)
             if(send.disabled)throw Error('inventory refused')
+            click('.askPreview')
+            await wait(()=>one('.askPreviewNone'))
+            setField('.ollamaAskPrompt','Which models are saved?')
+            if(field.value||!send.disabled||one('.askPreviewResult'))throw Error('stale preview or consent')
+            click('.askPreview')
+            await wait(()=>one('.askPreviewAction'))
+            if(document.querySelectorAll('.askPreviewAction').length!==2||
+               !one('.askPreviewResult').innerText.includes('List saved models')||
+               !one('.askPreviewResult').innerText.includes('additional checks'))
+              throw Error('missing first turn checks')
+            click('.ollamaAskDrives')
+            if(one('.askPreviewResult')||!send.disabled)throw Error('stale scope preview')
+            click('.askPreview')
+            await wait(()=>one('.askPreviewAction'))
+            if(document.querySelectorAll('.askPreviewAction').length!==1||
+               one('.askPreviewAction').textContent!=='Check drive space')throw Error('wrong narrow preview')
             click('.ollamaAskCancel')
             await wait(()=>one('.providerSubmit'))
           }else{
+            click('.askPreview')
+            await wait(()=>one('.askPreviewNone'))
+            if(send.disabled||field.value!=='ASK '+address)throw Error('unchanged question lost confirmation')
             click('.ollamaAskSend')
             await wait(()=>one('.lmstudioAskResult')||one('.ollamaAskError'))
             if(!one('.lmstudioAskResult')?.innerText.includes('Sample answer')||
@@ -2222,7 +2250,8 @@ func smoke(_ host: Host) {
         var expected = ["list"] + compare + ["cancel"] + compare + ["providerloaded"]
         expected += compare + ["providerloaded"]
         if askLM {
-          expected += compare + ["cancel"] + compare + ["lmstudioask"]
+          expected += compare + ["askpreview", "askpreview", "askpreview", "cancel"]
+          expected += compare + ["askpreview", "lmstudioask"]
         }
         guard host.process.terminationStatus == 0, picks == (askLM ? 5 : 3),
           observedOperations == expected

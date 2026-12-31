@@ -1957,8 +1957,39 @@ test('private cache review binds the original, target, signer, action and destin
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, providerObservedContext, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
-import {canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
+import {askPreviewMatches, canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireOllamaChat} from '../desktop/ollama-chat.mjs'
+
+test('first-turn Ask previews bind the exact provider inquiry and stay within the chosen scope', () => {
+  const drive = evidenceVault, model = drive.replace('1234','aaaa'), id = drive.replace('1234','bbbb')
+  for (const engine of ['ollama','lmstudio']) {
+    const binding = {drive, model, id, engine}
+    for (const [scope, actions] of [
+      ['question', []], ['models', ['list_models']], ['drives', ['list_drives']],
+      ['inventory', []], ['inventory', ['list_drives']], ['inventory', ['list_models','list_drives']],
+      ['inventory', ['list_models','list_drives','check_fit','plan_check','plan_remove','plan_set','plan_shrink']]
+    ]) {
+      const fields = {...binding, scope, prompt:'How much free space is available?'}
+      const reply = {...binding, scope, actions}
+      assert.ok(askPreviewMatches(reply, fields))
+      for (const patch of [{id:drive},{drive:model},{model:id},{engine:engine === 'ollama' ? 'lmstudio' : 'ollama'},
+        {scope:scope === 'question' ? 'inventory' : 'question'},{prompt:fields.prompt},{confirmation:'ASK'},
+        {inquiry:{}},{history:false},{actions:null},{actions:['list_models','list_models']},
+        {actions:['apply_plan']},{actions:['plan_save']},{actions:['__proto__']},{actions:[['list_models']]}])
+        assert.ok(!askPreviewMatches({...reply,...patch},fields))
+      for (const name of Object.keys(reply)) {
+        const missing = {...reply}
+        delete missing[name]
+        assert.ok(!askPreviewMatches(missing,fields))
+      }
+      for (const prompt of ['', 'two\nlines', 'a'.repeat(2001)])
+        assert.ok(!askPreviewMatches(reply,{...fields,prompt}))
+      if (scope === 'inventory') continue
+      for (const other of [[], ['list_models'], ['list_drives'], ['plan_check']])
+        if (other[0] !== actions[0]) assert.ok(!askPreviewMatches({...reply,actions:other},fields))
+    }
+  }
+})
 
 test('private vault chat accepts only fresh offline runtime tickets and bounded prompts', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234', model = drive.replace('1234','aaaa')

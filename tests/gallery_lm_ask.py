@@ -2,7 +2,7 @@
 import json
 import shutil
 
-from gallery_ask import LIST_PROMPT, NARROW, check_narrow, offered
+from gallery_ask import LIST_PROMPT, NARROW, SPACE_PROMPT, check_narrow, offered, preview_actions, preview_cases
 
 ADDRESS = "127.0.0.1:1234"
 
@@ -17,6 +17,7 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
     def spent(fields):
         send("lmstudioask", **fields, refuse=True)
 
+    preview_cases(send, "lmstudio", fresh)
     for bad in (dict(prompt=""), dict(prompt="a\nb"), dict(prompt="a\u202eb"), dict(prompt="a"*2001),
                 dict(confirmation="ASK 127.0.0.1:11434"), dict(confirmation=ADDRESS),
                 dict(confirmation="ASK " + ADDRESS + " "), dict(confirmation="INVENTORY " + ADDRESS),
@@ -60,10 +61,11 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
             held.replace(original)
         spent(fields)
 
-    def ask(scope, replies, *, kind="answer", text="AB", inspections=None):
+    def ask(scope, replies, *, kind="answer", text="AB", inspections=None, prompt=LIST_PROMPT):
         fields = fresh(scope)
         if scope == "inventory":
-            fields["prompt"] = LIST_PROMPT
+            fields["prompt"] = prompt
+        first_actions = preview_actions(send, "lmstudio", fields)
         assert not studio.answers
         studio.answers.extend(replies)
         start = len(studio.asks)
@@ -90,6 +92,7 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
                 assert not any("result" in item for item in turn["observations"])
             turns.append(turn)
         assert not turns[0]["observations"]
+        assert [tool["action"] for tool in turns[0]["permitted"]] == first_actions
         return turns
 
     answer = dict(answer="A\u202e\x1b\nB")
@@ -103,6 +106,11 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
     assert observation["action"] == "list_models"
     selected, = json.loads(observation["result"])["models"]
     assert selected["model_id"] == model
+    ask("inventory", [answer], prompt="Can you help?")
+    ask("inventory", [dict(action="list_drives",input={}), answer],
+        prompt=SPACE_PROMPT, inspections=["list_drives"])
+    ask("inventory", [dict(action="plan_check",input=dict(model_id=model)), answer],
+        prompt="Check " + model, inspections=["plan_check"])
     for scope, other in NARROW:
         denied = dict(action="list_" + other, input={})
         allowed = dict(action="list_" + scope, input={})

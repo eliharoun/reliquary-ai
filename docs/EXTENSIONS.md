@@ -562,6 +562,8 @@ On Apple silicon, offer a single LM Studio question from a fresh private folder 
 
 For local Ollama and LM Studio questions in the gallery and CLI, offer the two [single-listing permissions](guides/INTEGRATIONS.md#ask-one-question-in-the-mac-gallery) separately from full inventory. Create a fresh scope with exactly list_models or list_drives. Apply that restriction to the schema, host dispatch, retries and reported inspection names. Never inherit optional preview grants. Changing scope in the gallery requires a fresh operation phrase and recipient. Keep question-only access as the default.
 
+Before sending a gallery question, allow a local preview of the initial checks for the exact prompt, provider, model, vault and chosen access. Apply the same eligibility filter as the live first turn. Show names only. Do not run a tool, contact the provider, renew the selection or grant permission. Explain that later turns can use IDs returned by a listing. Clear the preview and confirmation on edits. Reject stale selections and retain separate consent for sending.
+
 For an individual cached archive estimate, the Unix CLI can grant only
 `plan_save` through `--cached-save-only PLAN_ID` with an explicit Ollama
 or LM Studio target. Require a signed pinned Hub request from this vault

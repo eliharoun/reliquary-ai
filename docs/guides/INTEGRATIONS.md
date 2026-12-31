@@ -357,7 +357,9 @@ and goals in the result before relying on it.
 
 ### Ask one question in the Mac gallery
 
-Choose the least access that answers your question. These options work with both local providers. Each applies to one question, including any follow-up checks within that exchange. Changing the option clears the confirmation.
+Choose the least access that answers your question. These options work with both local providers. Each applies to one question, including any follow-up checks within that exchange. Changing the question or access option clears the confirmation and any earlier preview.
+
+Before sending, choose **Preview first checks** to see which checks the model could request first. The preview stays on your Mac. It sends nothing to the provider and performs none of the listed checks. With **Full read-only inventory**, a listing can give the model IDs it can use for further checks. Choose a narrower option to prevent that. If a vague question shows no initial checks, try asking “Which models are saved?” or “How much drive space is free?”
 
 | Mac app | Terminal flag | What the service can request | Confirmation prefix for the app, `ollama-ask` and `lmstudio-ask` |
 | --- | --- | --- | --- |

@@ -10,6 +10,7 @@ from contracts.cpu_rehearsal import check_format
 PERMITTED = {"list_models", "list_drives", "check_fit", "plan_check", "plan_remove", "plan_set", "plan_shrink"}
 SCOPES = {"question": set(), "inventory": PERMITTED, "models": {"list_models"}, "drives": {"list_drives"}}
 LIST_PROMPT = "List my models and drives"
+SPACE_PROMPT = "How much space is free on my drive?"
 NARROW = (("models", "drives"), ("drives", "models"))
 
 
@@ -28,8 +29,46 @@ def offered(scope, turn, model):
         else:
             grants = grants - {"check_fit", "plan_check", "plan_remove", "plan_shrink"}
             if grants == {"list_models", "list_drives"} and LIST_PROMPT not in turn["request"]:
-                return set()
+                return {"list_drives"} if turn["request"] == SPACE_PROMPT else set()
     return grants
+
+
+def preview_fields(engine, fields):
+    return dict(engine=engine, **{k:fields[k] for k in ("id","drive","model","prompt","scope")})
+
+
+def preview_actions(send, engine, fields):
+    # Both send helpers reject any service traffic and local file changes.
+    request = preview_fields(engine, fields)
+    reply = send("askpreview", **request)
+    actions = reply["actions"]
+    assert isinstance(actions, list) and len(actions) == len(set(actions))
+    assert set(actions) == offered(request["scope"], dict(request=request["prompt"],observations=[]),
+                                   request["model"])
+    assert reply == dict(actions=actions, **{k:v for k,v in request.items() if k != "prompt"})
+    return actions
+
+
+def preview_cases(send, engine, fresh):
+    # Editing and previewing repeatedly must preserve the same inquiry,
+    # without carrying forward a prior permission or guessed target.
+    fields = fresh()
+    model = fields["model"]
+    for scope, prompt in (("inventory", LIST_PROMPT), ("inventory", SPACE_PROMPT),
+                          ("inventory", "Check " + model), ("inventory", "Can you help?"),
+                          ("drives", "Which ones?"), ("models", "Which ones?"),
+                          ("question", "Check " + model)):
+        preview_actions(send, engine, dict(fields,scope=scope,prompt=prompt))
+    send("cancel")
+    send("askpreview", **preview_fields(engine, fields), refuse=True)
+    other = "ollama" if engine == "lmstudio" else "lmstudio"
+    for change in (dict(engine=other), dict(model=fields["drive"]), dict(drive=model),
+                   dict(id=model), dict(scope="all"), dict(prompt=""), dict(prompt="a\nb"),
+                   dict(prompt="x"*2001), dict(confirmation=fields["confirmation"]), dict(history=True)):
+        fields = fresh()
+        request = preview_fields(engine, fields)
+        send("askpreview", **dict(request,**change), refuse=True)
+        send(engine+"ask", **fields, refuse=True)
 
 
 def check_narrow(scope, turns, model):
@@ -60,6 +99,7 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     def replay(identifier):
         send("ollamaask", **request(identifier), refuse=True)
 
+    preview_cases(send, "ollama", lambda: request(inquiry()))
     for bad in (dict(prompt=""), dict(prompt="  "), dict(prompt=None), dict(prompt=1),
                 dict(prompt="a\nb"), dict(prompt="a\u202eb"), dict(prompt="a\u2069"),
                 dict(prompt="x"*2001), dict(scope="all"), dict(scope="inventory"),
@@ -94,6 +134,7 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
         if prompt is None:
             prompt = LIST_PROMPT if scope == "inventory" else "private-prompt"
         fields = dict(request(identifier, scope), prompt=prompt)
+        first_actions = preview_actions(send, "ollama", fields)
         result = send("ollamaask", **fields, asks=len(replies), refuse=kind is None)
         bodies = server.asks[before:]
         assert len(bodies) == len(replies)
@@ -124,6 +165,7 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
                 assert not any("result" in item for item in turn["observations"])
             contexts.append(turn)
         assert not contexts[0]["observations"]
+        assert [tool["action"] for tool in contexts[0]["permitted"]] == first_actions
         if kind is None:
             replay(identifier)
             return None, contexts
@@ -169,6 +211,9 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     # The tag contains the actual model ID. Guessing it before a listing
     # must not let the helper inspect the model or pivot to a new tool.
     check = dict(action="plan_check", input=dict(model_id=model))
+    offer, _ = ask(offer, "inventory", [check, answer], "answer", "AB", ["plan_check"], "Check " + model)
+    offer, _ = ask(offer, "inventory", [dict(action="list_drives",input={}), answer],
+                   "answer", "AB", ["list_drives"], SPACE_PROMPT)
     ask(offer, "inventory", [check, models], None, "", [], prose_retry=True)
     offer, turns = ask(inquiry(), "inventory", [models, check, answer],
                        "answer", "AB", ["list_models", "plan_check"])

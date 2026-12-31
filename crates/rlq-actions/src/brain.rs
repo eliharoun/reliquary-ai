@@ -502,6 +502,55 @@ pub(crate) fn external_dialogue(
     Ok((reply, trace.inspections))
 }
 
+#[cfg(unix)]
+fn offered_tools<'a>(
+    eligible: &eligibility::Eligibility,
+    tools: &'a [Value],
+) -> (Vec<&'a Value>, bool) {
+    let mut offered = tools
+        .iter()
+        .filter(|t| {
+            t.get("action")
+                .and_then(Value::as_str)
+                .is_some_and(|name| eligible.offers(name))
+        })
+        .collect::<Vec<_>>();
+    let before = offered.len();
+    eligible.limit_listings(&mut offered);
+    let withheld = before != 0 && offered.is_empty();
+    (offered, withheld)
+}
+
+#[cfg(all(
+    feature = "https",
+    any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(
+            test,
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    )
+))]
+pub(crate) fn first_actions(scope: &crate::Look, prompt: &str) -> Result<Vec<String>> {
+    let eligible = eligibility::Eligibility::new(prompt, &clean_field(prompt), None);
+    let tools = scope
+        .helper_specs()
+        .into_iter()
+        .map(|s| json!({"action":s.name}))
+        .collect::<Vec<_>>();
+    offered_tools(&eligible, &tools)
+        .0
+        .into_iter()
+        .map(|tool| {
+            tool.get("action")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or(Fault::Restricted)
+        })
+        .collect()
+}
+
 // The outer result covers transport, scope and consent failures. Only a
 // malformed model reply in the inner result can consume the single retry.
 #[cfg(unix)]
@@ -528,17 +577,7 @@ fn run_dialogue(
     let mut observations = vec![];
     let mut retried = false;
     for _ in 0..MAX_TURNS {
-        let mut offered = tools
-            .iter()
-            .filter(|t| {
-                t["action"]
-                    .as_str()
-                    .is_some_and(|name| eligible.offers(name))
-            })
-            .collect::<Vec<_>>();
-        let before = offered.len();
-        eligible.limit_listings(&mut offered);
-        let withheld = before != 0 && offered.is_empty();
+        let (offered, withheld) = offered_tools(&eligible, &tools);
         let mut context = json!({"request":prompt,"permitted":offered,"observations":observations});
         if let Some(binding) = &trace.fixture {
             context

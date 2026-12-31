@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Preview the first checks available to a local model before sending · 30 December 2026
+
+D823 Both provider fixtures passed repeated preview, exact first-offer parity, no provider traffic, cancellation and rejection. Native LM Studio fixture, 123 gallery tests and six focused HTTPS tests passed. A fresh pinned Qwen3.5 2B gallery download passed independent hash and offline checks. Signed isolated Ollama passed native question and inventory previews, exact disposable ID via a single listing, fresh question isolation, CLI and native WebKit chat, unload and unchanged files without history. Separate browser mode was off. Combined host workspace 787 passed and 74 ignored. Clippy, schema, policy, format and deny passed. No CPU qualification or acceptance claimed.
+
 ## 2.7 • Recheck LM Studio terminal consent and explain context differences · 30 December 2026
 
 D822 The prior fixture accepted padded confirmation. Rebuilding the separate HTTPS fixture binary resolved the stale rerun. The disposable terminal suite passed exact consent, a fresh 128-token match, invalid contexts, profile and pin replacement, no writes and no chat. Nested sandbox probes failed locally. Host engine tests passed 170 with 52 ignored. After correcting the later CLI test the combined host workspace passed 787 with 74 ignored. Formatting, Clippy, dependency and schema checks passed. Real LM Studio remains untested.
