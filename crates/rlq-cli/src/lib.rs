@@ -1728,6 +1728,22 @@ fn drill_guidance_follows_all_plain_rows_without_changing_json() {
     assert_eq!(output(&value, true, false), value.to_string());
 }
 
+fn first_checks<'a>(names: impl Iterator<Item = &'a str>, broad: bool) -> String {
+    let actions = names.collect::<Vec<_>>();
+    let later = broad && actions.contains(&"list_models");
+    let checks = if actions.is_empty() {
+        t("ask-first-none")
+    } else {
+        actions.into_iter().map(safe).collect::<Vec<_>>().join(", ")
+    };
+    let mut line = format!("{}  {checks}", t("ask-first"));
+    if later {
+        line.push('\n');
+        line.push_str(&t("ask-first-later"));
+    }
+    line
+}
+
 fn text(data: &Value) -> String {
     if lmstudio_report(data) {
         return lmstudio_text(data).unwrap_or_else(|| t("lmstudio-invalid"));
@@ -2316,6 +2332,12 @@ fn text(data: &Value) -> String {
         {
             for name in actions.iter().filter_map(Value::as_str) {
                 lines.push(format!("{}  {}", t("ask-permit"), safe(name)))
+            }
+            if let Some(first) = data.get("first_actions").and_then(Value::as_array) {
+                lines.push(first_checks(
+                    first.iter().filter_map(Value::as_str),
+                    actions.len() > 1,
+                ));
             }
         }
         for key in ["answer", "question"] {
@@ -3611,6 +3633,25 @@ fn ask_listing_requires_one_local_grant() {
             assert!(Options::try_parse_from(command.clone().chain(extra.iter().copied())).is_err());
         }
     }
+}
+
+#[test]
+fn terminal_initial_permissions_are_distinct_from_the_full_grant() {
+    let display = |first: Value, permitted: Value| {
+        let data = json!({"provider":"lmstudio","recipient":"127.0.0.1:1234","model":"demo",
+            "inventory":true,"disclosed":false,"first_actions":first,"permitted":permitted});
+        output(&success("ask", data, &[]), false, false)
+    };
+    let broad = json!(["list_models", "list_drives", "plan_check"]);
+    let list = json!(["list_models"]);
+    let empty = display(json!([]), broad.clone());
+    assert!(empty.contains(&format!("{}  {}", t("ask-first"), t("ask-first-none"))));
+    assert!(empty.contains(&format!("{}  plan_check", t("ask-permit"))));
+    assert!(!empty.contains(&t("ask-first-later")));
+    let initial = display(list.clone(), broad);
+    assert!(initial.contains(&format!("{}  list_models", t("ask-first"))));
+    assert!(initial.contains(&t("ask-first-later")));
+    assert!(!display(list.clone(), list).contains(&t("ask-first-later")));
 }
 
 #[test]

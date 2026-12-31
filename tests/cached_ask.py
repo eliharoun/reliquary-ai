@@ -126,12 +126,18 @@ def trial(root,origin):
                     before=snapshot()
                     preview=run("--dry-run","--offline") if only else run("--dry-run")
                     assert "plan_save" in preview["permitted"] and not calls
+                    expected = ["plan_save"] if only else ["list_models", "list_drives", "plan_save"]
+                    assert preview["first_actions"] == expected
                     if only:
                         assert preview["permitted"]==["plan_save"] and not preview["disclosed"]
                         run("--offline",code=5)
                         assert not calls
                     for mode in ("original","default"):
                         data=run()
+                        assert requests[0]["observations"] == []
+                        offered = [tool["action"] for tool in requests[0]["permitted"]]
+                        assert data["first_actions"] == offered == preview["first_actions"]
+                        assert data["permitted"] == preview["permitted"]
                         if only:
                             assert data["permitted"]==["plan_save"]
                         step,=data["inspections"]

@@ -71,7 +71,7 @@ def exercise(root):
         assert not studio.calls and snapshot() == before
 
         def session(scope, replies=(), *, response=None, code=0, change=None, inspections=(), calls=None,
-                    hidden=None):
+                    hidden=None, inventory_prompt=LIST_PROMPT):
             assert not studio.answers
             studio.answers.extend(replies)
             start, sent = len(studio.calls), len(studio.asks)
@@ -83,12 +83,12 @@ def exercise(root):
 
             flags = [] if scope == "question" else ["--allow-" + scope]
             phrase = ("ASK" if scope == "question" else scope.upper()) + " " + ADDRESS
-            question = LIST_PROMPT if scope == "inventory" else prompt
+            question = inventory_prompt if scope == "inventory" else prompt
             command = [*cli, *args, *flags]
             command[command.index(prompt)] = question
-            terminal_review(root, command, (model, "publisher/sample", "512", "LM Link"),
-                            question, confirm, phrase, scope, "AB", response, code, inspections,
-                            forbidden=(instance["id"], "replacement-instance"), hidden=hidden)
+            shown = terminal_review(root, command, (model, "publisher/sample", "512", "LM Link"),
+                                    question, confirm, phrase, scope, "AB", response, code, inspections,
+                                    forbidden=(instance["id"], "replacement-instance"), hidden=hidden)
             assert not studio.answers and len(studio.asks) == sent + len(replies)
             expected = [endpoint, LM_CHAT, endpoint] * len(replies) if calls is None else calls
             assert studio.calls[start:] == expected
@@ -106,6 +106,7 @@ def exercise(root):
                 turns.append(turn)
             if turns:
                 assert not turns[0]["observations"]
+                assert [tool["action"] for tool in turns[0]["permitted"]] == shown
             return turns
 
         for scope, wrong in (("question", ""), ("question", "ASK 127.0.0.1:11434"),
@@ -134,6 +135,8 @@ def exercise(root):
         for scope, denied, allowed in (("models", drives, models), ("drives", models, drives)):
             turns = session(scope, [denied, allowed, answer], inspections=[allowed["action"]])
             check_narrow(scope, turns, model)
+        session("inventory", [answer], inventory_prompt="Can you help?", hidden="question")
+        session("inventory", [answer], inventory_prompt="Check " + model)
         session("inventory", [models, answer], inspections=["list_models"])
 
         def replace_instance():

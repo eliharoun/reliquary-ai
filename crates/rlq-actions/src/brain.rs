@@ -521,17 +521,7 @@ fn offered_tools<'a>(
     (offered, withheld)
 }
 
-#[cfg(all(
-    feature = "https",
-    any(
-        all(target_os = "macos", target_arch = "aarch64"),
-        all(
-            test,
-            target_os = "linux",
-            any(target_arch = "x86_64", target_arch = "aarch64")
-        )
-    )
-))]
+#[cfg(all(unix, feature = "https"))]
 pub(crate) fn first_actions(scope: &crate::Look, prompt: &str) -> Result<Vec<String>> {
     let eligible = eligibility::Eligibility::new(prompt, &clean_field(prompt), None);
     let tools = scope

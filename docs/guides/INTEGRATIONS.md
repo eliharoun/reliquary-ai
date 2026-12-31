@@ -430,7 +430,9 @@ At the hidden prompt, enter one line of up to 2,000 characters, such as
 “How much space is free on this drive?” The terminal hides what you type.
 Press Enter on a blank line or press Ctrl+C to cancel.
 
-Approval is separate. Check the model, tag, context and permission before typing the exact phrase.
+Before approval, **First-turn checks** shows the checks available for this question. For example, `list_drives` lets the model request free space. The full grant still applies to later turns. If `list_models` returns model IDs under full inventory access, the model can request additional checks on those IDs.
+
+Check the model, tag, context and permission before typing the exact phrase.
 For this example, type `DRIVES 127.0.0.1:11434`. Choose at most one flag.
 
 | Permission | Type to confirm |
@@ -480,7 +482,7 @@ At the hidden prompt, enter one line of up to 2,000 characters, such as
 “How many models are saved?” Press Enter on a blank line or press Ctrl+C
 to cancel.
 
-At the separate approval prompt, review the model, context, address and
+At the separate approval prompt, review **First-turn checks**, the model, context, address and
 [permissions](#ask-one-question-in-the-mac-gallery). Choose at most one flag. For this example, type
 `MODELS 127.0.0.1:1234` to share confirmed model IDs and sizes.
 
@@ -501,7 +503,7 @@ Reliquary AI saves no chat history. LM Studio can keep or forward what it receiv
 The general `rlq ask` command selects a model by provider name. It works
 independently of the vault comparisons in `ollama-ask` and `lmstudio-ask`.
 
-Use an already loaded model and a service you trust. Check the exact model identifier and port in your local service. Run a preview first.
+Use an already loaded model and a service you trust. Check the exact model identifier and port in your local service. Run a preview first. Compare **First-turn checks** with the full permission list. In JSON, `first_actions` shows the initial choices and `permitted` shows the maximum grant. Neither list means a check has run.
 
 ```sh
 rlq ask "How many models are saved?" --with ollama --local-model demo:latest --disclose-to 127.0.0.1:11434 --allow-models --dry-run

@@ -790,9 +790,13 @@ impl ProviderQuestion {
         ))]
         {
             let prompt = live_question(prompt, private_question::read)?;
-            let confirm = |address: &str, disclosure: &str| {
+            let confirm = |address: &str, disclosure: &str, first: &[String]| {
                 emit(true, &t(disclosure))?;
                 emit(true, &t(notice))?;
+                emit(
+                    true,
+                    &first_checks(first.iter().map(String::as_str), scope == "inventory"),
+                )?;
                 let expected = format!("{keyword} {address}");
                 private_question::discard_pending()?;
                 emit(true, &safe(&expected))?;
@@ -813,9 +817,9 @@ impl ProviderQuestion {
                     (&provider_folder, item),
                     &prompt,
                     scope,
-                    |tag, digest, address| {
+                    |tag, digest, address, first| {
                         ollama_details(&model, tag, digest, context, address)?;
-                        confirm(address, "ollama-ask-disclosure")
+                        confirm(address, "ollama-ask-disclosure", first)
                     },
                 )?,
                 None => cx.lmstudio_ask(
@@ -824,7 +828,7 @@ impl ProviderQuestion {
                     &provider_folder,
                     &prompt,
                     scope,
-                    |publisher_key, address| {
+                    |publisher_key, address, first| {
                         for (label, value) in [
                             ("ollama-import-model", model.as_str()),
                             ("lmstudio-ask-key", publisher_key),
@@ -833,7 +837,7 @@ impl ProviderQuestion {
                         ] {
                             emit(true, &format!("{}  {}", t(label), safe(value)))?;
                         }
-                        confirm(address, "lmstudio-ask-disclosure")
+                        confirm(address, "lmstudio-ask-disclosure", first)
                     },
                 )?,
             };

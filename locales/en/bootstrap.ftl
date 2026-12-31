@@ -1015,6 +1015,9 @@ ask-blocked-count = Blocked previews
 ask-limit = Six steps reached without a final reply. No changes were made.
     Review the inspections with rlq list or ask a narrower question.
 ask-permit = Permitted inspection
+ask-first = First-turn checks
+ask-first-none = None
+ask-first-later = Listing models can enable further checks for the IDs returned.
 ask-job = Inspect the one job selected by the operator.
 ask-cached = Estimate from signed cached metadata. Omit variant unless the user explicitly requests the original archive.
 ask-check = Check the selected archive fully without repairing or writing files.

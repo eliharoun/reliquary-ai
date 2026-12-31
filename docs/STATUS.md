@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Show first-turn inspection choices before terminal consent · 30 December 2026
+
+D825 Both terminal provider fixtures, both explicit provider suites and signed cached Ask passed after correcting the collection prompt assertion. Formatting, Clippy, schema, policy and deny passed. Concurrent edits to the portable runtime invalidated the workspace doctest build. A combined rerun follows.
+
 ## 2.1 • List unverified runtime folders from a Windows vault offline · 30 December 2026
 
 D824 Read-only reader, replacement, action output and CLI tests passed. Corrected the replay test to put the global option before the subcommand and supply its required approval flag. The final host workspace passed 787 with 74 ignored. Native and Windows MSVC cross-Clippy, formatting, language, schema, policy, deny and diff passed. Native Windows CLI testing remains for CI. This does not verify packages or enable execution.

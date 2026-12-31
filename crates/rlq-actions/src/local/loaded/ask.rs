@@ -89,6 +89,22 @@ fn terminal_prompt(prompt: &str, scope: &str) -> Result<()> {
     Ok(())
 }
 
+// Preserve the exact scope across the human decision. A fresh scope after
+// consent could silently follow a changed vault or profile.
+fn review_offers(
+    cx: &Context,
+    prompt: &str,
+    scope: &str,
+    approve: impl FnOnce(&[String]) -> Result<String>,
+) -> Result<(Look, String)> {
+    let look = question_look(cx, scope)?;
+    let actions = crate::brain::first_actions(&look, prompt)?;
+    look.verify_scope()?;
+    let confirmation = approve(&actions)?;
+    look.verify_scope()?;
+    Ok((look, confirmation))
+}
+
 impl Context {
     /// A single terminal question, with no reusable ticket or transcript.
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -99,7 +115,7 @@ impl Context {
         (folder, item): (&Path, &str),
         prompt: &str,
         scope: &str,
-        approve: impl FnOnce(&str, &str, &str) -> Result<String>,
+        approve: impl FnOnce(&str, &str, &str, &[String]) -> Result<String>,
     ) -> Result<Value> {
         terminal_prompt(prompt, scope)?;
         let review =
@@ -108,8 +124,10 @@ impl Context {
             return Err(Fault::Restricted);
         };
         review.before_approval(self)?;
-        let confirmation = approve(tag, manifest, review.address())?;
-        review.terminal_question(self, prompt, scope, &confirmation)
+        let (look, confirmation) = review_offers(self, prompt, scope, |actions| {
+            approve(tag, manifest, review.address(), actions)
+        })?;
+        review.terminal_question(self, prompt, scope, &confirmation, look)
     }
 
     /// Match the private GGUF before disclosing anything to LM Studio.
@@ -120,7 +138,7 @@ impl Context {
         folder: &Path,
         prompt: &str,
         scope: &str,
-        approve: impl FnOnce(&str, &str) -> Result<String>,
+        approve: impl FnOnce(&str, &str, &[String]) -> Result<String>,
     ) -> Result<Value> {
         terminal_prompt(prompt, scope)?;
         let review =
@@ -132,8 +150,10 @@ impl Context {
             return Err(Fault::Restricted);
         }
         review.before_approval(self)?;
-        let confirmation = approve(key, review.address())?;
-        review.terminal_question(self, prompt, scope, &confirmation)
+        let (look, confirmation) = review_offers(self, prompt, scope, |actions| {
+            approve(key, review.address(), actions)
+        })?;
+        review.terminal_question(self, prompt, scope, &confirmation, look)
     }
 }
 
@@ -193,6 +213,7 @@ impl DesktopLoaded {
         prompt: &str,
         scope: &str,
         confirmation: &str,
+        look: Look,
     ) -> Result<Value> {
         let result = self.question(
             cx,
@@ -200,6 +221,7 @@ impl DesktopLoaded {
             prompt,
             scope,
             confirmation,
+            Some(look),
         );
         rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
         let report = result?;
@@ -223,7 +245,7 @@ impl DesktopLoaded {
         if !matches!(self.target, Target::Ollama { .. }) || ollama::port() != 11434 {
             return Err(Fault::Restricted);
         }
-        let mut report = self.question(cx, selection, prompt, scope, confirmation)?;
+        let mut report = self.question(cx, selection, prompt, scope, confirmation, None)?;
         self.id = Uuid::now_v7().to_string();
         self.created = Instant::now();
         report.as_object_mut().ok_or(Fault::Invalid)?.insert(
@@ -253,7 +275,7 @@ impl DesktopLoaded {
         if !self.can_ask_lm() {
             return Err(Fault::Restricted);
         }
-        self.question(cx, selection, prompt, scope, confirmation)
+        self.question(cx, selection, prompt, scope, confirmation, None)
     }
 
     fn question(
@@ -263,6 +285,7 @@ impl DesktopLoaded {
         prompt: &str,
         scope: &str,
         confirmation: &str,
+        reviewed: Option<Look>,
     ) -> Result<Value> {
         let (id, drive, model) = selection;
         if self.id != id || self.drive != drive || self.model != model {
@@ -270,7 +293,12 @@ impl DesktopLoaded {
         }
         validate(prompt, scope, confirmation, self.address())?;
         self.verify(cx)?;
-        let look = question_look(cx, scope)?;
+        let look = match (&self.origin, reviewed) {
+            (ReviewOrigin::Terminal(_), Some(look)) => look,
+            (ReviewOrigin::Gallery, None) => question_look(cx, scope)?,
+            _ => return Err(Fault::Restricted),
+        };
+        look.verify_scope()?;
         let local = || -> Result<()> {
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
             self.verify(cx)?;
@@ -540,7 +568,11 @@ fn ask_preview_matches_the_initial_offer_without_calling_tools() -> Result<()> {
             ],
         ),
     ] {
-        let look = question_look(&cx, scope)?;
+        let (look, confirmation) = review_offers(&cx, prompt, scope, |actions| {
+            assert_eq!(actions, expected);
+            Ok("typed".into())
+        })?;
+        assert_eq!(confirmation, "typed");
         let offered = crate::brain::first_actions(&look, prompt)?;
         assert_eq!(offered, expected);
         let (reply, seen) = crate::brain::external_dialogue(&look, prompt, |context, _| {
@@ -558,5 +590,12 @@ fn ask_preview_matches_the_initial_offer_without_calling_tools() -> Result<()> {
         assert!(reply.is_some() && seen.is_empty());
     }
     generation.verify()?;
+    let held = path.join("detached");
+    let stale = review_offers(&cx, "List models", "models", |actions| {
+        assert_eq!(actions, ["list_models"]);
+        std::fs::rename(&cx.vault, &held).map_err(|_| Fault::Storage)?;
+        Ok("MODELS 127.0.0.1:1234".into())
+    });
+    assert!(held.exists() && stale.is_err());
     std::fs::remove_dir_all(path).map_err(|_| Fault::Storage)
 }

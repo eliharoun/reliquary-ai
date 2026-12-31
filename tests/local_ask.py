@@ -22,6 +22,8 @@ def trial(root,provider,port,inventory,chat):
     by_id = {"plan_check", "check_fit", "plan_remove", "plan_copy", "plan_shrink"}
 
     def question():
+        if mode == "budget":
+            return "What can I save for coding with 64GB? sentinel"
         if mode == "free-space":
             return "How much space is free on my drive? sentinel"
         if mode == "vague":
@@ -110,7 +112,11 @@ def trial(root,provider,port,inventory,chat):
                     observed = any("result" in row for row in ctx["observations"])
                     assert ("Do not repeat completed checks" in instruction) == observed
                     example = '{"action":"list_models","input":{}}'
-                    assert (example in instruction) == ("list_models" in actions and not observed)
+                    if mode == "budget":
+                        assert "plan_set" in actions and "first call plan_set" in instruction
+                        assert example not in instruction
+                    else:
+                        assert (example in instruction) == ("list_models" in actions and not observed)
                 assert all(option.get("additionalProperties") is False for option in choices)
             assert ctx["request"] == question() and str(root) not in str(doc)
             offers = {tool["action"] for tool in ctx["permitted"]}
@@ -261,7 +267,25 @@ def trial(root,provider,port,inventory,chat):
             assert b"sentinel" not in p.stdout+p.stderr
             if mode=="check" and code==6:
                 assert json.loads(p.stdout)["error"]["code"]=="DAMAGED"
-            return json.loads(p.stdout).get("data")
+            data = json.loads(p.stdout).get("data")
+            if code == 0:
+                first = data["first_actions"]
+                assert set(first) <= set(data["permitted"])
+                if "--dry-run" in args:
+                    assert not requests and not data["disclosed"]
+                else:
+                    initial = next(ctx for path, ctx in requests if path == chat)
+                    assert initial["observations"] == []
+                    assert first == [tool["action"] for tool in initial["permitted"]]
+            return data
+        def broad_preview(expected):
+            preview = run("--allow-inventory", "--dry-run", "--offline")
+            assert set(preview["permitted"]) == {
+                "list_models", "list_drives", "plan_set", "check_fit", "plan_check",
+                "plan_remove", "plan_shrink",
+            }
+            assert preview["first_actions"] == expected
+            return expected
         def menu(answer, code, scope="1", swap=False):
             requests.clear()
             master, slave = pty.openpty()
@@ -336,6 +360,7 @@ def trial(root,provider,port,inventory,chat):
             preview=run(flag,"--dry-run","--offline")
             assert not requests and not preview["disclosed"] and not preview["execution"]
             assert preview["inventory"] and preview["permitted"]==[mode]
+            assert preview["first_actions"] == [mode]
             assert saved["model_id"] not in str(preview)
             menu("",130,scope)
             assert not requests
@@ -362,7 +387,7 @@ def trial(root,provider,port,inventory,chat):
             assert requests[1][1]["permitted"]==requests[4][1]["permitted"]
             assert saved["model_id"] not in str(requests)
         mode="answer"
-        assert not run("--dry-run")["disclosed"] and not requests
+        assert run("--dry-run")["first_actions"] == []
         run("--offline",code=5)
         assert not requests
         run("--yes",code=2)
@@ -422,12 +447,19 @@ def trial(root,provider,port,inventory,chat):
         assert run()["reply"]=={"answer":"ok"}
         assert [r[0] for r in requests]==[inventory,chat,inventory] and not requests[1][1]["permitted"]
         mode = "vague"
+        broad_preview([])
         for listing in ("list_models", "list_drives"):
             denied = run("--allow-inventory")
+            assert denied["first_actions"] == []
             assert not denied["inspections"] and denied["reply"] == {"question":"Which task?"}
             assert [r[0] for r in requests] == [inventory,chat,inventory]*2
+        mode = "budget"
+        expected = broad_preview(["list_models", "list_drives", "plan_set"])
+        assert run("--allow-inventory")["first_actions"] == expected
         mode = "free-space"
+        broad_preview(["list_drives"])
         result = run("--allow-inventory")
+        assert result["first_actions"] == ["list_drives"]
         assert result["reply"] == {"answer":"ok"}
         assert [r[0] for r in requests] == [inventory,chat,inventory]*3
         inspection, = result["inspections"]
@@ -449,7 +481,10 @@ def trial(root,provider,port,inventory,chat):
         plan=run(*flags,"--dry-run")
         assert not requests and str(root) not in str(plan)
         assert {"get_log","plan_copy","plan_add"} <= set(plan["permitted"])
-        audit=run(*flags)["inspections"]
+        assert "plan_copy" not in plan["first_actions"]
+        reviewed = run(*flags)
+        assert reviewed["first_actions"] == plan["first_actions"]
+        audit=reviewed["inspections"]
         assert [entry["action"] for entry in audit]==["list_models","plan_add","get_log","plan_copy"]
         for entry in [audit[1],audit[3]]:
             assert entry["result"]["preview_only"] and entry["result"]["requires_approval"]
@@ -467,7 +502,10 @@ def trial(root,provider,port,inventory,chat):
         mode="foreign"
         run(*flags,code=2)
         mode = "listed-check"
-        audit = run("--allow-inventory")["inspections"]
+        expected = broad_preview(["list_models", "list_drives"])
+        listed = run("--allow-inventory")
+        assert listed["first_actions"] == expected
+        audit = listed["inspections"]
         assert [entry["action"] for entry in audit] == ["list_models", "plan_check"]
         assert audit[-1]["result"] == dict(action="check", model_id=saved["model_id"],
                                            effect="look", intact=True, repair=False)
@@ -478,7 +516,11 @@ def trial(root,provider,port,inventory,chat):
         assert wrong_id not in str(denied)
         assert [r[0] for r in requests] == [inventory,chat,inventory]*3
         mode="check"
-        checked=run("--allow-inventory")["inspections"][0]["result"]
+        expected = broad_preview(["list_models", "list_drives", "check_fit", "plan_check",
+                                  "plan_remove", "plan_shrink"])
+        selected = run("--allow-inventory")
+        assert selected["first_actions"] == expected
+        checked=selected["inspections"][0]["result"]
         assert checked["intact"] and not checked["repair"] and "plan_id" not in checked
         assert "private-folder" not in str(requests) and "private-file" not in str(requests)
         payload,=(root/"vault"/"models").glob("*/*/files/private-file")

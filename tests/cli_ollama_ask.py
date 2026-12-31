@@ -27,9 +27,9 @@ def terminal(root, vault, store, model, item, row, prompt, before_approval, *,
     context = str(row["context_length"])
     command = ["target/debug/rlq", "--vault", vault, "ollama-ask", model, prompt,
                "--provider-folder", store, *selection, "--context", context, *flags]
-    terminal_review(root, command, (model, row["name"], row["digest"], context), prompt,
-                    before_approval, phrase, scope, expected_reply, answer, status, inspections, timeout,
-                    hidden=hidden)
+    return terminal_review(root, command, (model, row["name"], row["digest"], context), prompt,
+                           before_approval, phrase, scope, expected_reply, answer, status, inspections, timeout,
+                           hidden=hidden)
 
 
 def terminal_review(root, command, disclosure, prompt, before_approval, phrase, scope,
@@ -42,6 +42,10 @@ def terminal_review(root, command, disclosure, prompt, before_approval, phrase, 
         assert command[5] == prompt and command.count(prompt) == 1
         command = command[:5] + command[6:]
     early_cancel = hidden in ("blank", "interrupt")
+    grants = offered(scope, dict(request=prompt, observations=[]), disclosure[0])
+    order = ("list_models", "list_drives", "check_fit", "plan_check", "plan_remove", "plan_set", "plan_shrink")
+    first = [action for action in order if action in grants]
+    assert set(first) == grants
     master, slave = pty.openpty()
     try:
         mode = termios.tcgetattr(slave)
@@ -83,6 +87,13 @@ def terminal_review(root, command, disclosure, prompt, before_approval, phrase, 
                             assert termios.tcgetattr(slave) == original
                         assert all(value.encode() in output for value in (phrase, *disclosure))
                         assert {tool for tool in PERMITTED if tool.encode() in output} == SCOPES[scope]
+                        lines = output.splitlines()
+                        label = b"First-turn checks  "
+                        expected = label + (", ".join(first) or "None").encode()
+                        assert [line for line in lines if line.startswith(b"First-turn checks")] == [expected]
+                        warning = b"Listing models can enable further checks for the IDs returned."
+                        assert lines.count(warning) == int(scope == "inventory" and "list_models" in first)
+                        assert lines.index(expected) < lines.index(phrase.encode())
                         assert prompt.encode() not in output
                         if hidden == "paste":
                             # Pasted consent must not have been read from a deferred buffer.
@@ -114,6 +125,7 @@ def terminal_review(root, command, disclosure, prompt, before_approval, phrase, 
         assert ("Generated text, unverified  " + expected_reply).encode() in output.splitlines()
     else:
         assert b"Generated text, unverified" not in output
+    return first if approved else None
 
 
 def exercise(root):
@@ -172,7 +184,7 @@ def exercise(root):
         assert not server.calls and snapshot() == before
 
         def session(scope, replies=(), *, response=None, code=0, change=None, inspections=(), find=False,
-                    hidden=None):
+                    hidden=None, inventory_prompt=LIST_PROMPT):
             assert not server.answers
             server.answers.extend(replies)
             start, sent = len(server.calls), len(server.asks)
@@ -182,10 +194,10 @@ def exercise(root):
                 if change:
                     change()
 
-            question = LIST_PROMPT if scope == "inventory" else prompt
-            terminal(root, vault, store, model, item, row, question, confirm, scope=scope,
-                     answer=response, status=code, inspections=inspections, find_copy=find, expected_reply="AB",
-                     hidden=hidden)
+            question = inventory_prompt if scope == "inventory" else prompt
+            shown = terminal(root, vault, store, model, item, row, question, confirm, scope=scope,
+                             answer=response, status=code, inspections=inspections, find_copy=find, expected_reply="AB",
+                             hidden=hidden)
             assert not server.answers and len(server.asks) == sent + len(replies)
             assert not server.posts and not server.chats
             calls = server.calls[start:]
@@ -207,6 +219,7 @@ def exercise(root):
                 turns.append(turn)
             if turns:
                 assert not turns[0]["observations"]
+                assert [tool["action"] for tool in turns[0]["permitted"]] == shown
             return turns
 
         for scope, wrong in (("question", ""), ("models", "DRIVES " + ADDRESS),
@@ -224,6 +237,8 @@ def exercise(root):
         for scope, denied, allowed in (("models", drives, models), ("drives", models, drives)):
             turns = session(scope, [denied, allowed, answer], inspections=[allowed["action"]])
             check_narrow(scope, turns, model)
+        session("inventory", [answer], inventory_prompt="Can you help?", hidden="question")
+        session("inventory", [answer], inventory_prompt="Check " + model)
         session("inventory", [models, answer], inspections=["list_models"], find=True)
         server.mode = "ask-changed"
         session("question", [answer], code=None)

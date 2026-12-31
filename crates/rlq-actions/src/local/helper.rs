@@ -337,7 +337,9 @@ impl Context {
             .map(|spec| spec.name)
             .collect::<Vec<_>>();
         let inventory = !permitted.is_empty();
-        let mut out = json!({"permitted":permitted,"provider":provider,"model":model,"recipient":recipient,"inventory":inventory,"disclosed":false,"execution":false,"qualified":false,"untrusted":true});
+        let first_actions = crate::brain::first_actions(&scope, prompt)?;
+        scope.verify_scope()?;
+        let mut out = json!({"first_actions":first_actions,"permitted":permitted,"provider":provider,"model":model,"recipient":recipient,"inventory":inventory,"disclosed":false,"execution":false,"qualified":false,"untrusted":true});
         if matches!(consent, AskConsent::Preview) {
             return Ok(out);
         }
