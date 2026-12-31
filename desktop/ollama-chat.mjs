@@ -57,7 +57,7 @@ export function vaultSessionMatches(data, fields, seen) {
 
 // A resolved bridge promise can still contain a worker error. Cancel drops
 // the worker's conversation without a ticket, even after a turn rotated it.
-export async function retireOllamaChat(post) {
+export async function retireProviderSession(post) {
   try {
     const receipt = await post({op:'cancel'})
     return receipt?.result === null && Object.keys(receipt).length === 1 && Object.hasOwn(receipt,'result')
@@ -66,31 +66,53 @@ export async function retireOllamaChat(post) {
   }
 }
 
+export function providerInterruptConfirmed(reply) {
+  return reply?.result === true && Object.keys(reply).length === 1 && Object.hasOwn(reply,'result')
+}
+
 // Stopping a reply discards the worker's library selection and all consent.
 // Only a token count can cross into the new local comparison form.
-export function ollamaRecheckContext(original, {drive, model, cleared, stopped, offline}) {
+export function ollamaRecheckContext(original, {drive, model, cleared, stopped, acknowledged, offline}) {
   const n = original.context
-  return cleared === true && stopped === true && offline === false &&
+  return cleared === true && stopped === true && acknowledged === true && offline === false &&
     chatTicket(drive) && chatTicket(model) && drive !== model &&
     drive === original.drive && model === original.model &&
     Number.isSafeInteger(n) && n > 0 && n <= 4294967295 ? n : null
 }
 
-function stoppedOllamaReview(drive, model, original, notice) {
+// LM Studio issues no follow-up inquiry. Bind the next comparison only to
+// the original model evidence and editable placement and context settings.
+export function lmstudioRecheckFields({drive, model}, mode, inputs) {
+  const {context, weight_files, weight_bytes, inputs_sha256, template_sha256} = inputs || {}
+  if (!chatTicket(drive) || !chatTicket(model) || drive === model || !['copy','connected'].includes(mode) ||
+      !Number.isSafeInteger(context) || context < 1 || context > 4294967295 || weight_files !== 1 ||
+      !Number.isSafeInteger(weight_bytes) || weight_bytes < 1 ||
+      ![inputs_sha256,template_sha256].every(s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s))) return null
+  return {drive,model,engine:'lmstudio',mode,context,weight_files,weight_bytes,inputs_sha256,template_sha256}
+}
+
+function providerRecheckButton(drive, model, original, clear) {
+  if (!original) return null
+  const lm = original.engine === 'lmstudio'
   const current = () => {
     const copy = savedModel(rows, original.model)
     return !offline && active === drive && collection?.id === original.drive &&
       drive.id === original.drive && model.id === original.model &&
       fitCopyMatches(drive,model,active,copy) ? copy : null
   }
-  const recheck = button(w.ollamaRecheck, () => {
+  const recheck = button(lm ? w.lmstudioRecheck : w.ollamaRecheck, () => {
     if (busy || reviewing || currentChat || !dialog.open || !recheck.isConnected) return
     const copy = current()
+    clear?.()
     if (!copy) return problem('PLAN_CHANGED')
-    providerForm(copy, null, original.context)
-  }, 'ollamaRecheck')
+    providerForm(copy, lm ? original : null, original.context)
+  }, lm ? 'lmstudioRecheck' : 'ollamaRecheck')
+  return current() ? recheck : null
+}
+
+function stoppedOllamaReview(drive, model, original, notice) {
   sheet(w.ollamaChatTitle, notice, el('p','muted',w.ollamaRecheckHint),
-    actions(button(w.close, dismiss, 'ollamaClose'), current() ? recheck : null))
+    actions(button(w.close, dismiss, 'ollamaClose'), providerRecheckButton(drive,model,original)))
 }
 
 // An interrupted turn can race a ticket rotation. Retire the session without
@@ -306,12 +328,12 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel, loadOnly
   back.focus({preventScroll:true})
 }
 
-async function providerActionRequest(op, fields, context, drive) {
+async function providerActionRequest(op, fields, context, drive, lmRecheck) {
   const bridge = window.webkit.messageHandlers.library
   const lm = op === 'lmstudioask'
   const ask = lm || op === 'ollamaask'
   const matches = lm ? lmstudioAskMatches : ask ? ollamaAskMatches : ollamaMemoryMatches
-  let interrupted = false, interrupt
+  let interrupted = false, interrupt, acknowledged = false
   const stop = button(w.ollamaStopMemory, () => {
     if (interrupted || !stop.isConnected) return
     interrupted = true
@@ -331,12 +353,18 @@ async function providerActionRequest(op, fields, context, drive) {
     // Losing the reply cannot prove whether the provider applied a change.
   } finally {
     interruptOllamaMemory = null
-    if (interrupt) await interrupt
+    if (interrupt) acknowledged = providerInterruptConfirmed(await interrupt)
     busy = false
   }
+  if (lm) {
+    busy = true
+    const cleared = await retireProviderSession(message => bridge.postMessage(message))
+    busy = false
+    return sheet(w.lmstudioAsk, el('p', 'error ollamaAskError lmstudioAskError',
+      interrupted ? w.lmstudioAskInterrupted : w.lmstudioAskFailed),
+      actions(close(), acknowledged && cleared ? lmRecheck?.() : null))
+  }
   await request('cancel', {}, null)
-  if (lm) return sheet(w.lmstudioAsk, el('p', 'error ollamaAskError lmstudioAskError',
-    interrupted ? w.lmstudioAskInterrupted : w.lmstudioAskFailed), actions(close()))
   if (ask) return sheet(w.ollamaAsk, el('p', 'error ollamaAskError',
     interrupted ? w.ollamaAskInterrupted : w.ollamaAskFailed), actions(close()))
   sheet(w.ollamaManage, el('p', 'error ollamaMemoryError',
@@ -348,7 +376,7 @@ function ollamaAskButton(model, candidate, context, inquiry, cancel) {
   return button(w.ollamaAsk, () => providerAskReview(model, candidate, context, inquiry, cancel), 'ollamaAsk')
 }
 
-function providerAskReview(model, candidate, context, inquiry, cancel, engine = 'ollama') {
+function providerAskReview(model, candidate, context, inquiry, cancel, engine = 'ollama', lmSelection) {
   const drive = active
   const lm = engine === 'lmstudio'
   if (busy || !reviewing || offline || !drive || !chatTicket(inquiry?.id) ||
@@ -521,8 +549,9 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     const fields = {id:inquiry.id, drive:drive.id, model:model.id, prompt:prompt.value,
       scope:scope(), confirmation:typed.value}
     clear()
-    const result = await providerActionRequest(lm ? 'lmstudioask' : 'ollamaask', fields, context, drive)
-    if (result) providerAskResult(model, candidate, context, result, cancel, lm)
+    const recheck = lm ? clearResult => providerRecheckButton(drive,model,lmSelection,clearResult) : null
+    const result = await providerActionRequest(lm ? 'lmstudioask' : 'ollamaask', fields, context, drive, recheck)
+    if (result) providerAskResult(model, candidate, context, result, cancel, lm, recheck)
   })
   send.classList.add('ollamaAskSend')
   function validate() {
@@ -571,7 +600,7 @@ function ollamaAskSummary(summary, lm, scope) {
     el('p', '', lm ? w.lmstudioAskFresh : w.askNarrow))
 }
 
-function providerAskResult(model, candidate, context, result, cancel, lm) {
+function providerAskResult(model, candidate, context, result, cancel, lm, recheck) {
   reviewing = !lm
   const next = result.inquiry
   const answer = el('p', 'ollamaAskText', result.kind === 'limit' ?
@@ -598,7 +627,7 @@ function providerAskResult(model, candidate, context, result, cancel, lm) {
     review(model, candidate, context, next, cancel)
   }
   dialog.addEventListener('close', clear, {once:true})
-  if (lm) return sheet(title, panel, actions(close()))
+  if (lm) return sheet(title, panel, actions(close(), recheck(clear)))
   sheet(title, panel, actions(close(),
     button(w.ollamaAskAgain, () => proceed(providerAskReview), 'ollamaAskAgain'),
     button(w.ollamaManage, () => proceed(ollamaMemoryReview), 'ollamaMemoryManage'),
@@ -819,7 +848,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
 
   async function finish() {
     busy = true
-    await interrupt
+    const acknowledged = providerInterruptConfirmed(await interrupt)
     if (vault) {
       const stopped = await retireVaultChat(message => bridge.postMessage(message), fields, idleTicket)
       if (!stopped) ending = failed
@@ -831,7 +860,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
       }
       return sheet(title, el('p', stopped ? 'vaultChatEnded' : 'error vaultChatUncertain', ending), actions(close()))
     }
-    const cleared = await retireOllamaChat(message => bridge.postMessage(message))
+    const cleared = await retireProviderSession(message => bridge.postMessage(message))
     currentChat = null
     busy = false
     if (closing && cleared) {
@@ -841,7 +870,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     const notice = cleared ? el('p', 'ollamaChatEnded', ending) :
       el('p', 'error ollamaChatUncertain', w.ollamaChatUncertain)
     const tokens = ollamaRecheckContext({...fields, context},
-      {drive:active?.id, model:model.id, cleared, stopped:stoppedByUser, offline})
+      {drive:active?.id, model:model.id, cleared, stopped:stoppedByUser, acknowledged, offline})
     if (tokens !== null) return stoppedOllamaReview(drive,model,{...fields,context:tokens},notice)
     sheet(w.ollamaChatTitle, notice, actions(button(w.close, dismiss, 'ollamaClose')))
   }

@@ -100,6 +100,17 @@ def inventory_server(engine, row, *, lm_ask=False):
             answer = self.server.answers.pop(0)
             if self.server.after_post:
                 self.server.after_post()
+            if isinstance(answer, Path):
+                # Native cancellation fixture. Only signal a stall once we
+                # have received the complete question. Never send a reply.
+                answer.touch(exist_ok=False)
+                self.connection.settimeout(15)
+                try:
+                    assert self.connection.recv(1) == b""
+                except ConnectionResetError:
+                    pass
+                self.server.disconnected.add(answer)
+                return
             message = dict(role="assistant", content=json.dumps(answer), reasoning_content="hidden-sentinel")
             self.reply(dict(model=body["model"], choices=[dict(finish_reason="stop", message=message)]))
 
@@ -107,6 +118,7 @@ def inventory_server(engine, row, *, lm_ask=False):
         server.calls = []
         server.rows = [row]
         server.answers, server.asks = [], []
+        server.disconnected = set()
         server.after_post = None
         server.during = None
         server.chat_check = False

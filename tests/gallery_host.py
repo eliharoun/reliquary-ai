@@ -75,15 +75,35 @@ def compile_host(root, env):
         """, CommandLine.arguments[6]]
     }
 ''' + start_worker)
-    if env.get("RLQ_CHAT_SMOKE") == "1":
+    if env.get("RLQ_CHAT_SMOKE") == "1" or env.get("RLQ_LOADED_SMOKE") == "1":
         interrupt = '      stop == ["op": "interrupt"], process.isRunning\n    {'
         assert host.count(interrupt) == 1
         host = host.replace(interrupt, interrupt + '\n      observedOperations.append("interrupt")')
+        # The second LM interruption loses one acknowledgement per window.
+        # Deliver the real signal and let the worker retire the request first.
+        signal = '      replyHandler(["result": true], nil)\n      return\n    }\n    guard !busy, message.frameInfo.isMainFrame'
+        assert host.count(signal) == 1
+        host = host.replace(signal, '''
+      if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-direct",
+        observedOperations.filter({ $0 == "interrupt" }).count == 2 {
+        lostLMAcknowledgement = true
+        replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+        return
+      }
+''' + signal)
         # Drop only the first idle chat's successful acknowledgement, after
         # the real worker has already consumed the cancellation and replied.
         dispatch_reply = '                if let sizingRequest, response["error"] == nil {'
         assert host.count(dispatch_reply) == 1
         host = host.replace(dispatch_reply, '''
+                if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--provider-loaded",
+                  op == "cancel", observedOperations.suffix(2).elementsEqual(["interrupt", "cancel"]),
+                  observedOperations.filter({ $0 == "interrupt" }).count == 2 {
+                  guard response.count == 1, response["result"] is NSNull else { exit(10) }
+                  lostLMAcknowledgement = true
+                  replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                  return
+                }
                 if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-chat",
                   op == "cancel", observedOperations.suffix(2).elementsEqual(["ollamachat", "cancel"]),
                   !lostChatAcknowledgement {

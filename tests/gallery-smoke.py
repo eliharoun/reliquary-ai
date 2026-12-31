@@ -433,16 +433,22 @@ tasks:
                                       lm_ask=LM_ASK_SUPPORTED) as server:
                     if LM_ASK_SUPPORTED:
                         server.answers.append({"answer": "Sample answer"})
+                        stalls = [root / f"{operation}-stall-{n}" for n in (1, 2)]
+                        server.answers.extend(stalls)
                     subprocess.run(
                         [str(root / "preview"), str(output), operation, str(selected), manifest["id"]],
                         env=inquiry_env, timeout=90, check=True,
                     )
+                    if LM_ASK_SUPPORTED:
+                        assert server.disconnected == set(stalls)
                 expected = ["/api/v1/models"] * 2
                 if LM_ASK_SUPPORTED:
                     expected += ["/api/v1/models", LM_CHAT, "/api/v1/models"]
-                    body, = server.asks
-                    turn = json.loads(body["messages"][1]["content"])
-                    assert turn == dict(request="Sample question", permitted=[], observations=[])
+                    expected += ["/api/v1/models", LM_CHAT] * 2
+                    assert len(server.asks) == 3 and not server.answers
+                    for body in server.asks:
+                        turn = json.loads(body["messages"][1]["content"])
+                        assert turn == dict(request="Sample question", permitted=[], observations=[])
                 assert server.calls == expected, server.calls
                 assert provider_snapshot() == before_inquiry
 

@@ -1618,7 +1618,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     if busy, message.frameInfo.isMainFrame, let stop = message.body as? [String: String],
       stop == ["op": "interrupt"], process.isRunning
     {
-      kill(process.processIdentifier, SIGUSR1)
+      guard kill(process.processIdentifier, SIGUSR1) == 0 else {
+        replyHandler(nil, "CHECK_INCOMPLETE")
+        return
+      }
       replyHandler(["result": true], nil)
       return
     }

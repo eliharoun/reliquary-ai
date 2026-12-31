@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Recheck LM Studio placement after Ask and verify interruption receipts · 31 December 2026
+
+D878 138 Node checks passed. Native WebKit trials passed both LM Studio picker routes with synthetic stalled requests, genuine disconnects and withheld interrupt or cancellation acknowledgements. Ollama stalled chat and fresh memory review also passed. No external provider contact or live inference in these fixtures.
+
 ## 2.3 • Require all native Linux isolation trials in qualification mode · 31 December 2026
 
 D877 14 portable namespace checks and four Landlock harness tests passed. Combined flags rejected. The documented required run still needs compatible non-root x64 and arm64 hosts and separate DNS evidence.

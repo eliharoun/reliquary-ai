@@ -2127,8 +2127,8 @@ test('private cache review binds the original, target, signer, action and destin
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, providerObservedContext, providerLoadOffer, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {askEstimatePageMatches, askPreviewMatches, canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
-  ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireOllamaChat,
-  ollamaRecheckContext} from '../desktop/ollama-chat.mjs'
+  ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireProviderSession,
+  lmstudioRecheckFields, ollamaRecheckContext, providerInterruptConfirmed} from '../desktop/ollama-chat.mjs'
 
 test('cached Ask pages bind one inquiry, provider and offset to unexpired signed estimates', () => {
   const drive = evidenceVault, model = drive.replace('1234','aaaa'), id = drive.replace('1234','bbbb')
@@ -2258,10 +2258,14 @@ test('vault shutdown requires a positive receipt and interrupt never reuses a sp
   assert.deepEqual(sent,[cancel])
 })
 
-test('Ollama shutdown sends one cancel and requires an exact null acknowledgement', async () => {
+test('provider shutdown sends one cancel and requires an exact null acknowledgement', async () => {
+  assert.equal(providerInterruptConfirmed({result:true}),true)
+  for(const reply of [null,undefined,{result:null},{result:false},{result:1},{result:'true'},
+    {error:'CHECK_INCOMPLETE'},{result:true,error:'CHECK_INCOMPLETE'},{result:true,extra:true}])
+    assert.equal(providerInterruptConfirmed(reply),false)
   async function check(reply, expected) {
     const sent = []
-    const result = await retireOllamaChat(message => {
+    const result = await retireProviderSession(message => {
       sent.push(message)
       return reply()
     })
@@ -2279,14 +2283,31 @@ test('Ollama shutdown sends one cancel and requires an exact null acknowledgemen
 test('only a confirmed Ollama stop can prefill a fresh local comparison for the same model', () => {
   const drive = '0193a000-1111-7000-8000-1111ccdd1234', model = '0193a000-1111-7000-8000-2222ccdd1234'
   const original = {drive,model,context:512,confirmation:'never',index:'4',prompt:'private'}
-  const stopped = {drive,model,cleared:true,stopped:true,offline:false}
+  const stopped = {drive,model,cleared:true,stopped:true,acknowledged:true,offline:false}
   assert.equal(ollamaRecheckContext(original,stopped),512)
-  for (const change of [{cleared:false},{cleared:null},{stopped:false},{offline:true},
+  for (const change of [{cleared:false},{cleared:null},{acknowledged:false},{acknowledged:undefined},{stopped:false},{offline:true},
     {drive:model},{model:drive},{model:undefined}])
     assert.equal(ollamaRecheckContext(original,{...stopped,...change}),null)
   for (const context of [0,'512',4294967296,1.25,null])
     assert.equal(ollamaRecheckContext({...original,context},stopped),null)
   assert.equal(ollamaRecheckContext({...original,model:drive},{...stopped,model:drive}),null)
+})
+
+test('a fresh LM Studio comparison keeps placement and verified inputs but discards question, scope and authority', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234', model = '0193a000-1111-7000-8000-2222ccdd1234'
+  const inputs = {context:512,weight_files:1,weight_bytes:100,inputs_sha256:'a'.repeat(64),template_sha256:'b'.repeat(64)}
+  const untrusted = {index:'0',prompt:'private',confirmation:'secret',folder:'/private',scope:'inventory',id:drive}
+  for (const mode of ['connected','copy']) {
+    const selection = lmstudioRecheckFields({drive,model,...untrusted},mode,{...inputs,...untrusted})
+    assert.deepEqual(selection,{drive,model,engine:'lmstudio',mode,...inputs})
+    assert.ok(sameProviderInputs(selection,{drive,model},inputs))
+    assert.ok(!sameProviderInputs(selection,{drive,model},{...inputs,inputs_sha256:'c'.repeat(64)}))
+  }
+  for (const change of [{context:0},{context:4294967296},{weight_files:2},{weight_bytes:0},
+      {inputs_sha256:undefined},{template_sha256:'malformed'}])
+    assert.equal(lmstudioRecheckFields({drive,model},'copy',{...inputs,...change}),null)
+  assert.equal(lmstudioRecheckFields({drive,model:drive},'copy',inputs),null)
+  assert.equal(lmstudioRecheckFields({drive,model},'other',inputs),null)
 })
 
 test('Ask requires scope-specific approval and a bounded single-line question', () => {

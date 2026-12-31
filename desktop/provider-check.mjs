@@ -219,7 +219,7 @@ function lmstudioReview(section, p) {
       (p.weight_match === null ? w.lmstudioNotCompared : w.lmstudioNoCandidate))))
 }
 
-function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, candidate, edit, find, fit) {
+function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm, vault_id}, candidate, edit, find, fit) {
   const {inputs, provider:p} = report
   const lm = engine === 'lmstudio'
   const status = !p ? w['drill_' + report.status] : p.weight_match === null ? w.providerEstimateOnly :
@@ -275,7 +275,8 @@ function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, 
       offer ? button(w.ollamaImport, () => planOllama(model, report, edit), 'ollamaImport') : null,
       inquiry ? button(w.providerLoaded, review, 'providerLoaded') : null,
       askLM ? button(w.lmstudioAsk, () => providerAskReview(model, candidate, inputs.context,
-        inquiry, adjust, 'lmstudio'), 'lmstudioAsk') : null,
+        inquiry, adjust, 'lmstudio', lmstudioRecheckFields({drive:vault_id,model:report.model_id},mode,inputs)),
+        'lmstudioAsk') : null,
       ...(chat ? ollamaReviewButtons(model, candidate, inputs.context, inquiry, adjust) : [])))
 }
 

@@ -1,6 +1,7 @@
 // Compiled only by gallery-smoke.py with an isolated profile and fixtures.
 var observedOperations = [String]()
 var lostChatAcknowledgement = false
+var lostLMAcknowledgement = false
 // Only these independent public pins can enable native import in the trial.
 let trialImports: [String: (digest: String, bytes: Int)] = [
   "--ollama-qwen-import": ("74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db", 491400032),
@@ -2529,6 +2530,17 @@ func smoke(_ host: Host) {
     let direct = CommandLine.arguments[2] == "--provider-direct"
     #if arch(arm64)
     let askLM = true
+    let base = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+    func observeLMStall(_ number: Int) {
+      let marker = base.appendingPathComponent(CommandLine.arguments[2] + "-stall-" + String(number))
+      if FileManager.default.fileExists(atPath: marker.path) {
+        web.evaluateJavaScript("window.syntheticLMStall=" + String(number))
+        if number == 1 { observeLMStall(2) }
+      } else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { observeLMStall(number) }
+      }
+    }
+    observeLMStall(1)
     #else
     let askLM = false
     #endif
@@ -2544,11 +2556,17 @@ func smoke(_ host: Host) {
         field.dispatchEvent(new Event('change'))
       }
       const address='127.0.0.1:1234'
-      for(const step of askLM ? ['cancel','mismatch','inventory','back','send'] : ['cancel','mismatch','inventory']){
-        setField('.providerEngine','lmstudio')
-        setField('.providerMode','copy')
+      const steps=['cancel','mismatch','inventory']
+      if(askLM)steps.push('back','send','stop','lost')
+      for(const step of steps){
+        const stall=step==='stop'?1:step==='lost'?2:0
+        const mode=(step==='send'||stall) && direct?'connected':'copy'
         const tokens=step==='mismatch'?'512':'4096'
-        setField('.providerTokens',tokens)
+        if(!stall){
+          setField('.providerEngine','lmstudio')
+          setField('.providerMode',mode)
+          setField('.providerTokens',tokens)
+        }
         if(direct)click('.providerExactFolder')
         else{
           click('.providerFolder')
@@ -2559,7 +2577,7 @@ func smoke(_ host: Host) {
         await wait(()=>one('.providerLoaded'))
         if(!one('.providerMatch'))throw Error('offered inquiry before a weight match')
         if(!!one('.lmstudioAsk')!==askLM)throw Error('wrong LM Ask availability')
-        if(step==='back' || step==='send'){
+        if(step==='back' || step==='send' || stall){
           click('.lmstudioAsk')
           await wait(()=>one('.lmstudioAskReview'))
           if(direct && ['lm-library','undefined','publisher/trial'].some(s=>one('dialog').innerText.includes(s)))
@@ -2602,11 +2620,34 @@ func smoke(_ host: Host) {
             await wait(()=>one('.askPreviewNone'))
             if(send.disabled||field.value!=='ASK '+address)throw Error('unchanged question lost confirmation')
             click('.ollamaAskSend')
-            await wait(()=>one('.lmstudioAskResult')||one('.ollamaAskError'))
-            if(!one('.lmstudioAskResult')?.innerText.includes('Sample answer')||
-              one('.ollamaAskAgain,.ollamaChat,.ollamaMemoryManage')||
-              ['hidden-sentinel','fixture-loaded-id'].some(x=>one('dialog').innerText.includes(x)))
-              throw Error('wrong LM result or retained provider authority')
+            if(stall){
+              await wait(()=>window.syntheticLMStall===stall && one('.ollamaAskStop'),180)
+              if(field.value||prompt.value||one('.lmstudioRecheck'))throw Error('pending LM question retained data')
+              click('.ollamaAskStop')
+              await wait(()=>one('.lmstudioAskError'),120)
+              if(one('.lmstudioAskResult,.ollamaAskAgain,.lmstudioAsk,.ollamaMemoryManage,.ollamaChat')||
+                 ['Sample answer','Sample question','fixture-loaded-id'].some(x=>one('dialog').textContent.includes(x)))
+                throw Error('interrupted LM question retained results or authority')
+              if(step==='lost'){
+                if(one('.lmstudioRecheck'))throw Error('unconfirmed LM stop offered a shortcut')
+                continue
+              }
+            }else{
+              await wait(()=>one('.lmstudioAskResult')||one('.ollamaAskError'))
+              if(!one('.lmstudioAskResult')?.innerText.includes('Sample answer')||
+                one('.ollamaAskAgain,.ollamaChat,.ollamaMemoryManage')||
+                ['hidden-sentinel','fixture-loaded-id'].some(x=>one('dialog').innerText.includes(x)))
+                throw Error('wrong LM result or retained provider authority')
+            }
+            const answer=one('.lmstudioAskResult')
+            click('.lmstudioRecheck')
+            await wait(()=>one('.providerSubmit'))
+            if(answer?.textContent||one('.providerEngine').value!=='lmstudio'||
+               one('.providerMode').value!==mode||one('.providerTokens').value!==tokens||
+               !one('dialog').textContent.includes(modelID)||one('.providerExactFolder').closest('.workItem').hidden||
+               one('.providerConfirmation,.providerCandidate,.providerLoaded,.lmstudioAsk,.ollamaAskPrompt')||
+               ['Sample answer','Sample question','publisher/trial','lm-library'].some(x=>one('dialog').textContent.includes(x)))
+              throw Error('new LM comparison lost settings or retained a previous selection')
           }
           if(field.value||prompt.value)throw Error('LM form data retained')
           continue
@@ -2658,8 +2699,9 @@ func smoke(_ host: Host) {
         if askLM {
           expected += compare + ["askpreview", "askpreview", "askpreview", "cancel"]
           expected += compare + ["askpreview", "lmstudioask"]
+          for _ in 1...2 { expected += compare + ["askpreview", "lmstudioask", "interrupt", "cancel"] }
         }
-        guard host.process.terminationStatus == 0, picks == (askLM ? 5 : 3),
+        guard host.process.terminationStatus == 0, picks == (askLM ? 7 : 3), lostLMAcknowledgement == askLM,
           observedOperations == expected
         else { print(observedOperations); exit(10) }
         print("LM Studio inquiry cancellation, exact address confirmation and inventory match passed")
@@ -5627,7 +5669,7 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, ["--provider-loaded", "--provider-direct"].contains(CommandLine.arguments[2]) {
-    guard picks <= 5 else { return nil }
+    guard picks <= 7 else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--provider-search" {

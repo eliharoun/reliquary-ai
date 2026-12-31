@@ -1184,6 +1184,7 @@
   "helperReviewAgain": "Review another evaluation",
   "ollamaAsk": "Ask Ollama",
   "lmstudioAsk": "Ask LM Studio",
+  "lmstudioRecheck": "Recheck LM Studio folder",
   "lmstudioAskScope": "Ask one question without chat history. Reliquary AI checks LM Studio’s loaded model list before and after each exchange, including a possible retry. It won’t save the conversation or keep the loaded instance ID.",
   "lmstudioAskPrivacy": "Continue only if you trust this service. LM Studio may log your question and any inventory details you allow. LM Link can relay them to a remote computer. A matching model listing cannot prove which files are in memory or where they run.",
   "lmstudioAsking": "Waiting for LM Studio…",
