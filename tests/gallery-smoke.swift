@@ -2643,6 +2643,7 @@ func smoke(_ host: Host) {
       host.process.arguments?.last == CommandLine.arguments[6]
     else { exit(10) }
     let recovery = ProcessInfo.processInfo.environment["RLQ_RECOVERY_TRIAL"] ?? ""
+    let expired = ProcessInfo.processInfo.environment["RLQ_EXPIRED_TRIAL"] == "1"
     check("""
       await wait(()=>one('.tile'))
       click('.cover')
@@ -2686,14 +2687,30 @@ func smoke(_ host: Host) {
       if(document.activeElement!==one('.ollamaMemoryCancel')||!one('.ollamaMemoryApply').disabled||
         one('.ollamaMemoryConfirmation').value||one('.ollamaLoad').checked||one('.ollamaUnload').checked)
         throw Error('import approval carried over into memory review')
-      click('.ollamaMemoryCancel')
+      if(expired){
+        if(!one('.ollamaMemoryReview .providerWindow')?.textContent.includes('five minutes'))
+          throw Error('missing expiry warning')
+        click('.ollamaLoad')
+        const typed=one('.ollamaMemoryConfirmation')
+        typed.value='LOAD 127.0.0.1:11434'
+        typed.dispatchEvent(new Event('input'))
+        click('.ollamaMemoryApply')
+        await wait(()=>one('.providerExpired')&&one('.ollamaRecheck'))
+        if(typed.value||one('.ollamaMemoryApply,.ollamaChat,.ollamaAsk,.ollamaLoaded'))
+          throw Error('expired decision retained')
+        click('.ollamaRecheck')
+      }else click('.ollamaMemoryCancel')
       await wait(()=>one('.providerSubmit'))
-      """, arguments: ["recovery": recovery, "storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
+      if(expired&&(one('.providerTokens').value!=='512'||one('.providerEngine').value!=='ollama'||
+        one('dialog').textContent.includes(tag)||one('dialog').textContent.includes(storePath)))
+        throw Error('wrong comparison after expiry')
+      """, arguments: ["expired": expired, "recovery": recovery, "storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         guard host.process.terminationStatus == 0, picks == (recovery.isEmpty ? 1 : 3),
           observedOperations == ["list", "providercheck", "ollamafolder", "ollamaimport", "approve"] +
-            (recovery.isEmpty ? ["providercheck", "cancel"] : ["ollamarecover"])
+            (expired ? ["providercheck", "ollamamemory", "cancel"] :
+              recovery.isEmpty ? ["providercheck", "cancel"] : ["ollamarecover"])
         else { print(observedOperations); exit(10) }
         print(recovery.isEmpty ? "Synthetic Ollama receipt and separate memory consent passed" : "Interrupted tag check and picker cancellation passed")
         exit(0)

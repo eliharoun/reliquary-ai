@@ -157,6 +157,8 @@ After [comparing the local weights](#compare-a-provider-weight-without-importing
 
 If the option is missing, check that offline mode is off, the weights match and the selected library entry meets the requirements above. The choice expires after five minutes or when you cancel, change the selection or try to use it. Repeat the comparison to try again.
 
+If the review expires, choose **Recheck Ollama copy** or **Recheck LM Studio folder**. Check the context and select the folder again. You’ll need to enter any question and confirmation again. If you requested a load or unload, check the running app’s inventory before deciding whether to repeat it.
+
 If LM Studio reports one matching model with a different context size, choose **Adjust to reported size**. The new comparison uses the reported token count. Choose the local copy again and review it. Adjusting the form sends no request and carries over no permission. Asking a question still requires separate confirmation.
 
 If Ollama 0.35.1 on Apple silicon reports the right import with a different context size, choose **Adjust to reported size**. For example, you might have selected 512 tokens while Ollama is using 4,096. This opens a new comparison with 4,096 filled in. Select the local copy again and review the result before choosing **Manage Ollama memory** to unload it. Adjusting the form makes no request to Ollama.

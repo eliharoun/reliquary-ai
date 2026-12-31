@@ -77,6 +77,12 @@ export function providerInterruptConfirmed(reply) {
   return reply?.result === true && Object.keys(reply).length === 1 && Object.hasOwn(reply,'result')
 }
 
+// A successful result containing error-like text cannot stand in for a worker error.
+const expiredInquiry = Symbol()
+function providerReviewExpired(reply) {
+  return reply?.error === 'PLAN_EXPIRED' && Object.keys(reply).length === 1 && Object.hasOwn(reply,'error')
+}
+
 // A Stop acknowledgement means the host signalled the worker. It says
 // nothing about what the service already received or applied. Retire the
 // selection once before allowing even a new, local-only comparison.
@@ -85,6 +91,7 @@ export async function providerActionRecovery(post, reply, interrupted, interrupt
     return 'workerStopped'
   const cleanup = await providerCleanup(post)
   if (cleanup !== 'cleared') return cleanup
+  if (interrupted === false && providerReviewExpired(reply)) return 'expired'
   if (interrupted && !providerInterruptConfirmed(interruptReply)) return 'uncertain'
   if (interrupted === true && reply && Object.keys(reply).length === 1 &&
       typeof reply.error === 'string' && /^[A-Z][A-Z0-9_]*$/.test(reply.error)) return 'interrupted'
@@ -134,6 +141,23 @@ function providerRecheckButton(drive, model, original, clear) {
 function stoppedOllamaReview(drive, model, original, notice) {
   sheet(w.ollamaChatTitle, notice, el('p','muted',w.ollamaRecheckHint),
     actions(button(w.close, dismiss, 'ollamaClose'), providerRecheckButton(drive,model,original)))
+}
+
+function expiredProviderSheet(recheck, memory = false) {
+  sheet(w.PLAN_EXPIRED, el('p','providerExpired',w.providerExpired),
+    memory ? warning(w.ollamaCheckState) : null, actions(close(), recheck))
+}
+
+async function retireExpiredInquiry(drive, model, selection) {
+  reviewing = false
+  busy = true
+  const bridge = window.webkit.messageHandlers.library
+  const state = await providerCleanup(message => bridge.postMessage(message))
+  busy = false
+  if (state !== 'cleared') return sheet(w.failed,
+    state === 'workerStopped' ? el('p','error workerStopped',w.WORKER_STOPPED) : warning(w.providerStopUncertain),
+    actions(close()))
+  expiredProviderSheet(providerRecheckButton(drive, model, selection))
 }
 
 // An interrupted turn can race a ticket rotation. Retire the session without
@@ -356,6 +380,7 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel, loadOnly
   const selected = () => load.radio.checked ? 'load' : unload?.radio.checked ? 'unload' : null
   typed.oninput = () => { apply.disabled = typed.value !== ollamaMemoryPhrase(selected()) }
   sheet(w.ollamaManage, el('div', 'ollamaMemoryReview', details(),
+    el('p', 'muted providerWindow', w.providerWindow),
     el('p', '', w.ollamaMemoryScope), load.label, unload?.label ?? null, warning(w.ollamaMemoryDisclosure),
     el('label', '', instruction, typed)), actions(back, apply))
   back.focus({preventScroll:true})
@@ -393,14 +418,15 @@ async function providerActionRequest(op, fields, context, drive, model, lmRechec
     busy = false
   }
   const stopped = recovery === 'interrupted'
+  const retry = (stopped || recovery === 'expired') && active === drive && !offline ?
+    (lm ? lmRecheck?.() : providerRecheckButton(drive,model,{drive:fields.drive,model:fields.model,context})) : null
+  if (recovery === 'expired') return expiredProviderSheet(retry, !ask)
   const message = lm ? (stopped ? w.lmstudioAskInterrupted : w.lmstudioAskFailed) :
     ask ? (stopped ? w.ollamaAskInterrupted : w.ollamaAskFailed) :
     (stopped ? w.ollamaMemoryInterrupted : w.ollamaMemoryFailed)
   const notice = el('p', 'error ' + (lm ? 'ollamaAskError lmstudioAskError' :
     ask ? 'ollamaAskError' : 'ollamaMemoryError'), message)
   notice.role = 'alert'
-  const retry = stopped && active === drive && !offline ?
-    (lm ? lmRecheck?.() : providerRecheckButton(drive,model,{drive:fields.drive,model:fields.model,context})) : null
   sheet(lm ? w.lmstudioAsk : ask ? w.ollamaAsk : w.ollamaManage, notice,
     ask ? null : warning(w.ollamaCheckState),
     recovery === 'workerStopped' ? el('p', 'workerStopped', w.WORKER_STOPPED) :
@@ -495,8 +521,10 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     for (const field of estimates.querySelectorAll('button,input')) field.disabled = waiting
     validate()
   }
-  async function invalidate() {
+  async function invalidate(data) {
     clear()
+    if (data === expiredInquiry) return retireExpiredInquiry(drive, model,
+      lm ? lmSelection : {drive:binding.drive,model:binding.model,context})
     reviewing = false
     if (await request('cancel', {}, null) === undefined) return
     problem('CHECK_INCOMPLETE')
@@ -515,7 +543,7 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     wait(false)
     if (!estimates.isConnected || !dialog.open || !reviewing) return clear()
     if (!current() || submitted !== revision || selected()?.value !== 'estimate' ||
-        !askEstimatePageMatches(data,fields)) return invalidate()
+        !askEstimatePageMatches(data,fields)) return invalidate(data)
     estimateStatus.textContent = ''
     if (!data.estimates.length) estimates.append(el('p','askEstimateEmpty',w.askEstimateEmpty))
     for (const row of data.estimates) {
@@ -567,7 +595,7 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     const data = await request('askpreview', fields, null)
     wait(false)
     if (!preview.isConnected || !dialog.open || !reviewing) return clear()
-    if (!current() || !askPreviewMatches(data, fields)) return invalidate()
+    if (!current() || !askPreviewMatches(data, fields)) return invalidate(data)
     if (submitted !== revision || fields.prompt !== prompt.value || fields.scope !== scope()) return invalidate()
     previewResult.replaceChildren(el('section', 'workItem askPreviewResult',
       el('h3', '', w.askPreviewFirst),
@@ -621,6 +649,7 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     lm ? fact(w.source, candidate.folder || w.providerSelectedFolder) : fact(w.ollamaFolder, candidate.folder),
     lm ? null : fact(w.item, candidate.item),
     fact(w.providerAddress, inquiry.address), fact(w.fitContext, context),
+    el('p', 'muted providerWindow', w.providerWindow),
     el('p', '', lm ? w.lmstudioAskScope : w.ollamaAskScope), el('label', '', w.ollamaAskPrompt, prompt), error,
     permissions, hint, estimates, estimateStatus, actions(preview), el('p', 'muted', w.askPreviewLocal), previewResult,
     warning(lm ? w.lmstudioAskPrivacy : w.ollamaAskPrivacy), el('label', '', instruction, typed)), actions(back, send))
@@ -689,6 +718,7 @@ function ollamaChatReview(model, candidate, context, inquiry, cancel) {
   sheet(w.ollamaChatTitle, el('div', 'ollamaChatReview', modelInfo(model),
     fact(w.ollamaFolder, candidate.folder), fact(w.item, candidate.item),
     fact(w.providerAddress, inquiry.address), fact(w.fitContext, context),
+    el('p', 'muted providerWindow', w.providerWindow),
     el('p', '', w.ollamaChatScope), warning(w.ollamaChatDisclosure), el('p', '', w.ollamaChatPrivacy),
     el('label', '', w.ollamaChatConfirm, field)), actions(back, start))
   back.focus({preventScroll:true})
@@ -812,6 +842,11 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     }
     pending = false
     if (ending) return finish()
+    if (!vault && !next && !stale() && providerReviewExpired(reply)) {
+      clearChat(w.PLAN_EXPIRED)
+      currentChat = null
+      return retireExpiredInquiry(drive, model, {...fields, context})
+    }
     if (vault && !next && !stale() && reply?.result === false && Object.keys(reply).length === 1) {
       clearChat(w.cancel)
       currentChat = null

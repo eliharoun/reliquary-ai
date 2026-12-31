@@ -1061,6 +1061,8 @@
   "providerRecheckContext": "Use the reported size to compare the local files again. Reliquary AI sent no chat messages and made no request to load or unload a model.",
   "providerUseObserved": "Adjust to reported size",
   "providerFollowup": "You can review another action for this Ollama model. Each action needs its own confirmation.",
+  "providerWindow": "This review lasts up to five minutes. Checking the running app’s inventory does not extend it.",
+  "providerExpired": "The review expired. Compare the local files again before approving another request. Reliquary AI won’t repeat the previous request.",
   "providerNoChat": "Reliquary AI sent no chat and saved no conversation.",
   "providerInventoryFailed": "Couldn’t confirm matching metadata from the running app. Check the app and its local service settings, then compare the model again.",
   "providerLimit": "No files were imported or linked. Neither app was started. Loading and chat compatibility remain untested.",

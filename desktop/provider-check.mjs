@@ -296,6 +296,7 @@ function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm, v
     section.append(el('p', 'muted', w.providerQuickScope), lookup)
   }
   sheet(w.providerCheck, section, warning(w.providerLimit), lm ? null : raw(w.technical, report),
+    inquiry ? el('p', 'muted providerWindow', w.providerWindow) : null,
     offer ? el('p', 'muted', w.ollamaChooseHint) : null,
     actions(close(), button(w.adjust, adjust, 'providerAdjust'),
       offer ? button(w.ollamaImport, () => planOllama(model, report, edit), 'ollamaImport') : null,
@@ -518,6 +519,8 @@ function providerInquiry(model, engine, mode, inputs, {id, address}, cancel, edi
         actions(close(), button(w.adjust, edit, 'providerAdjust')))
     })
     if (rejected || reply === undefined) return
+    if (reply === expiredInquiry) return retireExpiredInquiry(drive, model, engine === 'lmstudio' ?
+      lmstudioRecheckFields(fields,mode,inputs) : {drive:fields.drive, model:fields.model, context})
     const offer = providerLoadOffer(reply, {...fields, context})
     if (!offline && active === drive && offer) {
       reviewing = true
@@ -565,6 +568,7 @@ function providerInquiry(model, engine, mode, inputs, {id, address}, cancel, edi
   submit.disabled = true
   field.oninput = () => { submit.disabled = field.value !== address }
   sheet(w.providerInquiry, el('div', 'providerInquiry', details(),
+    el('p', 'muted providerWindow', w.providerWindow),
     fact(w.providerRequest, 'GET ' + endpoint), el('p', '', w.providerDisclosure),
     warning(w.providerAdvisory), el('label', '', w.providerTypeAddress, field)), actions(back, submit))
   back.focus({preventScroll:true})

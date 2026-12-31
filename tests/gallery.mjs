@@ -2438,6 +2438,14 @@ test('Ask and memory failure cleanup never replays a prompt, consent or provider
   await check('workerStopped',cancelled,true,ok,lost)
   await check('interrupted',cancelled,true,ok,cleared)
   await check('failed',cancelled,false,undefined,cleared)
+  const expired = {error:'PLAN_EXPIRED'}
+  await check('expired',expired,false,undefined,cleared)
+  await check('workerStopped',expired,false,undefined,lost)
+  await check('uncertain',expired,false,undefined,{result:true})
+  await check('uncertain',expired,true,null,cleared)
+  await check('interrupted',expired,true,ok,cleared)
+  for (const bad of [{...expired,result:null},{...expired,inquiry:{}},{error:'PLAN_EXPIRED '},
+    {error:'PLAN_CHANGED'},{result:expired}]) await check('failed',bad,false,undefined,cleared)
   // A late success or malformed response cannot become a renewed grant.
   for (const reply of [null,undefined,{result:{inquiry:'private'}},{error:'CANCELLED',result:{}},
     {error:'private question'}]) await check('failed',reply,true,ok,cleared)

@@ -277,6 +277,20 @@ tasks:
                      manifest["id"], sys.executable, str(transcript)],
                     env=review_env, timeout=90, check=True,
                 )
+                # Expiry while reviewing memory must retire the selection once.
+                # The transcript rejects any implicit rediscovery or service retry.
+                expired = [(op, dict(result=result)) for op, result in replay[:-1]]
+                expired.extend([
+                    (dict(op="ollamamemory", **binding, id=estimate_copy["inquiry"]["id"],
+                          action="load", confirmation="LOAD " + address), dict(error="PLAN_EXPIRED")),
+                    (dict(op="cancel"), dict(result=None)),
+                ])
+                transcript.write_text(json.dumps(expired))
+                subprocess.run(
+                    [str(root / "preview"), str(output), "--ollama-receipt", str(store),
+                     manifest["id"], sys.executable, str(transcript)],
+                    env=dict(review_env, RLQ_EXPIRED_TRIAL="1"), timeout=90, check=True,
+                )
                 for outcome in ("match", "unknown"):
                     fields = dict(**binding, attempt=plan["plan_id"])
                     responses = [(op, dict(result=result)) for op, result in replay[:4]]

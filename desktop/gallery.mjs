@@ -184,6 +184,8 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (['providerloaded','askpreview','askestimates'].includes(op) && providerReviewExpired(reply))
+        return expiredInquiry
       if (op === 'rememberhub') return { error: reply.error }
       if (op === 'transferusage' || op === 'approvalestimate' ||
           ((op === 'askestimates' || op === 'ollamarecover') && reply.error !== 'WORKER_STOPPED')) return null

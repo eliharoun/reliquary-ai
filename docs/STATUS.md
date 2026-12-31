@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Explain expired provider reviews and require a fresh comparison · 31 December 2026
+
+D910 Native Mac provider tests passed including a synthetic expiry during memory approval, clearing typed consent and requiring fresh selection. All 146 Node tests passed. Combined D907 through D910 offline workspace exited 0 with 831 passed, 75 ignored. Formatting, policy, English, Clippy, schema comparison, diff and dependency checks passed. Live LM Studio remains pending.
+
 ## 2.5 • Require watcher cleanup when Linux refuses namespace mapping · 31 December 2026
 
 D909 Fourteen isolation and four Landlock harness tests passed. Linux x64 and arm64 test cross-Clippy passed. Native refusal awaits CI. Successful namespace isolation remains pending.
