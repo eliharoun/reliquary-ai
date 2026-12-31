@@ -341,7 +341,7 @@ rlq-recover verify /drive-a/sealed-model --test-recovery \
   --from /drive-b/sealed-model
 ```
 
-A successful test means every data block matched the index. Zero blocks rebuilt using parity can mean another copy supplied the missing data directly. A shortage means you need additional intact blocks. Keep all copies until you have restored and verified the complete files.
+A successful test means every data block matched the index and the data assembled in memory matched each signed file length and SHA-256 digest. The test can reread part of a damaged repair window to check file contents in order. Zero blocks rebuilt using parity can mean another copy supplied the missing data directly. A shortage means you need additional intact blocks. Keep all copies until you have restored and verified the complete files.
 
 A damaged original still returns exit 6. With `--json`, read `recovery_test` in `error.inspection` for a damaged original or in `data` for an intact one. Check `blocks_verified` before using `reconstructed_blocks`. A missing result means verification was inconclusive.
 

@@ -116,14 +116,9 @@ impl Proof {
             .ok_or(BAD)?;
         let tree = Tree::open(dir)?;
         let copies = Self::donor_trees(donors, true)?;
-        // The authenticated index covers every padded data block, including
-        // recovered bytes. Discard them without making a file-level SHA claim.
-        let result = self.reference.rescue(
-            &tree,
-            &copies.iter().collect::<Vec<_>>(),
-            reader,
-            |_| Ok(()),
-        )?;
+        let result =
+            self.reference
+                .verify_rescue(&tree, &copies.iter().collect::<Vec<_>>(), reader)?;
         tree.stable()?;
         for copy in copies {
             copy.stable()?;

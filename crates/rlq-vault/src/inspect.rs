@@ -769,7 +769,7 @@ impl Reference {
         reader: impl Read + Seek,
     ) -> Result<Vec<WindowDeficit>> {
         let mut shortages = Vec::new();
-        self.traverse(source, donors, reader, Some(&mut shortages), |_| Ok(()))?;
+        self.traverse::<false, _, _>(source, donors, reader, Some(&mut shortages), |_| Ok(()))?;
         Ok(shortages)
     }
 
@@ -783,10 +783,52 @@ impl Reference {
         reader: R,
         stage: impl FnMut(Replacement<'_>) -> Result<()>,
     ) -> Result<Rescue> {
-        self.traverse(source, donors, reader, None, stage)
+        self.traverse::<false, _, _>(source, donors, reader, None, stage)
     }
 
-    fn traverse<R: Read + Seek, S: Snapshot>(
+    /// Stream authenticated, unpadded output in manifest order. Keep only
+    /// the running digest across windows. Empty files have no index rows.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn verify_rescue<R: Read + Seek, S: Snapshot>(
+        &self,
+        source: &S,
+        donors: &[&S],
+        reader: R,
+    ) -> Result<Rescue> {
+        let empty = Hash::from(Sha256::digest([]));
+        if self.files.iter().any(|f| f.length == 0 && f.hash != empty) {
+            return Err(Error::Conflict);
+        }
+        let mut files = self.files.iter().filter(|f| f.length != 0);
+        let mut current = files.next();
+        let mut offset = 0u64;
+        let mut sha = Sha256::new();
+        let report = self.traverse::<true, _, _>(source, donors, reader, None, |part| {
+            let file = current.ok_or(Error::Conflict)?;
+            if part.path != file.path || part.offset != offset {
+                return Err(Error::Conflict);
+            }
+            offset = offset
+                .checked_add(part.bytes.len() as u64)
+                .filter(|&n| n <= file.length)
+                .ok_or(Error::Conflict)?;
+            sha.update(part.bytes);
+            if offset == file.length {
+                if Hash::from(sha.finalize_reset()) != file.hash {
+                    return Err(Error::Conflict);
+                }
+                current = files.next();
+                offset = 0;
+            }
+            Ok(())
+        })?;
+        if current.is_some() {
+            return Err(Error::Conflict);
+        }
+        Ok(report)
+    }
+
+    fn traverse<const ORDERED: bool, R: Read + Seek, S: Snapshot>(
         &self,
         source: &S,
         donors: &[&S],
@@ -817,6 +859,7 @@ impl Reference {
             let mut good = 0usize;
             let mut buf = [0; BLOCK];
             let mut parity_bytes = 0;
+            let mut prefix = 0;
             for (id, hash) in window.iter() {
                 let (path, offset, n) = match id {
                     Shard::Data(_) => {
@@ -843,12 +886,15 @@ impl Reference {
                 }
                 if present && blake3::hash(&buf).as_bytes() == hash {
                     good += 1;
-                    if let Shard::Data(_) = id {
+                    if let Shard::Data(i) = id
+                        && (!ORDERED || i == prefix)
+                    {
                         stage(Replacement {
                             path,
                             offset,
                             bytes: buf.get(..n).ok_or(Error::Conflict)?,
                         })?;
+                        prefix += 1;
                     }
                 } else {
                     missing.push((id, path, offset, n, *hash));
@@ -897,11 +943,13 @@ impl Reference {
                     match id {
                         Shard::Data(i) => {
                             missing_data -= 1;
-                            stage(Replacement {
-                                path,
-                                offset,
-                                bytes: buf.get(..n).ok_or(Error::Conflict)?,
-                            })?;
+                            if !ORDERED {
+                                stage(Replacement {
+                                    path,
+                                    offset,
+                                    bytes: buf.get(..n).ok_or(Error::Conflict)?,
+                                })?;
+                            }
                             replacements.insert(i, block);
                         }
                         Shard::Recovery(i) => {
@@ -972,14 +1020,67 @@ impl Reference {
                     }
                     Ok(true)
                 })?;
+                if ORDERED && recovered.len() != missing_data {
+                    return Err(Error::Conflict);
+                }
                 for (i, bytes) in recovered {
+                    if ORDERED {
+                        if i < prefix || replacements.insert(i, DonorBlock::Cached(bytes)).is_some()
+                        {
+                            return Err(Error::Conflict);
+                        }
+                    } else {
+                        let (path, offset, n) = *rows.get(i).ok_or(Error::Conflict)?;
+                        stage(Replacement {
+                            path,
+                            offset,
+                            bytes: bytes.get(..n).ok_or(Error::Conflict)?,
+                        })?;
+                    }
+                    result.reconstructed += 1;
+                }
+            }
+            if ORDERED && prefix < rows.len() {
+                // Everything before the first gap has already been hashed.
+                // Reuse the decoder's output and bounded donor cache. Re-read
+                // other blocks rather than buffering an entire 256 MiB window.
+                for (id, hash) in window.iter().skip(prefix) {
+                    let Shard::Data(i) = id else { break };
                     let (path, offset, n) = *rows.get(i).ok_or(Error::Conflict)?;
+                    let padded = match replacements.get(&i) {
+                        Some(DonorBlock::Cached(bytes)) => bytes.as_slice(),
+                        block => {
+                            let (file, count) = match block {
+                                Some(DonorBlock::Reread(donor, _)) => {
+                                    (*donor, &mut result.donor_bytes)
+                                }
+                                _ => (source, &mut result.source_bytes),
+                            };
+                            buf.fill(0);
+                            file.read_exact(
+                                path,
+                                offset,
+                                buf.get_mut(..n).ok_or(Error::Conflict)?,
+                            )?;
+                            *count = count.checked_add(n as u64).ok_or(Error::Conflict)?;
+                            buf.as_slice()
+                        }
+                    };
+                    if padded.len() != BLOCK
+                        || padded
+                            .get(n..)
+                            .ok_or(Error::Conflict)?
+                            .iter()
+                            .any(|&b| b != 0)
+                        || blake3::hash(padded).as_bytes() != hash
+                    {
+                        return Err(Error::Conflict);
+                    }
                     stage(Replacement {
                         path,
                         offset,
-                        bytes: bytes.get(..n).ok_or(Error::Conflict)?,
+                        bytes: padded.get(..n).ok_or(Error::Conflict)?,
                     })?;
-                    result.reconstructed += 1;
                 }
             }
             parity_base += parity_bytes;

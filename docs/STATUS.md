@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Verify signed whole-file digests during portable recovery tests · 31 December 2026
+
+D912 The old binary accepted an inconsistent signed file hash. The standalone verification regression and four focused Rust checks now pass, including changed donor bytes, damaged copies and invalid reconstructed padding. macOS and Windows x64 cross-Clippy passed. Native Windows, physical durability and peak memory measurements remain pending.
+
 ## 4.6 • Verify paired helper instructions and preserve reply fields for review · 31 December 2026
 
 D911 Two disposable Qwen3.5 2B CPU trials passed download, weight hash, offline lookup, import and clean unload with unchanged files and zero reported VRAM. Initial instruction hashes fd08d5c986bd5881d4329b69c7e2519461ecf128e1833c86d7bacbd6201576a0 and faf02e425d865c3fc3c7ad8f1a04ed0fb88ef9b985e0b3c78857934a0d745cf8 each yielded 24 answer fields in 24 exchanges, zero of twelve pairs correct. No semantic verdict or qualification. Restored original instructions and rebuilt both clients. Four paired, forty rehearsal and two focused Rust tests passed. Locked offline workspace exited 0 with 831 passed and 75 ignored. Format, policy, language, Clippy including HTTPS tests, schemas and cargo deny passed. CI on ce03a5d8 passed Windows restart_sealed_restore and Linux namespace refusal on both Ubuntu 26.04 architectures. Positive namespace trials skipped across all four Linux hosts.

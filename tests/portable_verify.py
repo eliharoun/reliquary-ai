@@ -4,6 +4,7 @@ The CLI imported 65,537 zero bytes as sample/files/payload and exported
 recovery evidence with the index. Only public records were retained.
 """
 import argparse
+from base64 import b64decode
 from hashlib import sha256
 import json
 import os
@@ -480,6 +481,38 @@ def windows_full_checks(root, build, env, snapshot, status, fault):
             assert row["damaged_blocks"] == 1 and row["repair_blocks_damaged"] == 2
 
 
+def conflicting_file_digest(root, run):
+    # Detached signature from a disposable test signer. Keep the real block
+    # index and parity, but sign a contradictory SHA-256 for the final file.
+    model, proof = sample(root)
+    key = "M8mciKdLnFsQXyf39LowujbTAhgoBvINuoZjfpcicyQ="
+    signature = (b"expaQdihD2mxHzd212S8aKR5FNCm5isUbw0laxTzukPy"
+                 b"l/ZeD9tV4Ess27ds02ic+cGgKRUuy7pDCPt9ldplAg==")
+    record = json.loads((proof / "model.json").read_bytes())
+    sums = b"0" * 64 + b"  files/payload\n"
+    record["files"][0]["sha256"] = "0" * 64
+    record["content_id"] = sha256(sums).hexdigest()
+    raw = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+    for folder in (proof, model):
+        (folder / "model.json").write_bytes(raw)
+        (folder / "model.json.sig").write_bytes(signature)
+        (folder / "SHA256SUMS").write_bytes(sums)
+    (model / "repair/model.json.copy").write_bytes(raw)
+    (model / "repair/model.json.sig.copy").write_bytes(signature)
+    (model / "files/payload").write_bytes(bytes(65536))
+    identity = json.loads((proof / "identity.json").read_bytes())
+    identity["public_key"] = "ed25519:" + key
+    identity["pin"].update(record=sha256(raw).hexdigest(), content=record["content_id"],
+                           fingerprint=sha256(b64decode(key)).hexdigest())
+    evidence = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+    (proof / "identity.json").write_bytes(evidence)
+    args = ["verify", model, "--evidence", proof, "--identity-sha256", sha256(evidence).hexdigest()]
+    scan = run(*args, code=6)["inspection"]
+    assert not scan["altered"] and scan["damaged_blocks"] == 1 and scan["deficit"] == 0
+    trial = run(*args, "--test-recovery", code=6)
+    assert trial["code"] == "DAMAGED" and "inspection" not in trial
+
+
 def donor_checks(root, run):
     model, proof = sample(root)
     left = shutil.copytree(model, root / "private_left")
@@ -945,6 +978,7 @@ def exercise(root, build):
     (proof / "model.json.sig").write_bytes(b"broken")
     assert "inspection" not in run("verify", *args, code=6)
     run("estimate", proof, "--identity-sha256", IDENTITY, "--allocation-unit", "4096", code=6)
+    conflicting_file_digest(root / "conflict", run)
     donor_checks(root / "donors", run)
     print("Standalone v1 identity, link refusal, external index and read-only donor checks passed")
 

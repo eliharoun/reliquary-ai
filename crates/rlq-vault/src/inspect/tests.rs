@@ -538,6 +538,56 @@ fn f11_v02_missing_and_flipped() -> Result<()> {
         .get_mut("files/d.bin")
         .and_then(|v| v.first_mut())
         .ok_or(Error::Conflict)? ^= 1;
+    let tested = reference.verify_rescue(&repaired, &[], Cursor::new(&index))?;
+    assert_eq!(tested.reconstructed, 2);
+    // A valid signature and consistent index do not prove that the original
+    // file hashes in the signed manifest agree with those block hashes.
+    for (path, bad_padding) in [
+        ("files/a.bin", false),
+        ("files/b.json", false),
+        ("files/c.empty", false),
+        ("files/d.bin", false),
+        ("files/b.json", true),
+    ] {
+        let mut inconsistent = data.clone();
+        let item = inconsistent
+            .get_mut("files")
+            .and_then(|v| v.as_array_mut())
+            .and_then(|items| {
+                items
+                    .iter_mut()
+                    .find(|item| item.get("path").and_then(|p| p.as_str()) == Some(path))
+            })
+            .ok_or(Error::Conflict)?;
+        let original = files.0.get(path).ok_or(Error::Conflict)?;
+        let signed_hash = if bad_padding {
+            // The signed one-byte prefix is correct, but the same index and
+            // parity reconstruct 16 non-padding bytes after the signed end.
+            assert!(original.iter().skip(1).any(|&b| b != 0));
+            *item.get_mut("size").ok_or(Error::Conflict)? = 1.into();
+            digest(original.first_chunk::<1>().ok_or(Error::Conflict)?)
+        } else {
+            "0".repeat(64)
+        };
+        let other_sums = sums.replace(&digest(original), &signed_hash);
+        *item.get_mut("sha256").ok_or(Error::Conflict)? = signed_hash.into();
+        if bad_padding {
+            *inconsistent.get_mut("total_bytes").ok_or(Error::Conflict)? = (total - 16).into();
+        }
+        *inconsistent.get_mut("content_id").ok_or(Error::Conflict)? =
+            digest(other_sums.as_bytes()).into();
+        let bytes = inconsistent.to_string();
+        let sig = key.sign(bytes.as_bytes())?;
+        let pin = records::authenticate(id, &records::public(&public)?, bytes.as_bytes(), &sig)?;
+        let other = Reference::new(id, &public, bytes.as_bytes(), &sig, Some(&pin))?;
+        assert_eq!(
+            other
+                .verify_rescue(&repaired, &[], Cursor::new(&index))
+                .err(),
+            Some(Error::Conflict),
+            "{path}, bad_padding = {bad_padding}"
+        );
+    }
     let mut output = repaired.0.clone();
     let report = reference.reconstruct(&repaired, sums.as_bytes(), Cursor::new(&index), |r| {
         let v = output.entry(r.path.to_owned()).or_default();
@@ -594,6 +644,15 @@ fn f11_f13_two_damaged_copies() -> Result<()> {
     assert_eq!(report.donor_bytes, 196608);
     assert_eq!(report.source_bytes, src.reads.get());
     assert_eq!(report.reconstructed, 205);
+    donor.reads.set(0);
+    src.reads.set(0);
+    let verified = src
+        .reference
+        .verify_rescue(&src, &[&donor], Cursor::new(&src.index))?;
+    assert_eq!(verified.reconstructed, 205);
+    assert_eq!(verified.donor_bytes, 196608);
+    assert_eq!(verified.donor_bytes, donor.reads.get());
+    assert_eq!(verified.source_bytes, src.reads.get());
     donor.bad = (114..322).collect();
     assert_eq!(
         src.reference
@@ -689,6 +748,22 @@ fn rescue_beyond_donor_cache() -> Result<()> {
     assert_eq!(report.reconstructed, 0);
     assert_eq!(report.donor_bytes, 18 << 20);
     assert_eq!(donor.reads.get(), report.donor_bytes);
+    donor.reads.set(0);
+    let tested = src
+        .reference
+        .verify_rescue(&src, &[&donor], Cursor::new(&src.index))?;
+    assert_eq!(tested.reconstructed, 0);
+    assert_eq!(tested.donor_bytes, 20 << 20);
+    assert_eq!(tested.donor_bytes, donor.reads.get());
+    // Only the 2 MiB beyond the bounded donor cache needs to be re-read.
+    donor.reads.set(0);
+    donor.change_after = Some(18 << 20);
+    assert_eq!(
+        src.reference
+            .verify_rescue(&src, &[&donor], Cursor::new(&src.index))
+            .err(),
+        Some(Error::Conflict)
+    );
     Ok(())
 }
 
