@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Reject competing response fields in streamed Ollama chat · 31 December 2026
+
+D918 The prior stream parser failed the new regression. Six focused HTTPS tests passed after the fix. Live Qwen 2.5 chat passed in the gallery.
+
 ## 2.5 • Recheck Mac resolver availability after the restricted probe · 31 December 2026
 
 D917 All 32 native socket policy tests passed outside the enclosing sandbox including the resolver fixture and supervised gateway. The fixture covers replacement, disappearance, stopped service and symlink refusal. No bundled runtime authorization.

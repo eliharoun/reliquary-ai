@@ -13,9 +13,10 @@ fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
         || msg.get("role").and_then(Value::as_str) != Some("assistant")
         // Only Ollama's top-level done and done_reason may signal
         // completion. Never translate contradictory frames into a stop.
+        || msg.get("message").is_some()
         || msg.get("done").is_some()
         || msg.get("done_reason").is_some()
-        || ["error", "finish_reason", "stop_reason", "tool_calls", "function_call", "refusal", "images"]
+        || ["choices", "delta", "response", "text", "error", "finish_reason", "stop_reason", "tool_calls", "function_call", "refusal", "images"]
             .iter()
             .any(|k| msg.get(k).is_some() || row.get(k).is_some())
     {
@@ -299,7 +300,15 @@ mod tests {
                 Err(Fault::Invalid)
             ));
         };
-        for field in ["finish_reason", "stop_reason", "error"] {
+        for field in [
+            "finish_reason",
+            "stop_reason",
+            "error",
+            "choices",
+            "response",
+            "delta",
+            "text",
+        ] {
             for target in ["", "/message"] {
                 let mut last = stop.clone();
                 last.pointer_mut(target)

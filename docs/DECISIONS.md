@@ -929,3 +929,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D915 2026-12-31 | 1.12 | Let the user select a vault with independent evidence. Derive the model only from the verified export. Keep native path selection separate from sealed folder restoration and permit up to 32 mixed backups for read-only coverage and in-memory testing. |
 | D916 2026-12-31 | 2.1 | Run the shared blind comparison and mixed eligibility checks on both Linux architectures before the Mac quantizer cases. Verify that the drill leaves the fixture unchanged. |
 | D917 2026-12-31 | 2.5 | Require successful nonblocking connects before and after the worker. Check socket type, link count, device, inode and change time across both contacts. Send no resolver query. Keep DNS isolation untested. |
+| D918 2026-12-31 | 2.7 | Refuse competing choices, deltas, text, response and nested message fields before releasing any buffered assistant text. |
