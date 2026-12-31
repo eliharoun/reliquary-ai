@@ -309,6 +309,9 @@ help-windows = Reliquary AI · Windows (experimental, read-only)
 metadata-only = Signed records only. File integrity and backups are unchecked.
 kit-windows = Reliquary AI offline recovery (experimental Windows verification)
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]
+    rlq-recover verify MODEL_ID --vault DRIVE --evidence EVIDENCE_FOLDER
+        --identity-sha256 HASH
+    Use the full model ID from rlq list and evidence outside the vault.
     Without evidence, check a folder under models/SLUG/ in its original vault.
     A match returns exit 4. Confirm the signer using independent evidence.
     Use absolute local paths and independently protected recovery records.
@@ -320,6 +323,9 @@ kit-windows = Reliquary AI offline recovery (experimental Windows verification)
     Windows restore is unavailable. Use a supported Unix host for restoration.
 kit = Reliquary AI offline recovery
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]
+    rlq-recover verify MODEL_ID --vault DRIVE --evidence EVIDENCE_FOLDER
+        --identity-sha256 HASH
+    Use the full model ID from rlq list and evidence outside the vault.
     Without evidence, check a folder under models/SLUG/ in its original vault.
     A match returns exit 4. Confirm the signer using independent evidence.
     To check combined coverage without writing files, use verify with

@@ -268,7 +268,7 @@ pub fn independent_check_with_donors(
     expected: &str,
     donors: &[String],
 ) -> Result<serde_json::Value> {
-    independent_group(model, evidence, expected, donors, false)
+    independent_group(model, evidence, expected, donors, false, None)
 }
 
 /// Verify indexed data blocks, reconstructing missing blocks in memory only.
@@ -279,7 +279,21 @@ pub fn independent_recovery_test(
     expected: &str,
     donors: &[String],
 ) -> Result<serde_json::Value> {
-    independent_group(model, evidence, expected, donors, true)
+    independent_group(model, evidence, expected, donors, true, None)
+}
+
+/// Resolve one model UUID in a connected vault without a local profile.
+#[cfg(any(unix, windows))]
+pub fn independent_vault_check(
+    vault: &str,
+    model: &str,
+    evidence: &str,
+    expected: &str,
+    donors: &[String],
+    trial: bool,
+) -> Result<serde_json::Value> {
+    rlq_vault::records::id(model).map_err(|_| Fault::Invalid)?;
+    independent_group(model, evidence, expected, donors, trial, Some(vault))
 }
 
 #[cfg(any(unix, windows))]
@@ -289,14 +303,15 @@ fn independent_group(
     expected: &str,
     donors: &[String],
     trial: bool,
+    vault: Option<&str>,
 ) -> Result<serde_json::Value> {
-    if donors.len() > 32 || (!trial && donors.is_empty()) {
+    if donors.len() > 32 || (vault.is_none() && !trial && donors.is_empty()) {
         return Err(Fault::Invalid);
     }
     validate_identity_digest(expected)?;
-    let model = export_path(model)?;
+    let root = export_path(vault.unwrap_or(model))?;
     let evidence = export_path(evidence)?;
-    let mut paths = vec![model];
+    let mut paths = vec![root];
     for path in std::iter::once(Ok(evidence)).chain(donors.iter().map(|d| export_path(d))) {
         let path = path?;
         if paths
@@ -308,9 +323,21 @@ fn independent_group(
         paths.push(path);
     }
     let donors = paths.get(2..).ok_or(Fault::Invalid)?;
-    let (check, external, windows, reconstructed) = if trial {
-        let result =
-            rlq_vault::test_recovery(model, evidence, expected, donors).map_err(evidence_error)?;
+    let (check, external, windows, reconstructed) = if trial || vault.is_some() {
+        let result = if vault.is_some() {
+            let drive = rlq_vault::inventory_unconfirmed(root).map_err(evidence_error)?;
+            if !drive
+                .records()
+                .iter()
+                .any(|entry| entry.pin.model.to_string() == model)
+            {
+                return Err(Fault::Missing);
+            }
+            drive.verify_evidence(model, evidence, expected, donors, trial)
+        } else {
+            rlq_vault::test_recovery(root, evidence, expected, donors)
+        }
+        .map_err(evidence_error)?;
         (
             result.check,
             result.external,
@@ -319,7 +346,7 @@ fn independent_group(
         )
     } else {
         let (check, external, windows) =
-            rlq_vault::verify_with_donors(model, evidence, expected, donors)
+            rlq_vault::verify_with_donors(root, evidence, expected, donors)
                 .map_err(evidence_error)?;
         (check, external, windows, None)
     };

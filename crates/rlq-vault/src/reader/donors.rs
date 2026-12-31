@@ -149,7 +149,7 @@ pub fn verify_with_donors(
     expected: &str,
     donors: &[&Path],
 ) -> Result<(Check, bool, Vec<scan::WindowDeficit>)> {
-    let report = verify_group(model, evidence, expected, donors, false, || Ok(()))?;
+    let report = verify_group(model, evidence, expected, donors, false, None, || Ok(()))?;
     Ok((report.check, report.external, report.shortages))
 }
 
@@ -168,25 +168,45 @@ pub fn test_recovery(
     expected: &str,
     donors: &[&Path],
 ) -> Result<RecoveryTest> {
-    verify_group(model, evidence, expected, donors, true, || Ok(()))
+    verify_group(model, evidence, expected, donors, true, None, || Ok(()))
 }
 
-fn verify_group(
+pub(super) struct Selected<'a> {
+    pub vault: &'a Directory,
+    pub model: &'a Directory,
+    pub pin: &'a Pin,
+}
+
+pub(super) fn verify_group(
     model: &Path,
     evidence: &Path,
     expected: &str,
     donors: &[&Path],
     trial: bool,
+    selected: Option<Selected<'_>>,
     before_recheck: impl FnOnce() -> Result<()>,
 ) -> Result<RecoveryTest> {
-    ensure(donors.len() <= 32 && (trial || !donors.is_empty()))?;
+    ensure(donors.len() <= 32 && (selected.is_some() || trial || !donors.is_empty()))?;
     let folder = Directory::absolute(evidence)?;
+    if let Some(entry) = &selected {
+        entry.vault.separate(&folder)?;
+    }
     let proof = Proof::read(&folder)?;
     ensure(expected == proof.identity_sha256)?;
+    if let Some(entry) = &selected {
+        ensure(entry.pin == &proof.pin)?;
+    }
     let paths = || std::iter::once(model).chain(donors.iter().copied());
     let mut roots = Vec::new();
-    for path in paths() {
+    for (index, path) in paths().enumerate() {
         let dir = Directory::absolute(path)?;
+        if let Some(entry) = &selected {
+            if index == 0 {
+                ensure(entry.model.identity() == dir.identity())?;
+            } else {
+                entry.vault.separate(&dir)?;
+            }
+        }
         dir.separate(&folder)?;
         for other in &roots {
             dir.separate(other)?;
@@ -203,7 +223,12 @@ fn verify_group(
             Ok((dir, check))
         })
         .collect::<Result<Vec<_>>>()?;
-    let shortages = proof.measure_restore(&folder, &source, &primary, &copies, true)?;
+    // Plain verification, including UUID selection, needs no surviving index.
+    let shortages = if trial || !copies.is_empty() {
+        proof.measure_restore(&folder, &source, &primary, &copies, true)?
+    } else {
+        Vec::new()
+    };
     let reconstructed_blocks = if trial && shortages.is_empty() {
         Some(proof.test_blocks(&folder, &source, &primary, &copies)?)
     } else {
@@ -285,7 +310,7 @@ fn donor_review_rechecks_all_named_inputs() -> std::result::Result<(), Box<dyn s
         ] {
             let member = file.strip_prefix(&root)?;
             let mut replaced = false;
-            let result = verify_group(&source, &proof, &digest, &[&donor], trial, || {
+            let result = verify_group(&source, &proof, &digest, &[&donor], trial, None, || {
                 let old = root.join("previous");
                 fs::rename(&file, &old)?;
                 fs::copy(&old, &file)?;
@@ -302,6 +327,34 @@ fn donor_review_rechecks_all_named_inputs() -> std::result::Result<(), Box<dyn s
         }
     }
     assert!(intact()?.2.is_empty());
+    // Resolve the same seal by its signed ID. Byte-identical replacements
+    // after selection still invalidate the captured inventory.
+    let vault = root.join("vault");
+    let control = vault.join(".reliquary");
+    fs::create_dir_all(&control)?;
+    let descriptor = control.join("vault.json");
+    fs::write(&descriptor, field("vault")?)?;
+    let group = vault.join("models/sample");
+    fs::create_dir_all(&group)?;
+    let model = group.join("5fdf66750b75-original");
+    fs::rename(&source, &model)?;
+    for file in [descriptor, model.join("model.json")] {
+        let drive = inventory::inventory_unconfirmed(&vault)?;
+        let id = drive
+            .records()
+            .first()
+            .ok_or("empty")?
+            .pin
+            .model
+            .to_string();
+        let verify = || drive.verify_evidence(&id, &proof, &digest, &[&donor], true);
+        assert_eq!(verify()?.reconstructed_blocks, Some(0));
+        let previous = root.join("previous");
+        fs::rename(&file, &previous)?;
+        fs::copy(&previous, &file)?;
+        assert!(verify().is_err());
+        fs::remove_file(previous)?;
+    }
     fs::remove_dir_all(root)?;
     Ok(())
 }

@@ -519,6 +519,32 @@ def donor_checks(root, run):
 
     clean = run("verify", *args)
     assert clean["intact"] and "donor_coverage" not in clean
+    vault = root / "vault"
+    model_id = clean["pin"]["model"]
+    selected = [model_id, "--vault", vault, *args[1:]]
+    assert run("verify", *selected) == clean
+    assert run("verify", *selected, plain=True) == run("verify", *args, plain=True)
+    refused(model_id, "--vault", vault)
+    refused(model_id, "--vault", vault, "--evidence", proof)
+    for invalid in ("sample", model, model_id.upper(), model_id[:8]):
+        refused(invalid, *selected[1:])
+    refused(clean["pin"]["vault"], *selected[1:], code=3)
+    refused(*selected[:-1], "0" * 64, code=6)
+    refused(*selected, "--from", model)
+    inside = shutil.copytree(proof, vault / "evidence")
+    refused(model_id, "--vault", vault, "--evidence", inside, "--identity-sha256", IDENTITY)
+    refused(*selected, "--yes")
+    run("restore", *selected, "--to", root / "unwanted", code=2)
+    # A second link in the catalogue to the same model UUID is ambiguous.
+    duplicate = shutil.copytree(model, model.parent / "duplicate")
+    refused(*selected, code=6)
+    shutil.rmtree(duplicate)
+    # A changed vault UUID must not be authenticated by the original export.
+    descriptor = vault / ".reliquary/vault.json"
+    before = descriptor.read_bytes()
+    descriptor.write_bytes(before.replace(clean["pin"]["vault"].encode(), model_id.encode()))
+    refused(*selected, code=6)
+    descriptor.write_bytes(before)
     assert run("verify", *args, "--test-recovery") == dict(
         clean, recovery_test=dict(blocks_verified=True, reconstructed_blocks=0))
     refused(model, "--test-recovery")
@@ -557,6 +583,10 @@ def donor_checks(root, run):
     (right / "files/payload").write_bytes(b"x" * 65536 + bytes(1))
     same = shutil.copytree(left, root / "private_same")
     damaged = run("verify", *args, code=6)["inspection"]
+    assert run("verify", *selected, code=6)["inspection"] == damaged
+    for flags in [[], ["--test-recovery"]]:
+        copies = ["--from", left, "--from", right, *flags]
+        assert run("verify", *selected, *copies, code=6) == run("verify", *args, *copies, code=6)
     assert damaged["deficit"] == damaged["damaged_blocks"] == 2
     blocked = run("verify", *args, "--test-recovery", code=6)
     assert blocked["inspection"] == dict(
@@ -595,6 +625,7 @@ def donor_checks(root, run):
             (folder / "repair/index.copy.bin").write_bytes(b"bad")
     unindexed = run("verify", *args, code=6)["inspection"]
     assert unindexed["deficit"] is None and not unindexed["external_index"]
+    assert run("verify", model_id, "--vault", vault, *args[1:], code=6)["inspection"] == unindexed
     coverage(unindexed, left, right)
     refused(*args, "--test-recovery", "--from", left, code=6)
     refused(*args, "--from", left, code=6)
@@ -809,6 +840,8 @@ def exercise(root, build):
     assert damage["external_index"] and damage["index_valid"] == [False, False]
     trial = run("verify", *args, "--test-recovery", code=6)
     assert trial["code"] == "DAMAGED"
+    assert run("verify", clean["pin"]["model"], "--vault", root / "vault",
+               *args[1:], "--test-recovery", code=6) == trial
     assert trial["inspection"] == dict(
         damage, recovery_test=dict(blocks_verified=True, reconstructed_blocks=1))
     text = run("verify", *args, "--test-recovery", plain=True, code=6)

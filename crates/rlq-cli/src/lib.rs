@@ -4854,6 +4854,8 @@ struct Kit {
     #[arg(value_parser=["verify","restore"])]
     verb: String,
     model: String,
+    #[arg(long, requires = "identity_sha256")]
+    vault: Option<String>,
     #[arg(long)]
     evidence: Option<String>,
     #[arg(long, requires = "evidence")]
@@ -4879,32 +4881,45 @@ struct Kit {
 }
 #[cfg(any(unix, windows))]
 fn recovery(k: Kit) -> Result<(u8, Value)> {
-    if k.test_recovery && k.verb != "verify" {
+    if (k.test_recovery || k.vault.is_some()) && k.verb != "verify" {
         return Err(Fault::Invalid);
     }
     if k.verb == "verify" {
         if k.to.is_some() || k.yes || k.dry_run || k.apply_plan.is_some() {
             return Err(Fault::Invalid);
         }
-        let report = match (k.evidence.as_deref(), k.from.is_empty()) {
-            (Some(path), _) if k.test_recovery => independent_recovery_test(
+        let report = if let Some(vault) = k.vault.as_deref() {
+            independent_vault_check(
+                vault,
                 &k.model,
-                path,
+                k.evidence.as_deref().ok_or(Fault::Invalid)?,
                 k.identity_sha256.as_deref().ok_or(Fault::Invalid)?,
                 &k.from,
-            )?,
-            (None, false) => return Err(Fault::Invalid),
-            (Some(path), false) => independent_check_with_donors(
-                &k.model,
-                path,
-                k.identity_sha256.as_deref().ok_or(Fault::Invalid)?,
-                &k.from,
-            )?,
-            (Some(path), true) => independent_check(&k.model, path, k.identity_sha256.as_deref())?,
-            (None, true) => match inspect_unconfirmed_model(&k.model) {
-                Ok(report) => report,
-                Err(fault) => return Ok(error("recovery.verify", fault)),
-            },
+                k.test_recovery,
+            )?
+        } else {
+            match (k.evidence.as_deref(), k.from.is_empty()) {
+                (Some(path), _) if k.test_recovery => independent_recovery_test(
+                    &k.model,
+                    path,
+                    k.identity_sha256.as_deref().ok_or(Fault::Invalid)?,
+                    &k.from,
+                )?,
+                (None, false) => return Err(Fault::Invalid),
+                (Some(path), false) => independent_check_with_donors(
+                    &k.model,
+                    path,
+                    k.identity_sha256.as_deref().ok_or(Fault::Invalid)?,
+                    &k.from,
+                )?,
+                (Some(path), true) => {
+                    independent_check(&k.model, path, k.identity_sha256.as_deref())?
+                }
+                (None, true) => match inspect_unconfirmed_model(&k.model) {
+                    Ok(report) => report,
+                    Err(fault) => return Ok(error("recovery.verify", fault)),
+                },
+            }
         };
         if report.get("intact") != Some(&Value::Bool(true)) {
             let fault = if report.get("altered") == Some(&Value::Bool(true)) {

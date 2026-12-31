@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Verify a vault model by ID against independently pinned evidence · 31 December 2026
+
+D856 Portable Python verification, four donor tests, three bootstrap tests and x86_64 Windows MSVC cross Clippy exited 0. Cases include duplicate IDs, changed vault identity, byte-identical replacements, damaged data with complementary donors and missing indexes. Native Windows verification remains pending. Combined D856–D860 checks exited 0 for formatting, policy, language, schema comparison, workspace and HTTPS gallery Clippy, cargo deny and locked offline workspace tests (816 passed, 74 ignored). Separate ignored signature control remains blocked as recorded under D860.
+
 ## 1.12 • Test recovery from the Mac app before choosing a destination · 31 December 2026
 
 D855 The new renderer check initially failed for a missing export. All 132 gallery and chat JavaScript tests passed after implementation. The first native test read stale state before the picker completed. After waiting for the selected row, two native runs passed including the final file-detail check. The worker exercised a shortage, two parity reconstructions, no-write snapshots, stale plan refusal and separate restoration. After restoring the D841 guidance, the locked workspace passed 816 tests with 74 ignored. Native recovery and duplicate-copy workflows, portable verification, format, Clippy, language, policy, schema and diff passed again. Windows job 163783974643 on 831699e passed all five D847 staging cases and acknowledged the journal flush. This does not qualify durability or enable writes.

@@ -280,6 +280,14 @@ Experimental Windows builds support read-only `rlq-recover verify`. Use exact lo
 rlq-recover verify 'E:\models\example' --evidence 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest
 ```
 
+If you know the model ID but not its folder, use the full lowercase UUID from your records and the absolute path to the vault root. For example, in PowerShell with your own model ID and retained digest:
+
+```powershell
+rlq-recover verify $ModelId --vault 'E:\' --evidence 'C:\ReleaseRecords\Model' --identity-sha256 $RetainedDigest
+```
+
+This read-only check needs no local profile. Keep the evidence and any `--from` donor folders outside the selected vault. You can add `--test-recovery` to check reconstruction without saving files. If the catalogue is missing or lists the same ID twice, inspect the exact sealed folder with the evidence and digest instead.
+
 #### Check whether damaged copies can help each other
 
 Before you restore, you can measure how many blocks are still missing across your copies. Use the SHA-256 of `identity.json` that you saved separately when you exported the evidence. Keep all drives connected and avoid changing any files during the check.

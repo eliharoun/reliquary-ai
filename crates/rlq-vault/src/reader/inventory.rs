@@ -387,6 +387,32 @@ impl Connected {
     pub fn inspect(&self, id: &str) -> Result<Check> {
         self.selected(id, |entry, _, path| Self::read_check(entry, path))
     }
+    /// Use an independent, digest-pinned export for one exact signed record.
+    /// The vault supplies the location only and never grants trust.
+    pub fn verify_evidence(
+        &self,
+        id: &str,
+        evidence: &std::path::Path,
+        expected: &str,
+        donors: &[&std::path::Path],
+        trial: bool,
+    ) -> Result<donors::RecoveryTest> {
+        self.selected(id, |entry, dir, path| {
+            donors::verify_group(
+                path,
+                evidence,
+                expected,
+                donors,
+                trial,
+                Some(donors::Selected {
+                    vault: &self.drive.root,
+                    model: dir,
+                    pin: &entry.pin,
+                }),
+                || self.verify(),
+            )
+        })
+    }
     fn read_check(entry: &ListedRecord, path: &std::path::Path) -> Result<Check> {
         let check = inspect_model(path)?;
         ensure(check.pin == entry.pin)?;
