@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Retain the previous Ask guidance after CPU regression · 30 December 2026
+
+D845 A fresh pinned Qwen3.5 2B rehearsal exited 0 with 170 exchanges, 70 exact actions and no inspection for vague or unrelated cases. All 15 vague requests used questions, but all 15 unrelated cases also used questions, worse than eight misses in D841. The provider unloaded and files were unchanged. The 813-test combined workspace run included this experimental wording locally. Restored the D841 text before rebuilding the workspace and HTTPS gallery. The focused guidance test, policy, language and diff passed after restoration. No helper qualification.
+
 ## 2.8 • Check signed engines alongside Windows open estimates · 30 December 2026
 
 D844 A test caught the launch refusal renderer hiding estimates and Clippy caught a moved path in a test. Both corrected. Three snapshot tests, twelve portable action integration tests, five open tests, standalone verifier, Windows MSVC cross Clippy and combined D842 checks passed. Tests include replacing a shard with identical bytes and switching drives with the same descriptor. Native Windows commands and both aliases await CI.
