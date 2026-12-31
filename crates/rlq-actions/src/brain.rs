@@ -940,6 +940,15 @@ fn withheld_listing_guidance_is_independent_of_user_and_fixture_data() -> Result
         };
         let guide = system(&ctx, true)?;
         assert!(guide.contains(r#"{"question":"#) && guide.contains(r#"{"answer":"#));
+        // The model must distinguish an unclear vault task from a concrete
+        // unrelated task without receiving a host classification or new tools.
+        for prompt in ["Move it", "Which one?", "Compose an invitation"] {
+            let request = json!({"permitted":[],"request":prompt,"observations":[]});
+            assert_eq!(guide, system(&request, true)?);
+            let body = provider.turn_request("demo", &request, true)?.body;
+            assert!(body.get("tools").is_none());
+            assert!(!body.to_string().contains("list_models"));
+        }
         assert_ne!(guide, system(&ctx, false)?);
         ctx.as_object_mut().ok_or(Fault::Invalid)?.insert(
             "state".into(),

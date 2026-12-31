@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Separate unclear vault requests from unrelated tasks in Ask · 30 December 2026
+
+D841 A fresh Qwen3.5 2B CPU rehearsal matched all 70 expected actions in 170 exchanges across 100 unscored cases. Vague questions improved from 11 to 15 of 15. Unrelated answer fields improved from 5 to 7 of 15. Eight structural misses remain and semantics are unreviewed. No qualification. Six synthetic runs, 1800 exchanges, 35 replay tests and both provider guidance checks passed. Combined workspace 810 passed, 74 ignored. Static checks and deny passed. A separate pinned download passed the D840 public estimate shortcut, explicit load, gallery and terminal Ask, exact cached bytes, two native chats and unload without history. No separate browser run.
+
 ## 2.7 • Verify a unique Ollama copy from the space estimate · 30 December 2026
 
 D840 Native WebKit verified a unique second-row match from both entry points and preserved manual selection for ambiguous and incomplete libraries. The native provider and chat suite passed with memory controls, scoped Ask and cancellation. All 128 Node tests and combined D838 workspace and static checks passed. The live public chat route was updated but has not yet been rerun for this change.
