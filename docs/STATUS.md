@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Share authenticated recovery metadata across restore and Windows staging · 31 December 2026
+
+D881 Exact recovery metadata, refused foreign pins, altered signatures, stopped writes, Unix copy and recovery tests, Windows cross-Clippy and 15 evidence tests passed. The release-only vector_two_disk_rescue test passed separately on disposable storage. Combined workspace 825 passed and 75 ignored. Formatting, policy, language, schemas, Clippy and deny passed. Windows production writes remain disabled pending native durability evidence.
+
 ## 2.6 • Shut down abandoned private chat streams even with retained descriptors · 31 December 2026
 
 D880 Linux ARM64 job 163815399608 failed the partial cancellation assertion. A retained descriptor reproduced the symptom locally before the fix. All eight HTTPS vault chat tests passed and the four wire tests passed 100 rounds. Workspace 822 passed, 75 ignored. Formatting, Clippy, policy, schemas and dependency checks passed. Linux HTTPS cross-Clippy stopped at missing aarch64-linux-gnu-gcc. Native ARM64 rerun pending. The earlier Windows staging step passed on 0e67ba66 before the late replacement extension.

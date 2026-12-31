@@ -12,6 +12,9 @@ use std::{
     io::{self, Read},
     path::Path,
 };
+#[cfg(any(unix, all(windows, test)))]
+pub(crate) mod metadata;
+
 type Result<T> = std::result::Result<T, Failure>;
 const BAD: Failure = Failure::io(io::ErrorKind::InvalidData);
 fn ensure(ok: bool) -> Result<()> {
@@ -75,7 +78,7 @@ pub struct Proof {
     #[cfg(unix)]
     pub(crate) acceptance: Option<Vec<u8>>,
     pub pin: Pin,
-    #[cfg(unix)]
+    #[cfg(any(unix, all(windows, test)))]
     pub key: String,
     pub(crate) reference: Reference,
     pub(crate) signature: Vec<u8>,
@@ -146,7 +149,7 @@ impl Proof {
             #[cfg(unix)]
             acceptance,
             pin,
-            #[cfg(unix)]
+            #[cfg(any(unix, all(windows, test)))]
             key,
             reference,
             signature,

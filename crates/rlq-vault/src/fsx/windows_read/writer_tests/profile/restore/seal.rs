@@ -1,7 +1,10 @@
 //! Build the sealed layout inside disposable staging. No promotion or
 //! directory durability assumption, even when all file checks succeed.
 use super::*;
-use crate::{proof::limited, records};
+use crate::{
+    proof::{limited, metadata::Location},
+    records,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Trial {
@@ -119,54 +122,60 @@ pub(super) fn exercise(
         File::sync_all,
     )?;
     let copy = limited(&repair, "index.bin", 200)?.ok_or(BAD)?;
-    let record = limited(evidence, "model.json", 16 << 20)?.ok_or(BAD)?;
-    let sums = proof.reference.manifest().sums.as_bytes();
-    if records::digest(&record) != proof.pin.record
-        || records::digest(sums) != proof.pin.content
-        || records::digest(&copy) != index.digest
-    {
+    if records::digest(&copy) != index.digest {
         return Err(BAD);
     }
-    let mut members = vec![parity, index];
-    for (dir, name, bytes) in [
-        (&repair, "index.copy.bin", copy.as_slice()),
-        (&repair, "model.json.copy", record.as_slice()),
-        (&repair, "model.json.sig.copy", proof.signature.as_slice()),
-        (stage, "model.json", record.as_slice()),
-        (stage, "model.json.sig", proof.signature.as_slice()),
-        (stage, "README.txt", guide.as_bytes()),
-        (stage, "SHA256SUMS", sums),
-    ] {
+    guard()?;
+    let mut duplicate = private_create(&repair, "index.copy.bin")?;
+    duplicate.write_all(&copy)?;
+    let duplicate = Member::finish(
+        &repair,
+        "index.copy.bin",
+        duplicate,
+        index.digest.clone(),
+        File::sync_all,
+    )?;
+    let mut members = vec![parity, index, duplicate];
+    let seal = proof.restore_metadata(evidence)?;
+    let mut injected = None;
+    let result = seal.emit(&proof.reference, |location, name, bytes| {
         guard()?;
-        let mut file = private_create(dir, name)?;
-        let short = name == "SHA256SUMS" && trial == Trial::ShortWrite;
-        let fail = name == "SHA256SUMS" && trial == Trial::SyncFailure;
-        file.write_all(if short {
-            bytes.get(..1).ok_or(BAD)?
-        } else {
-            bytes
-        })?;
-        let result = Member::finish(dir, name, file, records::digest(bytes), |file| {
-            if fail {
-                return Err(io::ErrorKind::StorageFull.into());
-            }
-            file.sync_all()
-        });
-        if short || fail {
-            let expected = if short {
-                BAD
-            } else {
-                Failure::io(io::ErrorKind::StorageFull)
-            };
-            assert_eq!(result.err(), Some(expected));
-            assert_eq!(
-                dir.read(name)?.metadata()?.len(),
-                if short { 1 } else { bytes.len() as u64 }
-            );
-            return guard();
+        let dir = match location {
+            Location::Root => stage,
+            Location::Repair => &repair,
+        };
+        if name == "README.txt" {
+            assert_eq!(bytes, guide.as_bytes());
         }
-        members.push(result?);
+        let mut file = private_create(dir, name)?;
+        if name == "SHA256SUMS" && trial == Trial::ShortWrite {
+            file.write_all(bytes.get(..1).ok_or(BAD)?)?;
+            injected = Some((BAD, 1));
+        } else {
+            file.write_all(bytes)?;
+        }
+        members.push(Member::finish(
+            dir,
+            name,
+            file,
+            records::digest(bytes),
+            |file| {
+                if name == "SHA256SUMS" && trial == Trial::SyncFailure {
+                    injected = Some((Failure::io(io::ErrorKind::StorageFull), bytes.len() as u64));
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                file.sync_all()
+            },
+        )?);
+        Ok(())
+    });
+    if let Some((expected, size)) = injected {
+        assert_eq!(result, Err(expected));
+        assert_eq!(stage.read("SHA256SUMS")?.metadata()?.len(), size);
+        assert!(!stage.present("README.txt")?);
+        return guard();
     }
+    result?;
     let check_members = || {
         guard()?;
         stage.check_names(&[
@@ -220,6 +229,8 @@ pub(super) fn exercise(
         }
         Trial::SwapRecord => {
             let original = members.iter().find(|m| m.name == "model.json").ok_or(BAD)?;
+            let record = limited(evidence, "model.json", 16 << 20)?.ok_or(BAD)?;
+            assert_eq!(records::digest(&record), proof.pin.record);
             let mut swapped = false;
             let result = inspect(&mut || {
                 let held = create(output.root, "held", guard)?;

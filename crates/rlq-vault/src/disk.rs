@@ -59,6 +59,7 @@ fn ensure(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(BAD) }
 }
 pub use crate::proof::Proof;
+use crate::proof::metadata::{Location, SealBytes, archive_text, seal_bytes};
 use crate::proof::{EvidenceFiles, check_acceptance, limited, maybe};
 pub use crate::reader::Check;
 use crate::reader::donors::{coverage, separate_evidence};
@@ -417,48 +418,6 @@ impl Check {
 fn auth(vault: &Vault, dir: &Directory, known: Option<&Pin>) -> Result<(Reference, [Replica; 4])> {
     crate::reader::read_reference(dir, vault.id, &vault.public_key, known)
 }
-// Select each exact component from a previously diagnosed replica. Never
-// fall back on an access failure or on a readable but conflicting member.
-struct SealBytes {
-    record: Vec<u8>,
-    signature: Vec<u8>,
-}
-
-fn seal_bytes(dir: &Directory, key: &str, pin: &Pin, replicas: [Replica; 4]) -> Result<SealBytes> {
-    ensure(!replicas.contains(&Replica::Altered))?;
-    let [primary, sig, copy, sig_copy] = replicas;
-    let choose = |a, b, name, backup, max| {
-        let path = match (a, b) {
-            (Replica::Valid, _) => name,
-            (Replica::Absent, Replica::Valid) => backup,
-            _ => return Err(BAD),
-        };
-        limited(dir, path, max)?.ok_or(BAD)
-    };
-    let record = choose(
-        primary,
-        copy,
-        "model.json",
-        "repair/model.json.copy",
-        16 << 20,
-    )?;
-    let signature = choose(
-        sig,
-        sig_copy,
-        "model.json.sig",
-        "repair/model.json.sig.copy",
-        1024,
-    )?;
-    Reference::new(
-        pin.vault,
-        key,
-        &record,
-        std::str::from_utf8(&signature).map_err(|_| BAD)?,
-        Some(pin),
-    )?;
-    Ok(SealBytes { record, signature })
-}
-
 pub fn metadata(vault: &Vault, dir: &Directory) -> Result<(Reference, [Replica; 4])> {
     auth(vault, dir, None)
 }
@@ -601,28 +560,6 @@ impl Sealed {
         })
     }
 }
-fn archive_text() -> Result<String> {
-    use fluent::{FluentBundle, FluentResource};
-    let mut bundle = FluentBundle::new(vec!["en".parse().map_err(|_| BAD)?]);
-    bundle
-        .add_resource(
-            FluentResource::try_new(include_str!("../../../locales/en/archive.ftl").to_owned())
-                .map_err(|_| BAD)?,
-        )
-        .map_err(|_| BAD)?;
-    let mut errors = vec![];
-    let text = bundle.format_pattern(
-        bundle
-            .get_message("archive")
-            .and_then(|m| m.value())
-            .ok_or(BAD)?,
-        None,
-        &mut errors,
-    );
-    ensure(errors.is_empty())?;
-    Ok(text.into_owned())
-}
-
 /// Validate inert payloads after copying and before signing. A generic
 /// archive makes no structural claims and can preserve unknown formats.
 struct Selected {
@@ -1483,10 +1420,8 @@ pub fn repair_locked(
     }
     let (reference, _) = auth(vault, dir, Some(&current.pin))?;
     let tree = Tree::open(dir)?;
-    let SealBytes {
-        record: raw,
-        signature,
-    } = seal_bytes(dir, &vault.public_key, &current.pin, current.replicas)?;
+    let (raw, signature) =
+        seal_bytes(dir, &vault.public_key, &current.pin, current.replicas)?.into_parts();
     let manifest = reference.manifest();
     let previous_sums = maybe(dir.read("SHA256SUMS"))?
         .as_ref()
@@ -2075,19 +2010,13 @@ fn materialize(
             Ok(((), reference.index_digest()))
         },
     )?;
-    for (name, data) in [
-        ("model.json", seal.record),
-        ("model.json.sig", seal.signature),
-    ] {
+    seal.emit(reference, |location, name, data| {
         verify()?;
-        stage.put_new(name, &data)?;
-        repair.put_new(&format!("{name}.copy"), &data)?;
-    }
-    let sums = reference.manifest().sums.as_bytes();
-    ensure(records::digest(sums) == reference.pin().content)?;
-    verify()?;
-    stage.put_new("SHA256SUMS", sums)?;
-    stage.put_new("README.txt", archive_text()?.as_bytes())?;
+        match location {
+            Location::Root => stage.put_new(name, data),
+            Location::Repair => repair.put_new(name, data),
+        }
+    })?;
     Ok(result)
 }
 
@@ -2358,17 +2287,7 @@ impl Proof {
             snapshots.push(Tree::open(other)?);
         }
         let reader = self.restore_reader(evidence, dir, check, donors)?;
-        let seal = seal_bytes(
-            evidence,
-            &self.key,
-            &self.pin,
-            [
-                Replica::Valid,
-                Replica::Valid,
-                Replica::Absent,
-                Replica::Absent,
-            ],
-        )?;
+        let seal = self.restore_metadata(evidence)?;
         locations()?;
         let space = self.restore_space(parent.available()?)?;
         ensure(space.unit() == paths.allocation_unit)?;
