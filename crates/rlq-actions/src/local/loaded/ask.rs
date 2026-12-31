@@ -3,6 +3,7 @@
 use super::*;
 use crate::brain::{Provider, dialogue};
 use crate::{Look, Reply, clean_field};
+mod estimate;
 
 fn validate(prompt: &str, scope: &str, confirmation: &str, address: &str) -> Result<bool> {
     if prompt.trim().is_empty() || clean_field(prompt) != prompt {
@@ -13,6 +14,11 @@ fn validate(prompt: &str, scope: &str, confirmation: &str, address: &str) -> Res
         "models" if confirmation == format!("MODELS {address}") => Ok(true),
         "drives" if confirmation == format!("DRIVES {address}") => Ok(true),
         "inventory" if confirmation == format!("INVENTORY {address}") => Ok(true),
+        _ if estimate::selected(scope).is_some()
+            && confirmation == format!("ESTIMATE {address}") =>
+        {
+            Ok(true)
+        }
         _ => Err(Fault::Restricted),
     }
 }
@@ -35,6 +41,7 @@ fn permits(scope: &str, name: &str) -> bool {
         "models" => name == "list_models",
         "drives" => name == "list_drives",
         "inventory" => allowed(name),
+        _ if estimate::selected(scope).is_some() => name == "plan_save",
         _ => false,
     }
 }
@@ -44,6 +51,10 @@ fn question_look(cx: &Context, scope: &str) -> Result<Look> {
         "models" | "drives" => Look::listing(cx.home.clone(), cx.vault.clone(), scope)?,
         "inventory" | "question" => {
             Look::new(cx.home.clone(), cx.vault.clone(), scope == "inventory")?.bind_helper()?
+        }
+        _ if cx.offline_desktop() => {
+            let plan = estimate::selected(scope).ok_or(Fault::Restricted)?;
+            Look::cached_only(cx.home.clone(), cx.vault.clone(), plan)?
         }
         _ => return Err(Fault::Restricted),
     };
@@ -170,6 +181,32 @@ impl DesktopLoaded {
         scope: &str,
     ) -> Result<Value> {
         let (id, drive, model) = selection;
+        if estimate::selected(scope).is_some() {
+            if prompt.trim().is_empty() || clean_field(prompt) != prompt {
+                return Err(Fault::Invalid);
+            }
+        } else {
+            terminal_prompt(prompt, scope)?;
+        }
+        self.verify_preview(cx, selection, engine)?;
+        let look = question_look(cx, scope)?;
+        let actions = crate::brain::first_actions(&look, prompt)?;
+        self.verify_preview(cx, selection, engine)?;
+        estimate::verify(cx, id, scope, &look)?;
+        self.verify_deadline()?;
+        Ok(
+            json!({"id":id,"drive":drive,"model":model,"engine":engine,"scope":scope,"actions":actions}),
+        )
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn verify_preview(
+        &self,
+        cx: &Context,
+        selection: (&str, &str, &str),
+        engine: &str,
+    ) -> Result<()> {
+        let (id, drive, model) = selection;
         if !matches!(self.origin, ReviewOrigin::Gallery)
             || self.id != id
             || self.drive != drive
@@ -177,29 +214,19 @@ impl DesktopLoaded {
         {
             return Err(Fault::Restricted);
         }
-        terminal_prompt(prompt, scope)?;
-        let verify = || -> Result<()> {
-            rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
-            self.verify(cx)?;
-            self.root.require_local_write()?;
-            match (&self.target, engine) {
-                (Target::Lm { .. }, "lmstudio") if self.can_ask_lm() => (),
-                (Target::Ollama { .. }, "ollama") if ollama::port() == 11434 => {
-                    self.verify_installation()?
-                }
-                _ => return Err(Fault::Restricted),
+
+        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        self.verify(cx)?;
+        self.root.require_local_write()?;
+        match (&self.target, engine) {
+            (Target::Lm { .. }, "lmstudio") if self.can_ask_lm() => (),
+            (Target::Ollama { .. }, "ollama") if ollama::port() == 11434 => {
+                self.verify_installation()?
             }
-            self.verify_deadline()?;
-            rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
-        };
-        verify()?;
-        let look = question_look(cx, scope)?;
-        let actions = crate::brain::first_actions(&look, prompt)?;
-        look.verify_scope()?;
-        verify()?;
-        Ok(
-            json!({"id":id,"drive":drive,"model":model,"engine":engine,"scope":scope,"actions":actions}),
-        )
+            _ => return Err(Fault::Restricted),
+        }
+        self.verify_deadline()?;
+        rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
     }
 
     fn before_approval(&self, cx: &Context) -> Result<()> {
@@ -298,12 +325,12 @@ impl DesktopLoaded {
             (ReviewOrigin::Gallery, None) => question_look(cx, scope)?,
             _ => return Err(Fault::Restricted),
         };
-        look.verify_scope()?;
+        estimate::verify(cx, id, scope, &look)?;
         let local = || -> Result<()> {
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
             self.verify(cx)?;
             self.root.require_local_write()?;
-            look.verify_scope()?;
+            estimate::verify(cx, id, scope, &look)?;
             rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
         };
         let loaded = || -> Result<(String, String)> {
@@ -348,9 +375,12 @@ impl DesktopLoaded {
                 {
                     rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
                     self.verify_deadline()?;
+                    if estimate::selected(scope).is_some() {
+                        estimate::verify(cx, id, scope, &look)?;
+                    }
                     self.verified_tag(cx)?;
                     self.verify_deadline()?;
-                    look.verify_scope()?;
+                    estimate::verify(cx, id, scope, &look)?;
                     rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
                 }
             }
@@ -400,6 +430,7 @@ impl DesktopLoaded {
         self.verify(cx)?;
         self.root.require_local_write()?;
         rlq_source::hub::poll().map_err(|_| Fault::Cancelled)?;
+        estimate::verify(cx, id, scope, &look)?;
         let mut report = json!({"id":id,"vault_id":drive,"model_id":model,
             "context":self.context,"history":false,"scope":scope,"kind":kind,
             "text":text,"inspections":names});

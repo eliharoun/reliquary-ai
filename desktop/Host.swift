@@ -2048,6 +2048,15 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
     }
     if ["cancel", "approve", "list"].contains(op) { folder = nil }
+    if op == "askestimates" {
+      guard Set(request.keys) == ["op", "id", "drive", "model", "engine", "offset"],
+        let offset = request["offset"], let page = UInt(offset),
+        String(page) == offset, page.isMultiple(of: 32)
+      else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     if op == "askpreview" {
       guard Set(request.keys) == ["op", "id", "drive", "model", "engine", "prompt", "scope"] else {
         replyHandler(["error": "INVALID_INPUT"], nil)

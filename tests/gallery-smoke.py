@@ -293,6 +293,13 @@ tasks:
             memory_env = {**env, **environment(local_chat)}
             memory_env.pop("RELIQUARY_OFFLINE")
             memory_env.pop("RLQ_FIXTURE_OLLAMA", None)
+            estimate_id = None
+            if env.get("RLQ_GALLERY_CACHED_ASK") == "1":
+                from gallery_cached_ask import create_pending
+                pending = root / "pending-estimate"
+                pending.mkdir(mode=0o700)
+                estimate_id = create_pending(pending, local_chat / "local", local_chat / "vault")
+                memory_env["RLQ_TEST_ESTIMATE_ID"] = estimate_id
             before_memory = provider_snapshot()
             # Start the window only after the disposable listener owns the port.
             with memory_server(row, chat=True) as server:
@@ -306,6 +313,9 @@ tasks:
                     if len(server.chats) == 2:
                         server.during = None
                         server.answers.append(dict(answer="Separate answer"))
+                        if estimate_id:
+                            server.answers.extend([dict(action="plan_save", input=dict(repo="synthetic/input")),
+                                                   dict(answer="Estimate checked")])
 
                 server.during = after_chat
                 subprocess.run(
@@ -315,19 +325,34 @@ tasks:
             assert not server.loaded
             assert set(server.calls) == {"/api/version", "/api/tags", "/api/ps", "/api/generate", "/api/chat"}
             assert [path for path in server.calls if path in {"/api/chat", "/api/generate"}] == [
-                "/api/generate", *(["/api/chat"] * 11), "/api/generate",
+                "/api/generate", *(["/api/chat"] * (13 if estimate_id else 11)), "/api/generate",
             ]
             # Between the last chat and the question, allow only the chat's
             # post-check and the new Ask's pre-check. End and preview are local.
-            previous, final = [i for i, path in enumerate(server.calls) if path == "/api/chat"][-2:]
+            indices = [i for i, path in enumerate(server.calls) if path == "/api/chat"]
+            previous, final = indices[9:11]
+            if estimate_id:
+                assert server.calls[final + 1:indices[11]] == ["/api/version", "/api/tags", "/api/ps"] * 2
+                assert not server.answers
+                for body in server.asks[-2:]:
+                    raw = json.dumps(body)
+                    assert all(item not in raw for item in (estimate_id, str(root), "file.bin", "Separate sample"))
+                    turn = json.loads(body["messages"][1]["content"])
+                    assert [tool["action"] for tool in turn["permitted"]] == ["plan_save"]
+                    assert turn["request"] == "What was the download estimate?"
+                step, = turn["observations"]
+                assert step["action"] == "plan_save"
+                result = json.loads(step["result"])
+                assert result["cached"] and result["preview_only"] and result["requires_approval"]
+                assert result["repo"] == "synthetic/input" and result["revision"] == "1"*40
             assert server.calls[previous + 1:final] == ["/api/version", "/api/tags", "/api/ps"] * 2
             *limited, first, second, separate = [
-                json.loads(body["messages"][1]["content"]) for body in server.asks
+                json.loads(body["messages"][1]["content"]) for body in server.asks[:9]
             ]
             assert separate["request"] == "Separate sample"
             assert separate["permitted"] == separate["observations"] == []
-            assert len(server.asks[-1]["messages"]) == 2
-            assert all(previous not in json.dumps(server.asks[-1]) for previous in (
+            assert len(server.asks[8]["messages"]) == 2
+            assert all(previous not in json.dumps(server.asks[8]) for previous in (
                 "never send this draft", "synthetic memory test", "fresh question", "Synthetic reply",
             ))
             assert [len(step["observations"]) for step in limited] == list(range(6))

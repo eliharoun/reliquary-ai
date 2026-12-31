@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Limit gallery Ask to one pending archive estimate · 30 December 2026
+
+D834 The final native Mac test passed with an isolated signed request, explicit selection, edited prompt, fresh consent, no inventory, a single cached inspection and no source connection. Both Ollama and LM Studio worker fixtures passed replay, changed files, unapproved tools and pinned estimates. These were synthetic providers. All eight focused tests and 127 Node tests passed. Host workspace passed 806 with 74 ignored. Format, Clippy, schema, policy, language, deny, workflow parsing and diff passed. Hosted Mac and real LM Studio qualification remain pending.
+
 ## 3.4 • Reopen interrupted direct downloads without saving links · 30 December 2026
 
 D833 The native test initially waited for a closed details panel. After opening it, the Mac HTTPS trial passed with restored checksum, link, rate and schedule, distinct approvals and one payload. The full worker passed replay and shortcut checks. All 125 Node tests, language, policy and diff checks passed. Alternative-source recovery has shared UI logic and unit coverage.

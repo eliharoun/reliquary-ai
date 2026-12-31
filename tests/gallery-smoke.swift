@@ -1553,6 +1553,8 @@ func smoke(_ host: Host) {
     let inventoryTrial = CommandLine.arguments[2] == "--ollama-inventory"
     let askQwen35 = CommandLine.arguments[2] == "--ollama-qwen35-import"
     let publicModel = importing || ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2])
+    let estimateID = CommandLine.arguments[2] == "--ollama-memory"
+      ? ProcessInfo.processInfo.environment["RLQ_TEST_ESTIMATE_ID"] ?? "" : ""
     let restartTest = CommandLine.arguments[2] == "--ollama-memory" || (publicModel && !importing)
     if importing {
       // Foundation can shorten /private/tmp to /tmp on macOS.
@@ -1906,6 +1908,37 @@ func smoke(_ host: Host) {
           await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
           if(one('.ollamaAskText')?.textContent!=='Separate answer'||one('.ollamaAskInspection'))
             throw Error('missing separate answer')
+          if(estimateID){
+            click('.ollamaAskAgain')
+            await wait(()=>one('.ollamaAskEstimate'),deadline)
+            if(!one('.ollamaAskQuestionScope').checked||one('.askEstimateChoice'))
+              throw Error('automatic estimate access')
+            enter('.ollamaAskPrompt','How large is the archive?')
+            click('.ollamaAskEstimate')
+            await wait(()=>one('.askEstimateChoice'),deadline)
+            const row=one('.askEstimateRow')
+            if(!row.textContent.includes(estimateID)||!row.textContent.includes('synthetic/input')||
+               !row.textContent.includes('1'.repeat(40))||one('.askEstimateChoice').checked||
+               !one('.askPreview').disabled)throw Error('missing estimate choice')
+            click('.askEstimateChoice')
+            enter('.ollamaAskConfirmation','ESTIMATE '+address)
+            if(one('.ollamaAskSend').disabled)throw Error('estimate confirmation refused')
+            enter('.ollamaAskPrompt','What was the download estimate?')
+            if(one('.ollamaAskConfirmation').value||!one('.ollamaAskSend').disabled||
+               one('.askEstimateChoice')?.checked)throw Error('retained estimate after edit')
+            click('.askEstimateChoice')
+            click('.askPreview')
+            await wait(()=>one('.askPreviewAction'),deadline)
+            if(document.querySelectorAll('.askPreviewAction').length!==1)throw Error('excess estimate access')
+            enter('.ollamaAskConfirmation','INVENTORY '+address)
+            if(!one('.ollamaAskSend').disabled)throw Error('accepted inventory for estimate')
+            enter('.ollamaAskConfirmation','ESTIMATE '+address)
+            click('.ollamaAskSend')
+            await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
+            if(one('.ollamaAskText')?.textContent!=='Estimate checked'||
+               document.querySelectorAll('.ollamaAskInspection').length!==1||
+               one('dialog').textContent.includes(estimateID))throw Error('missing estimate result')
+          }
           click('.ollamaMemoryManage')
           await checkMemory()
         }else{
@@ -1924,7 +1957,7 @@ func smoke(_ host: Host) {
       if(!askAnswered||!answered)throw Error('unexpected model reply')
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
         "digest": pin?.digest ?? "", "pinnedSize": pin?.bytes ?? 0,
-        "publicModel": publicModel, "importing": importing, "restartTest": restartTest, "askQwen35": askQwen35, "inventoryTrial": inventoryTrial,
+        "publicModel": publicModel, "importing": importing, "restartTest": restartTest, "estimateID": estimateID, "askQwen35": askQwen35, "inventoryTrial": inventoryTrial,
         "expectedReply": CommandLine.arguments[2] == "--ollama-live" ? "A" : "Synthetic reply"]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
@@ -1938,7 +1971,8 @@ func smoke(_ host: Host) {
           ? ["askpreview", "ollamaask", "ollamaask"] : (publicModel ? [] : ["ollamaask", "ollamaask"]))
         let separateAsk = restartTest && !publicModel ? ["askpreview", "ollamaask"] : []
         let opening = (publicModel ? ["list", "runcheck"] : ["list"]) + selection + ["ollamamemory"]
-        let expected = opening + asks + chats + separateAsk + ["ollamamemory", "cancel"]
+        let estimateAsk = estimateID.isEmpty ? [] : ["askestimates", "askpreview", "ollamaask"]
+        let expected = opening + asks + chats + separateAsk + estimateAsk + ["ollamamemory", "cancel"]
         guard host.process.terminationStatus == 0, picks == (importing ? 1 : 2),
           observedOperations == expected,
           !publicModel || !FileManager.default.fileExists(atPath: history)

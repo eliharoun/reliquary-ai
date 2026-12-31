@@ -151,6 +151,14 @@ enum Request {
         confirmation: String,
     },
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Askestimates {
+        id: String,
+        drive: String,
+        model: String,
+        engine: String,
+        offset: String,
+    },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
     Askpreview {
         id: String,
         drive: String,
@@ -1403,6 +1411,27 @@ impl Session {
                 self.active_model_context(&drive, &model)?;
                 self.inquiry = Some(token);
                 return Ok(report);
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Askestimates {
+                id,
+                drive,
+                model,
+                engine,
+                offset,
+            } => {
+                let page = offset
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| n.is_multiple_of(32) && n.to_string() == offset)
+                    .ok_or(Fault::Invalid)?;
+                let cx = self.active_model_context(&drive, &model)?;
+                let token = inquiry.ok_or(Fault::Replay)?;
+                let result = token.ask_estimates(&cx, (&id, &drive, &model), &engine, page)?;
+                self.active_model_context(&drive, &model)?;
+                // Browsing signed estimates never refreshes the inquiry.
+                self.inquiry = Some(token);
+                return Ok(result);
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
             Request::Askpreview {

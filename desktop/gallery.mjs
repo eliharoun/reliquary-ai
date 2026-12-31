@@ -182,7 +182,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
       if (op === 'rememberhub') return { error: reply.error }
-      if (op === 'transferusage' || op === 'approvalestimate') return null
+      if (op === 'transferusage' || op === 'approvalestimate' || op === 'askestimates') return null
       if (op === 'approve' && !reply.result && operation?.reopenDownload?.(reply.error)) return
       if (['reports','reportreview','reportapply','reportlocation'].includes(op)) return null
       if ((op === 'installclient' && edit === clientSetupFailure) ||
@@ -299,7 +299,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     return reply.result
   } catch {
     if (op === 'rememberhub') return { error: 'CHECK_INCOMPLETE' }
-    if (op === 'transferusage' || op === 'approvalestimate') return null
+    if (op === 'transferusage' || op === 'approvalestimate' || op === 'askestimates') return null
     if (['reports','reportreview','reportapply','reportlocation'].includes(op)) return null
     if ((op === 'installclient' && edit === clientSetupFailure) ||
         (op === 'changeclient' && edit === clientChangeFailure) ||

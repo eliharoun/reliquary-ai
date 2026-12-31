@@ -1,5 +1,6 @@
 """Structured questions in gallery_memory.py's disposable, test-owned Ollama session."""
 import json
+import os
 import re
 import shutil
 
@@ -284,3 +285,6 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     ask(inquiry(), "question", [answer], None, "", [])
     server.mode = "valid"
     assert server.loaded
+    if os.environ.get("RLQ_GALLERY_CACHED_ASK") == "1":
+        from gallery_cached_ask import exercise as cached
+        cached(root, server, send, "ollama", lambda: request(inquiry()), context, ADDRESS, ticket)

@@ -367,6 +367,7 @@ Before sending, choose **Preview first checks** to see which checks the model co
 | **Question only** (default) | None | No vault checks | `ASK` |
 | **Saved models only** | `--allow-models` | Confirmed model IDs and sizes on this drive | `MODELS` |
 | **Drive space only** | `--allow-drives` | Free bytes on the selected drive | `DRIVES` |
+| **One cached download estimate** | [`rlq ask --cached-save-only PLAN_ID`](#estimate-one-pending-archive-without-sharing-inventory) | The selected archive’s original estimate | `ESTIMATE` (Mac app) |
 | **Full read-only inventory** | `--allow-inventory` | Both listings, fit estimates, integrity checks and change previews | `INVENTORY` |
 
 For example, to ask Ollama how much space remains, choose **Drive space only** and type `DRIVES 127.0.0.1:11434`. The model cannot request the list of saved models with this permission. The question itself is always shared, so leave out private details.
@@ -538,7 +539,14 @@ left to download may have changed. Viewing the estimate grants no
 approval. The estimate becomes unavailable when the request expires
 or is settled.
 
-To ask a local model about the estimate, replace `PLAN_ID` and
+To ask about one estimate in the Mac app, [compare the local model](#ask-one-question-in-the-mac-gallery) and open **Ask Ollama** or **Ask LM Studio**.
+
+1. Enter a question such as “How much space did this archive need?”
+2. Choose **One cached download estimate**. The app checks pending requests on this Mac without contacting the provider or the model source.
+3. Select the request by repository, revision and plan ID. Editing the question clears the selection.
+4. Choose **Preview first checks**. Confirm that only the selected estimate is available. To send the question, type `ESTIMATE 127.0.0.1:11434` for Ollama or `ESTIMATE 127.0.0.1:1234` for LM Studio and choose **Send question**.
+
+To use the terminal, replace `PLAN_ID` and
 `demo:latest` below. Preview the permission first.
 
 ```sh

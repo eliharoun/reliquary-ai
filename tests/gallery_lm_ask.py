@@ -1,5 +1,6 @@
 """One-shot LM Studio Ask checks inside gallery_loaded.py's test-owned listener."""
 import json
+import os
 import shutil
 
 from contracts.cpu_rehearsal import check_format
@@ -156,3 +157,6 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
     finally:
         studio.after_post = None
         studio.rows = [original]
+    if os.environ.get("RLQ_GALLERY_CACHED_ASK") == "1":
+        from gallery_cached_ask import exercise as cached
+        cached(root, studio, send, "lmstudio", fresh, context, ADDRESS)

@@ -1976,8 +1976,64 @@ test('private cache review binds the original, target, signer, action and destin
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, providerObservedContext, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
-import {askPreviewMatches, canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
+import {askEstimatePageMatches, askPreviewMatches, canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireOllamaChat} from '../desktop/ollama-chat.mjs'
+
+test('cached Ask pages bind one inquiry, provider and offset to unexpired signed estimates', () => {
+  const drive = evidenceVault, model = drive.replace('1234','aaaa'), id = drive.replace('1234','bbbb')
+  const plan_id = drive.replace('1234','cccc'), now = 1700000000000
+  const row = {repo:'synthetic/input',revision:'1'.repeat(40),expires_at:now/1000+1,
+    plan_id,download_bytes:0,scope:'estimate:'+plan_id+':'+evidenceDigest}
+  for (const engine of ['ollama','lmstudio']) {
+    const fields = {id,drive,model,engine,offset:'32'}
+    const page = {...fields,offset:32,next_offset:64,estimates:[row]}
+    assert.ok(askEstimatePageMatches(page,fields,now))
+    assert.ok(askEstimatePageMatches({...page,next_offset:null,estimates:[]},fields,now))
+    assert.ok(!askEstimatePageMatches(page,fields,now+1000))
+    for (const offset of ['032',32,'16','-32',null])
+      assert.ok(!askEstimatePageMatches(page,{...fields,offset},now))
+    for (const patch of [{id:model},{model:drive},{drive:id},{engine:'other'},{offset:'32'},
+      {offset:0},{next_offset:32},{next_offset:96},{next_offset:'64'},{extra:true},
+      {estimates:null},{estimates:[row,row]},{estimates:Array(33).fill(row)}])
+      assert.ok(!askEstimatePageMatches({...page,...patch},fields,now))
+    for (const patch of [{repo:'../repo'},{repo:'a/b/c'},{repo:'a/b\n'},{revision:'main'},
+      {plan_id:drive},{download_bytes:-1},{download_bytes:'123'},{download_bytes:2**53},
+      {expires_at:null},{expires_at:now/1000},{scope:row.scope.replace(plan_id,id)},{token:'secret'}])
+      assert.ok(!askEstimatePageMatches({...page,estimates:[{...row,...patch}]},fields,now))
+  }
+})
+
+test('one cached estimate permits only plan_save, never included in inventory', () => {
+  const drive = evidenceVault, model = drive.replace('1234','aaaa'), id = drive.replace('1234','bbbb')
+  const plan = drive.replace('1234','cccc'), scope = 'estimate:'+plan+':'+evidenceDigest
+  for (const [engine,address,match] of [['ollama','127.0.0.1:11434',ollamaAskMatches],
+    ['lmstudio','127.0.0.1:1234',lmstudioAskMatches]]) {
+    const binding = {id,drive,model,engine,scope}
+    const fields = {...binding,prompt:'How much space?',context:512}
+    const preview = {...binding,actions:['plan_save']}
+    assert.equal(ollamaAskPhrase(scope,engine),'ESTIMATE '+address)
+    assert.ok(askPreviewMatches(preview,fields))
+    for (const invalid of ['estimate',scope+' ',scope.toUpperCase(),scope.replace('-7','-4'),
+      scope.slice(0,-1),scope.replace(evidenceDigest,'Z'.repeat(64))]) {
+      assert.equal(ollamaAskPhrase(invalid,engine),null)
+      assert.ok(!askPreviewMatches({...preview,scope:invalid},{...fields,scope:invalid}))
+    }
+    for (const actions of [[],['list_models'],['list_drives','plan_save'],['plan_save','plan_save']])
+      assert.ok(!askPreviewMatches({...preview,actions},fields))
+    const reply = {id,vault_id:drive,model_id:model,context:512,history:false,scope,kind:'answer',
+      text:'Estimate checked',inspections:['plan_save'],
+      ...(engine === 'ollama' ? {inquiry:{id:id.replace('bbbb','dddd'),address}} : {})}
+    assert.ok(match(reply,fields))
+    assert.ok(!match({...reply,inspections:['list_models']},fields))
+    assert.ok(!match({...reply,scope:'inventory'},{...fields,scope:'inventory'}))
+    assert.ok(!match(reply,{...fields,scope:scope.replace(evidenceDigest,'b'.repeat(64))}))
+    const summary = {completed_inspections:6,rejected_replies:0,approval_previews:6,blocked_previews:0,
+      unresolved:['no_final_reply','approval_required']}
+    const limit = {...reply,kind:'limit',text:'',inspections:Array(6).fill('plan_save'),summary}
+    assert.ok(match(limit,fields))
+    assert.ok(!match({...limit,summary:{...summary,approval_previews:5}},fields))
+  }
+})
 
 test('first-turn Ask previews bind the exact provider inquiry and stay within the chosen scope', () => {
   const drive = evidenceVault, model = drive.replace('1234','aaaa'), id = drive.replace('1234','bbbb')

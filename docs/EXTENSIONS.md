@@ -584,6 +584,15 @@ all listings, network source tools and mutations. Only the repository in
 the signed request and the optional original variant are valid. A missing
 or changed cache must stop the request without an online fallback.
 
+The Mac Ask form may offer one pending archive estimate separately from
+inventory. Discover signed, pinned candidates for the active vault in
+pages of 32 local requests without contacting either provider or the Hub.
+Bind the permission to the existing inquiry and the exact signed request.
+Require explicit selection and typed ESTIMATE confirmation for the address.
+A changed prompt clears the selection. Recheck eligibility and expiration
+around every exchange. Only plan_save may inspect this estimate. Keep the
+plan ID, scope binding and paths out of provider requests.
+
 Set `think: false` for structured Ollama questions. Send the same per-turn schema to LM Studio in its strict JSON response format. Offer only answers and clarification questions when the scope has no tools. Otherwise enumerate exactly the action names in the current host grant. Reject malformed, duplicate or unknown entries before sending. Validate the returned action and its arguments against the live scope independently of model generation.
 
 When a collection estimate is permitted and the request contains a supported

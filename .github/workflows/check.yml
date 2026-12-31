@@ -248,6 +248,9 @@ jobs:
         run: |
           cargo build --locked --offline --profile test -p rlq-cli -p rlq-source --features rlq-source/fixture-hub --bin rlq
           cp target/debug/rlq target/fixture-rlq
+          if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]; then
+            RLQ_GALLERY_CACHED_ASK=1 python3 -B tests/gallery_loaded.py
+          fi
           python3 -B tests/delivery.py
           python3 -B tests/provider_review.py
           python3 -B tests/provider_review.py --lmstudio-loaded

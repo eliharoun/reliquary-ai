@@ -1187,7 +1187,7 @@ impl Look {
         Ok(self)
     }
 
-    pub(super) fn cached_preview(&self, key: &str) -> Result<Value> {
+    pub(in crate::local) fn cached_preview(&self, key: &str) -> Result<Value> {
         if !self.inventory
             || self.plans.is_some()
             || self.save.is_some()

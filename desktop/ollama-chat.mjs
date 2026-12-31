@@ -117,6 +117,34 @@ const askLabels = {
 
 const lmAskAddress = '127.0.0.1:1234'
 
+function estimatePlanID(scope) {
+  if (typeof scope !== 'string' || scope.length !== 110) return null
+  const [prefix,id,digest] = scope.split(':')
+  return prefix === 'estimate' && chatTicket(id) && /^[a-f0-9]{64}$/.test(digest) ? id : null
+}
+
+export function askEstimatePageMatches(data, {id,drive,model,engine,offset}, now = Date.now()) {
+  const start = Number(offset)
+  if (![id,drive,model].every(chatTicket) || new Set([id,drive,model]).size !== 3 ||
+      !['ollama','lmstudio'].includes(engine) || String(start) !== offset ||
+      !Number.isSafeInteger(start) || start < 0 || start % 32 ||
+      data?.id !== id || data.drive !== drive || data.model !== model || data.engine !== engine ||
+      Object.keys(data).length !== 7 || data.offset !== start || !Array.isArray(data.estimates) ||
+      data.estimates.length > 32 || (data.next_offset !== null &&
+        (!Number.isSafeInteger(data.next_offset) || data.next_offset !== start + 32))) return false
+  const ids = new Set([id,drive,model])
+  for (const row of data.estimates) {
+    if (!chatTicket(row?.plan_id) || ids.has(row.plan_id) || Object.keys(row).length !== 6 ||
+        estimatePlanID(row.scope) !== row.plan_id || typeof row.repo !== 'string' ||
+        !/^[\w.-]{1,128}\/[\w.-]{1,128}$/.test(row.repo) || row.repo.split('/').some(s => s === '.' || s === '..') ||
+        typeof row.revision !== 'string' || !/^[a-f0-9]{40}$/.test(row.revision) ||
+        !Number.isSafeInteger(row.expires_at) || row.expires_at > 8640000000000 || row.expires_at*1000 <= now ||
+        !Number.isSafeInteger(row.download_bytes) || row.download_bytes < 0) return false
+    ids.add(row.plan_id)
+  }
+  return true
+}
+
 export function ollamaAskPhrase(scope, engine = 'ollama') {
   if (engine !== 'ollama' && engine !== 'lmstudio') return null
   const address = engine === 'lmstudio' ? lmAskAddress : '127.0.0.1:11434'
@@ -124,6 +152,7 @@ export function ollamaAskPhrase(scope, engine = 'ollama') {
   if (scope === 'models') return 'MODELS ' + address
   if (scope === 'drives') return 'DRIVES ' + address
   if (scope === 'inventory') return 'INVENTORY ' + address
+  if (estimatePlanID(scope)) return 'ESTIMATE ' + address
   return null
 }
 
@@ -135,6 +164,7 @@ export function ollamaAskValid(text) {
 }
 
 function askAllowed(action, scope) {
+  if (estimatePlanID(scope)) return action === 'plan_save'
   return typeof action === 'string' && Object.hasOwn(askLabels, action) &&
     (scope === 'inventory' || (scope === 'models' && action === 'list_models') ||
       (scope === 'drives' && action === 'list_drives'))
@@ -178,7 +208,8 @@ function askReplyMatches(data, fields, count) {
     !Array.isArray(data.inspections) || data.inspections.length > 6 ||
     !data.inspections.every(a => askAllowed(a,scope))) return false
   if (data.kind === 'limit') return Object.keys(data).length === count + 1 && data.text === '' &&
-    (scope === 'inventory' || (data.summary?.approval_previews === 0 && data.summary.blocked_previews === 0)) &&
+    (scope === 'inventory' || (data.summary?.blocked_previews === 0 &&
+      data.summary.approval_previews === (estimatePlanID(scope) ? data.inspections.length : 0))) &&
     askSummaryMatches(data.summary, data.inspections.length)
   return Object.keys(data).length === count && ['answer','question'].includes(data.kind) && ollamaAskValid(data.text)
 }
@@ -313,6 +344,7 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     ['question','ollamaAskQuestionScope',w.ollamaAskQuestionHint],
     ['models','ollamaAskModels',w.ollamaAskModelsHint],
     ['drives','ollamaAskDrives',w.ollamaAskDrivesHint],
+    ['estimate','ollamaAskEstimate',w.ollamaAskEstimateHint],
     ['inventory','ollamaAskInventory',w.ollamaAskPermissions],
   ].map(([value,label,description]) => {
     const radio = el('input', label)
@@ -325,6 +357,16 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     return {radio,value,description}
   })
   const selected = () => choices.find(choice => choice.radio.checked)
+  const estimates = el('div', 'askEstimates')
+  const estimateStatus = el('p', 'muted')
+  estimateStatus.role = 'status'
+  let choice = null, expiry
+  function scope() {
+    if (selected()?.value !== 'estimate') return selected()?.value
+    if (choice?.radio.checked && choice.radio.isConnected && choice.prompt === prompt.value &&
+        choice.row.expires_at * 1000 > Date.now()) return choice.row.scope
+    return null
+  }
   const instruction = el('span', '')
   const typed = el('input', 'rename ollamaAskConfirmation')
   for (const field of [prompt,typed]) {
@@ -338,11 +380,15 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
   let revision = 0, pending = false
   const reset = () => {
     revision++
+    clearTimeout(expiry)
+    if (choice) choice.radio.checked = false
+    choice = null
     typed.value = ''
     previewResult.replaceChildren()
   }
   const clear = () => {
     reset()
+    estimates.replaceChildren()
     prompt.value = ''
     for (const {radio,value} of choices) radio.checked = value === 'question'
     instruction.textContent = ''
@@ -353,43 +399,100 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     clear()
     return cancel()
   }, 'ollamaAskCancel')
+  function wait(waiting) {
+    pending = prompt.disabled = typed.disabled = permissions.disabled = back.disabled = waiting
+    for (const field of estimates.querySelectorAll('button,input')) field.disabled = waiting
+    validate()
+  }
+  async function invalidate() {
+    clear()
+    reviewing = false
+    await request('cancel', {}, null)
+    problem('CHECK_INCOMPLETE')
+  }
+  async function listEstimates(start) {
+    if (busy || pending || !reviewing || !dialog.open || !estimates.isConnected ||
+        selected()?.value !== 'estimate') return
+    if (!current()) return back.click()
+    reset()
+    const submitted = revision
+    const fields = {...binding, engine, offset:String(start)}
+    estimates.replaceChildren()
+    estimateStatus.textContent = w.askPreviewWorking
+    wait(true)
+    const data = await request('askestimates', fields, null)
+    wait(false)
+    if (!estimates.isConnected || !dialog.open || !reviewing) return clear()
+    if (!current() || submitted !== revision || selected()?.value !== 'estimate' ||
+        !askEstimatePageMatches(data,fields)) return invalidate()
+    estimateStatus.textContent = ''
+    if (!data.estimates.length) estimates.append(el('p','askEstimateEmpty',w.askEstimateEmpty))
+    for (const row of data.estimates) {
+      const radio = el('input','askEstimateChoice')
+      radio.type = 'radio'
+      radio.name = 'cachedEstimate'
+      radio.autocomplete = 'off'
+      radio.onchange = () => {
+        if (busy || pending || !reviewing || !radio.isConnected || !radio.checked ||
+            !dialog.open || selected()?.value !== 'estimate') return
+        reset()
+        radio.checked = true
+        choice = {row,radio,prompt:prompt.value}
+        function checkExpiry() {
+          const remaining = row.expires_at * 1000 - Date.now()
+          if (remaining > 0) {
+            expiry = setTimeout(checkExpiry, Math.min(remaining, 2147483647))
+          } else {
+            reset()
+            estimateStatus.textContent = w.approvalExpired
+            validate()
+          }
+        }
+        estimateStatus.textContent = ''
+        checkExpiry()
+        validate()
+      }
+      estimates.append(el('section','workItem askEstimateRow',
+        el('label','option',radio,el('strong','',row.repo)),
+        fact(w.revision,row.revision),fact(w.planID,row.plan_id),fact(w.downloadSize,bytes(row.download_bytes)),
+        fact(w.expiry,new Date(row.expires_at * 1000).toLocaleString('en-GB'))))
+    }
+    const page = (label,cls,offset) => {
+      const control = button(label, () => control.isConnected && listEstimates(offset), cls)
+      return control
+    }
+    if (start || data.next_offset !== null) estimates.append(actions(
+      start ? page(w.savedPrevious,'askEstimatePrevious',start-32) : null,
+      data.next_offset !== null ? page(w.savedNext,'askEstimateNext',data.next_offset) : null))
+  }
   const preview = button(w.askPreview, async () => {
     if (busy || pending || !reviewing || !preview.isConnected || preview.disabled || !dialog.open ||
-        !ollamaAskValid(prompt.value) || !selected()) return
+        !ollamaAskValid(prompt.value) || !scope()) return
     if (!current()) return back.click()
-    const fields = {...binding,engine,prompt:prompt.value,scope:selected().value}
+    const fields = {...binding,engine,prompt:prompt.value,scope:scope()}
     const submitted = revision
-    pending = prompt.disabled = typed.disabled = permissions.disabled = back.disabled = true
-    validate()
+    wait(true)
     previewResult.replaceChildren(w.askPreviewWorking)
     const data = await request('askpreview', fields, null)
-    pending = prompt.disabled = typed.disabled = permissions.disabled = back.disabled = false
+    wait(false)
     if (!preview.isConnected || !dialog.open || !reviewing) return clear()
-    if (!current() || !askPreviewMatches(data, fields)) {
-      clear()
-      reviewing = false
-      await request('cancel', {}, null)
-      return problem('CHECK_INCOMPLETE')
-    }
-    if (submitted !== revision || fields.prompt !== prompt.value || fields.scope !== selected()?.value) {
-      changeScope()
-      return
-    }
+    if (!current() || !askPreviewMatches(data, fields)) return invalidate()
+    if (submitted !== revision || fields.prompt !== prompt.value || fields.scope !== scope()) return invalidate()
     previewResult.replaceChildren(el('section', 'workItem askPreviewResult',
       el('h3', '', w.askPreviewFirst),
       data.actions.length ? el('ul', '', ...data.actions.map(a =>
-        el('li', 'askPreviewAction', w.disclosureTools[a]))) : el('p', 'askPreviewNone', w.askPreviewNone),
+        el('li', 'askPreviewAction', a === 'plan_save' ? w.askPreviewEstimate : w.disclosureTools[a]))) : el('p', 'askPreviewNone', w.askPreviewNone),
       data.scope === 'inventory' && data.actions.includes('list_models') ? el('p', '', w.askPreviewLater) : null))
     validate()
   }, 'askPreview')
-  const valid = () => ollamaAskValid(prompt.value) && typed.value === ollamaAskPhrase(selected()?.value, engine)
+  const valid = () => ollamaAskValid(prompt.value) && typed.value === ollamaAskPhrase(scope(), engine)
   const send = primary(w.ollamaAskSend, async () => {
     if (busy || pending || !reviewing || !send.isConnected || send.disabled || !valid()) return
     if (!current()) return back.click()
     reviewing = false
     send.disabled = true
     const fields = {id:inquiry.id, drive:drive.id, model:model.id, prompt:prompt.value,
-      scope:selected().value, confirmation:typed.value}
+      scope:scope(), confirmation:typed.value}
     clear()
     const result = await providerActionRequest(lm ? 'lmstudioask' : 'ollamaask', fields, context, drive)
     if (result) providerAskResult(model, candidate, context, result, cancel, lm)
@@ -400,7 +503,10 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     error.textContent = invalid ? w.ollamaAskInvalid : ''
     prompt.setAttribute('aria-invalid', String(invalid))
     send.disabled = pending || !valid()
-    preview.disabled = pending || !selected() || !ollamaAskValid(prompt.value)
+    const phrase = ollamaAskPhrase(scope(),engine)
+    typed.disabled = pending || !phrase
+    instruction.textContent = phrase ? format('ollamaMemoryType', {phrase}) : w.askEstimateSelect
+    preview.disabled = pending || !phrase || !ollamaAskValid(prompt.value)
   }
   prompt.oninput = () => { reset(); validate() }
   typed.oninput = () => {
@@ -411,8 +517,10 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     reset()
     const choice = selected()
     hint.textContent = choice?.description ?? ''
-    instruction.textContent = choice ? format('ollamaMemoryType', {phrase:ollamaAskPhrase(choice.value, engine)}) : ''
+    estimates.replaceChildren()
+    estimateStatus.textContent = ''
     validate()
+    if (choice?.value === 'estimate') listEstimates(0)
   }
   for (const {radio} of choices) radio.onchange = changeScope
   changeScope()
@@ -422,16 +530,16 @@ function providerAskReview(model, candidate, context, inquiry, cancel, engine = 
     lm ? null : fact(w.item, candidate.item),
     fact(w.providerAddress, inquiry.address), fact(w.fitContext, context),
     el('p', '', lm ? w.lmstudioAskScope : w.ollamaAskScope), el('label', '', w.ollamaAskPrompt, prompt), error,
-    permissions, hint, actions(preview), el('p', 'muted', w.askPreviewLocal), previewResult,
+    permissions, hint, estimates, estimateStatus, actions(preview), el('p', 'muted', w.askPreviewLocal), previewResult,
     warning(lm ? w.lmstudioAskPrivacy : w.ollamaAskPrivacy), el('label', '', instruction, typed)), actions(back, send))
   back.focus({preventScroll:true})
 }
 
-function ollamaAskSummary(summary, lm) {
+function ollamaAskSummary(summary, lm, scope) {
   return el('section', 'workItem ollamaAskSummary', el('h3', '', w.askSummaryTitle),
     fact(w.askCompleted, summary.completed_inspections), fact(w.askRejected, summary.rejected_replies),
     fact(w.askApproval, summary.approval_previews), fact(w.askBlocked, summary.blocked_previews),
-    summary.approval_previews ? el('p', '', w.askReviewPreview) : null,
+    summary.approval_previews ? el('p', '', estimatePlanID(scope) ? w.askEstimateReminder : w.askReviewPreview) : null,
     summary.blocked_previews ? el('p', '', w.askBlockedPreview) : null,
     el('p', '', lm ? w.lmstudioAskFresh : w.askNarrow))
 }
@@ -444,10 +552,11 @@ function providerAskResult(model, candidate, context, result, cancel, lm) {
   answer.dir = 'auto'
   const title = result.kind === 'question' ? (lm ? w.lmstudioAskQuestion : w.ollamaAskQuestion) :
     result.kind === 'limit' ? (lm ? w.lmstudioAsk : w.ollamaAsk) : (lm ? w.lmstudioAskAnswer : w.ollamaAskAnswer)
-  const inspections = result.inspections.map(a => el('li', 'ollamaAskInspection', w[askLabels[a]]))
+  const inspections = result.inspections.map(a => el('li', 'ollamaAskInspection',
+    a === 'plan_save' ? w.askReadEstimate : w[askLabels[a]]))
   const panel = el('div', lm ? 'ollamaAskResult lmstudioAskResult' : 'ollamaAskResult',
     modelInfo(model), fact(w.providerAddress, lm ? lmAskAddress : next.address),
-    el('section', 'workItem', answer, result.kind === 'limit' ? ollamaAskSummary(result.summary, lm)
+    el('section', 'workItem', answer, result.kind === 'limit' ? ollamaAskSummary(result.summary, lm, result.scope)
       : el('p', 'muted', lm ? w.lmstudioAskAdvisory : w.ollamaAskAdvisory)),
     el('section', 'workItem', el('h3', '', w.ollamaAskChecks),
       inspections.length ? el('ol', '', ...inspections) : el('p', 'muted', w.ollamaAskNone)))
