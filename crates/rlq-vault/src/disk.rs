@@ -37,9 +37,8 @@ use repair_streams::write_repair;
 mod replica_space;
 pub use replica_space::replica_budget;
 mod archive_space;
+pub use crate::proof::space::RestoreSpace;
 pub use archive_space::{ArchiveBudget, archive_budget};
-mod restore_space;
-pub use restore_space::RestoreSpace;
 mod tails;
 pub use rate::{RunReads, SAMPLE_BYTES, inspect_run};
 pub use tails::Tails;
@@ -2293,14 +2292,14 @@ impl Proof {
         ensure(space.unit() == paths.allocation_unit)?;
         guard.consume(plan_hash, || {
             locations()?;
-            space.before_intent(parent)
+            space.before_intent(parent.available()?)
         })?;
         let intent = parent.read(marker)?;
         let stamp = Stamp::read(&intent)?;
         let writes = space.writes();
         let active = || -> Result<()> {
             paths.destination(parent)?;
-            writes.verify(parent)?;
+            writes.check(parent.available()?)?;
             parent.require_private_data(marker)?;
             ensure(
                 Stamp::read(&intent)? == stamp
@@ -2317,8 +2316,9 @@ impl Proof {
             dir,
             &snapshots,
             reader,
-            (&stage, &publish::Resume::default(), &|step| {
-                writes.step(parent, step)
+            (&stage, &publish::Resume::default(), &|step| match step {
+                TransferStep::Payload(bytes) => writes.payload(bytes),
+                TransferStep::Publish => writes.publish(parent.available()?),
             }),
             seal,
             active,

@@ -299,6 +299,49 @@ fn donor_review_rechecks_all_named_inputs() -> std::result::Result<(), Box<dyn s
         }
     }
     let digest = records::digest(field("identity.json")?.as_bytes());
+    // The signed size is independent of source damage, donors, sparse
+    // allocation or even the presence of a payload at this location.
+    let estimate = |unit| crate::estimate_restore(&proof, &digest, unit);
+    let snapshot = || -> Result<BTreeMap<_, _>> {
+        let folder = Directory::absolute(&proof)?;
+        let mut map = BTreeMap::new();
+        for (name, _) in folder.entries()? {
+            let stamp = Stamp::read(&folder.read(&name)?)?;
+            map.insert(name, stamp);
+        }
+        Ok(map)
+    };
+    let original = snapshot()?;
+    for unit in [4096u64, 65536] {
+        let budget = estimate(unit)?;
+        assert_eq!(budget.unit(), unit);
+        assert_eq!(budget.payload_bytes(), 65537);
+        // Stage, files and repair, intent, two indexes and scratch.
+        let peak = 7 * unit + 65537u64.next_multiple_of(unit) + 131072 + (64 << 20);
+        assert_eq!(budget.peak_bytes(), peak);
+        assert_eq!(budget.required_bytes(), peak + (2 << 30));
+    }
+    assert!(estimate(0).is_err());
+    assert!(estimate(u64::MAX).is_err());
+    for wrong in ["", &"0".repeat(64), &digest.to_ascii_uppercase()] {
+        assert!(crate::estimate_restore(&proof, wrong, 4096).is_err());
+    }
+    assert!(snapshot()? == original);
+    let record = proof.join("model.json");
+    fs::write(&record, b"{}")?;
+    assert!(estimate(4096).is_err());
+    fs::write(&record, field("model.json")?)?;
+    let mut replaced = false;
+    let previous = root.join("held");
+    let stale = crate::proof::space::estimate_with(&proof, &digest, 4096, || {
+        fs::rename(&record, &previous)?;
+        fs::copy(&previous, &record)?;
+        replaced = true;
+        Ok(())
+    });
+    assert!(replaced && stale.is_err());
+    fs::remove_file(previous)?;
+    assert!(estimate(4096).is_ok());
     let intact = || verify_with_donors(&source, &proof, &digest, &[&donor]);
     assert!(intact()?.2.is_empty());
     for trial in [false, true] {

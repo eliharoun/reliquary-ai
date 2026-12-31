@@ -14,6 +14,7 @@ use std::{
 };
 #[cfg(any(unix, all(windows, test)))]
 pub(crate) mod metadata;
+pub(crate) mod space;
 
 type Result<T> = std::result::Result<T, Failure>;
 const BAD: Failure = Failure::io(io::ErrorKind::InvalidData);

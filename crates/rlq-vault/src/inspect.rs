@@ -217,6 +217,12 @@ impl Reference {
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
     }
+    #[cfg(any(unix, windows))]
+    pub(crate) fn payload_hashes(&self) -> impl Iterator<Item = (&str, u64, Hash)> {
+        self.files
+            .iter()
+            .map(|e| (e.path.as_str(), e.length, e.hash))
+    }
     pub fn pin(&self) -> &Pin {
         &self.pin
     }
@@ -993,11 +999,6 @@ impl Reference {
                 .iter()
                 .map(|e| e.length)
                 .eq(other.files.iter().map(|e| e.length))
-    }
-    pub(crate) fn payload_hashes(&self) -> impl Iterator<Item = (&str, u64, Hash)> {
-        self.files
-            .iter()
-            .map(|e| (e.path.as_str(), e.length, e.hash))
     }
     pub(crate) fn recovery_digest(&self) -> Hash {
         self.recovery

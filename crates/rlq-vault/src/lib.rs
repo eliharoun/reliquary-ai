@@ -17,7 +17,10 @@ pub mod kit;
 #[cfg(any(unix, windows))]
 mod proof;
 #[cfg(any(unix, windows))]
-pub use proof::verify_export;
+pub use proof::{
+    space::{RestoreSpace, estimate_restore},
+    verify_export,
+};
 
 #[cfg(any(unix, windows))]
 mod reader;

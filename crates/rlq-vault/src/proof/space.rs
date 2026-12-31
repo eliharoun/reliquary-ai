@@ -3,12 +3,16 @@ use super::*;
 const RESERVE: u64 = 2 << 30;
 const FULL: Failure = Failure::io(io::ErrorKind::StorageFull);
 
-#[derive(Clone, Copy)]
+/// Fresh standalone restore to an assumed allocation unit, with no credit
+/// for source files, sparse storage, compression or existing partial output.
+#[derive(Clone, Copy, Debug)]
 pub struct RestoreSpace {
     unit: u64,
     total: u64,
+    #[cfg(any(unix, test))]
     intent: u64,
     data: u64,
+    #[cfg(any(unix, test))]
     rebuild: u64,
 }
 impl RestoreSpace {
@@ -56,17 +60,30 @@ impl RestoreSpace {
         Ok(Self {
             unit,
             total,
+            #[cfg(any(unix, test))]
             intent,
             data,
+            #[cfg(any(unix, test))]
             rebuild,
         })
     }
-    pub(super) fn unit(&self) -> u64 {
+    /// Allocation unit assumed for this calculation, in bytes.
+    pub fn unit(&self) -> u64 {
         self.unit
     }
+    /// Logical payload length from the signed manifest.
+    pub fn payload_bytes(&self) -> u64 {
+        self.data
+    }
+    /// Peak plus the required 2 GiB free-space reserve.
+    pub fn required_bytes(&self) -> u64 {
+        self.total
+    }
+    /// Estimated peak destination allocation, excluding the free-space reserve.
     pub fn peak_bytes(&self) -> u64 {
         self.total - RESERVE
     }
+    #[cfg(any(unix, test))]
     fn require(&self, (unit, free): (u64, u64), bytes: u64) -> Result<()> {
         ensure(unit == self.unit)?;
         if free < bytes {
@@ -74,12 +91,14 @@ impl RestoreSpace {
         }
         Ok(())
     }
-    pub(super) fn before_intent(&self, parent: &Directory) -> Result<()> {
+    #[cfg(any(unix, test))]
+    pub(crate) fn before_intent(&self, available: (u64, u64)) -> Result<()> {
         // The temporary receipt is already synced. Its rename needs no
         // second copy of those bytes.
-        self.require(parent.available()?, self.total - self.intent)
+        self.require(available, self.total - self.intent)
     }
-    pub(super) fn writes(&self) -> Writes<'_> {
+    #[cfg(any(unix, test))]
+    pub(crate) fn writes(&self) -> Writes<'_> {
         Writes {
             space: self,
             remaining: std::cell::Cell::new(Some(self.data)),
@@ -90,32 +109,27 @@ impl RestoreSpace {
 
 // The standalone sink never skips files. Count received bytes as pending
 // until materialize checks the destination immediately before each patch.
-pub(super) struct Writes<'a> {
+#[cfg(any(unix, test))]
+pub(crate) struct Writes<'a> {
     space: &'a RestoreSpace,
     remaining: std::cell::Cell<Option<u64>>,
     pending: std::cell::Cell<u64>,
 }
+#[cfg(any(unix, test))]
 impl Writes<'_> {
-    pub(super) fn step(&self, parent: &Directory, step: TransferStep) -> Result<()> {
-        match step {
-            TransferStep::Payload(n) => {
-                let pending = self.pending.get().checked_add(n).ok_or(BAD)?;
-                ensure(pending <= self.remaining.get().ok_or(BAD)?)?;
-                self.pending.set(pending);
-            }
-            TransferStep::Publish => {
-                ensure(self.remaining.get() == Some(0) && self.pending.get() == 0)?;
-                self.space
-                    .require(parent.available()?, self.space.rebuild)?;
-                self.remaining.set(None);
-            }
-        }
+    pub(crate) fn payload(&self, n: u64) -> Result<()> {
+        let pending = self.pending.get().checked_add(n).ok_or(BAD)?;
+        ensure(pending <= self.remaining.get().ok_or(BAD)?)?;
+        self.pending.set(pending);
         Ok(())
     }
-    pub(super) fn verify(&self, parent: &Directory) -> Result<()> {
-        self.check(parent.available()?)
+    pub(crate) fn publish(&self, available: (u64, u64)) -> Result<()> {
+        ensure(self.remaining.get() == Some(0) && self.pending.get() == 0)?;
+        self.space.require(available, self.space.rebuild)?;
+        self.remaining.set(None);
+        Ok(())
     }
-    fn check(&self, available: (u64, u64)) -> Result<()> {
+    pub(crate) fn check(&self, available: (u64, u64)) -> Result<()> {
         if let Some(left) = self.remaining.get() {
             self.space
                 .require(available, self.space.rebuild.checked_add(left).ok_or(FULL)?)?;
@@ -127,6 +141,7 @@ impl Writes<'_> {
         }
     }
 }
+#[cfg(unix)]
 impl Reference {
     /// Fresh managed copies rebuild every signed payload entry even when
     /// donors supply missing bytes. The caller accounts for the reserve once
@@ -151,17 +166,46 @@ impl Reference {
 }
 
 impl Proof {
-    pub fn restore_space(&self, (unit, free): (u64, u64)) -> Result<RestoreSpace> {
-        let space = RestoreSpace::calculate(
+    fn estimate(&self, unit: u64) -> Result<RestoreSpace> {
+        RestoreSpace::calculate(
             self.reference
                 .payload_hashes()
                 .map(|(name, size, _)| (name, size)),
             self.reference.manifest().layout,
             unit,
-        )?;
-        space.require((unit, free), space.total)?;
+        )
+    }
+
+    #[cfg(unix)]
+    pub fn restore_space(&self, available: (u64, u64)) -> Result<RestoreSpace> {
+        let space = self.estimate(available.0)?;
+        space.require(available, space.total)?;
         Ok(space)
     }
+}
+
+/// Estimate a full restore from an export and an independently retained
+/// identity digest. The caller supplies a hypothetical allocation unit.
+/// Does not examine a destination or grant permission to restore. A signed
+/// estimate alone cannot establish recoverability or available capacity.
+pub fn estimate_restore(evidence: &Path, expected: &str, unit: u64) -> Result<RestoreSpace> {
+    estimate_with(evidence, expected, unit, || Ok(()))
+}
+
+pub(crate) fn estimate_with(
+    evidence: &Path,
+    expected: &str,
+    unit: u64,
+    before_recheck: impl FnOnce() -> Result<()>,
+) -> Result<RestoreSpace> {
+    let folder = Directory::absolute(evidence)?;
+    let proof = Proof::read(&folder)?;
+    ensure(proof.identity_sha256 == expected)?;
+    let space = proof.estimate(unit)?;
+    before_recheck()?;
+    ensure(Directory::absolute(evidence)?.identity() == folder.identity())?;
+    proof.recheck_files(&folder)?;
+    Ok(space)
 }
 
 #[test]
@@ -176,12 +220,28 @@ fn nested_directories_and_changing_capacity() -> Result<()> {
     for unit in [4096u64, 65536] {
         let space = RestoreSpace::calculate(files.into_iter(), layout, unit)?;
         let writes = space.writes();
-        writes.pending.set(4097);
+        assert_eq!(writes.payload(4103), Err(BAD));
+        writes.payload(4097)?;
+        assert_eq!(writes.payload(u64::MAX), Err(BAD));
+        assert_eq!(writes.publish((unit, u64::MAX)), Err(BAD));
         assert_eq!(writes.check((unit, space.rebuild + 4101)), Err(FULL));
         writes.check((unit, space.rebuild + 4102))?;
         assert_eq!(writes.remaining.get(), Some(5));
         assert_eq!(writes.check((unit, space.rebuild + 4)), Err(FULL));
         writes.check((unit, space.rebuild + 5))?;
+        writes.payload(5)?;
+        assert_eq!(writes.check((unit * 2, u64::MAX)), Err(BAD));
+        assert_eq!(writes.publish((unit, u64::MAX)), Err(BAD));
+        writes.check((unit, space.rebuild + 5))?;
+        assert_eq!(writes.publish((unit, space.rebuild - 1)), Err(FULL));
+        writes.publish((unit, space.rebuild))?;
+        assert_eq!(writes.payload(1), Err(BAD));
+        assert_eq!(writes.publish((unit, u64::MAX)), Err(BAD));
+        assert_eq!(writes.check((unit, RESERVE - 1)), Err(FULL));
+        writes.check((unit, RESERVE))?;
+        let required = space.required_bytes() - space.intent;
+        space.before_intent((unit, required))?;
+        assert_eq!(space.before_intent((unit, required - 1)), Err(FULL));
         let payload = unit * 2 + 4097u64.next_multiple_of(unit);
         assert_eq!(space.total, space.rebuild + payload + unit * (6 + 1));
         space.require((unit, space.total), space.total)?;

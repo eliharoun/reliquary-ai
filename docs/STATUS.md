@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Share restore space accounting across Unix and Windows · 31 December 2026
+
+D884 Seven focused tests, native and Windows cross-Clippy passed. Combined macOS workspace checks for D884 through D889 passed with 826 tests, 75 ignored, zero failures. Formatting, policy, language, schema comparison, workspace and HTTPS gallery Clippy and cargo deny exited 0. Previous Windows workspace passed on 8bbeee4e. Updated Windows execution and hardware qualification pending.
+
 ## 4.3 • Open local provider checks directly from single GGUF download receipts · 31 December 2026
 
 D883 139 JavaScript tests passed, including duplicate copies and individual pack reuse. A fresh 1280835840 byte Qwen3.5 2B trial verified the native download receipt shortcut with only list before returning to helper inventory, the offline saved copy and independent hash. A separate native flow imported the same weights into isolated signed Ollama. Verified gallery and CLI answers, scoped inventory, two native chats, explicit unload, unchanged files and no history. No bundled runtime or default helper qualification. ARM64 workspace tests passed on 0703012c.
