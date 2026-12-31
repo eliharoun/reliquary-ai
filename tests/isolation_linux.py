@@ -242,10 +242,14 @@ def ci_namespace_ready(confirm, restricted=None, *, required=False):
     blocker = namespace_blocker(abi, restricted)
     if blocker == MAPPING_DENIED:
         confirm()
+        if not required:
+            # Exercise real watcher refusal and cleanup on restricted hosts.
+            # A negative control cannot qualify a successful namespace launch.
+            run_cases(abi, (("supervision::tests::linux_namespace_refusal", 3),))
     if blocker:
         if required:
             raise RuntimeError(f"Required Linux namespace trial blocked. {blocker}.")
-        print(f"::warning::SKIPPED Linux namespace worker and watcher. {blocker}. "
+        print(f"::warning::SKIPPED positive Linux namespace worker and watcher trials. {blocker}. "
               "Qualification remains blocked.", flush=True)
         return False
     cases = (("supervision::tests::linux_namespace_launch", 3),)

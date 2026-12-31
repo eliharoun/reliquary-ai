@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.5 • Require watcher cleanup when Linux refuses namespace mapping · 31 December 2026
+
+D909 Fourteen isolation and four Landlock harness tests passed. Linux x64 and arm64 test cross-Clippy passed. Native refusal awaits CI. Successful namespace isolation remains pending.
+
 ## 2.1 • Offer only complete runtime downloads after a release check · 31 December 2026
 
 D908 CLI and native Mac checks confirmed v1.2.0 at 7b923e60af99239b876f33c192b736623ab573cf still lacks all five standard and all seventeen extended assets. Native unavailable and synthetic partial chooser checks passed. No runtime downloaded or approved.

@@ -16,6 +16,17 @@ pub(super) fn landlock_phase(label: &'static str) {
     }
 }
 
+// Only an actual helper exit 1 before the watcher sent ports counts.
+// The CI harness independently checks the precise uid_map refusal.
+#[cfg(target_os = "linux")]
+pub(super) fn namespace_helper_refused() {
+    if let Ok(mut phase) = PHASE.lock()
+        && matches!(*phase, "worker-spawn" | "worker-identity")
+    {
+        *phase = "namespace-refused";
+    }
+}
+
 fn fixture(name: &str) -> io::Result<Command> {
     let mut cmd = Command::new(env::current_exe()?);
     cmd.env_clear().args([
@@ -267,6 +278,19 @@ fn watcher() -> Test {
     standard_descriptors().map_err(|e| format!("inherited descriptors: {e}"))?;
     #[cfg(target_os = "linux")]
     linux_files::Policy::system().map_err(|e| format!("system file grants: {e}"))?;
+    #[cfg(target_os = "linux")]
+    if Path::new("namespace-refusal").exists() {
+        assert!(!spec.lifecycle_only && !spec.accepted_landlock);
+        assert!(
+            matches!(watcher.spawn(spec), Err(e) if e.kind() == io::ErrorKind::PermissionDenied)
+        );
+        assert_eq!(
+            *PHASE.lock().map_err(|_| "missing watcher phase")?,
+            "namespace-refused"
+        );
+        Directory::absolute(&env::current_dir()?)?.put_new("refusal-observed", b"1")?;
+        return Ok(());
+    }
     let mut job = watcher.spawn(spec).map_err(|e| {
         #[cfg(target_os = "linux")]
         if Path::new("landlock").exists()
@@ -556,6 +580,12 @@ fn linux_namespace_launch() -> Test {
 }
 #[test]
 #[cfg(target_os = "linux")]
+#[ignore = "only for Linux CI after independently confirming a current-user mapping denial"]
+fn linux_namespace_refusal() -> Test {
+    run_cases(&[("namespace-refusal", "")])
+}
+#[test]
+#[cfg(target_os = "linux")]
 #[ignore = "requires a non-root Linux host with Landlock ABI 4 or later"]
 fn linux_landlock_launch() -> Test {
     run_cases(&[("landlock", "Cancelled")])
@@ -656,6 +686,9 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         if !matches!(mode, "cancel" | "crash") {
             dir.put_new(mode, b"flag")?;
         }
+        if mode == "namespace-refusal" {
+            dir.put_new("namespace", b"flag")?;
+        }
         if matches!(mode, "foreign" | "unmapped" | "unlisted" | "handoff") {
             dir.put_new("session", b"flag")?;
         }
@@ -735,9 +768,15 @@ fn run_cases(cases: &[(&str, &str)]) -> Test {
         } else {
             assert!(keys.entries()?.is_empty());
         }
+        if mode == "namespace-refusal" {
+            // A renamed or skipped nested watcher test also exits zero.
+            assert_eq!(fs::read(path.join("refusal-observed"))?, b"1");
+            assert!(!path.join("stopped").try_exists()?);
+        }
         if matches!(
             mode,
             "duplicate"
+                | "namespace-refusal"
                 | "empty"
                 | "digest"
                 | "library"

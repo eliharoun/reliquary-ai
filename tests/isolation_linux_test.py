@@ -247,7 +247,13 @@ class NamespaceTests(unittest.TestCase):
             self.assertFalse(checks.ci_namespace_ready(confirm))
             self.assertIn("::warning::SKIPPED", output.getvalue())
             self.assertEqual(confirm.call_count, 2)
-            run.assert_not_called()
+            run.assert_called_once_with(8, (("supervision::tests::linux_namespace_refusal", 3),))
+            output.truncate(0)
+            output.seek(0)
+            run.side_effect = SystemExit("watcher refusal failed")
+            with self.assertRaisesRegex(SystemExit, "watcher refusal failed"):
+                checks.ci_namespace_ready(confirm)
+            self.assertEqual(output.getvalue(), "")
 
     def test_only_exact_policy_denial_can_skip(self):
         for second in (

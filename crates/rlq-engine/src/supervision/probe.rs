@@ -542,6 +542,8 @@ fn exercise(
             linux::wait_for_worker(&mut child, watcher, start)?;
             if let Some(ns) = &boundary {
                 ns.verify(pid)?;
+                #[cfg(test)]
+                super::tests::landlock_phase("namespace-ready");
             } else {
                 landlock::check_child(pid)?;
             }
@@ -582,6 +584,10 @@ fn exercise(
     if status.is_err() {
         let _ = child.kill();
         child.wait()?;
+        #[cfg(all(test, target_os = "linux"))]
+        if boundary.is_some() && child.try_wait()?.is_some_and(|s| s.code() == Some(1)) {
+            super::tests::namespace_helper_refused();
+        }
     }
     #[cfg(all(test, target_os = "linux"))]
     if let Ok(result) = &status {
