@@ -656,8 +656,24 @@ impl DesktopReview {
             None if matches!(p.input, Input::Sources { .. }) => Approval::desktop_sources(p)?,
             None => Approval::desktop(p)?,
         };
-        self.context
-            .apply_guarded(&p.input, p, approval, events, |_| Ok(()), &|_| Ok(()))
+        let apply = || {
+            self.context
+                .apply_guarded(&p.input, p, approval, events, |_| Ok(()), &|_| Ok(()))
+        };
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        if p.is_desktop_ollama() {
+            // Cover preflight, staging, supervision and receipt delivery with
+            // one owner. A stopped import may leave provider data.
+            let owner =
+                rlq_engine::supervision::GalleryOwner::capture().map_err(|_| Fault::Cancelled)?;
+            return rlq_source::local_chat::while_owned(move || owner.live(), apply).map_err(
+                |error| match error {
+                    rlq_source::Error::Cancelled => Fault::Cancelled,
+                    _ => Fault::Restricted,
+                },
+            )?;
+        }
+        apply()
     }
 }
 

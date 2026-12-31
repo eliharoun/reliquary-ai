@@ -283,9 +283,9 @@ pub(super) mod native {
                 {
                     return Err(Fault::Changed);
                 }
-                let cancel = crate::transfer_cancellation();
+                let cancelled = || rlq_source::local_chat::poll().is_err();
                 let valid = || -> Result<()> {
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if cancelled() {
                         return Err(Fault::Cancelled);
                     }
                     lock.verify()?;
@@ -325,9 +325,7 @@ pub(super) mod native {
                 }
                 let mut tree = SessionTree::new(local)?;
                 let work = self.home.join(tree.name());
-                tree.copy("weights.gguf", source, stamp, sum, || {
-                    cancel.load(std::sync::atomic::Ordering::Relaxed)
-                })?;
+                tree.copy("weights.gguf", source, stamp, sum, cancelled)?;
                 tree.ollama_recipe()?;
                 let attempt = (|| -> Result<()> {
                     valid()?;

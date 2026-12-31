@@ -211,6 +211,7 @@ jobs:
             if [[ -d /Applications/Ollama.app ]]; then
               python3 -B tests/gallery_chat.py
               python3 -B tests/gallery_memory.py
+              python3 -B tests/gallery_import_owner.py
             else
               echo "::warning::SKIPPED Ollama desktop service fixtures. No local installation."
             fi

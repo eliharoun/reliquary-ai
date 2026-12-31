@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Stop Ollama imports when the desktop closes · 31 December 2026
+
+D897 The original worker kept waiting after gallery EOF. The rebuilt worker passed all three disposable disconnect cases, before staging, during a random probe and after staging. Temporary files were removed and the vault remained intact. Added the fixture to Apple silicon CI when signed Ollama is present. Combined regression run pending.
+
 ## 4.4 • Stop LM Studio Ask on loss of the desktop connection · 31 December 2026
 
 D896 The old worker continued after disconnect. The rebuilt worker passed three stalled LM Studio cases covering both selection paths and the full gallery and CLI LM Studio Ask suites using local test listeners. Live LM Studio remains pending.

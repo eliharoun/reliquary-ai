@@ -909,3 +909,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D894 2026-12-31 | 1.12 | Recheck held directory identities after scanning and require rejection of same-length corruption and identical-byte file replacement on either side of publication in the isolated Windows fixture. |
 | D895 2026-12-31 | 2.6 | Observe the gallery owner during Ollama memory checks and changes. Report cancellation before dispatch and uncertainty once a load or unload may have reached the service. Never retry or reverse automatically. |
 | D896 2026-12-31 | 4.4 | Share the desktop Ask owner guard across both providers and check ownership through response validation. |
+| D897 2026-12-31 | 2.7 | Bind desktop import checks, temporary staging and supervised execution to the approving gallery connection. Poll ownership even during a stalled blob visibility probe. Treat an interrupted provider write as potentially applied. |

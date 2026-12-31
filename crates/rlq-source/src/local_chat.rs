@@ -234,7 +234,7 @@ pub fn ollama_blob_visible(hash: &str) -> Result<bool> {
         .enable_all()
         .build()
         .map_err(|_| Error::Unavailable)?;
-    runtime.block_on(async {
+    runtime.block_on(interruptible(async {
         let response = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -255,7 +255,7 @@ pub fn ollama_blob_visible(hash: &str) -> Result<bool> {
             reqwest::StatusCode::NOT_FOUND => Ok(false),
             _ => Err(Error::Unavailable),
         }
-    })
+    }))
 }
 
 /// Pull one record at a time. Dropping the iterator closes the request.
