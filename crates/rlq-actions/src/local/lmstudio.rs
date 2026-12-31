@@ -35,6 +35,24 @@ fn instance<'a>(
     size: u64,
     context: u32,
 ) -> Result<(&'a str, &'a Value)> {
+    let (id, row, observed) = observed_instance(doc, publisher, key, size)?;
+    if observed != context {
+        return Err(Fault::Unsupported);
+    }
+    Ok((id, row))
+}
+
+/// Advisory only. Never return the service's routing identity to the gallery.
+pub(super) fn observed_context(doc: &Value, publisher: &str, key: &str, size: u64) -> Result<u32> {
+    observed_instance(doc, publisher, key, size).map(|(_, _, context)| context)
+}
+
+fn observed_instance<'a>(
+    doc: &'a Value,
+    publisher: &str,
+    key: &str,
+    size: u64,
+) -> Result<(&'a str, &'a Value, u32)> {
     let mut rows = doc
         .get("models")
         .and_then(Value::as_array)
@@ -70,15 +88,16 @@ fn instance<'a>(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .ok_or(Fault::Invalid)?;
-    if helper::loaded("lmstudio", id, doc)? != key
-        || instance
-            .pointer("/config/context_length")
-            .and_then(Value::as_u64)
-            != Some(context.into())
-    {
+    if helper::loaded("lmstudio", id, doc)? != key {
         return Err(Fault::Unsupported);
     }
-    Ok((id, row))
+    let context = instance
+        .pointer("/config/context_length")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .ok_or(Fault::Unsupported)?;
+    Ok((id, row, context))
 }
 
 /// Ephemeral routing identity for a single, explicitly disclosed question.
@@ -171,4 +190,65 @@ impl Context {
         verify()?;
         Ok(report)
     }
+}
+
+#[test]
+fn advisory_context_requires_exact_loaded_identity_and_never_relaxes_routing() -> Result<()> {
+    use serde_json::json;
+    let key = "publisher/demo";
+    let instance = json!({"id":"private-instance","config":{"context_length":128}});
+    let row = json!({"type":"llm","format":"gguf","publisher":"publisher","key":key,
+        "size_bytes":42,"loaded_instances":[instance]});
+    let doc = json!({"models":[row]});
+    let observe = |value: &Value| observed_context(value, "publisher", key, 42);
+    assert_eq!(observe(&doc)?, 128);
+    loaded(&doc, "publisher", key, 42, 128)?;
+    assert_eq!(
+        loaded(&doc, "publisher", key, 42, 512),
+        Err(Fault::Unsupported)
+    );
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    ))]
+    assert_eq!(
+        ask_identity(&doc, "publisher", key, 42, 512),
+        Err(Fault::Unsupported)
+    );
+    for value in [
+        json!(0),
+        json!(-1),
+        json!(4294967296_u64),
+        json!("128"),
+        json!(true),
+        Value::Null,
+    ] {
+        let mut bad = doc.clone();
+        *bad.pointer_mut("/models/0/loaded_instances/0/config/context_length")
+            .ok_or(Fault::Invalid)? = value;
+        assert!(observe(&bad).is_err());
+    }
+    for (field, value) in [
+        ("publisher", json!("other")),
+        ("key", json!("other/demo")),
+        ("size_bytes", json!(43)),
+        ("format", json!("other")),
+        ("type", json!("embedding")),
+        ("loaded_instances", json!([instance, instance])),
+        ("loaded_instances", json!([])),
+        ("remote_host", json!("untrusted")),
+        ("variants", json!(["one", "two"])),
+    ] {
+        let mut bad = row.clone();
+        bad.as_object_mut()
+            .ok_or(Fault::Invalid)?
+            .insert(field.into(), value);
+        assert!(observe(&json!({"models":[bad]})).is_err());
+    }
+    assert!(observe(&json!({"models":[row,row]})).is_err());
+    assert!(observe(&json!({"models":[row,{"key":"other/model","type":"llm","loaded_instances":[instance]}]})).is_err());
+    Ok(())
 }

@@ -81,15 +81,16 @@ impl Target {
         }
     }
 
-    fn validate(&self, doc: &Value, context: u32) -> Result<()> {
+    fn advisory_context(&self, doc: &Value, context: u32) -> Result<u32> {
         match self {
             Self::Lm {
                 publisher,
                 key,
                 size,
-            } => lmstudio::loaded(doc, publisher, key, *size, context),
+            } => lmstudio::observed_context(doc, publisher, key, *size),
             Self::Ollama { tag, manifest } => {
-                ollama::inventory::loaded(doc, tag, manifest, context)
+                ollama::inventory::loaded(doc, tag, manifest, context)?;
+                Ok(context)
             }
         }
     }
@@ -300,14 +301,21 @@ impl DesktopLoaded {
         confirmation: &str,
     ) -> Result<Value> {
         let doc = self.inventory(cx, id, drive, model, engine, confirmation)?;
-        self.target.validate(&doc, self.context)?;
+        let observed = self.target.advisory_context(&doc, self.context)?;
         self.verify(cx)?;
-        Ok(self.inventory_report(engine))
+        self.inventory_report(engine, observed)
     }
 
-    fn inventory_report(&self, engine: &str) -> Value {
-        json!({"id":self.id,"vault_id":self.drive,"model_id":self.model,"engine":engine,"context":self.context,
-            "inventory_match":true,"execution":false,"history":false})
+    fn inventory_report(&self, engine: &str, observed: u32) -> Result<Value> {
+        let mut report = json!({"id":self.id,"vault_id":self.drive,"model_id":self.model,"engine":engine,"context":self.context,
+            "inventory_match":observed == self.context,"execution":false,"history":false});
+        if observed != self.context {
+            report
+                .as_object_mut()
+                .ok_or(Fault::Invalid)?
+                .insert("observed_context".into(), json!(observed));
+        }
+        Ok(report)
     }
 
     /// Carry forward only the original local comparison. The inventory
@@ -338,11 +346,8 @@ impl DesktopLoaded {
         let observed = memory::observed_context(&doc, tag, manifest)?.ok_or(Fault::Changed)?;
         self.verify(cx)?;
         self.verify_installation()?;
-        let mut report = self.inventory_report("ollama");
+        let mut report = self.inventory_report("ollama", observed)?;
         if observed != self.context {
-            let fields = report.as_object_mut().ok_or(Fault::Invalid)?;
-            fields.insert("inventory_match".into(), json!(false));
-            fields.insert("observed_context".into(), json!(observed));
             return Ok((None, report));
         }
         self.inventory_used = true;

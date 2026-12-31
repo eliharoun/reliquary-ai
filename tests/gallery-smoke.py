@@ -12,8 +12,9 @@ import tempfile
 launcher = Path("desktop/run").read_text().casefold().split()
 assert "target/debug/reliquary" not in launcher
 chat_only = sys.argv[2:] == ["--chat-only"]
-if chat_only and (not __debug__ or "RLQ_FIXTURE_PORT" in os.environ):
-    raise SystemExit("The native chat trial requires assertions and the normal HTTPS worker")
+loaded_only = sys.argv[2:] == ["--loaded-only"]
+if (chat_only or loaded_only) and (not __debug__ or "RLQ_FIXTURE_PORT" in os.environ):
+    raise SystemExit("The native provider trial requires assertions and the normal HTTPS worker")
 output = Path(sys.argv[1]).resolve()
 output.mkdir(exist_ok=False)
 with tempfile.TemporaryDirectory() as tmp:
@@ -21,7 +22,9 @@ with tempfile.TemporaryDirectory() as tmp:
     env = {**os.environ, "RELIQUARY_HOME": str(root / "home")}
     if chat_only:
         env["RLQ_CHAT_SMOKE"] = "1"
-    if len(sys.argv) == 3 and not chat_only:
+    if loaded_only:
+        env["RLQ_LOADED_SMOKE"] = "1"
+    if len(sys.argv) == 3 and not (chat_only or loaded_only):
         demo = Path(sys.argv[2]).resolve(strict=True)
         if (
             not demo.name.startswith("Reliquary-Gallery-")
@@ -384,7 +387,7 @@ tasks:
                         [str(root / "preview"), str(output), operation, str(selected), manifest["id"]],
                         env=inquiry_env, timeout=90, check=True,
                     )
-                expected = ["/api/v1/models"]
+                expected = ["/api/v1/models"] * 2
                 if LM_ASK_SUPPORTED:
                     expected += ["/api/v1/models", LM_CHAT, "/api/v1/models"]
                     body, = server.asks
@@ -392,6 +395,10 @@ tasks:
                     assert turn == dict(request="Sample question", permitted=[], observations=[])
                 assert server.calls == expected, server.calls
                 assert provider_snapshot() == before_inquiry
+
+            if loaded_only:
+                print("Native LM Studio context adjustment, fresh inquiry and confirmation passed")
+                sys.exit(0)
 
         if "RLQ_RUN_SMOKE" in env:
             from provider_review import trial

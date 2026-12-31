@@ -68,6 +68,10 @@ function providerForm(model, bound = null) {
   const engine = el('select', 'rename providerEngine', option('ollama', w.ollama), option('lmstudio', w.lmstudio))
   const connected = option('connected', w.providerConnected)
   const mode = el('select', 'rename providerMode', option('copy', w.providerCopy), connected)
+  if (bound?.engine === 'lmstudio') {
+    engine.value = 'lmstudio'
+    mode.value = bound.mode
+  }
   const hint = el('p', 'muted', w.providerLinkHint)
   const tokens = el('input', 'rename providerTokens')
   tokens.type = 'number'
@@ -248,7 +252,7 @@ function showProviderReport(model, {engine, mode, report, inquiry, can_ask_lm}, 
   }
   const chat = candidate && engine === 'ollama' && canChatOllama(p, inquiry, offline)
   const askLM = can_ask_lm === true && engine === 'lmstudio' && candidate && inquiry && !offline
-  const review = () => providerInquiry(model, engine, inputs, inquiry, adjust, edit, chat ? candidate : null)
+  const review = () => providerInquiry(model, engine, mode, inputs, inquiry, adjust, edit, chat ? candidate : null)
   const offer = !candidate && !inquiry && canImportOllama(p, offline)
   if (find) {
     const lookup = button(w.providerFindCopy, () => {
@@ -376,11 +380,14 @@ async function reviewImportedOllama(drive, model, folder, tag, inputs, edit) {
 
 // A different reported context is only a suggestion for local comparison.
 // Never accept a continuation ticket, service text or any other extra fields.
-export function ollamaObservedContext(reply, {id, drive, model, context, engine, followup, confirmation}) {
+export function providerObservedContext(reply, fields) {
+  const {id, drive, model, context, engine, followup, confirmation} = fields
   const valid = n => Number.isSafeInteger(n) && n > 0 && n <= 4294967295
   const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s)
   const observed = reply?.observed_context
-  if (engine !== 'ollama' || followup !== engine || confirmation !== ollamaAddress ||
+  const approved = engine === 'ollama' ? followup === engine && confirmation === ollamaAddress :
+    engine === 'lmstudio' && !('followup' in fields) && confirmation === '127.0.0.1:1234'
+  if (!approved ||
       ![id,drive,model].every(uuid) || new Set([id,drive,model]).size !== 3 ||
       !valid(context) || !valid(observed) || observed === context ||
       reply.id !== id || reply.vault_id !== drive || reply.model_id !== model ||
@@ -389,7 +396,7 @@ export function ollamaObservedContext(reply, {id, drive, model, context, engine,
   return observed
 }
 
-function providerInquiry(model, engine, inputs, {id, address}, cancel, edit, candidate) {
+function providerInquiry(model, engine, mode, inputs, {id, address}, cancel, edit, candidate) {
   const {context} = inputs
   const drive = active
   const endpoint = engine === 'ollama' ? '/api/ps' : '/api/v1/models'
@@ -414,15 +421,19 @@ function providerInquiry(model, engine, inputs, {id, address}, cancel, edit, can
         actions(close(), button(w.adjust, edit, 'providerAdjust')))
     })
     if (rejected) return
-    const observed = ollamaObservedContext(reply, {...fields, context})
+    const observed = providerObservedContext(reply, {...fields, context})
     if (!offline && active === drive && observed !== null) {
       const adjust = button(w.providerUseObserved, () => {
         if (busy || reviewing || !adjust.isConnected || !dialog.open) return
-        if (offline || active !== drive) return problem('PLAN_CHANGED')
-        providerForm(model, {...inputs, drive:drive.id, model:model.id, context:observed})
+        if (offline || active !== drive || drive.id !== fields.drive || model.id !== fields.model ||
+            model.confirmed !== true) return problem('PLAN_CHANGED')
+        const {weight_files,weight_bytes,inputs_sha256,template_sha256} = inputs
+        providerForm(model, {drive:drive.id, model:model.id, context:observed, engine, mode,
+          weight_files, weight_bytes, inputs_sha256, template_sha256})
       }, 'providerUseObserved')
       return sheet(w.providerLoaded, el('section', 'providerContextMismatch',
-        el('strong', '', w.providerContextMismatch), details(), fact(w.providerReportedContext, observed),
+        el('strong', '', engine === 'lmstudio' ? w.lmstudioContextMismatch : w.providerContextMismatch),
+        details(), fact(w.providerReportedContext, observed),
         el('p', '', w.providerRecheckContext)), warning(w.providerAdvisory), actions(close(), adjust))
     }
     if (offline || active !== drive || !providerLoadedMatches(reply, {...fields, context})) {

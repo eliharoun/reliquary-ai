@@ -2129,10 +2129,11 @@ func smoke(_ host: Host) {
         field.dispatchEvent(new Event('change'))
       }
       const address='127.0.0.1:1234'
-      for(const step of askLM ? ['cancel','inventory','back','send'] : ['cancel','inventory']){
+      for(const step of askLM ? ['cancel','mismatch','inventory','back','send'] : ['cancel','mismatch','inventory']){
         setField('.providerEngine','lmstudio')
         setField('.providerMode','copy')
-        setField('.providerTokens','4096')
+        const tokens=step==='mismatch'?'512':'4096'
+        setField('.providerTokens',tokens)
         if(direct)click('.providerExactFolder')
         else{
           click('.providerFolder')
@@ -2180,7 +2181,7 @@ func smoke(_ host: Host) {
         await wait(()=>one('.providerInquiry')&&one('.providerConfirmation'))
         const text=one('.providerInquiry').textContent
         if(!text.includes(modelID)||!text.includes(address)||!text.includes('GET /api/v1/models')||
-          !text.replaceAll(',','').includes('4096'))throw Error('inquiry missing model, context or endpoint')
+          !text.replaceAll(',','').includes(tokens))throw Error('inquiry missing model, context or endpoint')
         if(document.activeElement!==one('.providerCancel'))throw Error('inquiry must default to cancel')
         if(!one('.providerConfirm').disabled||one('.providerConfirmation').value)
           throw Error('confirmation must start empty')
@@ -2196,6 +2197,18 @@ func smoke(_ host: Host) {
         setField('.providerConfirmation',address)
         if(one('.providerConfirm').disabled)throw Error('refused exact endpoint')
         click('.providerConfirm')
+        if(step==='mismatch'){
+          await wait(()=>one('.providerUseObserved'))
+          const notice=one('.providerContextMismatch').textContent.replaceAll(',','')
+          if(!notice.includes('LM Studio')||!notice.includes('4096')||
+             one('.providerInventoryMatch,.lmstudioAsk,.providerFollowup'))throw Error('unsafe LM adjustment')
+          click('.providerUseObserved')
+          await wait(()=>one('.providerSubmit'))
+          if(one('.providerTokens').value!=='4096'||one('.providerEngine').value!=='lmstudio'||
+             one('.providerMode').value!=='copy'||one('.providerLoaded,.providerConfirmation,.lmstudioAsk'))
+            throw Error('LM adjustment reused a confirmation or lost selection mode')
+          continue
+        }
         await wait(()=>one('.providerInventoryMatch'))
         if(one('.lmstudioAsk')||one('.providerFollowup')||one('.ollamaMemoryManage')||one('.ollamaAsk')||one('.ollamaChat'))
           throw Error('LM Studio inventory offered an Ollama operation')
@@ -2207,10 +2220,11 @@ func smoke(_ host: Host) {
         host.process.waitUntilExit()
         let compare = direct ? ["lmstudiofolder"] : ["discoverfolder", "providercheck"]
         var expected = ["list"] + compare + ["cancel"] + compare + ["providerloaded"]
+        expected += compare + ["providerloaded"]
         if askLM {
           expected += compare + ["cancel"] + compare + ["lmstudioask"]
         }
-        guard host.process.terminationStatus == 0, picks == (askLM ? 4 : 2),
+        guard host.process.terminationStatus == 0, picks == (askLM ? 5 : 3),
           observedOperations == expected
         else { print(observedOperations); exit(10) }
         print("LM Studio inquiry cancellation, exact address confirmation and inventory match passed")
@@ -5036,7 +5050,7 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, ["--provider-loaded", "--provider-direct"].contains(CommandLine.arguments[2]) {
-    guard picks <= 4 else { return nil }
+    guard picks <= 5 else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--provider-search" {

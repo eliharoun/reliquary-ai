@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Offer a fresh comparison for LM Studio context differences · 30 December 2026
+
+D821 Native Mac tests covered both folder paths, mismatch, adjustment, fresh confirmation and a separate synthetic Ask. Worker replay, metadata refusal, CLI inventory, focused Rust, 122 JavaScript tests, Clippy and schema passed. The initial concurrent native run found the fixture port occupied and passed in isolation. Real LM Studio and hardware qualification remain pending.
+
 ## 2.8 • Distinguish same-name copies in portable fit reviews · 30 December 2026
 
 D820 A failing duplicate-name regression now passes for both success and refusal output. Both local CLI aliases passed offline fit, zero writes and mixed drill checks. Windows MSVC cross-Clippy passed. Native Windows launcher and read-only selector assertions await CI.

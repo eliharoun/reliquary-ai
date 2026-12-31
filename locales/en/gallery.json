@@ -1042,6 +1042,7 @@
   "providerConfirm": "Request inventory",
   "providerWorking": "Checking the running app’s inventory…",
   "providerInventoryMatch": "The app reported matching model metadata.",
+  "lmstudioContextMismatch": "LM Studio reported a different context size for this model.",
   "providerContextMismatch": "Ollama reported a different context size for this model.",
   "providerReportedContext": "Reported context (tokens)",
   "providerRecheckContext": "Use the reported size to compare the local files again. Reliquary AI sent no chat messages and made no request to load or unload a model.",

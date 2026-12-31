@@ -207,9 +207,9 @@ def exercise(root, expiry=False):
                     seen.add(identifier)
                     return identifier
 
-                def preview(engine, *, match=True, eligible=True, direct=False):
+                def preview(engine, *, match=True, eligible=True, direct=False, requested=context):
                     port, _ = ENDPOINTS[engine]
-                    request = dict(drive=drive, model=model, context=context, mode="copy")
+                    request = dict(drive=drive, model=model, context=requested, mode="copy")
                     if direct:
                         assert engine == "lmstudio"
                         result = send("lmstudiofolder", folder=str(folder), **request)
@@ -234,6 +234,66 @@ def exercise(root, expiry=False):
 
                 def spent(fields):
                     assert send("providerloaded", refuse=True, **fields) == "PLAN_USED"
+
+                def studio_mismatch():
+                    # A differing context is advisory only and spends the original
+                    # inquiry. A correction needs another local comparison and GET.
+                    engine = "lmstudio"
+                    original = rows[engine]
+                    observed = 128
+                    mismatch = lm_row(folder, observed)
+                    instance, = mismatch["loaded_instances"]
+                    try:
+                        studio.rows = [mismatch]
+                        for direct in (False, True):
+                            fields = preview(engine, direct=direct)
+                            reply = send("providerloaded", contact=engine, **fields)
+                            assert reply == dict(id=fields["id"], vault_id=drive, model_id=model,
+                                                 engine=engine, context=context, inventory_match=False,
+                                                 observed_context=observed, execution=False, history=False)
+                            spent(fields)
+                            send("lmstudioask", id=fields["id"], drive=drive, model=model, scope="question",
+                                 confirmation="ASK " + fields["confirmation"], prompt="private-prompt", refuse=True)
+                            corrected = preview(engine, direct=direct, requested=observed)
+                            reply = send("providerloaded", contact=engine, **corrected)
+                            assert reply == dict(id=corrected["id"], vault_id=drive, model_id=model,
+                                                 engine=engine, context=observed, inventory_match=True,
+                                                 execution=False, history=False)
+                            spent(corrected)
+
+                        alias = dict(mismatch, key="publisher/other")
+                        invalid = [[mismatch, mismatch], [original, mismatch], [mismatch, alias],
+                                   [dict(mismatch, loaded_instances=[instance, instance])],
+                                   [dict(mismatch, variants=["a","b"], selected_variant="a")],
+                                   [dict(mismatch, remote_host="hidden-sentinel")],
+                                   [dict(mismatch, size_bytes=len(payload) + 1)],
+                                   [dict(mismatch, publisher="other")]]
+                        for value in (None, 0, -1, True, "128", 1.5, 1 << 32):
+                            invalid.append([lm_row(folder, value)])
+                        for bad in invalid:
+                            studio.rows = bad
+                            fields = preview(engine)
+                            send("providerloaded", contact=engine, refuse=True, **fields)
+                            spent(fields)
+
+                        # Identical bytes at a different inode still invalidate
+                        # the approved comparison while its GET is in flight.
+                        studio.rows = [mismatch]
+                        held = root / "held-lm-weight"
+                        def swap():
+                            weight.rename(held)
+                            shutil.copy2(held, weight)
+
+                        fields = preview(engine)
+                        studio.during = swap
+                        try:
+                            send("providerloaded", contact=engine, refuse=True, mutation=True, **fields)
+                        finally:
+                            studio.during = None
+                            held.replace(weight)
+                        spent(fields)
+                    finally:
+                        studio.rows = [original]
 
                 def followup(engine, tested):
                     for invalid in (None, True, "memory", "", "Ollama", "lmstudio"):
@@ -370,6 +430,7 @@ def exercise(root, expiry=False):
                             spent(direct)
                             shutil.rmtree(folder)
                             prior.rename(folder)
+                            studio_mismatch()
                     if offline:
                         send("lmstudioask", id=model, drive=drive, model=model, scope="question",
                              confirmation="ASK 127.0.0.1:1234", prompt="private-prompt", refuse=True)
@@ -473,9 +534,8 @@ def exercise(root, expiry=False):
                     row = rows[engine]
                     failures = [[], [row, row], [dict(row, remote_host="hidden-sentinel")]]
                     if engine == "lmstudio":
-                        instance = dict(id="fixture-loaded-id", config=dict(context_length=128))
                         failures += [[dict(row, **change)] for change in (
-                            dict(loaded_instances=[]), dict(loaded_instances=[instance]),
+                            dict(loaded_instances=[]), dict(loaded_instances=[dict(id="fixture-loaded-id")]),
                             dict(size_bytes=len(payload) + 1), dict(key="publisher/other"),
                             dict(publisher="other"), dict(format="unknown"), dict(type="embedding"),
                         )]
