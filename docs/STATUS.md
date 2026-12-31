@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Cover mixed archive comparisons and drills on Linux · 31 December 2026
+
+D916 Shared Mac fixture passed. Linux x64 and ARM64 inert fixtures cross-compiled. Native Linux results pending hosted CI.
+
 ## 1.12 • Check signed model recovery by vault in the Mac gallery · 31 December 2026
 
 D915 Native mixed backup recovery and existing folder restore passed. Worker parity passed after rebuilding an outdated portable CLI. Two model selection, altered evidence, replay and unchanged inputs checked. Node passed 148. Locked offline workspace passed 832 with 75 ignored. Format, language, policy, Clippy, schemas and dependency checks passed. Hosted CI and physical tests remain pending.

@@ -512,9 +512,6 @@ def exercise(root, vault, run, *, budget=False, generation=False, linux_selectio
     assert drill()["status"]=="runtime_verification_failed"
     assert check("--engine-version","v1.9.0")["runtime"] == pin
     assert drill("--engine-version","v1.9.0")["runtime"]==pin
-    if linux_selection:
-        print(target, "signed offline selection, cache, drill, tamper and launch refusals passed")
-        return
     extra = root/"archive"
     extra.mkdir()
     (extra/"notice.txt").write_text("fixture")
@@ -546,12 +543,17 @@ tasks:
     assert pin["manifest_sha256"].encode() not in preview
     assert compare("v2.0.0") is False
     compare("v1.10.0",code=6)
+    before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
     mixed = run("check","--drill","--verify-key",public,code=6)
     assert sorted(row["status"] for row in mixed["outcomes"])==["archive_only","runtime_verification_failed"]
     assert all("runtime" not in row for row in mixed["outcomes"])
     mixed = run("check","--drill","--verify-key",public,"--engine-version","v1.9.0",code=6)
     assert sorted(row["status"] for row in mixed["outcomes"])==["archive_only","runtime_checks_pending"]
     assert [row["runtime"] for row in mixed["outcomes"] if "runtime" in row]==[pin]
+    assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+    if linux_selection:
+        print(target, "signed offline selection, cache, blind comparison, mixed drill, tamper and launch refusals passed")
+        return
     from shrink import calibrated_candidate, gguf
     parent = root/"parent"
     parent.mkdir()
