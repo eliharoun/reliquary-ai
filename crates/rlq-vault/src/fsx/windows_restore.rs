@@ -6,7 +6,7 @@ use rlq_vault::{
     records,
 };
 use std::io::Cursor;
-use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE;
+use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 
 // The largest file in this one-block-loss vector is recovery.bin. Keep
 // the separate metadata and lock trial limited to its original 8 KiB.
@@ -226,6 +226,16 @@ fn binding(root: &File, parent: &File, seal: &Seal, moved: bool) -> Result<Strin
     check_entries(&files, &seal.files, &[], &mut ids)?;
     check_entries(&repair, &seal.repair, &[], &mut ids)?;
     check_entries(&dir, &seal.root, &["files", "repair"], &mut ids)?;
+    // Child handles remain usable if a directory was moved while the tree
+    // was read. Bind the live names back to the handles before reporting.
+    if id(&child(&dir, "files")?)? != id(&files)?
+        || id(&child(&dir, "repair")?)? != id(&repair)?
+        || id(&child(parent, current)?)? != id(&dir)?
+        || observed(parent, absent)?.is_some()
+    {
+        return Err(BAD);
+    }
+    exact_members(parent, &[LOCK, INTENT, current])?;
     private_parent(root, parent)?;
     Ok(records::digest(format!("{ids:?}").as_bytes()))
 }
@@ -339,59 +349,155 @@ fn publication_worker() -> Result {
     std::process::exit(AFTER);
 }
 
+// The first comparison must precede reacquisition, which rotates the lock
+// token. An altered tree is not even eligible for a new writer token.
+fn reacquire(
+    root: &File,
+    parent: &File,
+    seal: &Seal,
+    moved: bool,
+    expected: &str,
+    key: Id,
+) -> Result<Guard> {
+    if binding(root, parent, seal, moved)? != expected {
+        return Err(BAD);
+    }
+    Guard::reacquire(parent, key)
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    None,
+    Bytes,
+    Identity,
+}
+
+fn changed_payload(
+    root: &File,
+    parent: &File,
+    seal: &Seal,
+    moved: bool,
+    expected: &str,
+    key: Id,
+    change: Change,
+) -> Result {
+    let current = if moved { SAVED } else { UNPUBLISHED };
+    let locked = inspect(parent, LOCK)?.ok_or(BAD)?;
+    let receipt = inspect(parent, INTENT)?.ok_or(BAD)?;
+    let dir = child(parent, current)?;
+    let files = reopen(&dir, "files", CREATE | READ_CONTROL)?;
+    let original = members::inspect(&files, "payload")?.ok_or(BAD)?;
+    let mut file = fs_at::OpenOptions::default()
+        .desired_access(FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE)
+        .create_options(0x40 | 0x0020_0000)
+        .follow(false)
+        .open_at(&files, "payload")?;
+    if members::identity(&file)? != original.0 {
+        return Err(BAD);
+    }
+    let changed = match change {
+        Change::None => return Err(BAD),
+        Change::Bytes => {
+            let (key, mut data) = original;
+            let byte = data.first_mut().ok_or(BAD)?;
+            *byte ^= 1;
+            file.write_all(&[*byte])?;
+            file.sync_all()?;
+            drop(file);
+            assert_eq!(binding(root, parent, seal, moved), Err(BAD));
+            (key, data)
+        }
+        Change::Identity => {
+            // Hold the original outside the inspected tree so NTFS cannot
+            // reuse its file ID, and the names inside the seal stay exact.
+            let saved = windows_acl::create_profile(root, "held", CREATE)?;
+            arcforge_platform_fs::publish_open_file(&file, &saved, OsStr::new("payload"))?;
+            drop(file);
+            assert!(members::inspect(&saved, "payload")?.as_ref() == Some(&original));
+            let replacement = members::stage(&files, "payload", &original.1)?;
+            let next = members::identity(&replacement)?;
+            assert_ne!(next, original.0);
+            drop(replacement);
+            // All bytes, names and permissions pass. Only a different
+            // object in the original creation inventory can refuse this.
+            assert_ne!(binding(root, parent, seal, moved)?, expected);
+            (next, original.1)
+        }
+    };
+    assert!(members::inspect(&files, "payload")?.as_ref() == Some(&changed));
+    assert_eq!(
+        reacquire(root, parent, seal, moved, expected, key).err(),
+        Some(BAD)
+    );
+    assert_eq!(inspect(parent, LOCK)?, Some(locked));
+    assert_eq!(inspect(parent, INTENT)?, Some(receipt));
+    exact_members(parent, &[LOCK, INTENT, current])?;
+    assert_eq!(observed(parent, current)?, Some(id(&dir)?));
+    assert_eq!(observed(&dir, "files")?, Some(id(&files)?));
+    assert!(members::inspect(&files, "payload")? == Some(changed));
+    Ok(())
+}
+
 #[test]
 fn restart_sealed_restore() -> Result {
     let seal = reconstruct()?;
     for moved in [false, true] {
-        owned_trial("restore", |path, t| {
-            let (key, expected) = prepare(&t.root, &t.destination, &seal)?;
-            drop(t.destination);
-            drop(t.stage);
-            exit_child(path, WORKER, &expected, moved)?;
-            let root = open_root(path)?;
-            let parent = reopen(&root, "models", CREATE | READ_CONTROL)?;
-            if id(&root)? != id(&t.root)? || binding(&root, &parent, &seal, moved)? != expected {
-                return Err(BAD);
-            }
-            let guard = Guard::reacquire(&parent, key)?;
-            let verify = || {
-                guard.verify(&parent)?;
-                if binding(&root, &parent, &seal, moved)? != expected {
+        for change in [Change::None, Change::Bytes, Change::Identity] {
+            owned_trial("restore", |path, t| {
+                let (key, expected) = prepare(&t.root, &t.destination, &seal)?;
+                drop(t.destination);
+                drop(t.stage);
+                exit_child(path, WORKER, &expected, moved)?;
+                let root = open_root(path)?;
+                let parent = reopen(&root, "models", CREATE | READ_CONTROL)?;
+                if id(&root)? != id(&t.root)? {
                     return Err(BAD);
                 }
-                guard.verify(&parent)
-            };
-            // Same-parent restore. Never repeat a rename, even on pre-commit
-            // death. The durable intent blocks reuse in both states.
-            if moved {
-                promotion_order::recover(
-                    verify,
-                    || sync(&root, "models", &parent),
-                    || sync(&root, "models", &parent),
-                )?;
-            } else {
+                if !matches!(change, Change::None) {
+                    // Require the expected baseline before injecting a fault.
+                    assert_eq!(binding(&root, &parent, &seal, moved)?, expected);
+                    return changed_payload(&root, &parent, &seal, moved, &expected, key, change);
+                }
+                let guard = reacquire(&root, &parent, &seal, moved, &expected, key)?;
+                let verify = || {
+                    guard.verify(&parent)?;
+                    if binding(&root, &parent, &seal, moved)? != expected {
+                        return Err(BAD);
+                    }
+                    guard.verify(&parent)
+                };
+                // Same-parent restore. Never repeat a rename, even on pre-commit
+                // death. The durable intent blocks reuse in both states.
+                if moved {
+                    promotion_order::recover(
+                        verify,
+                        || sync(&root, "models", &parent),
+                        || sync(&root, "models", &parent),
+                    )?;
+                } else {
+                    verify()?;
+                }
+                assert!(matches!(
+                    stage(&parent, INTENT, plan(&parent)?.as_bytes()),
+                    Err(Failure(io::ErrorKind::AlreadyExists, ..))
+                ));
                 verify()?;
-            }
-            assert!(matches!(
-                stage(&parent, INTENT, plan(&parent)?.as_bytes()),
-                Err(Failure(io::ErrorKind::AlreadyExists, ..))
-            ));
-            verify()?;
-            let ticket = intent(&parent)?;
-            let mut writer = fs_at::OpenOptions::default()
-                .desired_access(FILE_GENERIC_WRITE | READ_CONTROL | FILE_READ_ATTRIBUTES)
-                .create_options(0x40 | 0x0020_0000)
-                .follow(false)
-                .open_at(&parent, INTENT)?;
-            if identity(&writer)? != ticket {
-                return Err(BAD);
-            }
-            writer.write_all(&[b'x'; 64])?;
-            writer.sync_all()?;
-            assert_eq!(verify(), Err(BAD));
-            assert_eq!(inspect(&parent, INTENT)?, Some((ticket, vec![b'x'; 64])));
-            Ok(())
-        })?;
+                let ticket = intent(&parent)?;
+                let mut writer = fs_at::OpenOptions::default()
+                    .desired_access(FILE_GENERIC_WRITE | READ_CONTROL | FILE_READ_ATTRIBUTES)
+                    .create_options(0x40 | 0x0020_0000)
+                    .follow(false)
+                    .open_at(&parent, INTENT)?;
+                if identity(&writer)? != ticket {
+                    return Err(BAD);
+                }
+                writer.write_all(&[b'x'; 64])?;
+                writer.sync_all()?;
+                assert_eq!(verify(), Err(BAD));
+                assert_eq!(inspect(&parent, INTENT)?, Some((ticket, vec![b'x'; 64])));
+                Ok(())
+            })?;
+        }
     }
     Ok(())
 }

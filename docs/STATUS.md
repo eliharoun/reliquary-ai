@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Check sealed Windows restore files across worker restarts · 31 December 2026
+
+D894 Windows cross-Clippy, seven portable tests, fifteen evidence tests and formatting passed. Native Windows and physical interruption remain pending. Production writes remain disabled.
+
 ## 4.3 • Verify DeepSeek from bundled discovery to native chat in one window · 31 December 2026
 
 D893 A fresh Unsloth DeepSeek R1 Distill Qwen 1.5B download of 1117346735 bytes passed receipt, offline inspection, isolated Ollama import, chat, empty memory and repeated archive checks on Apple silicon. Repeated Qwen3.5 2B with the rebuilt worker and final gallery passed the full receipt, Ask, chat and unload trial. Native chat regressions passed with test fixtures. Combined checks under D890. No bundled runtime, general helper or acceptance gate qualified.
