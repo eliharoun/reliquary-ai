@@ -1225,9 +1225,15 @@ struct ReportLocation {
   }
 
   func resolve(_ executable: URL) -> String? {
+    guard let data = Self.readLocation(executable, argument: "--report-location", fields: fields)
+    else { return nil }
+    return validatedPath(data, environment: ProcessInfo.processInfo.environment)
+  }
+
+  static func readLocation(_ executable: URL, argument: String, fields: [String: String]) -> Data? {
     let worker = Process(), input = Pipe(), output = Pipe()
     worker.executableURL = executable
-    worker.arguments = ["--report-location"]
+    worker.arguments = [argument]
     worker.standardInput = input
     worker.standardOutput = output
     worker.standardError = FileHandle.nullDevice
@@ -1251,8 +1257,64 @@ struct ReportLocation {
       }
       worker.waitUntilExit()
       guard worker.terminationReason == .exit, worker.terminationStatus == 0 else { return nil }
-      return validatedPath(data, environment: ProcessInfo.processInfo.environment)
+      return data
     } catch { return nil }
+  }
+}
+
+struct ChatLocation {
+  let chat, digest: String
+
+  init?(_ request: [String: String]) {
+    guard request.count == 3, request["op"] == "chatlocation",
+      let chat = request["chat"],
+      DiagnosticConsent.matches(chat, "[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"),
+      let digest = request["digest"], DiagnosticConsent.matches(digest, "[a-f0-9]{64}")
+    else { return nil }
+    self.chat = chat
+    self.digest = digest
+  }
+
+  func validatedPath(_ data: Data, binding: String) -> String? {
+    let env = ProcessInfo.processInfo.environment
+    guard let record = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+      record.count == 8, record["binding"] == binding,
+      let home = env["RELIQUARY_HOME"] ??
+        env["HOME"].map({ $0 + "/Library/Application Support/reliquary-ai" }),
+      home.hasPrefix("/"), home != "/", let path = record["path"],
+      path.utf8.elementsEqual(((home.hasSuffix("/") ? home : home + "/") + "chat-history/chat-\(chat).json").utf8),
+      !path.unicodeScalars.contains(where: {
+        CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
+      })
+    else { return nil }
+    // The worker has exited. Recheck the exact file and private directories
+    // on the main queue immediately before requesting Finder selection.
+    let components = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+    guard components.count >= 3 else { return nil }
+    var current = ""
+    for (index, component) in components.enumerated() {
+      guard !component.isEmpty, component != ".", component != ".." else { return nil }
+      current += "/" + component
+      var info = stat()
+      guard lstat(current, &info) == 0 else { return nil }
+      let identity = "\(UInt64(truncatingIfNeeded: info.st_dev)):\(info.st_ino)"
+      let depth = components.count - index
+      if depth == 1 {
+        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_mode & 0o7777 == 0o600,
+          info.st_uid == geteuid(), info.st_nlink == 1,
+          record["file"] == identity, record["size"] == String(info.st_size),
+          record["modified"] == "\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec)",
+          record["changed"] == "\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec)"
+        else { return nil }
+      } else {
+        guard (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
+        if depth == 2 || depth == 3 {
+          guard record[depth == 2 ? "history" : "profile"] == identity,
+            info.st_uid == geteuid(), info.st_mode & 0o077 == 0 else { return nil }
+        }
+      }
+    }
+    return path
   }
 }
 
@@ -1330,6 +1392,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
   private var fetchPrompts: (records: String, output: String)?
   private var ollamaPick: (fields: [String: String], folder: String)?
   var confirmReportLocation: (String, String) -> Bool = { _, _ in false }
+  var confirmChatLocation: (String) -> Bool = { _ in false }
+  var selectChatFile: (String) -> Void = { path in
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path, isDirectory: false)])
+  }
   var selectReportFolder: (String) -> Void = { path in
     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path, isDirectory: true)])
   }
@@ -1407,6 +1473,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       let brand, aboutApp, hideApp, quitApp: String
       let workOffline, offline, offlineRestart, offlineRestartNote, offlineRestartFailed: String
       let reportRevealTitle, reportRevealNotice, reportReveal, reportID, cancel: String
+      let chatRevealTitle, chatRevealNotice, savedChatID: String
       let reportStates: [String: String]
       let fetchRecordsPrompt, fetchOutputPrompt: String
     }
@@ -1417,6 +1484,14 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       let alert = NSAlert()
       alert.messageText = labels.reportRevealTitle
       alert.informativeText = "\(labels.reportRevealNotice)\n\n\(status)\n\(labels.reportID)  \(id)"
+      alert.addButton(withTitle: labels.cancel)
+      alert.addButton(withTitle: labels.reportReveal)
+      return alert.runModal() == .alertSecondButtonReturn
+    }
+    confirmChatLocation = { id in
+      let alert = NSAlert()
+      alert.messageText = labels.chatRevealTitle
+      alert.informativeText = "\(labels.chatRevealNotice)\n\n\(labels.savedChatID)  \(id)"
       alert.addButton(withTitle: labels.cancel)
       alert.addButton(withTitle: labels.reportReveal)
       return alert.runModal() == .alertSecondButtonReturn
@@ -1566,7 +1641,8 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       return text.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
     }
     let location = ReportLocation(request)
-    if op == "reportlocation" && location == nil {
+    let chatLocation = ChatLocation(request)
+    if (op == "reportlocation" && location == nil) || (op == "chatlocation" && chatLocation == nil) {
       replyHandler(["error": "INVALID_INPUT"], nil)
       return
     }
@@ -2163,6 +2239,38 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
             buffer.removeSubrange(...end)
             guard let response = decoded as? [String: Any] else {
               throw CocoaError(.fileReadCorruptFile)
+            }
+            if let chatLocation {
+              DispatchQueue.main.async {
+                guard response.count == 1, let binding = response["result"] as? String,
+                  DiagnosticConsent.matches(binding, "[a-f0-9]{64}"),
+                  self.sizingGeneration == generation,
+                  let executable = self.process.executableURL, self.process.isRunning else {
+                  self.busy = false
+                  replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                  return
+                }
+                guard self.confirmChatLocation(chatLocation.chat) else {
+                  self.busy = false
+                  replyHandler(["result": false], nil)
+                  return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                  let data = ReportLocation.readLocation(executable, argument: "--chat-location",
+                    fields: ["chat": chatLocation.chat, "digest": chatLocation.digest])
+                  DispatchQueue.main.async {
+                    defer { self.busy = false }
+                    guard self.sizingGeneration == generation, self.process.isRunning, let data,
+                      let path = chatLocation.validatedPath(data, binding: binding) else {
+                      replyHandler(["error": "CHECK_INCOMPLETE"], nil)
+                      return
+                    }
+                    self.selectChatFile(path)
+                    replyHandler(["result": true], nil)
+                  }
+                }
+              }
+              return
             }
             if let location {
               DispatchQueue.main.async {

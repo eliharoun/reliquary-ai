@@ -5,6 +5,22 @@ mod worker;
 fn main() -> std::io::Result<std::process::ExitCode> {
     if std::env::args_os()
         .skip(1)
+        .any(|arg| arg == "--chat-location")
+    {
+        return Ok(
+            if std::env::args_os()
+                .skip(1)
+                .eq([std::ffi::OsString::from("--chat-location")])
+                && worker::chat_location().is_ok()
+            {
+                std::process::ExitCode::SUCCESS
+            } else {
+                std::process::ExitCode::FAILURE
+            },
+        );
+    }
+    if std::env::args_os()
+        .skip(1)
         .any(|arg| arg == "--report-location")
     {
         return Ok(

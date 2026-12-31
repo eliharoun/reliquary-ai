@@ -1161,7 +1161,13 @@ test('saved activity labels cover the action contract without rendering arbitrar
     assert.equal(savedAction(id, words), words.unknown)
 })
 
-import { deletionReviewKind, savedChatRows, chatRemovalMatches, chatRemovalReceipt } from '../desktop/manage.mjs'
+import { deletionReviewKind, savedChatRows, chatLocationFields, chatRemovalMatches, chatRemovalReceipt } from '../desktop/manage.mjs'
+test('Finder selection takes only the ID and digest of a completed nonempty chat', () => {
+  const row = {id:evidenceVault,partial:false,size:101,sha256:evidenceDigest}
+  assert.deepEqual(chatLocationFields(row),{chat:row.id,digest:row.sha256})
+  for (const extra of [{partial:true},{size:0},{size:2097153},{id:'../other'},{sha256:'0'.repeat(63)},
+    {path:'/private'},{text:'private'}]) assert.equal(chatLocationFields({...row,...extra}),null)
+})
 test('saved chats are bounded, newest first and contain only unique file summaries', () => {
   const first = {id:evidenceVault, partial:false, size:199, sha256:evidenceDigest}
   const last = {...first, id:evidenceVault.replace('0193','0194'), partial:true, size:0}

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Select completed saved chats in Finder after native confirmation · 31 December 2026
+
+D857 All 132 gallery and chat Node tests and the native saved chat fixture passed, including cancellation, replacement during review and after worker verification, metadata mismatches, deletion and sibling preservation. The first direct reports.py invocation lacked its fixture arguments. The signed reports_interfaces harness passed with native selection. Selection was intercepted for tests.
+
 ## 1.12 • Verify a vault model by ID against independently pinned evidence · 31 December 2026
 
 D856 Portable Python verification, four donor tests, three bootstrap tests and x86_64 Windows MSVC cross Clippy exited 0. Cases include duplicate IDs, changed vault identity, byte-identical replacements, damaged data with complementary donors and missing indexes. Native Windows verification remains pending. Combined D856–D860 checks exited 0 for formatting, policy, language, schema comparison, workspace and HTTPS gallery Clippy, cargo deny and locked offline workspace tests (816 passed, 74 ignored). Separate ignored signature control remains blocked as recorded under D860.

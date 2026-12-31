@@ -669,6 +669,10 @@ enum Request {
     },
     Clearchats,
     Savedchats,
+    Chatlocation {
+        chat: String,
+        digest: String,
+    },
     Removechat {
         chat: String,
         kind: String,
@@ -2654,6 +2658,10 @@ impl Session {
             }
             Request::Forget { drive } => (self.registered(&drive)?, Input::Forget { vault: drive }),
             Request::Savedchats => return saved_chats(&self.home),
+            Request::Chatlocation { chat, digest } => {
+                let (binding, _) = desktop_chat_binding(&self.home, &chat, &digest)?;
+                return Ok(Value::String(binding));
+            }
             Request::Removechat { chat, kind, digest } => {
                 let plan = desktop_remove_chat_plan(&self.home, &chat, &kind, &digest)?;
                 let review = json!(plan);
@@ -3015,6 +3023,10 @@ struct Location {
     state: String,
 }
 fn location_request(input: impl Read) -> io::Result<Location> {
+    location_fields(input)
+}
+
+fn location_fields<T: serde::de::DeserializeOwned>(input: impl Read) -> io::Result<T> {
     let mut bytes = Vec::new();
     input
         .take(LOCATION_LIMIT as u64 + 1)
@@ -3025,6 +3037,30 @@ fn location_request(input: impl Read) -> io::Result<Location> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     serde_json::from_slice(&bytes).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+// Recheck the reviewed save after native consent. Only this one-shot
+// native pipe may receive the path. No transcript is returned.
+pub fn chat_location() -> io::Result<()> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Chat {
+        chat: String,
+        digest: String,
+    }
+    let Chat { chat, digest } = location_fields(io::stdin().lock())?;
+    let home = profile_home()?;
+    let (binding, mut observed) =
+        desktop_chat_binding(&home, &chat, &digest).map_err(|_| io::ErrorKind::InvalidData)?;
+    let path = home.join("chat-history").join(format!("chat-{chat}.json"));
+    let path = path.to_str().ok_or(io::ErrorKind::InvalidData)?;
+    observed.insert("binding".into(), binding);
+    observed.insert("path".into(), path.to_owned());
+    let bytes = serde_json::to_vec(&observed)?;
+    if bytes.len() > LOCATION_LIMIT {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    io::stdout().lock().write_all(&bytes)
 }
 
 // Only the native one-shot pipe receives a path. This is never invoked by

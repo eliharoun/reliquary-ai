@@ -214,6 +214,8 @@ Terminal chat saves only when history was enabled at session start and you expli
 
 ## Delete saved chats
 
+On Mac, choose **Review saved chats** and then **Show in Finder** beside a completed save. Confirm to select the file without opening it. Finder previews may display messages, so check who can see your screen first. Interrupted saves can be deleted but cannot be shown this way.
+
 Run `rlq clear-history --dry-run` to list chats across all vaults in this local profile, even with no drive connected. The preview shows each ID, file size and whether the save completed or was interrupted. It never prints the conversation.
 
 To delete **one chat**, replace `CHAT_ID` with its exact ID from the preview. Check the selected file, then type the displayed ID when prompted. Press Enter to cancel.

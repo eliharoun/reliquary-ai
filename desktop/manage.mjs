@@ -237,6 +237,33 @@ export function savedChatRows(data) {
   return data.chats.slice().sort((a,b) => a.id > b.id ? -1 : a.id < b.id ? 1 : 0)
 }
 
+export function chatLocationFields(row) {
+  return chatSummary(row) && !row.partial && row.size > 0 ? {chat:row.id,digest:row.sha256} : null
+}
+
+function chatFinder(row) {
+  const fields = chatLocationFields(row)
+  if (!fields) return null
+  const notice = el('div','muted')
+  notice.role = 'status'
+  const reveal = button(w.reportReveal, async () => {
+    if (busy || reviewing || !dialog.open || !reveal.isConnected || reveal.disabled) return
+    reveal.disabled = true
+    notice.className = 'muted'
+    notice.textContent = ''
+    const result = await request('chatlocation',fields,null)
+    if (!dialog.open || !reveal.isConnected) return
+    if (typeof result !== 'boolean') return problem('CHECK_INCOMPLETE')
+    const status = result ? 'chatRevealed' : 'reportRevealCancelled'
+    notice.classList.add(status)
+    notice.textContent = w[status]
+    reveal.disabled = false
+    reveal.focus({preventScroll:true})
+  },'revealSavedChat')
+  reveal.setAttribute('aria-label',w.reportReveal + ' · ' + row.id)
+  return el('div','driveChoices',reveal,notice)
+}
+
 export function chatRemovalMatches(plan, row, now = Math.floor(Date.now()/1000)) {
   if (!chatSummary(row) || plan?.version !== 1 || plan.caller !== 'desktop' ||
       plan.vault_id !== null || plan.destination !== 'RELIQUARY_HOME/chat-history' ||
@@ -291,7 +318,7 @@ async function reviewSavedChats() {
         if (!busy && !reviewing && review.isConnected) return reviewRemoveChat(row)
       },'reviewRemoveChat','trash')
       review.setAttribute('aria-label',w.reviewRemoveChat + ' · ' + row.id)
-      return el('section','workItem savedChat',chatDetails(row),actions(review))
+      return el('section','workItem savedChat',chatDetails(row),actions(chatFinder(row),review))
     })
     sheet(w.reviewSavedChats, rows.length ? el('p','muted',w.savedChatsScope) :
       el('p','savedChatsEmpty',w.savedChatsEmpty),

@@ -48,8 +48,8 @@ mod storage;
 pub use storage::{StorageHint, storage_hints};
 mod transcripts;
 pub use transcripts::{
-    clear_history, clear_history_plan, desktop_clear_plan, desktop_remove_chat_plan,
-    remove_chat_plan, saved_chats,
+    clear_history, clear_history_plan, desktop_chat_binding, desktop_clear_plan,
+    desktop_remove_chat_plan, remove_chat_plan, saved_chats,
 };
 mod catalogue_writer;
 use catalogue_writer::CatalogueWriter;

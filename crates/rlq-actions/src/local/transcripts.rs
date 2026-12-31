@@ -275,6 +275,57 @@ pub fn desktop_remove_chat_plan(home: &Path, chat: &str, kind: &str, digest: &st
     Ok(plan)
 }
 
+/// Read-only fingerprint for a native Finder selection. Reuse the strict
+/// single-file review without retaining an approval or publishing its plan.
+pub fn desktop_chat_binding(
+    home: &Path,
+    chat: &str,
+    sha256: &str,
+) -> Result<(String, BTreeMap<String, String>)> {
+    let dir = Directory::absolute(&host_path(home.to_owned())?)?;
+    let Review {
+        plan,
+        folder,
+        stamps,
+    } = snapshot(
+        &dir,
+        None,
+        Some(chat),
+        Uuid::now_v7(),
+        Timestamp::now().as_second(),
+    )?;
+    let folder = folder.ok_or(Fault::Missing)?;
+    let [file] = plan.files.as_slice() else {
+        return Err(Fault::Changed);
+    };
+    if file.size == 0 || file.path != format!("chat-{chat}.json") || file.sha256 != sha256 {
+        return Err(Fault::Changed);
+    }
+    let stamp = stamps.get(&file.path).ok_or(Fault::Changed)?;
+    let binding = digest(&(
+        "chat-location-v1",
+        chat,
+        sha256,
+        plan.device,
+        plan.directory,
+        plan.private_context,
+        plan.baseline,
+    ))?;
+    // Describe the exact reviewed objects, never a second path lookup.
+    // Decimal strings avoid loss of precision for native device/inode IDs.
+    let identity = |device, inode| format!("{device}:{inode}");
+    let time = |(seconds, nanos)| format!("{seconds}:{nanos}");
+    let observed = BTreeMap::from([
+        ("profile".into(), identity(plan.device, plan.directory)),
+        ("history".into(), identity(folder.device, folder.inode)),
+        ("file".into(), identity(stamp.device, stamp.inode)),
+        ("size".into(), stamp.len.to_string()),
+        ("modified".into(), time(stamp.modified)),
+        ("changed".into(), time(stamp.changed)),
+    ]);
+    Ok((binding, observed))
+}
+
 pub fn saved_chats(home: &Path) -> Result<Value> {
     let plan = match clear_history_plan(home, None) {
         Err(Fault::Missing) => return Ok(json!({"chats":[]})),

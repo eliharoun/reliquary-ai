@@ -417,9 +417,50 @@ func smoke(_ host: Host) {
       bytes == Data(#"{"version":1,"turns":[["private-question-0","private-answer"]]}"#.utf8),
       SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == digest
     else { exit(24) }
+    let file = history.appendingPathComponent("chat-\(target).json")
+    let partial = "019246fc-8dd0-7a40-8c0e-b878580cd079"
+    let partialDigest = SHA256.hash(data: Data("private-interrupted".utf8))
+      .map { String(format: "%02x", $0) }.joined()
+    func replaceChat() {
+      do {
+        try bytes.write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+      } catch { exit(26) }
+    }
+    // Deterministically substitute the file after the native pipe closes,
+    // before the Finder handoff, retaining both the SHA-256 and permissions.
+    let fields = ["chat": target, "digest": digest]
+    guard let helper = host.process.executableURL,
+      let location = ChatLocation(["op": "chatlocation", "chat": target, "digest": digest]),
+      let data = ReportLocation.readLocation(helper, argument: "--chat-location", fields: fields),
+      let record = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+      let binding = record["binding"], location.validatedPath(data, binding: binding) == file.path
+    else { exit(28) }
+    for key in ["profile", "history", "file", "size", "modified", "changed"] {
+      var altered = record
+      altered[key] = "0"
+      guard let changed = try? JSONSerialization.data(withJSONObject: altered),
+        location.validatedPath(changed, binding: binding) == nil else { exit(29) }
+    }
+    replaceChat()
+    guard location.validatedPath(data, binding: binding) == nil else { exit(30) }
+    var prompts = 0, selections = 0
+    host.confirmChatLocation = { id in
+      guard id == target else { exit(25) }
+      prompts += 1
+      if prompts == 3 {
+        // Same name, digest and permissions, new inode during consent.
+        replaceChat()
+      }
+      return prompts != 1
+    }
+    host.selectChatFile = { path in
+      guard prompts == 2, selections == 0, path == file.path else { exit(27) }
+      selections += 1
+    }
     check("""
       const privateCheck=()=>{
-        if(['private-question','private-answer','saved-chats-test-'].some(v=>one('dialog').textContent.includes(v)))
+        if(['private-question','private-answer','private-interrupted','saved-chats-test-'].some(v=>one('dialog').textContent.includes(v)))
           throw Error('private chat content exposed')
       }
       const rows=()=>Array.from(document.querySelectorAll('.savedChat'))
@@ -429,10 +470,29 @@ func smoke(_ host: Host) {
       for(const cancel of [true,false]){
         click('.localData')
         click('.reviewSavedChats')
-        await wait(()=>rows().length===2)
+        await wait(()=>rows().length===3)
         privateCheck()
-        if(!rows()[0].textContent.includes(sibling)||!rows()[1].textContent.includes(target))
+        if(!rows()[0].textContent.includes(sibling)||!rows()[1].textContent.includes(target)||
+          !rows()[2].textContent.includes(partial)||rows()[2].querySelector('.revealSavedChat'))
           throw Error('wrong chat list')
+        if(cancel){
+          const request=fields=>window.webkit.messageHandlers.library.postMessage({
+            op:'chatlocation',chat:target,digest,...fields
+          })
+          const injected=await request({path:'/forged'})
+          if(injected.error!=='INVALID_INPUT')throw Error('accepted path')
+          const reveal=rows()[1].querySelector('.revealSavedChat')
+          for(const status of ['.reportRevealCancelled','.chatRevealed']){
+            reveal.click()
+            await wait(()=>one(status)?.textContent&&!reveal.disabled)
+            privateCheck()
+          }
+          for(const fields of [{},{chat:partial,digest:partialDigest},{digest:'0'.repeat(64)}]){
+            const failed=await request(fields)
+            if(failed.error!=='CHECK_INCOMPLETE'||Object.keys(failed).length!==1)
+              throw Error('accepted changed or interrupted chat')
+          }
+        }
         rows()[1].querySelector('.reviewRemoveChat').click()
         await wait(()=>one('.removeChatReview'))
         privateCheck()
@@ -455,15 +515,17 @@ func smoke(_ host: Host) {
       privateCheck()
       if(!one('dialog').textContent.includes(target))throw Error('wrong receipt')
       click('.reviewSavedChats')
-      await wait(()=>rows().length===1)
+      await wait(()=>rows().length===2)
       privateCheck()
       if(!rows()[0].textContent.includes(sibling)||one('dialog').textContent.includes(target))
         throw Error('wrong remaining chat')
-      """, arguments: ["target": target, "sibling": sibling, "digest": digest]) {
+      """, arguments: ["target": target, "sibling": sibling, "digest": digest,
+                        "partial": partial, "partialDigest": partialDigest]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0,
-          observedOperations == ["list", "savedchats", "removechat", "cancel",
+        guard host.process.terminationStatus == 0, prompts == 3, selections == 1,
+          observedOperations == ["list", "savedchats", "chatlocation", "chatlocation",
+            "chatlocation", "chatlocation", "chatlocation", "removechat", "cancel",
             "savedchats", "removechat", "approve", "savedchats"]
         else { print(observedOperations); exit(10) }
         print("Native saved chat removal passed")
