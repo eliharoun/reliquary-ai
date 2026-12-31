@@ -260,6 +260,8 @@ You can check and restore a sealed folder even on a Mac with no registered drive
 6. Choose a private destination folder outside any vault on healthy storage. The app will create **Recovered model** inside it. If that name already exists, choose another parent folder.
 7. Choose **Review folder restore**. Check the paths, digest and required space. **Cancel** returns to the selection without writing. **Restore new copy** creates and checks the recovered folder.
 
+**Check one model by selecting its vault.** After step 1, click **Choose vault**, select the folder containing `models`, then choose **Check vault against records**. The signed export identifies the single model to check. You can mix **Add backup vault** and **Add sealed folder** for up to 32 additional copies. The app checks sealed folders first. Choose **Check combined coverage** and then **Test recovery** to verify the reconstructed files against their signed hashes in memory. Nothing is written. To create a recovered copy, start again and follow the sealed model steps above.
+
 The destination parent must belong to you and deny access to other users. If you need a fresh private folder, replace `HealthyDrive` with the name of your mounted drive and run the following in Terminal. Choose the newly created **Recovery** folder in the picker. If that folder already exists, choose a new name.
 
 ```sh

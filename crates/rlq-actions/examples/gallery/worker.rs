@@ -41,6 +41,43 @@ struct MatrixRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VaultEvidence {
+    vault: String,
+    evidence: String,
+    expected: String,
+    donors: String,
+    backups: String,
+}
+
+impl VaultEvidence {
+    fn inspect(self, trial: bool) -> Result<Value> {
+        let donors: Vec<String> = serde_json::from_str(&self.donors).map_err(|_| Fault::Invalid)?;
+        let backups: Vec<String> =
+            serde_json::from_str(&self.backups).map_err(|_| Fault::Invalid)?;
+        if donors.len().saturating_add(backups.len()) > 32 {
+            return Err(Fault::Invalid);
+        }
+        // Only the independently pinned export selects the model. Verification
+        // reopens the evidence against the same digest and checks the full pin.
+        let report = verify_evidence_against(&self.evidence, Some(&self.expected))?;
+        let model = report
+            .pointer("/pin/model")
+            .and_then(Value::as_str)
+            .ok_or(Fault::Damage)?;
+        independent_vault_group(
+            &self.vault,
+            model,
+            &self.evidence,
+            &self.expected,
+            &donors,
+            &backups,
+            trial,
+        )
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     List {
@@ -717,6 +754,8 @@ enum Request {
         folder: String,
         expected: Option<String>,
     },
+    Vaultinspect(VaultEvidence),
+    Vaulttrial(VaultEvidence),
     Inspectsealed {
         model: String,
         evidence: String,
@@ -2858,6 +2897,8 @@ impl Session {
             Request::Verifyrecords { folder, expected } => {
                 return verify_evidence_against(&folder, expected.as_deref());
             }
+            Request::Vaultinspect(selection) => return selection.inspect(false),
+            Request::Vaulttrial(selection) => return selection.inspect(true),
             Request::Inspectsealed {
                 model,
                 evidence,

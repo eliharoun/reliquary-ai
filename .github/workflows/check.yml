@@ -192,6 +192,8 @@ jobs:
           python3 -B tests/gallery_tails.py
           python3 -B tests/gallery_donors.py
           python3 -B tests/gallery_emergency.py
+          python3 -B tests/gallery_vault_evidence.py
+          python3 -B tests/gallery_vault_evidence_native.py
           python3 -B tests/gallery_kits.py
           python3 -B tests/gallery_engines.py
           python3 -B tests/gallery_install.py

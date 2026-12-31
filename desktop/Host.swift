@@ -103,21 +103,33 @@ final class GalleryView: WKWebView {
 // Keep detached recovery selections separate from the ordinary folder picker.
 // Only the native host supplies paths to the worker.
 private struct EmergencySelection {
+  enum Primary {
+    case model(String)
+    case vault(String)
+  }
+
   var evidence: String?
-  var model: String?
+  var primary: Primary?
   var folder: String?
-  var donors: [String] = []
+  // The renderer removes by pick order, including interleaved backup vaults.
+  var donors: [(path: String, backup: Bool)] = []
 
   mutating func choose(_ role: String, using pick: () -> String?) -> String? {
-    guard ["evidence", "model", "donor", "folder"].contains(role),
-      role != "donor" || donors.count < 32
-    else { return nil }
+    switch role {
+    case "evidence": break
+    case "model", "vault": guard evidence != nil else { return nil }
+    case "donor": guard primary != nil, donors.count < 32 else { return nil }
+    case "backup": guard case .vault? = primary, donors.count < 32 else { return nil }
+    case "folder": guard case .model? = primary else { return nil }
+    default: return nil
+    }
     guard let path = pick() else { return "" }
     guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
     switch role {
     case "evidence": self = EmergencySelection(evidence: path)
-    case "model": model = path
-    case "donor": donors.append(path)
+    case "model": self = EmergencySelection(evidence: evidence, primary: .model(path))
+    case "vault": self = EmergencySelection(evidence: evidence, primary: .vault(path))
+    case "donor", "backup": donors.append((path, role == "backup"))
     case "folder": folder = path
     default: return nil
     }
@@ -133,8 +145,22 @@ private struct EmergencySelection {
   }
 
   func prepare(_ op: String, expected: String) -> [String: String]? {
-    guard let model, let evidence else { return nil }
-    var fields = ["op": op, "expected": expected, "model": model, "evidence": evidence]
+    guard let primary, let evidence else { return nil }
+    var fields = ["op": op, "expected": expected, "evidence": evidence]
+    switch primary {
+    case .vault(let vault):
+      guard op == "vaultinspect" || op == "vaulttrial",
+        let sealed = try? JSONEncoder().encode(donors.filter { !$0.backup }.map(\.path)),
+        let backups = try? JSONEncoder().encode(donors.filter { $0.backup }.map(\.path))
+      else { return nil }
+      fields["vault"] = vault
+      fields["donors"] = String(decoding: sealed, as: UTF8.self)
+      fields["backups"] = String(decoding: backups, as: UTF8.self)
+      return fields
+    case .model(let model):
+      guard !donors.contains(where: { $0.backup }) else { return nil }
+      fields["model"] = model
+    }
     if op == "emergency" {
       guard let folder else { return nil }
       fields["folder"] = folder
@@ -144,7 +170,7 @@ private struct EmergencySelection {
       return nil
     }
     if op != "inspectsealed" {
-      guard let encoded = try? JSONEncoder().encode(donors) else { return nil }
+      guard let encoded = try? JSONEncoder().encode(donors.map(\.path)) else { return nil }
       fields["donors"] = String(decoding: encoded, as: UTF8.self)
     }
     return fields
@@ -2092,9 +2118,10 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
         return
       }
       emergency = EmergencySelection()
-    case "inspectsealed", "inspectdonors", "testrecovery", "emergency":
-      guard request.count == 2, let expected = request["expected"],
-        !["inspectdonors", "testrecovery"].contains(op) || valid("expected", "[a-f0-9]{64}"),
+    case "inspectsealed", "inspectdonors", "testrecovery", "emergency", "vaultinspect", "vaulttrial":
+      guard Set(request.keys) == ["op", "expected"], let expected = request["expected"],
+        !["inspectdonors", "testrecovery", "vaultinspect", "vaulttrial"].contains(op) ||
+          valid("expected", "[a-f0-9]{64}"),
         let prepared = emergency.prepare(op, expected: expected)
       else {
         replyHandler(["error": "INVALID_INPUT"], nil)

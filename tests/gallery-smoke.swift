@@ -3885,6 +3885,89 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 9, CommandLine.arguments[2] == "--vault-evidence" {
+    check("""
+      click('[data-page=drives]')
+      await wait(()=>one('.emergency'))
+      if(one('.driveRow'))throw Error('vault inspection requires a fresh profile')
+      const press=async selector=>{
+        await wait(()=>one(selector) && !one(selector).disabled)
+        click(selector)
+      }
+      const post=fields=>window.webkit.messageHandlers.library.postMessage(fields)
+      const count=()=>document.querySelectorAll('.removeSealed').length
+      const readOnly=()=>{
+        const text=one('dialog').innerText
+        if(!one('.vaultReadOnly')||!text.includes(digest)||!text.includes(modelID)||
+            !text.includes('files/weights')||one('.pickOutput,.previewEmergency,.applyEmergency,.emergencyDone'))
+          throw Error('missing damaged primary identity or restore action in vault inspection')
+      }
+      click('.emergency')
+      await wait(()=>one('.emergencyHash'))
+      const reference=one('.emergencyHash')
+      if(reference.value)throw Error('pre-filled identity reference')
+      reference.value=digest
+      reference.dispatchEvent(new Event('input'))
+      await press('.pickEvidence')
+      await press('.pickVault')
+      await press('.inspectVault')
+      await wait(()=>one('.vaultReadOnly'))
+      readOnly()
+      for(const op of ['vaultinspect','vaulttrial']){
+        for(const field of ['vault','evidence','donors','backups','folder']){
+          const reply=await post({op,expected:digest,[field]:'injected'}).catch(error=>{
+            if(String(error).includes('INVALID_INPUT'))return {error:'INVALID_INPUT'}
+            throw error
+          })
+          if(reply.error!=='INVALID_INPUT')throw Error('accepted renderer selection')
+        }
+      }
+      for(const fields of [{op:'emergencyPick',role:'folder'},{op:'emergency',expected:digest}]){
+        if((await post(fields)).error!=='INVALID_INPUT')throw Error('accepted restore for vault')
+      }
+      await press('.addBackup')
+      await wait(()=>count()===1)
+      await press('.inspectDonors')
+      await wait(()=>one('.donorCoverageWindow'))
+      readOnly()
+      if((await post({op:'emergencyPick',role:'donor'})).result!==''||count()!==1||
+          !one('.donorCoverageWindow'))throw Error('cancel changed backup selection')
+      await press('.addSealed')
+      await wait(()=>count()===2)
+      if(one('.donorCoverage'))throw Error('retained stale backup coverage')
+      await press('.inspectDonors')
+      await wait(()=>one('.donorCoverage'))
+      if(one('.donorCoverageWindow')||!one('.donorCoverage').innerText.includes('Enough distinct blocks'))
+        throw Error('combined donor coverage')
+      readOnly()
+      await press('.testRecovery')
+      await wait(()=>one('.recoveryTest .recoveryTestPassed'))
+      readOnly()
+      await press('.removeSealed')
+      await wait(()=>count()===1)
+      if(one('.donorCoverage,.recoveryTest'))throw Error('retained stale mixed trial')
+      await press('.testRecovery')
+      await wait(()=>one('.recoveryTest .recoveryTestShort'))
+      readOnly()
+      await press('.removeSealed')
+      await wait(()=>count()===0)
+      if(one('.donorCoverage,.inspectDonors,.recoveryTest'))throw Error('stale donor controls')
+      readOnly()
+      """, arguments: ["digest": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 5,
+          observedOperations == [
+            "list", "emergencyReset", "emergencyPick", "emergencyPick", "vaultinspect",
+            "emergencyPick", "vaultinspect", "emergencyPick", "emergencyPick", "vaultinspect",
+            "vaulttrial", "emergencyRemove", "vaulttrial", "emergencyRemove",
+          ]
+        else { exit(4) }
+        print("Read-only vault recovery with mixed donors passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 8, CommandLine.arguments[2] == "--emergency" {
     check("""
       click('[data-page=drives]')
@@ -6017,6 +6100,11 @@ host.pick = {
   if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--adopt" {
     guard picks <= 2 else { exit(10) }
     return picks == 1 ? nil : CommandLine.arguments[6]
+  }
+  if CommandLine.arguments.count == 9, CommandLine.arguments[2] == "--vault-evidence" {
+    guard picks <= 5 else { exit(10) }
+    // Evidence, primary vault, backup vault, cancelled donor, sealed donor.
+    return picks == 4 ? nil : CommandLine.arguments[picks == 5 ? 8 : 4 + picks]
   }
   if CommandLine.arguments.count == 8, CommandLine.arguments[2] == "--emergency" {
     guard picks <= 5 else { return nil }

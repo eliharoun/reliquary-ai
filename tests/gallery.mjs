@@ -1424,7 +1424,18 @@ test('rescue approval binds the ordered donors to a new copy on the selected spa
     { backup: { ...plan.backup, content_id: 'other' } }]) assert.ok(!matches(change))
 })
 
-import { emergencyMatches, emergencyDigest, donorCoverageMatches, recoveryTestMatches } from '../desktop/emergency.mjs'
+import { vaultInspectionMatches, emergencyMatches, emergencyDigest, donorCoverageMatches, recoveryTestMatches } from '../desktop/emergency.mjs'
+
+test('vault inspection accepts only a primary report bound to the saved identity', () => {
+  const pin = JSON.parse(JSON.parse(readFileSync(new URL('./contracts/recovery-v1.json', import.meta.url)))['identity.json']).pin
+  const expected = 'b'.repeat(64)
+  const report = {pin, identity_sha256:expected, intact:true, altered:false, affected_files:[],
+    seal_issues:[], deficit:0, deficit_windows:[]}
+  assert.ok(vaultInspectionMatches(report,expected))
+  for (const patch of [{pin:null},{identity_sha256:'f'.repeat(64)},{altered:true},{intact:1},
+    {affected_files:null},{seal_issues:[null]},{deficit:1},{recovery_test:{}},{donor_coverage:{}}])
+    assert.ok(!vaultInspectionMatches({...report,...patch},expected))
+})
 
 test('reconstruction results must agree with the original inspection and combined deficit', () => {
   const pin = JSON.parse(JSON.parse(readFileSync(new URL('./contracts/recovery-v1.json', import.meta.url)))['identity.json']).pin
@@ -1499,6 +1510,7 @@ test('detached restore binds the inspection, signed identity, ordered picks and 
     input: { action: 'restore', to: destination, evidence: s.evidence, model: s.model,
       identity_sha256: expected, from: s.donors } }
   assert.ok(emergencyMatches(p,s))
+  assert.ok(!emergencyMatches(p,{...s,vault:"/vault"}))
   for (const change of [{caller:'rlq-recover'}, {vault_id:'other'}, {private_context:'changed'},
     {destination:'/elsewhere'}, {network:true}, {execution:true}, {offline:false}, {trust_change:true},
     {permanent:true}, {disclosure:true}]) assert.ok(!emergencyMatches({...p,...change},s))

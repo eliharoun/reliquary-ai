@@ -48,6 +48,13 @@ function primaryMatches(reply,s) {
   return !!before && !!after && [...before].every(([k,n]) => after.get(k) === n)
 }
 
+export function vaultInspectionMatches(report, expected) {
+  return primaryMatches(report, {report, expected, donors:[]}) &&
+    !('donor_coverage' in report) && !('recovery_test' in report) &&
+    ['seal_issues','affected_files'].every(k => Array.isArray(report[k]) &&
+      report[k].every(row => typeof row?.path === 'string'))
+}
+
 export function donorCoverageMatches(reply,s) {
   const r = s.report, c = reply?.donor_coverage
   if (!primaryMatches(reply,s) || !c || Object.keys(c).length !== 3 ||
@@ -93,7 +100,7 @@ function donorCoverageView(c) {
 export function emergencyMatches(p, s) {
   const i = p.input
   const r = s.report
-  return r?.altered === false && r.identity_sha256 === s.expected &&
+  return !s.vault && r?.altered === false && r.identity_sha256 === s.expected &&
     r.pin?.vault === p.vault_id && r.pin?.fingerprint === p.private_context &&
     p.caller === 'desktop' && p.offline === true && p.network === false &&
     p.execution === false && p.disclosure === false && p.trust_change === false &&
@@ -123,15 +130,21 @@ async function emergencyRestore() {
       const path = await request('emergencyPick', { role }, null)
       if (!path) return
       s.coverage = s.trial = null
-      if (role === 'donor') s.donors.push(path)
-      else s[role] = path
-      if (role === 'evidence') s.model = null
+      if (role === 'donor' || role === 'backup') {
+        s.donors.push(s.vault ? {role, path} : path)
+      } else {
+        if (role !== 'folder') {
+          s.donors = []
+          s.model = s.vault = s.folder = null
+        }
+        s[role] = path
+      }
       if (s.report) options()
       else start()
     }, cls)
   }
   function start() {
-    const inspect = primary(w.inspectSealed, async () => {
+    const inspect = primary(s.vault ? w.inspectVault : w.inspectSealed, async () => {
       s.expected = emergencyDigest(hash.value)
       if (!s.expected) {
         error.textContent = w.digestRequired
@@ -139,21 +152,21 @@ async function emergencyRestore() {
         hash.focus()
         return
       }
-      const report = await request('inspectsealed', { expected: s.expected }, w.ready, (reply) =>
-        startFailure(reply, start))
+      const report = await request(s.vault ? 'vaultinspect' : 'inspectsealed', { expected: s.expected }, w.ready, (reply) =>
+        startFailure(reply, start, s.vault ? w.vaultRetry : w.emergencyRetry))
       if (!report) return
-      if (report.identity_sha256 !== s.expected || !report.pin) return problem('PLAN_CHANGED')
+      if (s.vault ? !vaultInspectionMatches(report,s.expected) : report.identity_sha256 !== s.expected || !report.pin) return problem('PLAN_CHANGED')
       s.report = report
       options()
     })
-    inspect.classList.add('inspectSealed')
-    inspect.disabled = !s.model
+    inspect.classList.add(s.vault ? 'inspectVault' : 'inspectSealed')
+    inspect.disabled = !s.model && !s.vault
     sheet(w.emergency, el('p', '', w.emergencyHelp),
       el('label', '', w.identityDigest, hash), error,
       actions(pick('evidence', w.pickEvidence, 'pickEvidence')),
       s.evidence ? fact(w.evidenceFolder, s.evidence) : null,
-      s.evidence ? actions(pick('model', w.pickSealed, 'pickSealed')) : null,
-      s.model ? fact(w.source, s.model) : null,
+      s.evidence ? actions(pick('vault', w.pickVault, 'pickVault'), pick('model', w.pickSealed, 'pickSealed')) : null,
+      s.vault || s.model ? fact(w.source, s.vault || s.model) : null,
       actions(close(), inspect))
   }
   function startFailure(reply, retry, hint = w.emergencyRetry) {
@@ -168,7 +181,7 @@ async function emergencyRestore() {
       el('p', 'muted', safe(reply.error)), actions(close(), button(w.adjust, retry, 'adjustEmergency')))
   }
   function identity() {
-    return [fact(w.identity, s.report.pin.model), fact(w.source, s.model),
+    return [fact(w.identity, s.report.pin.model), fact(w.source, s.vault || s.model),
       fact(w.evidenceFolder, s.evidence), fact(w.identityDigest, s.expected)]
   }
   function options() {
@@ -176,7 +189,7 @@ async function emergencyRestore() {
     const test = button(w.testRecovery, async () => {
       if (busy || !test.isConnected) return
       s.coverage = s.trial = null
-      const reply = await request('testrecovery', { expected:s.expected }, w.ready,
+      const reply = await request(s.vault ? 'vaulttrial' : 'testrecovery', { expected:s.expected }, w.ready,
         error => startFailure(error, options, w.coverageRetry))
       if (!reply) return
       if (!recoveryTestMatches(reply,s)) return problem('PLAN_CHANGED')
@@ -190,7 +203,7 @@ async function emergencyRestore() {
     const inspect = button(w.inspectDonors, async () => {
       if (busy || !inspect.isConnected || !s.donors.length) return
       s.coverage = s.trial = null
-      const reply = await request('inspectdonors', { expected: s.expected }, w.ready, (error) =>
+      const reply = await request(s.vault ? 'vaultinspect' : 'inspectdonors', { expected: s.expected }, w.ready, (error) =>
         startFailure(error, options, w.coverageRetry))
       if (!reply) return
       if (!donorCoverageMatches(reply,s)) return problem('PLAN_CHANGED')
@@ -200,21 +213,24 @@ async function emergencyRestore() {
       result.tabIndex = -1
       result.focus()
     }, 'inspectDonors')
-    const preview = primary(w.previewEmergency, async () => {
-      s.coverage = s.trial = null
-      const p = await request('emergency', { expected: s.expected }, w.pending, (reply) =>
-        startFailure(reply, options))
-      if (!p) return
-      if (!emergencyMatches(p, s)) {
-        await request('cancel', {}, null)
-        return problem('PLAN_CHANGED')
-      }
-      review(p)
-    })
-    preview.classList.add('previewEmergency')
-    preview.disabled = !s.folder
+    let preview = null
+    if (!s.vault) {
+      preview = primary(w.previewEmergency, async () => {
+        s.coverage = s.trial = null
+        const p = await request('emergency', { expected: s.expected }, w.pending, (reply) =>
+          startFailure(reply, options))
+        if (!p) return
+        if (!emergencyMatches(p, s)) {
+          await request('cancel', {}, null)
+          return problem('PLAN_CHANGED')
+        }
+        review(p)
+      })
+      preview.classList.add('previewEmergency')
+      preview.disabled = !s.folder
+    }
     sheet(w.report, r.altered ? warning(w.emergencyConflict) :
-      r.intact ? success(w.checkedHere) : warning(w.emergencyDamage),
+      r.intact ? success(w.checkedHere) : warning(s.vault ? w.vaultDamage : w.emergencyDamage),
       ...identity(),
       ...r.seal_issues.map((file) => fact(w['seal_' + file.status], file.path)),
       ...r.affected_files.slice(0, 3).map((file) => fact(w['file_' + file.reason], file.path)),
@@ -227,9 +243,10 @@ async function emergencyRestore() {
       r.external_index ? el('p', '', w.externalIndex) : null,
       raw(w.technical, r),
       ...(!r.altered ? [
-        el('p', '', w.emergencyDonors),
-        ...s.donors.map((path, index) => {
-          const label = format('donorNumber', { number: index + 1 })
+        s.vault ? el('p','vaultReadOnly',w.vaultReadOnly) : el('p', '', w.emergencyDonors),
+        ...s.donors.map((entry, index) => {
+          const path = s.vault ? entry.path : entry
+          const label = format(entry.role === 'backup' ? 'backupNumber' : 'donorNumber', { number: index + 1 })
           const remove = button(w.remove, async () => {
             if (await request('emergencyRemove', { index: String(index) }, null)) {
               s.coverage = s.trial = null
@@ -240,14 +257,15 @@ async function emergencyRestore() {
           remove.setAttribute('aria-label', w.remove + ' ' + label)
           return el('div', '', fact(label, path), remove)
         }),
-        actions(s.donors.length < 32 ? pick('donor', w.addSealed, 'addSealed') : null,
+        actions(s.vault && s.donors.length < 32 ? pick('backup', w.addBackup, 'addBackup') : null,
+          s.donors.length < 32 ? pick('donor', s.vault ? w.addSealedCopy : w.addSealed, 'addSealed') : null,
           s.donors.length ? inspect : null),
-        s.coverage ? donorCoverageView(s.coverage) : s.donors.length ? el('p','muted',w.coverageCheck) : null,
+        s.coverage ? donorCoverageView(s.coverage) : s.donors.length ? el('p','muted',s.vault ? w.vaultCoverage : w.coverageCheck) : null,
         ...(s.donors.length || r.deficit !== null ? [
           el('p','',w.recoveryTestHelp), actions(test), s.trial ? recoveryTestView(s.trial) : null
         ] : []),
-        el('p', '', w.emergencyOutput), actions(pick('folder', w.pickOutput, 'pickOutput')),
-        s.folder ? fact(w.destination, s.folder + '/Recovered model') : null,
+        ...(!s.vault ? [el('p', '', w.emergencyOutput), actions(pick('folder', w.pickOutput, 'pickOutput')),
+        s.folder ? fact(w.destination, s.folder + '/Recovered model') : null] : []),
       ] : []),
       actions(close(), button(w.startAgain, emergencyRestore), r.altered ? null : preview))
   }

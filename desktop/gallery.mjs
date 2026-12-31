@@ -254,7 +254,7 @@ async function request(op, fields = {}, text = w.working, edit) {
       }
       if (edit && (['helperevidence','sizereview','convertreview','shrinkmatrix','shrinkfolder','shrinkchildren','shrinkderived'].includes(op) ||
         op === 'runcheck' || op === 'shrinktool' || op === 'providercheck' || op === 'lmstudiofolder' || op === 'providerloaded' || op === 'discover' || op === 'discoverfolder' ||
-        op === 'removeengine' || op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'inspectsealed' || op === 'inspectdonors' || op === 'testrecovery' ||
+        op === 'removeengine' || op === 'engines' || op === 'checkengines' || op === 'emergency' || op === 'vaultinspect' || op === 'vaulttrial' || op === 'inspectsealed' || op === 'inspectdonors' || op === 'testrecovery' ||
         (op === 'copy' && fields.donors && reply.error !== 'NOT_ENOUGH_SPACE'))) {
         edit(reply)
         return

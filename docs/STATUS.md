@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Check signed model recovery by vault in the Mac gallery · 31 December 2026
+
+D915 Native mixed backup recovery and existing folder restore passed. Worker parity passed after rebuilding an outdated portable CLI. Two model selection, altered evidence, replay and unchanged inputs checked. Node passed 148. Locked offline workspace passed 832 with 75 ignored. Format, language, policy, Clippy, schemas and dependency checks passed. Hosted CI and physical tests remain pending.
+
 ## 4.4 • Require explicit provider completion before accepting Ask replies · 31 December 2026
 
 D914 The original CLI accepted the missing stop reason. Both synthetic CLI providers, cached estimates, signed CPU campaign with 1800 exchanges, 100 retry audits and independent scores passed. The first real trial found the port occupied before download. A fresh native Qwen3.5 2B trial then passed Browse, independent digest, offline checks, import, Ask, chat, unload and no saved history. Combined D912 through D914 locked workspace passed 832 with 75 ignored and zero failures. Formatting, language, policy, Clippy, schemas, diff and dependency checks passed. Live LM Studio and automatic helper qualification remain pending.
