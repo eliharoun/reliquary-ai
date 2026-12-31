@@ -2728,9 +2728,24 @@ fn text(data: &Value) -> String {
         } else {
             "engines-unverified"
         });
+        let metadata = data.get("metadata_only") == Some(&Value::Bool(true));
+        if metadata {
+            out.push_str(&format!("\n{}", t("engine-folder-only")));
+        }
         for row in rows {
             if let Some(tag) = row.get("version").and_then(Value::as_str) {
                 out.push_str(&format!("\n{}", safe(tag)));
+            }
+            if metadata {
+                if let Some(targets) = row.get("directories").and_then(Value::as_array) {
+                    for target in targets.iter().filter_map(Value::as_str) {
+                        out.push_str(&format!("\n{}  {}", t("engine-target"), safe(target)));
+                    }
+                }
+                if row.get("source_present") == Some(&Value::Bool(true)) {
+                    out.push_str(&format!("\n{}", t("engine-source-records")));
+                }
+                continue;
             }
             if row.get("source_commit_matched") == Some(&Value::Bool(true)) {
                 out.push_str(&format!("\n{}", t("engine-source-matched")));
@@ -3052,6 +3067,73 @@ fn safe_json(data: &Value) -> String {
 }
 fn success(action: &str, data: Value, warnings: &[String]) -> Value {
     json!({"schema":1,"action":action,"ok":true,"data":data,"warnings":warnings})
+}
+
+#[cfg(any(windows, test))]
+fn windows_engines(o: &Options) -> Result<(u8, Value)> {
+    if !matches!(
+        &o.command,
+        Some(Cmd::Engines {
+            action: EngineCmd::List {
+                check: false,
+                verify_key: None
+            }
+        })
+    ) || o.yes
+        || o.permanently
+        || o.dry_run
+        || o.apply_plan.is_some()
+        || o.kit.is_some()
+    {
+        return Err(Fault::Invalid);
+    }
+    let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
+    Ok((0, success("engines.list", portable_engines(root)?, &[])))
+}
+
+#[test]
+fn portable_engine_listing_rejects_verification_or_mutation() -> Result<()> {
+    for flags in [
+        &[][..],
+        &["--vault", "missing", "--check"],
+        &["--vault", "missing", "--verify-key", "key"],
+        &["--vault", "missing", "--yes"],
+        &["--vault", "missing", "--permanently"],
+        &["--vault", "missing", "--dry-run"],
+        &["--vault", "missing", "--kit", "kit", "--kit-key", "key"],
+    ] {
+        let options = Options::try_parse_from(["rlq", "engines", "list"].iter().chain(flags))
+            .map_err(|_| Fault::Invalid)?;
+        assert_eq!(windows_engines(&options), Err(Fault::Invalid));
+    }
+    let replay = Options::try_parse_from([
+        "rlq",
+        "--vault",
+        "missing",
+        "--apply-plan",
+        "-",
+        "--yes",
+        "engines",
+        "list",
+    ])
+    .map_err(|_| Fault::Invalid)?;
+    assert_eq!(windows_engines(&replay), Err(Fault::Invalid));
+    let report = json!({"metadata_only":true,"engine_versions":[{
+        "version":"v1.2.3","directories":["windows-x64-cpu"],"source_present":true,
+        "verified":false
+    }]});
+    let plain = output(&success("engines.list", report, &[]), false, false);
+    for field in [
+        "v1.2.3",
+        "windows-x64-cpu",
+        &t("engine-folder-only"),
+        &t("engines-unverified"),
+        &t("engine-source-records"),
+    ] {
+        assert!(plain.contains(field));
+    }
+    assert!(!plain.contains(&t("engines-payload")));
+    Ok(())
 }
 
 // A portable Windows launch can inspect unconfirmed headers only. It must
@@ -4253,6 +4335,16 @@ fn run_cli() -> ExitCode {
                     &[],
                 ),
             ));
+        }
+        #[cfg(windows)]
+        if matches!(
+            &o.command,
+            Some(Cmd::Engines {
+                action: EngineCmd::List { .. }
+            })
+        ) {
+            action = "engines.list";
+            return windows_engines(&o);
         }
         #[cfg(windows)]
         if matches!(&o.command, Some(Cmd::Open)) {

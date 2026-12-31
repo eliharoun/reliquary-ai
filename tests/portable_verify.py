@@ -78,6 +78,72 @@ def windows_kits(root, build, env, snapshot):
         assert not check()["verified"]
 
 
+def windows_engines(root, build, env, snapshot):
+    # Use only inert names and bytes. Runtime discovery must not depend on
+    # the model tree or treat any adjacent record as proof of installation.
+    vault = root / "private_runtime_drive"
+    (vault / ".reliquary").mkdir(parents=True)
+    shutil.copyfile(root / "vault/.reliquary/vault.json", vault / ".reliquary/vault.json")
+    (vault / "models").write_bytes(b"private_unreadable_tree")
+    engines = vault / "engines/llama.cpp"
+    release = engines / "v1.2.3"
+
+    def listing(*flags, code=0, plain=False, selected=True):
+        before = snapshot()
+        for alias in ("rlq.exe", "reliquary.exe"):
+            args = [(build / alias).resolve(), "--plain" if plain else "--json"]
+            if selected:
+                args.extend(["--vault", vault])
+            proc = subprocess.run([*args, "engines", "list", *flags], cwd=root,
+                                  env=dict(env, HF_TOKEN="private_unused"), stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=30)
+            assert snapshot() == before and not (root / "unused").exists()
+            assert b"private_" not in proc.stdout + proc.stderr
+            assert proc.returncode == code, (alias, flags, proc.returncode)
+            if plain:
+                assert b"These engine folders have not been verified for execution." in proc.stdout
+                assert b"Folder names only. No files were verified or run." in proc.stdout
+                for row in rows:
+                    for name in [row["version"], *row["directories"]]:
+                        assert name.encode() in proc.stdout
+                continue
+            reply = json.loads(proc.stdout)
+            assert reply["action"] == "engines.list" and reply["ok"] is (code == 0)
+            if code:
+                assert "data" not in reply
+                if code == 6:
+                    assert reply["error"]["code"] == "DAMAGED"
+            else:
+                assert reply["data"] == dict(engine_versions=rows, checked_online=False,
+                                             metadata_only=True, execution=False)
+
+    rows = []
+    listing()
+    listing(selected=False, code=2)
+    engines.mkdir(parents=True)
+    listing()
+    for target in ("windows-x64-vulkan", "windows-x64-cpu"):
+        (release / target).mkdir(parents=True)
+        (release / target / "engine.json").write_bytes(b"private_unverified")
+    rows.append(dict(version="v1.2.3", directories=["windows-x64-cpu", "windows-x64-vulkan"],
+                     source_present=False, verified=False))
+    listing()
+    (release / "source.json").write_bytes(b"private_source")
+    rows[0]["source_present"] = True
+    (engines / "v1.2.4/linux-arm64-cpu").mkdir(parents=True)
+    rows.append(dict(version="v1.2.4", directories=["linux-arm64-cpu"], source_present=False, verified=False))
+    listing("--offline")
+    listing(plain=True)
+    for flags in [("--check",), ("--verify-key", "private_key"), ("--yes",), ("--dry-run",),
+                  ("--permanently",), ("--kit", "private_kit", "--kit-key", "private_key")]:
+        listing(*flags, code=2)
+    for bad in (engines / "v1.2.4-beta", release / "private_unknown", release / "source.tar.gz"):
+        bad.mkdir()
+        listing(code=6)
+        bad.rmdir()
+    listing()
+
+
 def windows_fit(root, build, env, snapshot):
     # The signed metadata and two inert GGUF shards come from tests/fit.py.
     fixture = json.loads(Path("tests/contracts/fit-v1.json").read_bytes())
@@ -332,6 +398,7 @@ def exercise(root, build):
     if os.name == "nt":
         windows_fit(root, build, env, snapshot)
         windows_kits(root, build, env, snapshot)
+        windows_engines(root, build, env, snapshot)
         journal = root / "vault/.reliquary/journal"
         journal.mkdir()
         (journal / "2026-01.jsonl").write_bytes(b"private_fragment")

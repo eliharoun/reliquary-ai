@@ -428,6 +428,45 @@ mod transactions {
     }
 
     #[test]
+    fn portable_engines_lists_only_unverified_release_folders() -> TestResult {
+        use rlq_actions::portable_engines;
+        use serde_json::json;
+
+        let (root, _) = fixture()?;
+        let list = || portable_engines(&root);
+        let mut expected = json!({
+            "engine_versions": [], "checked_online": false, "metadata_only": true, "execution": false
+        });
+        assert_eq!(list(), Ok(expected.clone()));
+        assert!(!root.join("engines").exists());
+        let engine = root.join("engines/llama.cpp");
+        let version = engine.join("v1.2.3");
+        fs::create_dir_all(engine.join("v1.2.4/windows-x64-cpu"))?;
+        fs::create_dir_all(version.join("macos-arm64-metal"))?;
+        fs::create_dir(version.join("linux-arm64-cpu"))?;
+        let private = version.join("linux-arm64-cpu/private-partial");
+        fs::write(&private, b"private-data")?;
+        fs::write(version.join("source.json"), b"unverified")?;
+        *expected.get_mut("engine_versions").ok_or("versions")? = json!([
+            {"version":"v1.2.3", "directories":["linux-arm64-cpu","macos-arm64-metal"],
+             "source_present":true, "verified":false},
+            {"version":"v1.2.4", "directories":["windows-x64-cpu"],
+             "source_present":false, "verified":false}
+        ]);
+        assert_eq!(list(), Ok(expected.clone()));
+        for invalid in [engine.join("v1.2.3-rc"), version.join("private-target")] {
+            fs::create_dir(&invalid)?;
+            assert!(list().is_err());
+            fs::remove_dir(invalid)?;
+        }
+        assert_eq!(list(), Ok(expected));
+        assert_eq!(fs::read(private)?, b"private-data");
+        assert!(!root.join(".reliquary/lock").exists());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn portable_staging_counts_only_direct_entries_without_disclosure() -> TestResult {
         let (root, _) = fixture()?;
         let control = root.join(".reliquary");

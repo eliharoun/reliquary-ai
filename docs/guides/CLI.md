@@ -61,6 +61,17 @@ A match against the vault’s own records returns exit code 4 because
 the identity remains unconfirmed. Damaged files return code 6. Check
 the identity against independent evidence before relying on this copy.
 
+To see which runtime folders are on the drive, run the following offline check.
+
+```powershell
+.\rlq.exe --vault "E:\My Vault" engines list
+```
+
+The list shows version and target folder names. A folder can be empty or
+incomplete. This command does not verify signatures, check for updates
+or run any files. Windows currently rejects `--check` and `--verify-key`
+for this command.
+
 In a bundle you have independently verified, **Start on Windows.cmd**
 runs the same inspection without `--dry-run`. It reports that chat is
 unavailable and exits with code 6. Run the preview in PowerShell to keep

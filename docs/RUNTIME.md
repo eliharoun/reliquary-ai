@@ -825,6 +825,15 @@ pin invalidates the affected row even if the bytes match. Withhold shared
 read estimates if a sampled copy may have changed. A changed host identity
 file or drive catalogue invalidates the report.
 
+On Windows, `rlq --vault DRIVE engines list` reads the connected drive
+without a trust profile. Require stable version names and known target
+folders under `engines/llama.cpp`. Reject unexpected entries, links and
+changes to the observed directory identities or source record stamps.
+Recheck the vault descriptor, writer and journal. Report only unverified
+folder metadata. A source or repair marker alone does not establish
+completeness. Never infer package integrity or launch permission from
+these names. Reject online and key-based checks in this mode.
+
 The experimental Windows command `rlq --vault DRIVE check --drill` uses
 the connected inventory without a local trust profile. It rejects ambiguous
 IDs and unusable signed inventories before scanning. A changed inventory,

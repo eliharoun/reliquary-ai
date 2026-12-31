@@ -409,6 +409,31 @@ pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<s
     )
 }
 
+/// List recognized runtime folders without reading payloads or granting trust.
+#[cfg(any(unix, windows))]
+pub fn portable_engines(path: &std::path::Path) -> Result<serde_json::Value> {
+    use rlq_engine::release::{EXTRA, STANDARD, stable_tag};
+    use serde_json::json;
+
+    let path = export_path(path.to_str().ok_or(Fault::Invalid)?)?;
+    let folders = rlq_vault::engine_folders(path, stable_tag, |name| {
+        STANDARD.iter().chain(EXTRA).any(|(id, _)| *id == name)
+    })
+    .map_err(evidence_error)?;
+    let versions = folders
+        .into_iter()
+        .map(|(version, (directories, source_present))| {
+            json!({
+                "version": version, "directories": directories,
+                "source_present": source_present, "verified": false
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "engine_versions": versions, "checked_online": false, "metadata_only": true, "execution": false
+    }))
+}
+
 #[cfg(any(unix, windows))]
 mod fit;
 #[cfg(any(unix, windows))]

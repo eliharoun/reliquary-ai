@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • List unverified runtime folders from a Windows vault offline · 30 December 2026
+
+D824 Read-only reader, replacement, action output and CLI tests passed. Corrected the replay test to put the global option before the subcommand and supply its required approval flag. The final host workspace passed 787 with 74 ignored. Native and Windows MSVC cross-Clippy, formatting, language, schema, policy, deny and diff passed. Native Windows CLI testing remains for CI. This does not verify packages or enable execution.
+
 ## 4.4 • Preview the first checks available to a local model before sending · 30 December 2026
 
 D823 Both provider fixtures passed repeated preview, exact first-offer parity, no provider traffic, cancellation and rejection. Native LM Studio fixture, 123 gallery tests and six focused HTTPS tests passed. A fresh pinned Qwen3.5 2B gallery download passed independent hash and offline checks. Signed isolated Ollama passed native question and inventory previews, exact disposable ID via a single listing, fresh question isolation, CLI and native WebKit chat, unload and unchanged files without history. Separate browser mode was off. Combined host workspace 787 passed and 74 ignored. Clippy, schema, policy, format and deny passed. No CPU qualification or acceptance claimed.
