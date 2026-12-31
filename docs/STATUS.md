@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Retain the previous Ask guidance after the paired Qwen comparison · 31 December 2026
+
+D868 The isolated Qwen3.5 2B comparison exited 0 with 24 exchanges at 4096 tokens, zero reported VRAM, clean unload and unchanged files. All 12 unrelated tasks used answer but all 12 unclear vault tasks also used answer. Zero pairs matched both expected fields against four for D867. This did not warrant a new frozen-suite trial. Restored the original locale byte for byte and reran language checks, 38 CPU audit tests and both Rust guidance and paired disclosure checks successfully. No semantic assessment or qualification.
+
 ## 4.6 • Measure clarification and refusal fields on independent paired prompts · 31 December 2026
 
 D867 Three independent prompt and summary tests passed. The Rust mock rejected a listing and used the permitted retry, and stopped on transport loss. The signed grant scenario passed 25 inspections and refused swapped handles. Replaced two unchecked JSON test accesses after Clippy rejected them. The pinned Qwen3.5 2B run passed gallery, hash, CPU import, unload and unchanged file checks at 4096 tokens with zero reported VRAM. All 12 unclear vault requests used questions, only four of 12 unrelated requests used answers and four pairs matched both fields in 24 exchanges. No semantic verdict or qualification.
