@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • End an Ollama chat and ask a separate question · 30 December 2026
+
+D832 The old vague inventory fixture failed after eligibility tightening. An explicit listing prompt preserved the six inspection limit check. The native Mac synthetic Ollama suite passed including two private chats, fresh Ask, no carried observations or grants, no provider requests during preview, separate unload and stalled-turn cancellation. No live model was used for this change.
+
 ## 2.1 • Exercise signed runtime selection on both Linux architectures · 30 December 2026
 
 D831 Mac shared selection and launch refusals passed with signed inert files. Both Linux architecture fixtures passed offline static verification on the Mac. Workflow dispatch, YAML, shell and Python syntax checks passed. Native Linux results depend on the hosted runs. No production runtime was approved.

@@ -1277,6 +1277,8 @@
   "ollamaClose": "Close and clear",
   "ollamaNewChat": "Clear and start new chat",
   "ollamaRestartFailed": "The window was cleared. Compare the model again before starting another chat.",
+  "ollamaEndAsk": "End chat and ask a separate question",
+  "ollamaEndAskFailed": "This chat was cleared, but a new question could not be started. Compare the model again to ask a question.",
   "ollamaEndMemory": "End chat and manage memory",
   "ollamaEndFailed": "This chat was cleared, but a new memory review could not be confirmed. Compare the model again to manage memory.",
   "ollamaYou": "You",

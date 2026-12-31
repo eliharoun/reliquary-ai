@@ -299,6 +299,15 @@ tasks:
                 assert not server.loaded
                 server.answers.extend([dict(action="list_models", input={})] * 7)
                 server.answers.append(dict(answer="<b>only text</b>"))
+
+                # Queue the final structured response only after the two
+                # independently approved chat turns have been received.
+                def after_chat():
+                    if len(server.chats) == 2:
+                        server.during = None
+                        server.answers.append(dict(answer="Separate answer"))
+
+                server.during = after_chat
                 subprocess.run(
                     [str(root / "preview"), str(output), "--ollama-memory", str(memory_store), manifest["id"]],
                     env=memory_env, timeout=90, check=True,
@@ -306,11 +315,23 @@ tasks:
             assert not server.loaded
             assert set(server.calls) == {"/api/version", "/api/tags", "/api/ps", "/api/generate", "/api/chat"}
             assert [path for path in server.calls if path in {"/api/chat", "/api/generate"}] == [
-                "/api/generate", *(["/api/chat"] * 10), "/api/generate",
+                "/api/generate", *(["/api/chat"] * 11), "/api/generate",
             ]
-            *limited, first, second = [json.loads(body["messages"][1]["content"]) for body in server.asks]
+            # Between the last chat and the question, allow only the chat's
+            # post-check and the new Ask's pre-check. End and preview are local.
+            previous, final = [i for i, path in enumerate(server.calls) if path == "/api/chat"][-2:]
+            assert server.calls[previous + 1:final] == ["/api/version", "/api/tags", "/api/ps"] * 2
+            *limited, first, second, separate = [
+                json.loads(body["messages"][1]["content"]) for body in server.asks
+            ]
+            assert separate["request"] == "Separate sample"
+            assert separate["permitted"] == separate["observations"] == []
+            assert len(server.asks[-1]["messages"]) == 2
+            assert all(previous not in json.dumps(server.asks[-1]) for previous in (
+                "never send this draft", "synthetic memory test", "fresh question", "Synthetic reply",
+            ))
             assert [len(step["observations"]) for step in limited] == list(range(6))
-            assert all(step["request"] == "sample" for step in limited)
+            assert all(step["request"] == "List saved models" for step in limited)
             assert not first["observations"] and first["request"] == "another question"
             assert all([tool["action"] for tool in turn["permitted"]] == ["list_models"] for turn in (first, second))
             check, = second["observations"]

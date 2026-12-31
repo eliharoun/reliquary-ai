@@ -1769,7 +1769,7 @@ func smoke(_ host: Host) {
         const typed=one('.ollamaAskConfirmation')
         if(document.activeElement!==one('.ollamaAskCancel')||inventory.checked||typed.value||!send.disabled)
           throw Error('Ask must begin with no inventory permission or confirmation')
-        enter('.ollamaAskPrompt','sample')
+        enter('.ollamaAskPrompt',inspect?'List saved models':'sample')
         enter('.ollamaAskConfirmation','ASK '+address)
         if(send.disabled)throw Error('ordinary question refused')
         inventory.click()
@@ -1784,7 +1784,7 @@ func smoke(_ host: Host) {
         click('.ollamaAskSend')
         await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'))
         if(inspect&&(!one('.ollamaAskSummary')||document.querySelectorAll('.ollamaAskInspection').length!==6))
-          throw Error('missing step limit details')
+          throw Error('missing step limit details '+document.querySelectorAll('.ollamaAskInspection').length+' '+one('.ollamaAskError')?.textContent)
         if(!inspect&&one('.ollamaAskText')?.textContent!=='A')throw Error('missing initial answer')
         const earlier=one('.ollamaAskResult')
         if(inventory.checked||typed.value)throw Error("spent inventory consent remained in the old form")
@@ -1832,7 +1832,7 @@ func smoke(_ host: Host) {
           one('.ollamaUser')||one('.ollamaAssistant')))throw Error('new chat was not empty')
         enter('.ollamaPrompt',prompt)
         click('.ollamaSend')
-        if(!one('.ollamaEndMemory').hidden||(fresh&&!one('.ollamaNewChat').hidden))
+        if(!one('.ollamaEndMemory').hidden||!one('.ollamaEndAsk').hidden||(fresh&&!one('.ollamaNewChat').hidden))
           throw Error('offered a session change while sending')
         await wait(()=>one('.ollamaAssistant')&&!one('.ollamaPrompt').disabled,deadline)
         const answer=one('.ollamaAssistant').textContent
@@ -1842,6 +1842,7 @@ func smoke(_ host: Host) {
         const transcript=one('.ollamaTranscript')
         const draft=one('.ollamaPrompt')
         if(transcript.textContent.includes('hidden-sentinel')||one('.ollamaEndMemory').hidden||
+          one('.ollamaEndAsk').hidden||one('.ollamaEndAsk').disabled||
           (fresh&&(one('.ollamaNewChat').hidden||one('.ollamaNewChat').disabled)))
           throw Error('invalid idle chat')
         enter('.ollamaPrompt','never send this draft')
@@ -1849,6 +1850,31 @@ func smoke(_ host: Host) {
         if(restart){
           click('.ollamaNewChat')
           await wait(()=>one('.ollamaChatReview'),deadline)
+        }else if(fresh&&!publicModel){
+          // The disposable listener owns this branch. No public model receives
+          // an additional question or shares the previous conversation.
+          const previous=one('.ollamaEndAsk')
+          click('.ollamaEndAsk')
+          await wait(()=>one('.ollamaAskReview'),deadline)
+          if(draft.value||transcript.textContent||one('.ollamaPrompt,.ollamaTranscript')||
+             one('dialog').textContent.includes(prompt)||one('dialog').textContent.includes(answer)||
+             one('dialog').textContent.includes('never send this draft')||
+             one('.ollamaAskPrompt').value||one('.ollamaAskConfirmation').value||
+             !one('.ollamaAskQuestionScope').checked||!one('.ollamaAskSend').disabled||
+             document.activeElement!==one('.ollamaAskCancel'))throw Error('chat retained in Ask')
+          previous.click()
+          enter('.ollamaAskPrompt','Separate sample')
+          click('.askPreview')
+          await wait(()=>one('.askPreviewNone'),deadline)
+          enter('.ollamaAskConfirmation',address)
+          if(!one('.ollamaAskSend').disabled)throw Error('chat consent reused')
+          enter('.ollamaAskConfirmation','ASK '+address)
+          click('.ollamaAskSend')
+          await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
+          if(one('.ollamaAskText')?.textContent!=='Separate answer'||one('.ollamaAskInspection'))
+            throw Error('missing separate answer')
+          click('.ollamaMemoryManage')
+          await checkMemory()
         }else{
           click('.ollamaEndMemory')
           await checkMemory()
@@ -1877,9 +1903,9 @@ func smoke(_ host: Host) {
         let chats = inventoryTrial ? [] : (restartTest ? turn + turn : turn)
         let asks = askQwen35 ? ["askpreview", "ollamaask"] : (inventoryTrial
           ? ["askpreview", "ollamaask", "ollamaask"] : (publicModel ? [] : ["ollamaask", "ollamaask"]))
-        let expected = (publicModel ? ["list", "runcheck"] : ["list"]) +
-          selection + ["ollamamemory"] + asks +
-          chats + ["ollamamemory", "cancel"]
+        let separateAsk = restartTest && !publicModel ? ["askpreview", "ollamaask"] : []
+        let opening = (publicModel ? ["list", "runcheck"] : ["list"]) + selection + ["ollamamemory"]
+        let expected = opening + asks + chats + separateAsk + ["ollamamemory", "cancel"]
         guard host.process.terminationStatus == 0, picks == (importing ? 1 : 2),
           observedOperations == expected,
           !publicModel || !FileManager.default.fileExists(atPath: history)
@@ -2030,7 +2056,8 @@ func smoke(_ host: Host) {
         !one('.ollamaStop').hidden)
       if(document.querySelectorAll('.ollamaAssistant')[1].textContent)
         throw Error('unvalidated response was displayed')
-      if(!one('.ollamaEndMemory').hidden)throw Error('cannot manage memory during stalled turn')
+      if(!one('.ollamaEndMemory').hidden||!one('.ollamaEndAsk').hidden)throw Error('cannot switch during stalled turn')
+      one('.ollamaEndAsk').click()
       click('.ollamaStop')
       await wait(()=>one('.ollamaChatEnded'),100)
       if(one('.ollamaChatUncertain'))throw Error('confirmed stop was reported as uncertain')
@@ -2601,7 +2628,7 @@ func smoke(_ host: Host) {
       if(one('.ollamaPrompt'))throw Error('cancel exposed prompt')
       click('.reviewVaultChat')
       await wait(()=>one('.vaultChat .ollamaPrompt:enabled'))
-      if(one('.ollamaEndMemory')||one('dialog').textContent.includes(publicKey))throw Error('wrong chat controls')
+      if(one('.ollamaEndMemory,.ollamaEndAsk')||one('dialog').textContent.includes(publicKey))throw Error('wrong chat controls')
       const prompt=one('.ollamaPrompt')
       const enter=text=>{prompt.value=text;prompt.dispatchEvent(new Event('input'))}
       for(const text of [' ', 'é'.repeat(4097), 'x'+String.fromCharCode(0x202e)]){

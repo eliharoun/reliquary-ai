@@ -531,8 +531,9 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
   const stop = button(w.ollamaStop, () => end(w.ollamaStopped), 'danger ollamaStop')
   const forget = button(vault ? w.vaultChatEnd : w.ollamaClose, () => end(w.ollamaStopped, true),
     vault ? 'vaultChatEnd' : 'ollamaClose')
-  const manage = button(w.ollamaEndMemory, () => endForReview(ollamaMemoryReview), 'ollamaEndMemory')
-  const restart = button(w.ollamaNewChat, () => endForReview(ollamaChatReview), 'ollamaNewChat')
+  const manage = button(w.ollamaEndMemory, () => endForReview(manage, ollamaMemoryReview, w.ollamaEndFailed), 'ollamaEndMemory')
+  const restart = button(w.ollamaNewChat, () => endForReview(restart, ollamaChatReview, w.ollamaRestartFailed), 'ollamaNewChat')
+  const ask = button(w.ollamaEndAsk, () => endForReview(ask, providerAskReview, w.ollamaEndAskFailed), 'ollamaEndAsk')
   const send = primary(w.ollamaSend, () => {
     if (pending || ending || turn >= 16 || !send.isConnected || !valid(prompt.value)) return
     if (stale()) return end(expired)
@@ -567,7 +568,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
   const panel = el('div', 'ollamaOpening',
     el('div', 'ollamaMeta', el('strong', '', safe(model.name)), status, vault ? null : restart),
     el('div', 'muted', vault ? w.vaultChatMemory : w.ollamaMemory), log, prompt, error,
-    actions(forget, vault ? null : manage, stop, send))
+    actions(forget, vault ? null : manage, vault ? null : ask, stop, send))
   sheet(title, panel)
   currentChat = {
     close: () => end(w.ollamaStopped, true),
@@ -592,7 +593,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     idleTicket = null
     prompt.disabled = send.disabled = true
     stop.hidden = false
-    restart.hidden = manage.hidden = send.hidden = true
+    restart.hidden = manage.hidden = ask.hidden = send.hidden = true
     if (vault) forget.hidden = true
     if (next) status.textContent = vault ? w.vaultChatResponding : w.ollamaResponding
     let reply
@@ -623,7 +624,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     stop.hidden = true
     forget.hidden = false
     restart.hidden = vault || turn === 0
-    manage.hidden = vault
+    manage.hidden = ask.hidden = vault
     status.textContent = turn === 16 ? w.ollamaLimit : format('ollamaTurns', {turn})
     prompt.hidden = send.hidden = turn === 16
     if (turn < 16) {
@@ -639,17 +640,16 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     prompt.value = ''
     log.replaceChildren()
     error.textContent = ''
-    prompt.disabled = stop.disabled = send.disabled = manage.disabled = restart.disabled = true
+    prompt.disabled = stop.disabled = send.disabled = manage.disabled = ask.disabled = restart.disabled = true
     status.textContent = w.stopping
   }
 
-  async function endForReview(review) {
-    const fresh = review === ollamaChatReview
-    const control = fresh ? restart : manage
-    if (vault || busy || pending || ending || control.hidden || !control.isConnected ||
-        (fresh && !turn)) return
+  async function endForReview(control, review, failure) {
+    if (vault || busy || pending || ending || closing || !dialog.open ||
+        !chatTicket(id) || idleTicket !== id || control.hidden || control.disabled ||
+        !control.isConnected || (control === restart && !turn)) return
     if (stale()) return end(w.ollamaExpired)
-    clearChat(fresh ? w.ollamaRestartFailed : w.ollamaEndFailed)
+    clearChat(failure)
     busy = true
     let reply
     try {
