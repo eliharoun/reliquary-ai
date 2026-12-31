@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Preserve the local app choice across cache rechecks · 31 December 2026
+
+D871 135 Node checks and both offline WebKit context trials passed. The cache recheck regression covers lost LM Studio connected mode, stale identities and exclusion of earlier approvals. No provider inference in these tests.
+
 ## 2.3 • Require owner access before staging a Linux server · 31 December 2026
 
 D870 Regression checks for each missing owner permission passed on the Mac with no leftover children. Linux x86_64 and aarch64 cross-Clippy passed. Native Linux trial pending.

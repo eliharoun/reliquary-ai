@@ -883,3 +883,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D868 2026-12-31 | 4.6 | Reject the instruction that paired two backup examples and ended with a refusal. Better unrelated response fields alone do not offset losing all clarifying question fields. Preserve D867 and the frozen suite. Field shape does not determine meaning. |
 | D869 2026-12-31 | 1.12 | Rebuild recovery bytes and both indexes against signed hashes and recheck every private member and original evidence before accepting an intact staged scan. Do not promote the tree or enable production writes. |
 | D870 2026-12-31 | 2.3 | Check owner read, write and traversal on the held private profile before Linux server staging. Keep passive storage independent of execution requirements. |
+| D871 2026-12-31 | 2.7 | Carry only a validated provider and mode through the recheck. Require the refreshed confirmed copy, drive path, location, name and content to agree before handing off. |

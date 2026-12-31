@@ -871,10 +871,14 @@ export function fitReceiptModels(receipt, plan, held, clear) {
 }
 
 export function fitCopyMatches(drive, model, refreshed, copy) {
-  return shrinkID(drive?.id) && refreshed?.id === drive.id && refreshed.path === drive.path &&
-    shrinkID(model?.id) && copy?.id === model.id && model.confirmed === true && copy.confirmed === true &&
+  const name = model?.originalName ?? model?.name
+  return shrinkID(drive?.id) && refreshed?.id === drive.id && typeof drive.path === 'string' &&
+    drive.path.startsWith('/') && refreshed.path === drive.path &&
+    shrinkID(model?.id) && model.id !== drive.id && copy?.id === model.id &&
+    model.confirmed === true && copy.confirmed === true &&
     shrinkHash(model.content_id) && copy.content_id === model.content_id &&
-    copy.location === model.location && (copy.originalName ?? copy.name) === (model.originalName ?? model.name)
+    typeof model.location === 'string' && model.location.length > 0 && copy.location === model.location &&
+    typeof name === 'string' && name.length > 0 && (copy.originalName ?? copy.name) === name
 }
 
 async function fitReview(clear) {

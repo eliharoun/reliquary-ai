@@ -334,6 +334,12 @@ export function ollamaContinuationMatches(data, fields, estimate) {
 
 // A readiness check can prefill a local comparison. Never copy a signing
 // key, runtime selection, library index or approval into the provider flow.
+function validProviderChoice(provider) {
+  const {engine,mode} = provider ?? {}
+  return ['ollama','lmstudio'].includes(engine) && Object.keys(provider).length === 2 &&
+    (mode === 'copy' || (engine === 'lmstudio' && mode === 'connected'))
+}
+
 export function providerFromReadiness(result, fields, selected) {
   if (selected?.confirmed !== true || selected.id !== fields?.model ||
     !isInquiryId(fields.drive) || !isInquiryId(fields.model) || fields.drive === fields.model ||
@@ -345,7 +351,11 @@ export function providerFromReadiness(result, fields, selected) {
       validRunKey(fields.key) && runtime.qualification !== 'mismatch' && !runtime.capabilities.chat)) return null
   const {context, weight_files, weight_bytes, inputs_sha256, template_sha256} = result.report.inputs
   if (weight_files !== 1 || context > 4294967295) return null
-  return {drive:fields.drive, model:fields.model, context, weight_files, weight_bytes, inputs_sha256, template_sha256}
+  const bound = {drive:fields.drive, model:fields.model, context, weight_files, weight_bytes, inputs_sha256, template_sha256}
+  if (fields.provider === undefined) return bound
+  if (!validProviderChoice(fields.provider)) return null
+  const {engine,mode} = fields.provider
+  return {...bound,engine,mode}
 }
 
 export function sameProviderInputs(bound, fields, inputs) {
@@ -409,11 +419,23 @@ export function runCacheRefreshMatches(result, bound, cached) {
     (cached || (r.cache_space_sufficient && r.cache_copy_bytes === bound.copy && r.cache_peak_bytes === bound.peak))
 }
 
+export function runCacheRecheckFields(bound, fields) {
+  if (!bound || !fields || ['drive','model','key','signer'].some(k=>fields[k] !== bound[k]) ||
+      ['version','context'].some(k=>fields[k] !== undefined && fields[k] !== bound[k]) ||
+      (fields.provider !== undefined && !validProviderChoice(fields.provider))) return null
+  const {drive,model,key,version,context,signer} = bound
+  const selection = {drive,model,key,version,context,signer}
+  if (fields.provider) selection.provider = {engine:fields.provider.engine,mode:fields.provider.mode}
+  return selection
+}
+
 function runCacheButton(drive, model, data, fields, edit) {
   const bound = runCacheSelection(data, fields, model)
-  if (!bound) return null
+  const selection = runCacheRecheckFields(bound,fields)
+  if (!selection) return null
   const current = () => active === drive && drive.id === bound.drive &&
-    model.id === bound.model && model.confirmed === true
+    model.id === bound.model && collection?.id === drive.id &&
+    fitCopyMatches(drive,model,active,savedModel(rows,model.id))
   const {drive:id, model:modelID, key, version, target, context} = bound
   const pinned = {drive:id, model:modelID, key, version, context:String(context)}
   async function refresh(cached) {
@@ -426,8 +448,10 @@ function runCacheButton(drive, model, data, fields, edit) {
   async function recheck() {
     if (busy || reviewing || !dialog.open || !dialog.querySelector('.runCacheRecheck')) return
     const checked = await refresh(true)
-    if (checked) showRunCheck(drive,model,checked,{...pinned,context,signer:bound.signer},
-      () => runCheckForm(model, context, {key,version}))
+    // Preserve only the app choice in the UI. The worker still receives
+    // just the exact pinned runtime, model and token count.
+    if (checked) showRunCheck(drive,model,checked,selection,
+      () => runCheckForm(model, context, {key,version}, selection.provider))
   }
   const review = button(w.cachePreviewCopy, async () => {
     if (busy || reviewing || !dialog.open || !review.isConnected) return
@@ -555,9 +579,10 @@ function showRunCheck(drive, model, data, fields, edit) {
   if (local) {
     const open = button(w.providerCheck, () => {
       if (busy || reviewing || currentChat || !dialog.open || !open.isConnected) return
-      if (active !== drive || drive.id !== local.drive || model.id !== local.model ||
-          model.confirmed !== true) return problem('PLAN_CHANGED')
-      providerForm(model, {...local, engine:fields.provider?.engine, mode:fields.provider?.mode})
+      const copy = savedModel(rows,local.model)
+      if (active !== drive || drive.id !== local.drive || collection?.id !== drive.id ||
+          !fitCopyMatches(drive,model,active,copy)) return problem('PLAN_CHANGED')
+      providerForm(copy,local)
     }, 'runProvider', 'arrow')
     section.append(el('section', 'workItem', el('h3', '', w.runProviderTitle),
       el('p', 'muted', offline ? w.runProviderOffline : w.runProviderHint), actions(open)))
@@ -651,8 +676,10 @@ function showRunCheck(drive, model, data, fields, edit) {
   sheet(w.runCheck, section, raw(w.technical, row), actions(close(),
     button(w.adjust, edit, 'runAdjust'),
     ['too_large','unsupported'].includes(status) ? button(w.memoryFit, () => {
-      if (active !== drive || drive.id !== fields.drive || model.id !== fields.model) return problem('PLAN_CHANGED')
-      memoryReview(model, false, {context:fields.context,provider:fields.provider})
+      const copy = savedModel(rows,fields.model)
+      if (active !== drive || drive.id !== fields.drive || collection?.id !== drive.id ||
+          !fitCopyMatches(drive,model,active,copy)) return problem('PLAN_CHANGED')
+      memoryReview(copy, false, {context:fields.context,provider:fields.provider})
     },'runMemoryFit') : null,
     inputs ? button(w.runtimeInventory, () => runtimeInventory(drive)) : null))
 }

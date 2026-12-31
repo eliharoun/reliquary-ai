@@ -117,6 +117,9 @@ test('remembered fit opens only the exact confirmed copy after a fresh vault loo
     assert.equal(selected({},{...held,models}),null)
   const copy = savedModel(inventory(held),m.id)
   assert.ok(fitCopyMatches(drive,m,{...drive},copy))
+  for (const both of [{location:null},{location:''},{name:'',originalName:''},{id:drive.id}])
+    assert.equal(fitCopyMatches(drive,{...m,...both},drive,{...copy,...both}),false)
+  assert.equal(fitCopyMatches({id:drive.id},m,{id:drive.id},copy),false)
   assert.equal(savedModel(inventory({...held,models:[m,m]}),m.id),null)
   for (const patch of [{id:another.id},{location:'b'},{confirmed:false},{content_id:'b'.repeat(64)},
     {originalName:'changed'}]) assert.ok(!fitCopyMatches(drive,m,drive,{...copy,...patch}))
@@ -2018,7 +2021,7 @@ test('runtime removal requires a bound permanent review and fresh, explicit rete
 })
 
 import {engineCacheMatches,runCachePlanMatches} from '../desktop/engine-cache.mjs'
-import {runCacheSelection,runCacheRefreshMatches} from '../desktop/run-check.mjs'
+import {runCacheSelection,runCacheRefreshMatches,runCacheRecheckFields} from '../desktop/run-check.mjs'
 
 test('readiness reviews one missing private copy and rechecks the same pinned model without authorizing it', () => {
   const model = '0193a000-1111-7000-8000-2222ccdd1234', drive = '0193a000-1111-7000-8000-1111ccdd1234'
@@ -2064,6 +2067,16 @@ test('readiness reviews one missing private copy and rechecks the same pinned mo
   assert.ok(!runCacheRefreshMatches({signer,check:result},bound,true))
   assert.ok(!runCacheRefreshMatches(fresh(),bound,false))
   assert.ok(runCacheRefreshMatches(fresh(),bound,true))
+  const provider = {engine:'lmstudio',mode:'connected'}
+  const recheck = runCacheRecheckFields(bound,{...fields,context:undefined,version:undefined,
+    provider,confirmation:'never',index:'4'})
+  assert.deepEqual(recheck,{...fields,provider})
+  const single = {...inputs,weight_files:1}
+  assert.deepEqual(providerFromReadiness(fresh({},{inputs:single}).check,recheck,selected),
+    {drive,model,...single,...provider})
+  for(const change of [{model:drive},{context:8192},{signer:changed},{version:'v1.10.0'},
+    {provider:{...provider,index:'4'}}])
+    assert.equal(runCacheRecheckFields(bound,{...fields,...change}),null)
   for(const change of [{manifest_sha256:changed},{server_sha256:changed},{source_manifest_sha256:changed},
     {qualification:'matched'},{pinned:false},{signer:changed},{version:'v1.10.0'},{target:'linux-x64-cpu'}])
     assert.equal(runCacheRefreshMatches(fresh(change),bound,true),false)
@@ -3675,6 +3688,15 @@ test('local chat setup carries only the checked single weight and context, never
   const check=(r=result,f=fields,m=selected)=>providerFromReadiness(r,f,m)
   const bound=check()
   assert.deepEqual(bound,{drive,model,...inputs})
+  for (const provider of [{engine:'ollama',mode:'copy'},{engine:'lmstudio',mode:'connected'},
+    {engine:'lmstudio',mode:'copy'}]) {
+    assert.deepEqual(check(result,{...fields,provider}),{...bound,...provider})
+    assert.deepEqual(check(result,{...fields,context:undefined,provider}),{...bound,...provider})
+  }
+  for(const provider of [null,{},'ollama',{engine:'ollama',mode:'connected'},
+    {engine:'other',mode:'copy'},{engine:'lmstudio',mode:'copy',index:'0'},
+    {engine:'lmstudio',mode:'connected',context:'8192'}])
+    assert.equal(check(result,{...fields,provider}),null)
   assert.ok(sameProviderInputs(bound,fields,inputs))
   assert.ok(sameProviderInputs(bound,{drive,model},{...inputs,context:1024}))
   assert.ok(!sameProviderInputs(bound,{drive,model},{...inputs,context:0}))
