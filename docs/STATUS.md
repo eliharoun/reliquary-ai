@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Hold chat text until the completed turn and fresh ticket are verified · 31 December 2026
+
+D913 Three focused parser tests and 147 combined Node tests passed. Disposable terminal, browser and gallery chat, native vault replay, consent and Stop tests passed. The live Qwen3.5 2B Mac window trial also passed after the test port became free. Hosted Mac runs remain pending.
+
 ## 1.12 • Verify signed whole-file digests during portable recovery tests · 31 December 2026
 
 D912 The old binary accepted an inconsistent signed file hash. The standalone verification regression and four focused Rust checks now pass, including changed donor bytes, damaged copies and invalid reconstructed padding. macOS and Windows x64 cross-Clippy passed. Native Windows, physical durability and peak memory measurements remain pending.

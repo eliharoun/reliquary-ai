@@ -192,22 +192,35 @@ export function chatHistoryLimit(turn, bytes) {
 }
 
 export function ollamaStream(id, append) {
-  let frames = 0, size = 0, replyBytes = 0, valid = true
+  // A valid bridge frame is provisional. Only a final, rotated session ticket
+  // can commit this turn to the visible transcript and accessibility tree.
+  const chunks = []
+  let size = 0, replyBytes = 0, valid = true, visible = false
+  const complete = () => valid && visible
   return {
     accept(event) {
       if (!valid || event?.id !== id || Object.keys(event).length !== 2 ||
         typeof event.text !== 'string' || !event.text || event.text.length > 1048576 ||
         unsafeChatText.test(event.text) || event.text.includes('\t') ||
-        ++frames > 65536 || (size += chatEncoder.encode(event.text).length) > 1048576) {
+        chunks.length >= 65536 || (size += chatEncoder.encode(event.text).length) > 1048576) {
         valid = false
+        chunks.length = 0
         return false
       }
       // Count JSON-escaped UTF-8 without retaining a second copy of the reply.
       replyBytes += chatEncoder.encode(JSON.stringify(event.text)).length - 2
-      append(event.text)
+      visible ||= /\P{White_Space}/u.test(event.text)
+      chunks.push(event.text)
       return true
     },
-    complete: () => valid && frames > 0,
+    complete,
+    publish() {
+      const ready = complete()
+      valid = false
+      if (ready) append(chunks.join(''))
+      chunks.length = 0
+      return ready
+    },
     historyBytes(previous, prompt) {
       // Both workers check the compact array of completed [prompt, reply] pairs.
       const separator = previous === 2 ? 0 : 1
@@ -783,9 +796,9 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     const content = document.createTextNode('')
     response.append(content)
     log.scrollTop = log.scrollHeight
-    stream = ollamaStream(id, delta => {
+    stream = ollamaStream(id, text => {
       const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 48
-      content.appendData(delta)
+      content.appendData(text)
       if (follow) log.scrollTop = log.scrollHeight
     })
     exchange({op:vault ? 'vaultturn' : 'ollamaturn', id, ...fields, prompt:text}, turn + 1)
@@ -855,7 +868,7 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     }
     if (stale() || !reply || Object.keys(reply).length !== 1 ||
       !matches(reply.result, {...fields, context, turn:next}, seen) ||
-      (next && !stream.complete())) return end(failed)
+      (next && !stream.publish())) return end(next && !vault ? w.ollamaReplyFailed : failed)
     if (next) historyBytes = stream.historyBytes(historyBytes, message.prompt)
     stream = null
     log.setAttribute('aria-busy', 'false')

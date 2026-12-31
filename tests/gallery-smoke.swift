@@ -2588,9 +2588,19 @@ func smoke(_ host: Host) {
         throw Error('blank prompt accepted')
       const question='<i>hello</i>'
       const response='<b>sample</b> ✨ reply'
+      const onDelta=window.ollamaDelta
+      let delivered=0, early=false
+      window.ollamaDelta=frame=>{
+        const accepted=onDelta(frame)
+        delivered++
+        if(one('.ollamaAssistant')?.textContent)early=true
+        return accepted
+      }
       enter('.ollamaPrompt',question)
       click('.ollamaSend')
       await wait(()=>one('.ollamaAssistant')?.textContent===response&&!one('.ollamaPrompt').disabled)
+      window.ollamaDelta=onDelta
+      if(!delivered||early)throw Error('reply appeared before the final turn receipt')
       const transcript=one('.ollamaTranscript')
       if(one('.ollamaUser').textContent!==question||transcript.querySelector('b,i')||
          transcript.textContent.includes('hidden-sentinel'))throw Error('chat text was not rendered literally')
@@ -3314,10 +3324,20 @@ func smoke(_ host: Host) {
       await wait(()=>one('.vaultChat .ollamaPrompt:enabled'))
       const last=one('.ollamaPrompt')
       if(last.value||one('.ollamaTranscript').textContent)throw Error('new chat inherited prior turns')
+      const onDelta=window.ollamaDelta
+      let delivered=0, early=false
+      window.ollamaDelta=frame=>{
+        const accepted=onDelta(frame)
+        delivered++
+        if(one('.ollamaAssistant')?.textContent)early=true
+        return accepted
+      }
       last.value='Rejected replay'
       last.dispatchEvent(new Event('input'))
       click('.ollamaSend')
       await wait(()=>one('.vaultChatUncertain'))
+      window.ollamaDelta=onDelta
+      if(!delivered||early)throw Error('uncommitted reply was exposed during replay')
       if(one('.ollamaTranscript')||one('dialog').textContent.includes('Rejected replay'))throw Error('replay leaked')
       """, arguments: ["modelID": CommandLine.arguments[3], "publicKey": CommandLine.arguments[4]]) {
         try? host.input.fileHandleForWriting.close()

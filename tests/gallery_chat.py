@@ -88,6 +88,12 @@ def chat_server(row):
                 model = "other" if mode == "wrong-model" else tag
                 frames.append(dict(model=model, message=message, done=False))
             final = dict(model=tag, message=dict(role="assistant", content=""), done=True, done_reason="stop")
+            if mode == "length":
+                final["done_reason"] = "length"
+            elif mode == "conflict":
+                final["message"]["done_reason"] = "length"
+            elif mode == "message-error":
+                final["message"]["error"] = "hidden-sentinel"
 
             def encode(frame):
                 return json.dumps(frame, ensure_ascii=False).encode() + b"\n"
@@ -322,7 +328,7 @@ def exercise(root):
         spent(ticket)
 
         for mode in ("remote", "changed", "wrong-model", "tool", "refusal", "partial", "trailing", "duplicate",
-                     "inline", "implicit"):
+                     "inline", "implicit", "length", "conflict", "message-error"):
             ticket = start()
             server.mode = mode
             send("ollamaturn", **ticket, prompt="secret-prompt", metadata=True, refuse=True,

@@ -94,8 +94,14 @@ def exercise(root, vault, run, report, data, binary):
                             else ["hidden-sentinel", "</TH", "INK>visible"])
                 part = b"".join(json.dumps(dict(model=tag, message=dict(role="assistant", content=text),
                                                  done=False)).encode()+b"\n" for text in segments)
-            end = json.dumps(dict(model=tag, message=dict(role="assistant", content=""),
-                                  done=True, done_reason="stop")).encode()+b"\n"
+            final = dict(model=tag, message=dict(role="assistant", content=""), done=True, done_reason="stop")
+            if mode == "length":
+                final["done_reason"] = "length"
+            elif mode == "conflict":
+                final["finish_reason"] = "length"
+            elif mode == "message-error":
+                final["message"]["error"] = "hidden-sentinel"
+            end = json.dumps(final).encode()+b"\n"
             wire = {"partial": part, "stream-interrupted": part, "trailing": part+end+part, "fragment": part+end[:-1],
                     "duplicate": b'{"done":false,"done":true}\n'+end,
                     "large": b"x"*((1<<20)+1)+b"\n"}.get(mode, part+end)
@@ -188,7 +194,7 @@ def exercise(root, vault, run, report, data, binary):
                         post("close",{},204)
                         assert child.wait(timeout=12)==0
                         return
-                    if mode in ("inline", "implicit"):
+                    if mode in ("inline", "implicit", "conflict"):
                         _, reply = post("reply",dict(prompt="secret-prompt", turns=[]),503)
                         assert not reply
                         post("close",{},204)
@@ -254,11 +260,12 @@ def exercise(root, vault, run, report, data, binary):
                 browser(False)
             print("Store movement or permission loss during replies stopped metadata checks and further turns.")
             print("Removed pin and seal prevented prompt delivery. Restoring trust required a new browser session.")
-            for mode in ("tool", "partial", "trailing", "fragment", "duplicate", "large", "inline", "implicit"):
+            for mode in ("tool", "partial", "trailing", "fragment", "duplicate", "large", "inline", "implicit",
+                         "length", "conflict", "message-error"):
                 count = len(chats)
                 session(address+"\nsecret-prompt\n/quit")
                 assert len(chats) == count+1
-                if mode in ("inline", "implicit"):
+                if mode in ("inline", "implicit", "conflict"):
                     browser(False)
             mode = "valid"
             run("settings", "set", "history", "on", "--yes")

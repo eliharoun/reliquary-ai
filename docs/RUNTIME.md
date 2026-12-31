@@ -1335,7 +1335,11 @@ challenge before launch. CLI and desktop signatures have separate purposes.
 The offline Mac gallery checks the reviewed input and manifest hashes again
 before requesting native consent. Each turn consumes a single-use ticket
 bound to the connected vault and model. Only a complete reply earns a new
-ticket. The gallery keeps up to 16 exchanges in memory for at most one hour,
+ticket. The gallery keeps incoming vault and Ollama text out of the visible
+transcript and accessibility tree until it validates the next unused ticket
+and turn number. Stop, a malformed fragment or a replay discards pending
+text. Ollama requires one explicit final stop and clean stream closure.
+The gallery keeps up to 16 exchanges in memory for at most one hour,
 with an 8,192-byte UTF-8 limit per prompt. Ending chat clears the window
 and requests a verified stop. If shutdown is uncertain, keep the drive
 connected and quit the app. The production chat approval list remains empty.

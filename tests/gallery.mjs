@@ -2710,22 +2710,41 @@ test('Ollama prompts are bounded by UTF-8 bytes and deltas are ordered plain tex
   let output = ''
   const stream = ollamaStream('request', text => { output += text })
   for (const text of ['<img ', 'src=x>\n', 'test']) assert.ok(stream.accept({id:'request',text}))
-  assert.equal(output,'<img src=x>\ntest')
+  assert.equal(output,'')
   assert.ok(stream.complete())
+  assert.ok(stream.publish())
+  assert.equal(output,'<img src=x>\ntest')
+  assert.ok(!stream.publish())
+  assert.ok(!stream.accept({id:'request',text:'trailing'}))
+  assert.equal(output,'<img src=x>\ntest')
   const limit = ollamaStream('request', () => {})
   assert.ok(!limit.complete())
   for (let i=0;i<65536;i++) assert.ok(limit.accept({id:'request',text:'x'}))
   assert.ok(!limit.accept({id:'request',text:'x'}))
   assert.ok(!limit.complete())
+  assert.ok(!limit.publish())
   const bytes = ollamaStream('request', () => {})
   assert.ok(bytes.accept({id:'request',text:'🧪'.repeat(262144)}))
   assert.ok(!bytes.accept({id:'request',text:'!'}))
+  assert.ok(!bytes.publish())
   for (const bad of [{id:'other',text:'stale'}, {id:'request',text:''}, {id:'request',text:1},
     {id:'request',text:'bad',extra:true}, {id:'request',text:'🧪'.repeat(262145)}]) {
     const check = ollamaStream('request', () => assert.fail())
     assert.ok(!check.accept(bad))
     assert.ok(!check.complete())
   }
+})
+
+test('unconfirmed, malformed and empty chat turns never publish an assistant fragment', () => {
+  for (const chunks of [[], [' \n',' '], ['provisional','bad\ttext'], ['valid',''], ['first','\u202e']]) {
+    const stream = ollamaStream('request', () => assert.fail('premature display'))
+    for (const text of chunks) stream.accept({id:'request',text})
+    assert.equal(stream.publish(), false)
+  }
+  const stream = ollamaStream('request', () => assert.fail('mixed turn'))
+  assert.ok(stream.accept({id:'request',text:'first'}))
+  assert.ok(!stream.accept({id:'stale',text:'second'}))
+  assert.ok(!stream.publish())
 })
 
 test('both chat engines keep completed replies visible at the serialized history limit', () => {
@@ -2736,6 +2755,7 @@ test('both chat engines keep completed replies visible at the serialized history
       const stream = ollamaStream('turn', () => {})
       for (const text of chunks) assert.ok(stream.accept({id:'turn', text}))
       assert.ok(stream.complete())
+      assert.ok(stream.publish())
       bytes = stream.historyBytes(bytes, prompt)
       turns.push([prompt, chunks.join('')])
       assert.equal(bytes, Buffer.byteLength(JSON.stringify(turns)))
@@ -2766,7 +2786,8 @@ test('both chat engines reject directional controls and fail closed on unsanitiz
     assert.equal(stream.accept({id:'request', text:'before'+control+'after'}), false)
     assert.equal(stream.accept({id:'request', text:'later'}), false)
     assert.equal(stream.complete(), false)
-    assert.deepEqual(output, ['مرحبا','\n','שלום 🧪','\ufffd'])
+    assert.equal(stream.publish(), false)
+    assert.deepEqual(output, [])
   }
 })
 

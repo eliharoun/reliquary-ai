@@ -1327,6 +1327,7 @@
   "ollamaChatUncertain": "This window was cleared, but the app couldn’t confirm that the chat session ended. Quit and reopen Reliquary AI before starting another chat. Ollama may still have the model loaded.",
   "ollamaExpired": "The session ended and this window was cleared. Compare the model again to start a new chat.",
   "ollamaChatFailed": "Chat ended and this window was cleared. Check the drive, loaded model and context. If Ollama changed, repeat the file comparison and start a new chat.",
+  "ollamaReplyFailed": "Reliquary AI couldn’t verify a complete reply. The chat was cleared. Ollama may have received your message. Check the drive, loaded model and context before starting a new chat.",
   "runSubmit": "Check this model",
   "reviewDiagnostic": "Review offline test…",
   "diagnosticExplain": "Review a short arithmetic test in a Mac dialog. Running the model and saving a signed measurement to this vault both require your approval.",

@@ -10,9 +10,12 @@ fn event(tag: &str, row: Value) -> std::result::Result<Value, Denied> {
     let msg = row.get("message").ok_or(Denied::BadRequest)?;
     if row.get("model").and_then(Value::as_str) != Some(tag)
         || helper::remote(&row)
-        || row.get("error").is_some()
         || msg.get("role").and_then(Value::as_str) != Some("assistant")
-        || ["tool_calls", "function_call", "refusal", "images"]
+        // Only Ollama's top-level done and done_reason may signal
+        // completion. Never translate contradictory frames into a stop.
+        || msg.get("done").is_some()
+        || msg.get("done_reason").is_some()
+        || ["error", "finish_reason", "stop_reason", "tool_calls", "function_call", "refusal", "images"]
             .iter()
             .any(|k| msg.get(k).is_some() || row.get(k).is_some())
     {
@@ -285,6 +288,64 @@ mod tests {
                 .insert("done_reason".into(), json!("stop"));
         }
         Ok(row)
+    }
+
+    #[test]
+    fn ambiguous_or_incomplete_turn_never_releases_buffered_text() -> Result<()> {
+        let stop = frame("", true).map_err(|_| Fault::Invalid)?;
+        let rejected = |last| {
+            assert!(matches!(
+                answer("fixture", [frame("partial", false), Ok(last)], || Ok(())),
+                Err(Fault::Invalid)
+            ));
+        };
+        for field in ["finish_reason", "stop_reason", "error"] {
+            for target in ["", "/message"] {
+                let mut last = stop.clone();
+                last.pointer_mut(target)
+                    .and_then(Value::as_object_mut)
+                    .ok_or(Fault::Invalid)?
+                    .insert(field.into(), json!("length"));
+                rejected(last);
+            }
+        }
+        for (field, value) in [("done", json!(false)), ("done_reason", json!("length"))] {
+            let mut last = stop.clone();
+            last.get_mut("message")
+                .and_then(Value::as_object_mut)
+                .ok_or(Fault::Invalid)?
+                .insert(field.into(), value);
+            rejected(last);
+        }
+        for reason in [
+            json!("length"),
+            json!("tool_calls"),
+            json!("load"),
+            Value::Null,
+        ] {
+            let mut last = stop.clone();
+            *last.get_mut("done_reason").ok_or(Fault::Invalid)? = reason;
+            rejected(last);
+        }
+        let mut missing = stop.clone();
+        missing
+            .as_object_mut()
+            .ok_or(Fault::Invalid)?
+            .remove("done_reason");
+        rejected(missing);
+        assert!(matches!(
+            answer("fixture", [Ok(stop.clone()), Ok(stop)], || Ok(())),
+            Err(Fault::Invalid)
+        ));
+        assert!(matches!(
+            answer(
+                "fixture",
+                [frame("visible", true), Err(rlq_source::Error::Invalid)],
+                || Ok(())
+            ),
+            Err(Fault::Invalid)
+        ));
+        Ok(())
     }
 
     #[test]
