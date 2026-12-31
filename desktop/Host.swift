@@ -1321,7 +1321,36 @@ struct ChatLocation {
 final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate,
   NSApplicationDelegate, NSMenuItemValidation
 {
-  let process = Process(), input = Pipe(), output = Pipe()
+  private(set) var process = Process(), input = Pipe(), output = Pipe()
+  private var workerIdentity: NSObjectProtocol?
+
+  // A macOS resolver can retain channels after HTTPS. Start with new pipes
+  // only at a read-only list boundary, never during approval or execution.
+  private func replaceSourceWorker() throws {
+    let old = process
+    guard old.isRunning, let executable = old.executableURL, old.arguments == nil,
+      old.environment?["RELIQUARY_OFFLINE"] != "1", let workerIdentity
+    else { throw CocoaError(.fileReadUnknown) }
+    try input.fileHandleForWriting.close()
+    for _ in 0..<200 where old.isRunning { Thread.sleep(forTimeInterval: 0.025) }
+    guard !old.isRunning, old.terminationReason == .exit, old.terminationStatus == 0,
+      let current = try executable.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+      workerIdentity.isEqual(current)
+    else { throw CocoaError(.fileReadUnknown) }
+    try output.fileHandleForReading.close()
+    let next = Process(), send = Pipe(), receive = Pipe()
+    next.executableURL = executable
+    next.environment = old.environment ?? ProcessInfo.processInfo.environment
+    next.standardInput = send
+    next.standardOutput = receive
+    try next.run()
+    DispatchQueue.main.sync {
+      self.process = next
+      self.input = send
+      self.output = receive
+      self.folder = nil
+    }
+  }
   var busy = false
   private var retiring = false
   var confirmOffline: () -> Bool = { false }
@@ -1552,6 +1581,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       environment["RELIQUARY_OFFLINE"] = "1"
       process.environment = environment
     }
+    workerIdentity = try process.executableURL?.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
     process.standardInput = input
     process.standardOutput = output
     try process.run()
@@ -1630,6 +1660,14 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     else {
       replyHandler(nil, "INVALID_INPUT")
       return
+    }
+    let freshList = op == "list" && request["fresh"] == "1"
+    if freshList {
+      guard Set(request.keys).isSubset(of: ["op", "drive", "fresh"]) else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+      request.removeValue(forKey: "fresh")
     }
     // The signed media picker grants only the next kit preview a path.
     let media = kitFolder
@@ -2225,6 +2263,7 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     let packet = data
     DispatchQueue.global(qos: .userInitiated).async { [self] in
       do {
+        if freshList { try replaceSourceWorker() }
         try input.fileHandleForWriting.write(contentsOf: packet)
         var buffer = Data()
         var deltaBytes = 0

@@ -169,9 +169,12 @@ function problem(code, edit, detail, online = false, adjustPlan = false) {
     actions(close(), adjustPlan && edit ? button(w.adjustPlan, edit, 'editSpace') : recover),
   )
 }
+let sourceWorkerUsed = false
 async function request(op, fields = {}, text = w.working, edit) {
   if (busy) return
   busy = true
+  if (!offline && onlineOps.has(op)) sourceWorkerUsed = true
+  if (op === 'list' && sourceWorkerUsed) fields = {...fields, fresh:'1'}
   const online = onlineOps.has(op) || (op === 'approve' && operation?.online)
   try {
     if (text) {
@@ -296,6 +299,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     if (edit && op === 'approve' && operation?.ollama && !reply.result)
       return edit({error:'CHECK_INCOMPLETE'})
     if (op === 'direct' || op === 'alternative') return {plan:reply.result,sourceDigest:reply.source_digest}
+    if (op === 'list' && reply.result) sourceWorkerUsed = false
     return reply.result
   } catch {
     if (op === 'rememberhub') return { error: 'CHECK_INCOMPLETE' }

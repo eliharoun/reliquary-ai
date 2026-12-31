@@ -293,6 +293,13 @@ async function planOllama(model, {provider, inputs}, edit) {
   if (!Number.isSafeInteger(inputs?.context) || inputs.context < 1 || inputs.context > 4294967295)
     return problem('PLAN_CHANGED')
   const drive = active
+  // A search can also precede import without an intervening download.
+  if (sourceWorkerUsed) {
+    return reload(drive.id, 'models', model.id, model.content_id, copy => {
+      if (sourceWorkerUsed || !copy.confirmed) return problem('PLAN_CHANGED')
+      return planOllama(copy, {provider, inputs}, () => providerForm(copy, null, inputs.context))
+    })
+  }
   const fields = {drive:drive.id, model:model.id, context:String(inputs.context)}
   const folder = await request('ollamafolder', fields, null)
   if (!folder) return

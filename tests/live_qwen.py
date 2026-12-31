@@ -52,6 +52,10 @@ def import_in_window(root, vault, models, model, source, server, *, trial="qwen"
     subprocess.run([root / "preview", root, f"--ollama-{trial}-import", models, model],
                    env=dict(HOME=str(root), RELIQUARY_HOME=str(root / "state")),
                    stdin=subprocess.DEVNULL, check=True, timeout=420)
+    return verify_import(root, models, source, gallery, trial, pin)
+
+
+def verify_import(root, models, source, gallery, trial, pin):
     assert gallery._inventory("/api/ps") == []
     row, = gallery._inventory("/api/tags")
     manifest, = models.glob("manifests/registry.ollama.ai/reliquary/*/latest")

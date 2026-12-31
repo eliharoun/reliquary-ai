@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Keep the window open and isolate provider imports after online browsing · 31 December 2026
+
+D889 Before the fix Qwen import approval returned UNSUPPORTED and a disposable search changed the channel probe exit from 73 to 1. With the fix a fresh 1280835840 byte Qwen3.5 2B download, independent hash and identity check, receipt, isolated Ollama 0.35.1 import, load, question, private chat and unload passed in one WebKit window. Verified separate blob, empty memory, absent history and unchanged offline archive. Native pack, source and chat regressions, 140 JS tests and 25 signed inspections passed. Combined checks under D884. No built-in runtime approval or gate change.
+
 ## 4.3 • Open exact saved copies from multi-model pack receipts · 31 December 2026
 
 D888 140 JavaScript tests passed. Disposable worker source checks and native WebKit pack trials passed with mixed new and reused entries, same-name revisions, stale buttons and no provider request. Combined checks under D884. Large source previews excluded from the focused native source trial.

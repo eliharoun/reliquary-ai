@@ -388,6 +388,15 @@ scope clears the confirmation and submitting clears the old form. The
 test checks for an empty provider memory list,
 unchanged files and no saved history. This does not qualify a default helper.
 
+To check the route from a fresh download receipt to a first answer,
+replace `--save-and-chat` with `--receipt-chat` and keep the same Qwen
+digest. This downloads a fresh copy. The test leaves the provider form
+open while an offline process checks the saved file and model ID.
+It confirms that the isolated provider is still empty, then uses that
+same window to review import, load, ask a question, chat and unload.
+After the provider stops, a separate offline window inspects the archive.
+Use the longer trial above for CLI chat and inventory access.
+
 Run the gallery worker from the checkout. Its file and every parent
 directory must belong to you or root and deny group and other writes.
 A worker copied under `/private/tmp` fails this check even inside a private

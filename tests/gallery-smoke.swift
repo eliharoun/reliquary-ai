@@ -10,6 +10,8 @@ let trialImports: [String: (digest: String, bytes: Int)] = [
   "--ollama-qwen35-import": ("aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", 1280835840),
 ]
 func smoke(_ host: Host) {
+  let journey = CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--qwen35-journey"
+  let receiptSteps = ["list", "helpers", "helperdownload", "approve", "list"]
   guard host.window.title == "Reliquary AI",
     let menu = NSApp.mainMenu?.items.first?.submenu,
     menu.items.first?.title == "About Reliquary AI",
@@ -95,14 +97,14 @@ func smoke(_ host: Host) {
       case .failure(let error):
         if CommandLine.arguments.count >= 3, ["--download-qwen","--download-gemma","--verified-helper","--verified-gemma"].contains(CommandLine.arguments[2]) {
           print("Helper trial failed", observedOperations)
-        } else if CommandLine.arguments.count == 5, ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
+        } else if CommandLine.arguments.count == 5, journey || ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
           // WebKit exceptions can include the entire visible transcript.
           print("Public model window check failed", observedOperations)
           web.evaluateJavaScript("""
             (() => {
               const known=['PLAN_CHANGED','PLAN_EXPIRED','CHECK_INCOMPLETE','UNKNOWN_IDENTITY','INVALID_INPUT','UNSUPPORTED','OFFLINE','BUSY','INSUFFICIENT_SPACE']
               const code=known.find(k=>Array.from(document.querySelectorAll('dialog p.muted')).some(p=>p.textContent===k))
-              const states=['ollamaImported','ollamaReview','ollamaAskResult','ollamaAskError','ollamaAskReview']
+              const states=['providerError','providerResults','ollamaMemoryReview','ollamaMemoryError','ollamaLoaded','ollamaUnloaded','ollamaConversation','ollamaImported','ollamaReview','ollamaAskResult','ollamaAskError','ollamaAskReview']
               return code || states.find(c=>document.querySelector('.'+c)) || 'no matching state'
             })()
             """) { value, _ in
@@ -659,6 +661,7 @@ func smoke(_ host: Host) {
     return
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--pack-receipts" {
+    let original = host.process
     var selections = 0
     host.pickPack = {
       selections += 1
@@ -711,7 +714,8 @@ func smoke(_ host: Host) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         let steps = ["openpack", "reviewpack", "approve", "list"]
-        guard host.process.terminationStatus == 0, selections == 2, picks == 0,
+        guard !original.isRunning, original.terminationStatus == 0, original !== host.process,
+          host.process.terminationStatus == 0, selections == 2, picks == 0,
           observedOperations == ["list"] + steps + steps
         else { print(observedOperations); exit(10) }
         print("Native mixed and reused pack receipts opened exact details and provider form")
@@ -1153,9 +1157,10 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 4, ["--download-qwen","--download-gemma"].contains(CommandLine.arguments[2]) {
+  if journey || (CommandLine.arguments.count == 4 && ["--download-qwen","--download-gemma"].contains(CommandLine.arguments[2])) {
+    let downloading = host.process
     let gemma = CommandLine.arguments[2] == "--download-gemma"
-    guard let drive = UUID(uuidString: CommandLine.arguments[3]) else { exit(10) }
+    guard let drive = UUID(uuidString: CommandLine.arguments[journey ? 4 : 3]) else { exit(10) }
     check(
       """
       \(helperPin)
@@ -1201,6 +1206,7 @@ func smoke(_ host: Host) {
            one('.tile')?.dataset.id!==receipt.model_id||!one('dialog').textContent.includes(receipt.model_id)||
            !one('dialog').textContent.includes(expectedDrive)||one('.providerConfirmation,.providerCandidate,.providerLoaded'))
           throw Error('wrong model or inherited provider selection')
+        if(journey)return true
         offer.click()
       }
       click('dialog .actions button')
@@ -1213,8 +1219,17 @@ func smoke(_ host: Host) {
       if(saved.querySelector('.helperDownload') || !saved.querySelector('.helperCopies') ||
          !saved.innerText.includes('Verified') || saved.innerText.includes('Not verified'))
         throw Error('helper file or entry unverified')
-      """, arguments: ["expectedDrive": drive.uuidString.lowercased(), "gemma": gemma]
+      """, arguments: ["expectedDrive": drive.uuidString.lowercased(), "gemma": gemma, "journey": journey]
     ) {
+      if journey {
+        guard !downloading.isRunning, downloading.terminationStatus == 0, downloading !== host.process,
+              picks == 0, observedOperations == receiptSteps else { print(observedOperations); exit(10) }
+        // Leave the form open until the parent independently verifies the saved entry.
+        FileHandle.standardOutput.write(Data("CHECK_RECEIPT\n".utf8))
+        guard let id = readLine(), UUID(uuidString: id)?.uuidString.lowercased() == id else { exit(10) }
+        exerciseOllama(id)
+        return
+      }
       guard observedOperations.filter({ $0 == "approve" }).count == 1,
             observedOperations.suffix(3).elementsEqual(["approve", "list", "helpers"]), picks == 0
       else { print(observedOperations); exit(10) }
@@ -1824,11 +1839,11 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
-    let pin = trialImports[CommandLine.arguments[2]]
+  func exerciseOllama(_ modelID: String) {
+    let pin = trialImports[journey ? "--ollama-qwen35-import" : CommandLine.arguments[2]]
     let importing = pin != nil
     let inventoryTrial = CommandLine.arguments[2] == "--ollama-inventory"
-    let askQwen35 = CommandLine.arguments[2] == "--ollama-qwen35-import"
+    let askQwen35 = journey || CommandLine.arguments[2] == "--ollama-qwen35-import"
     let publicModel = importing || ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2])
     let estimateID = CommandLine.arguments[2] == "--ollama-memory" || inventoryTrial
       ? ProcessInfo.processInfo.environment["RLQ_TEST_ESTIMATE_ID"] ?? "" : ""
@@ -1858,14 +1873,17 @@ func smoke(_ host: Host) {
       await wait(()=>one('.tile'),deadline)
       const selected=Array.from(document.querySelectorAll('.tile')).filter(tile=>tile.dataset.id===modelID)
       if(selected.length!==1)throw Error('expected one saved copy')
-      selected[0].querySelector('.cover').click()
+      if(!journey)selected[0].querySelector('.cover').click()
       const address='127.0.0.1:11434'
       const enter=(selector,value)=>{
         const field=one(selector)
         field.value=value
         field.dispatchEvent(new Event('input'))
       }
-      if(publicModel){
+      if(journey){
+        if(!one('.providerSubmit')||!one('dialog').textContent.includes(modelID))throw Error('receipt changed')
+        enter('.providerTokens',tokens)
+      }else if(publicModel){
         click('.runCheck')
         await wait(()=>one('.runTokens'))
         enter('.runTokens',tokens)
@@ -2280,7 +2298,7 @@ func smoke(_ host: Host) {
       click('dialog .actions button')
       await wait(()=>!one('dialog[open]'))
       if(!askAnswered||!answered)throw Error('unexpected model reply')
-      """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4],
+      """, arguments: ["storePath": CommandLine.arguments[3], "modelID": modelID, "journey": journey,
         "digest": pin?.digest ?? "", "pinnedSize": pin?.bytes ?? 0,
         "publicModel": publicModel, "importing": importing, "restartTest": restartTest, "estimateID": estimateID,
         "estimateBytes": ProcessInfo.processInfo.environment["RLQ_TEST_ESTIMATE_BYTES"] ?? "", "askQwen35": askQwen35, "inventoryTrial": inventoryTrial,
@@ -2301,7 +2319,8 @@ func smoke(_ host: Host) {
         let asks = askQwen35 ? ["askpreview", "ollamaask"] : (inventoryTrial
           ? ["askpreview", "ollamaask", "ollamaask"] : (publicModel ? [] : ["ollamaask", "ollamaask"]))
         let separateAsk = restartTest && !publicModel ? ["askpreview", "ollamaask"] : []
-        let opening = (publicModel ? ["list", "runcheck"] : ["list"]) + selection + ["ollamamemory"]
+        let start = journey ? receiptSteps : (publicModel ? ["list", "runcheck"] : ["list"])
+        let opening = start + selection + ["ollamamemory"]
         let estimateAsk = estimateID.isEmpty ? [] : ["askestimates", "askpreview", "ollamaask"]
         let expected = opening + asks + chats + separateAsk + estimateAsk + ["ollamamemory", "cancel"]
         guard host.process.terminationStatus == 0, picks == (importing ? 1 : (!publicModel && restartTest ? 3 : 2)),
@@ -2311,6 +2330,9 @@ func smoke(_ host: Host) {
         print(inventoryTrial ? "Native inventory answer, fresh question and unload passed" : "Ollama load, private turn, end and separate unload consent passed")
         exit(0)
     }
+  }
+  if CommandLine.arguments.count == 5, ["--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) || trialImports[CommandLine.arguments[2]] != nil {
+    exerciseOllama(CommandLine.arguments[4])
     return
   }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--ollama-chat" {
@@ -5731,7 +5753,7 @@ host.pick = {
     let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
     return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path
   }
-  if CommandLine.arguments.count == 5, trialImports[CommandLine.arguments[2]] != nil {
+  if CommandLine.arguments.count == 5, trialImports[CommandLine.arguments[2]] != nil || CommandLine.arguments[2] == "--qwen35-journey" {
     guard picks == 1 else { return nil }
     return CommandLine.arguments[3]
   }
