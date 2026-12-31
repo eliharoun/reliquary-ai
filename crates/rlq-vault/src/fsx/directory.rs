@@ -970,8 +970,11 @@ impl Directory {
             .map(|names| names.into_iter().map(|(n, d, ())| (n, d)).collect())
     }
     pub(crate) fn staging_members(&self) -> Result<Vec<(String, bool, Object)>> {
+        self.identified_members(1024)
+    }
+    pub(crate) fn identified_members(&self, limit: usize) -> Result<Vec<(String, bool, Object)>> {
         let parent = fs::fstat(&self.file)?;
-        self.enumerate_with(false, 1024, |st| {
+        self.enumerate_with(false, limit, |st| {
             ensure(st.st_dev == parent.st_dev)?;
             Ok(Object {
                 device: self.identity.device,

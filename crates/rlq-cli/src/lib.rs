@@ -2486,7 +2486,11 @@ fn text(data: &Value) -> String {
             return message;
         }
     }
-    if data.get("execution") == Some(&Value::Bool(false)) {
+    // Portable engine inventories also forbid execution. Render their
+    // individual rows below instead of treating them as a run refusal.
+    if data.get("execution") == Some(&Value::Bool(false))
+        && !data.get("engine_versions").is_some_and(Value::is_array)
+    {
         let message = t(match data.get("status").and_then(Value::as_str) {
             Some("failed_verification") => "damaged",
             Some("identity_unconfirmed") => "drill-identity",
@@ -2751,6 +2755,11 @@ fn text(data: &Value) -> String {
             "engines-unverified"
         });
         let metadata = data.get("metadata_only") == Some(&Value::Bool(true));
+        let signed_portable = data.get("metadata_only") == Some(&Value::Bool(false))
+            && data.get("execution") == Some(&Value::Bool(false));
+        if signed_portable {
+            out.push_str(&format!("\n{}", t("engine-offline-boundary")));
+        }
         if metadata {
             out.push_str(&format!("\n{}", t("engine-folder-only")));
         }
@@ -2769,6 +2778,9 @@ fn text(data: &Value) -> String {
                 }
                 continue;
             }
+            if signed_portable && row.get("source").is_some_and(Value::is_object) {
+                out.push_str(&format!("\n{}", t("engine-offline-source")));
+            }
             if row.get("source_commit_matched") == Some(&Value::Bool(true)) {
                 out.push_str(&format!("\n{}", t("engine-source-matched")));
             }
@@ -2776,6 +2788,18 @@ fn text(data: &Value) -> String {
                 for item in items {
                     if let Some(target) = item.get("target").and_then(Value::as_str) {
                         out.push_str(&format!("\n{}  {}", safe(target), t("engines-payload")));
+                        if signed_portable {
+                            if let Some(digest) =
+                                item.get("manifest_sha256").and_then(Value::as_str)
+                            {
+                                out.push_str(&format!(
+                                    "\n{}  {}",
+                                    t("engine-offline-manifest"),
+                                    safe(digest)
+                                ));
+                            }
+                            continue;
+                        }
                         if let Some(comparison) =
                             item.get("release_comparison").and_then(Value::as_str)
                         {
@@ -3093,32 +3117,32 @@ fn success(action: &str, data: Value, warnings: &[String]) -> Value {
 
 #[cfg(any(windows, test))]
 fn windows_engines(o: &Options) -> Result<(u8, Value)> {
-    if !matches!(
-        &o.command,
-        Some(Cmd::Engines {
-            action: EngineCmd::List {
-                check: false,
-                verify_key: None
-            }
-        })
-    ) || o.yes
-        || o.permanently
-        || o.dry_run
-        || o.apply_plan.is_some()
-        || o.kit.is_some()
-    {
+    let Some(Cmd::Engines {
+        action: EngineCmd::List {
+            check: false,
+            verify_key,
+        },
+    }) = &o.command
+    else {
+        return Err(Fault::Invalid);
+    };
+    if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.kit.is_some() {
         return Err(Fault::Invalid);
     }
     let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
-    Ok((0, success("engines.list", portable_engines(root)?, &[])))
+    let data = match verify_key {
+        Some(key) => portable_verified_engines(root, key)?,
+        None => portable_engines(root)?,
+    };
+    Ok((0, success("engines.list", data, &[])))
 }
 
 #[test]
-fn portable_engine_listing_rejects_verification_or_mutation() -> Result<()> {
+fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
     for flags in [
         &[][..],
         &["--vault", "missing", "--check"],
-        &["--vault", "missing", "--verify-key", "key"],
+        &["--vault", "missing", "--verify-key", "key", "--check"],
         &["--vault", "missing", "--yes"],
         &["--vault", "missing", "--permanently"],
         &["--vault", "missing", "--dry-run"],
@@ -3140,7 +3164,7 @@ fn portable_engine_listing_rejects_verification_or_mutation() -> Result<()> {
     ])
     .map_err(|_| Fault::Invalid)?;
     assert_eq!(windows_engines(&replay), Err(Fault::Invalid));
-    let report = json!({"metadata_only":true,"engine_versions":[{
+    let report = json!({"metadata_only":true,"execution":false,"engine_versions":[{
         "version":"v1.2.3","directories":["windows-x64-cpu"],"source_present":true,
         "verified":false
     }]});
@@ -3155,6 +3179,28 @@ fn portable_engine_listing_rejects_verification_or_mutation() -> Result<()> {
         assert!(plain.contains(field));
     }
     assert!(!plain.contains(&t("engines-payload")));
+    let signed = json!({"metadata_only":false,"execution":false,"engine_versions":[{
+        "version":"v1.2.3","source":{"execution":false},"inventories":[{
+            "target":"windows-x64-cpu","manifest_sha256":"a".repeat(64),"execution":false
+        }]
+    }]});
+    let checked = output(&success("engines.list", signed, &[]), false, false);
+    for label in [
+        "engine-offline-boundary",
+        "engines-payload",
+        "engine-offline-source",
+        "engine-offline-manifest",
+    ] {
+        assert!(checked.contains(&t(label)));
+    }
+    assert!(checked.contains(&"a".repeat(64)));
+    for label in [
+        "engine-folder-only",
+        "engine-imports-match",
+        "engine-imports-unsupported",
+    ] {
+        assert!(!checked.contains(&t(label)));
+    }
     Ok(())
 }
 

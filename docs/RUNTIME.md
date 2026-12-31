@@ -832,7 +832,17 @@ changes to the observed directory identities or source record stamps.
 Recheck the vault descriptor, writer and journal. Report only unverified
 folder metadata. A source or repair marker alone does not establish
 completeness. Never infer package integrity or launch permission from
-these names. Reject online and key-based checks in this mode.
+these names. Reject online checks.
+
+With an independently supplied `--verify-key`, authenticate each signed
+inventory and check target file membership, sizes and hashes. Validate
+the compressed source and its signed members when present. Require
+commit agreement within each version and recheck the snapshot before
+reporting any results. Keep full verification and execution false.
+These checks do not inspect native linkage, recovery data or cache trust.
+The reader caps a single verification at 65,536 payload entries across
+all versions, counting both files and directories. Above this limit it
+stops without returning partial results.
 
 The experimental Windows command `rlq --vault DRIVE check --drill` uses
 the connected inventory without a local trust profile. It rejects ambiguous

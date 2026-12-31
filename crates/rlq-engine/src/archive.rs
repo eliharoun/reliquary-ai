@@ -213,5 +213,10 @@ mod tests {
 #[cfg(test)]
 mod bundle_tests;
 
+mod portable;
+pub use portable::{
+    PortableError, PortableManifest, verify_portable_engine, verify_portable_source,
+};
+
 #[cfg(unix)]
 pub mod stored;

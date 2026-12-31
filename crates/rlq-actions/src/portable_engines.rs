@@ -1,0 +1,91 @@
+//! Read-only runtime integrity checks. Matching a supplied inventory key
+//! confers no execution authority and does not validate recovery or linkage.
+use super::{Fault, Result, evidence_error, export_path};
+use rlq_engine::archive::{PortableError, verify_portable_engine, verify_portable_source};
+use rlq_engine::release::{EXTRA, STANDARD, stable_tag};
+use rlq_vault::{EngineSnapshot, fsx::Failure};
+use serde_json::{Value, json};
+use std::path::Path;
+
+fn inventory_error(error: PortableError) -> Fault {
+    match error {
+        PortableError::Authentication => Fault::UnknownIdentity,
+        PortableError::Payload => Fault::Damage,
+    }
+}
+
+fn manifest_error(error: Failure) -> Fault {
+    if error.0 == std::io::ErrorKind::NotFound {
+        Fault::UnknownIdentity
+    } else {
+        evidence_error(error)
+    }
+}
+
+fn package_error(error: Failure) -> Fault {
+    if error.0 == std::io::ErrorKind::NotFound {
+        Fault::Damage
+    } else {
+        evidence_error(error)
+    }
+}
+
+/// Check all present sources and targets. Discard the entire result on
+/// failure, including a change to an earlier package during a later read.
+pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
+    rlq_vault::records::public(key).map_err(|_| Fault::UnknownIdentity)?;
+    let path = export_path(path.to_str().ok_or(Fault::Invalid)?)?;
+    let mut reader = EngineSnapshot::open(path, stable_tag, |name| {
+        STANDARD.iter().chain(EXTRA).any(|(id, _)| *id == name)
+    })
+    .map_err(evidence_error)?;
+    let mut versions = Vec::new();
+    for (version, (directories, source_present)) in reader.folders().clone() {
+        let mut commit = None;
+        let mut source = None;
+        if source_present {
+            let (raw, sig) = reader.manifest(&version, None).map_err(manifest_error)?;
+            let archive = reader.source(&version).map_err(package_error)?;
+            let checked = verify_portable_source(&version, key, &raw, &sig, archive)
+                .map_err(inventory_error)?;
+            let (bytes, digest) = checked.files.get("source.tar.gz").ok_or(Fault::Damage)?;
+            source = Some(json!({
+                "manifest_sha256":checked.manifest_sha256,"commit":checked.commit,
+                "asset_bytes":bytes, "asset_sha256":digest,
+                "publisher_digest":checked.publisher_digest, "execution":false,"recovery_verified":false
+            }));
+            commit = Some(checked.commit);
+        }
+        let mut inventories = Vec::new();
+        for target in &directories {
+            let (raw, sig) = reader
+                .manifest(&version, Some(target))
+                .map_err(manifest_error)?;
+            let checked = verify_portable_engine(&version, target, key, &raw, &sig)
+                .map_err(inventory_error)?;
+            if commit
+                .as_ref()
+                .is_some_and(|expected| expected != &checked.commit)
+            {
+                return Err(Fault::Damage);
+            }
+            reader
+                .payload(&version, target, &checked.files)
+                .map_err(package_error)?;
+            inventories.push(json!({
+                "target":target, "manifest_sha256":checked.manifest_sha256,
+                "commit":checked.commit, "files":checked.files.len(),
+                "publisher_digest":checked.publisher_digest, "execution":false,"recovery_verified":false
+            }));
+            commit = Some(checked.commit);
+        }
+        versions.push(json!({
+            "version":version,"directories":directories,"source_present":source_present,
+            "verified":false,"inventories":inventories,"source":source
+        }));
+    }
+    reader.verify().map_err(evidence_error)?;
+    Ok(
+        json!({"engine_versions":versions,"checked_online":false,"metadata_only":false,"execution":false}),
+    )
+}

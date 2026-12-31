@@ -428,6 +428,134 @@ mod transactions {
     }
 
     #[test]
+    fn portable_engines_requires_one_signed_commit_for_source_and_target() -> TestResult {
+        use rlq_actions::portable_verified_engines;
+        use rlq_vault::records::digest;
+        use serde_json::json;
+
+        // Disposable signer for source.json, zip.json and the same zip.json
+        // with a different commit. Each record authenticates independently.
+        const KEY: &str = "ed25519:Ro76QExkDrII9dqiC6PbYt/IRDyVLqS+CD07H4OyueY=";
+        const SOURCE_SIG: &[u8] =
+            b"gJYNIu8NKXXphIZqDgt+mBLmVSO0vkOkHvd40hPL+4qRqVOIULLeoFlfv8Ri0wTbzkkOpKVElBqo2QJRV34cDw==";
+        const TARGET_SIG: &[u8] =
+            b"stwOXGIt9Z/mi3DuUDqX4u5zx8PbR0dpIu335UhBa8B65/mviDaXQcrkQYFErImUP+G2YZc9nTU5WQPd+LubCA==";
+        const OTHER_SIG: &[u8] =
+            b"K67pN/ndsD2EJ2JS7JgAqAE1Tt/gj6aGfj0gzEGOOTT6FxJoNyGPpXpVRCDZayJlX4ZlXLDjYJghqScE9skvBQ==";
+        let raw = include_str!("../../rlq-engine/src/archive/stored/stage/zip.json");
+        let other = raw.replace(&"a".repeat(40), &"b".repeat(40));
+        let source = include_bytes!("../../rlq-engine/src/archive/stored/source/source.json");
+        let archive = include_bytes!("../../rlq-engine/src/archive/stored/source/source.tar.gz");
+        let (root, _) = fixture()?;
+        let version = root.join("engines/llama.cpp/v1.2.3");
+        let target = version.join("windows-x64-cpu");
+        fs::create_dir_all(target.join("payload/bin"))?;
+        fs::write(
+            target.join("payload/bin/llama-server.exe"),
+            b"inert test payload ".repeat(4200),
+        )?;
+        fs::write(target.join("payload/LICENSE"), b"fixture only")?;
+        let record = target.join("engine.json");
+        let sig = target.join("engine.json.sig");
+        fs::write(&record, &other)?;
+        fs::write(&sig, OTHER_SIG)?;
+        let verify = || portable_verified_engines(&root, KEY);
+        assert!(verify().is_ok());
+        fs::write(version.join("source.json"), source)?;
+        fs::write(version.join("source.tar.gz"), archive)?;
+        assert_eq!(verify(), Err(Fault::UnknownIdentity));
+        fs::write(version.join("source.json.sig"), SOURCE_SIG)?;
+        assert_eq!(verify(), Err(Fault::Damage));
+        fs::write(&record, raw)?;
+        fs::write(&sig, TARGET_SIG)?;
+        let result = verify().map_err(|_| "matching signed source")?;
+        assert_eq!(
+            result.pointer("/engine_versions/0/source"),
+            Some(&json!({
+                "manifest_sha256":digest(source), "commit":"a".repeat(40),
+                "asset_bytes":archive.len(), "asset_sha256":digest(archive),
+                "publisher_digest":false, "execution":false, "recovery_verified":false
+            }))
+        );
+        assert_eq!(
+            result.pointer("/engine_versions/0/inventories/0/publisher_digest"),
+            Some(&json!(true))
+        );
+        fs::write(version.join("source.tar.gz"), vec![0; archive.len()])?;
+        assert_eq!(verify(), Err(Fault::Damage));
+        assert!(!root.join(".reliquary/lock").exists());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn portable_engines_authenticates_exact_signed_payload_without_execution() -> TestResult {
+        use rlq_actions::portable_verified_engines;
+        use serde_json::json;
+
+        // Same independent signature and inert files as tests/runtime_inventory.py.
+        const KEY: &str = "ed25519:U7eWV1dMVcE3EEV/fTI8CD9KMnAF8dPUdEVTqt0j/Hg=";
+        const OTHER: &str = "ed25519:TOby8WOCKZZyxQrqLwxh5JV9n0SlqXNnjPiHtCBiajE=";
+        const SIG: &[u8] =
+            b"hRqhgp85XKKx6iSYPi6xT+OrSfDJdovOGIONssqC4pdEnN4wc6T71VrBY9ivCMvyYgsKgv/z42lShlD4iIKnCA==";
+        let raw = include_bytes!("../../rlq-engine/src/archive/stored/fixture.json");
+        let (root, _) = fixture()?;
+        let version = root.join("engines/llama.cpp/v1.2.3");
+        let target = version.join("macos-arm64-metal");
+        let payload = target.join("payload");
+        fs::create_dir_all(payload.join("bin"))?;
+        fs::create_dir(payload.join("lib"))?;
+        let server = payload.join("bin/llama-server");
+        fs::write(&server, b"inert fixture")?;
+        fs::write(payload.join("lib/libggml.dylib"), b"inert library")?;
+        fs::write(payload.join("LICENSE"), b"fixture notice")?;
+        let record = target.join("engine.json");
+        let signature = target.join("engine.json.sig");
+        fs::write(&record, raw)?;
+        let verify = || portable_verified_engines(&root, KEY);
+        assert_eq!(verify(), Err(Fault::UnknownIdentity));
+        fs::write(&signature, SIG)?;
+        assert_eq!(
+            portable_verified_engines(&root, OTHER),
+            Err(Fault::UnknownIdentity)
+        );
+        let expected = json!({
+            "checked_online":false, "metadata_only":false, "execution":false,
+            "engine_versions":[{
+                "version":"v1.2.3", "directories":["macos-arm64-metal"],
+                "source_present":false, "source":null, "verified":false,
+                "inventories":[{
+                    "target":"macos-arm64-metal", "commit":"a".repeat(40), "files":3,
+                    "manifest_sha256":rlq_vault::records::digest(raw),
+                    "publisher_digest":false, "execution":false, "recovery_verified":false
+                }]
+            }]
+        });
+        assert_eq!(verify(), Ok(expected.clone()));
+        fs::write(&server, b"inert fixturE")?;
+        assert_eq!(verify(), Err(Fault::Damage));
+        fs::write(&server, b"inert fixture")?;
+        let extra = payload.join("bin/extra");
+        fs::write(&extra, b"unsigned")?;
+        assert_eq!(verify(), Err(Fault::Damage));
+        fs::remove_file(extra)?;
+        let unknown = version.join("private-unknown");
+        fs::create_dir(&unknown)?;
+        assert_eq!(verify(), Err(Fault::Damage));
+        fs::remove_dir(unknown)?;
+        let switched = version.join("windows-x64-cpu");
+        fs::rename(&target, &switched)?;
+        assert_eq!(verify(), Err(Fault::Damage));
+        fs::rename(&switched, &target)?;
+        assert_eq!(verify(), Ok(expected));
+        assert_eq!(fs::read(record)?, raw.as_slice());
+        assert_eq!(fs::read(signature)?, SIG);
+        assert!(!root.join(".reliquary/lock").exists());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn portable_engines_lists_only_unverified_release_folders() -> TestResult {
         use rlq_actions::portable_engines;
         use serde_json::json;

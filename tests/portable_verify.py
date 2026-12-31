@@ -79,6 +79,8 @@ def windows_kits(root, build, env, snapshot):
 
 
 def windows_engines(root, build, env, snapshot):
+    from runtime_inventory import KEY, OTHER, SIG, fixture
+
     # Use only inert names and bytes. Runtime discovery must not depend on
     # the model tree or treat any adjacent record as proof of installation.
     vault = root / "private_runtime_drive"
@@ -90,6 +92,7 @@ def windows_engines(root, build, env, snapshot):
 
     def listing(*flags, code=0, plain=False, selected=True):
         before = snapshot()
+        signed = "--verify-key" in flags
         for alias in ("rlq.exe", "reliquary.exe"):
             args = [(build / alias).resolve(), "--plain" if plain else "--json"]
             if selected:
@@ -99,10 +102,17 @@ def windows_engines(root, build, env, snapshot):
                                   capture_output=True, timeout=30)
             assert snapshot() == before and not (root / "unused").exists()
             assert b"private_" not in proc.stdout + proc.stderr
+            if signed:
+                assert flags[flags.index("--verify-key") + 1].encode() not in proc.stdout + proc.stderr
             assert proc.returncode == code, (alias, flags, proc.returncode)
             if plain:
-                assert b"These engine folders have not been verified for execution." in proc.stdout
-                assert b"Folder names only. No files were verified or run." in proc.stdout
+                if signed:
+                    assert b"Payload matches the inventory signed by the supplied key." in proc.stdout
+                    assert b"Recovery data and dependencies were not checked. No execution is authorized." in proc.stdout
+                    assert b"Folder names only" not in proc.stdout
+                else:
+                    assert b"These engine folders have not been verified for execution." in proc.stdout
+                    assert b"Folder names only. No files were verified or run." in proc.stdout
                 for row in rows:
                     for name in [row["version"], *row["directories"]]:
                         assert name.encode() in proc.stdout
@@ -111,11 +121,14 @@ def windows_engines(root, build, env, snapshot):
             assert reply["action"] == "engines.list" and reply["ok"] is (code == 0)
             if code:
                 assert "data" not in reply
+                if code == 4:
+                    assert reply["error"]["code"] == "IDENTITY_UNCONFIRMED"
                 if code == 6:
                     assert reply["error"]["code"] == "DAMAGED"
             else:
-                assert reply["data"] == dict(engine_versions=rows, checked_online=False,
-                                             metadata_only=True, execution=False)
+                assert reply["data"] == dict(engine_versions=verified_rows if signed else rows,
+                                             checked_online=False, metadata_only=not signed,
+                                             execution=False)
 
     rows = []
     listing()
@@ -134,13 +147,81 @@ def windows_engines(root, build, env, snapshot):
     rows.append(dict(version="v1.2.4", directories=["linux-arm64-cpu"], source_present=False, verified=False))
     listing("--offline")
     listing(plain=True)
-    for flags in [("--check",), ("--verify-key", "private_key"), ("--yes",), ("--dry-run",),
+    for flags in [("--check",), ("--check", "--verify-key", KEY), ("--yes",), ("--dry-run",),
                   ("--permanently",), ("--kit", "private_kit", "--kit-key", "private_key")]:
         listing(*flags, code=2)
     for bad in (engines / "v1.2.4-beta", release / "private_unknown", release / "source.tar.gz"):
         bad.mkdir()
         listing(code=6)
         bad.rmdir()
+    listing()
+
+    # Keep the previous incomplete targets out of the signed inspection.
+    engines.rename(vault / "private_unverified_targets")
+    target = release / "macos-arm64-metal"
+    files, raw = fixture()
+    for name, (_, data) in files.items():
+        path = target / "payload" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    record = target / "engine.json"
+    signature = target / "engine.json.sig"
+    record.write_bytes(raw)
+    signature.write_bytes(SIG)
+    rows = [dict(version="v1.2.3", directories=[target.name], source_present=False, verified=False)]
+    inventory = dict(target=target.name, manifest_sha256=sha256(raw).hexdigest(), commit="a"*40,
+                     files=len(files), publisher_digest=False, execution=False, recovery_verified=False)
+    verified_rows = [dict(rows[0], inventories=[inventory], source=None)]
+    flags = ("--verify-key", KEY, "--offline")
+    listing()
+    listing(*flags)
+    listing(*flags, plain=True)
+    listing("--verify-key", OTHER, code=4)
+    for path, original in [(signature, SIG), (record, raw)]:
+        path.unlink()
+        listing(*flags, code=4)
+        path.write_bytes(original)
+    notice = target / "payload/LICENSE"
+    notice.write_bytes(b"changed notice")
+    listing(*flags, code=6)
+    listing()
+    notice.write_bytes(files["LICENSE"][1])
+    extra = target / "payload/bin/private_extra"
+    extra.write_bytes(b"inert")
+    listing(*flags, code=6)
+    extra.unlink()
+    unknown = release / "private_unknown"
+    unknown.mkdir()
+    listing(*flags, code=6)
+    unknown.rmdir()
+    listing(*flags)
+
+    # The Windows archive contains only repeated fixture text and a notice.
+    target.rename(vault / "private_held_target")
+    target = release / "windows-x64-cpu"
+    (target / "payload/bin").mkdir(parents=True)
+    (target / "payload/bin/llama-server.exe").write_bytes(b"inert test payload " * 4200)
+    (target / "payload/LICENSE").write_bytes(b"fixture only")
+    stored = Path("crates/rlq-engine/src/archive/stored")
+    raw = (stored / "stage/zip.json").read_bytes()
+    (target / "engine.json").write_bytes(raw)
+    (target / "engine.json.sig").write_bytes((stored / "source/zip.sig").read_bytes())
+    for name in ("source.json", "source.tar.gz"):
+        shutil.copyfile(stored / "source" / name, release / name)
+    flags = ("--verify-key", "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc=", "--offline")
+    listing(*flags, code=4)
+    shutil.copyfile(stored / "source/source.json.sig", release / "source.json.sig")
+    archive = release / "source.tar.gz"
+    source = dict(manifest_sha256=sha256((release / "source.json").read_bytes()).hexdigest(),
+                  asset_sha256=sha256(archive.read_bytes()).hexdigest(), asset_bytes=archive.stat().st_size,
+                  commit="a"*40, publisher_digest=False, execution=False, recovery_verified=False)
+    windows = dict(inventory, target=target.name, files=2, publisher_digest=True,
+                   manifest_sha256=sha256(raw).hexdigest())
+    rows = [dict(version="v1.2.3", directories=[target.name], source_present=True, verified=False)]
+    verified_rows = [dict(rows[0], inventories=[windows], source=source)]
+    listing(*flags)
+    archive.write_bytes(bytes(source["asset_bytes"]))
+    listing(*flags, code=6)
     listing()
 
 

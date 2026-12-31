@@ -307,7 +307,10 @@ impl Directory {
     }
 
     pub(crate) fn staging_members(&self) -> Result<Vec<(String, bool, Id)>> {
-        self.enumerate_with(1024, |name, folder, id| (name, folder, id))
+        self.identified_members(1024)
+    }
+    pub(crate) fn identified_members(&self, limit: usize) -> Result<Vec<(String, bool, Id)>> {
+        self.enumerate_with(limit, |name, folder, id| (name, folder, id))
     }
 
     fn enumerate_with<T>(

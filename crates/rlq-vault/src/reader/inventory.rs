@@ -1,7 +1,7 @@
 //! Connected inventory and optional full inspection. No profile or trust decisions.
 use super::*;
 mod engines;
-pub use engines::engine_folders;
+pub use engines::{EngineSnapshot, engine_folders};
 
 #[cfg(unix)]
 type Location = (crate::fsx::Object, crate::fsx::Object);

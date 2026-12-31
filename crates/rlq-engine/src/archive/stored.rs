@@ -46,37 +46,16 @@ use rlq_vault::fsx::{Directory, Stamp};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    version: u8,
-    release: String,
-    commit: String,
-    target: String,
-    minimum_os: String,
-    asset: String,
-    asset_bytes: u64,
-    asset_sha256: String,
-    publisher_sha256: Option<String>,
-    files: Vec<File>,
+use super::portable::{File, Manifest, Role, authenticated, library};
+impl From<PortableError> for Failure {
+    fn from(error: PortableError) -> Self {
+        match error {
+            PortableError::Authentication => Self::Authentication,
+            PortableError::Payload => Self::Payload,
+        }
+    }
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    path: String,
-    role: Role,
-    size: u64,
-    sha256: String,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Role {
-    Server,
-    Cli,
-    Quantizer,
-    Library,
-    Notice,
-}
+
 #[derive(Serialize)]
 pub struct Evidence {
     target: String,
@@ -177,123 +156,6 @@ impl Manifest {
                 .collect(),
         )?)
     }
-    fn inventory(&self, version: &str, target: &str) -> Result<Inventory, Failure> {
-        if self.version != 1
-            || self.release != version
-            || self.target != target
-            || !crate::release::matches_asset(version, target, &self.asset)
-            || !crate::release::hex(&self.commit, 40)
-            || !crate::release::hex(&self.asset_sha256, 64)
-            || self.asset_bytes == 0
-            || self.asset_bytes > 8 << 30
-            || self
-                .publisher_sha256
-                .as_ref()
-                .is_some_and(|s| s != &self.asset_sha256)
-            || self.minimum_os.len() > 32
-            || self.minimum_os.split('.').count() > 4
-            || !self
-                .minimum_os
-                .split('.')
-                .all(|s| s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u32>().is_ok())
-            || self.files.is_empty()
-            || self.files.len() > 4096
-        {
-            return Err(Payload);
-        }
-        let windows = target.starts_with("windows-");
-        let server_name = if windows {
-            "llama-server.exe"
-        } else {
-            "llama-server"
-        };
-        let cli_name = if windows {
-            "llama-cli.exe"
-        } else {
-            "llama-cli"
-        };
-        let mut inv = Inventory::default();
-        let companion = target.ends_with("-cudart");
-        let mut runtime = false;
-        let mut servers = 0;
-        let mut notices = 0;
-        let quantizer_name = if windows {
-            "llama-quantize.exe"
-        } else {
-            "llama-quantize"
-        };
-        let mut quantizer = false;
-        let mut cli = false;
-        for item in &self.files {
-            if item.size == 0 {
-                return Err(Payload);
-            }
-            let leaf = item.path.rsplit('/').next().ok_or(Payload)?;
-            let kind = match item.role {
-                Role::Server if leaf == server_name => {
-                    servers += 1;
-                    Kind::Executable
-                }
-                Role::Cli if !cli && leaf == cli_name => {
-                    cli = true;
-                    Kind::Executable
-                }
-                Role::Quantizer if !quantizer && leaf == quantizer_name && !companion => {
-                    quantizer = true;
-                    Kind::Executable
-                }
-                Role::Library if library(leaf, target) => {
-                    runtime |= if windows {
-                        leaf.eq_ignore_ascii_case("cudart64_13.dll")
-                    } else {
-                        leaf == "libcudart.so.13" || leaf.starts_with("libcudart.so.13.")
-                    };
-                    Kind::File
-                }
-                Role::Notice
-                    if ["LICENSE", "NOTICE", "COPYING", "LICENCE"]
-                        .iter()
-                        .any(|v| leaf.to_ascii_uppercase().starts_with(v))
-                        && !library(leaf, target) =>
-                {
-                    notices += 1;
-                    Kind::File
-                }
-                _ => return Err(Payload),
-            };
-            inv.add_signed_member(
-                &item.path,
-                kind,
-                item.size,
-                &item.sha256,
-                matches!(item.role, Role::Quantizer),
-            )
-            .map_err(|_| Payload)?;
-        }
-        if notices == 0
-            || if companion {
-                servers != 0 || cli || !runtime
-            } else {
-                servers != 1
-            }
-        {
-            return Err(Payload);
-        }
-        Ok(inv)
-    }
-}
-fn library(name: &str, target: &str) -> bool {
-    if target.starts_with("windows-") {
-        return name.to_ascii_lowercase().ends_with(".dll");
-    }
-    if target.starts_with("macos-") {
-        return name.ends_with(".dylib");
-    }
-    name.ends_with(".so")
-        || name.rsplit_once(".so.").is_some_and(|(_, v)| {
-            v.split('.')
-                .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        })
 }
 /// Authenticate the original manifest even if the archive or payload is
 /// missing. A separate host receipt is required before using either index.
@@ -419,9 +281,7 @@ fn checked(root: &Directory, version: &str, target: &str, key: &str) -> Result<C
     }
     let raw = bounded(root, "engine.json", 4 << 20)?;
     let sig = bounded(root, "engine.json.sig", 88)?;
-    records::authenticate_runtime(key, &raw, &sig).map_err(|_| Authentication)?;
-    let m: Manifest =
-        serde_json::from_value(records::parse(&raw).map_err(|_| Payload)?).map_err(|_| Payload)?;
+    let m: Manifest = authenticated(key, &raw, &sig)?;
     let inv = m.inventory(version, target)?;
     let entries = root.entries()?;
     let recovery_verified = match entries.len() {

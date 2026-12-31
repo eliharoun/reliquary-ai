@@ -25,8 +25,8 @@ pub use proof::verify_model;
 pub use reader::Check;
 #[cfg(any(unix, windows))]
 pub use reader::inventory::{
-    Connected, HeaderView, KitContents, ListedRecord, RecoveryInventory, StagingReport,
-    engine_folders, inventory_unconfirmed,
+    Connected, EngineSnapshot, HeaderView, KitContents, ListedRecord, RecoveryInventory,
+    StagingReport, engine_folders, inventory_unconfirmed,
 };
 #[cfg(any(unix, windows))]
 pub use reader::{donors::verify_with_donors, inspect_model};

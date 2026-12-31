@@ -1,9 +1,298 @@
-//! Immediate directory names only. A recognised name or a source marker
-//! does not verify a package, its contents, or permission to run anything.
+//! Portable runtime folders and signed inventory inputs. Never execute or
+//! extract programs. Signature policy and source archive checks live upstream.
 use super::*;
+#[cfg(windows)]
+use crate::fsx::windows_read::{Id, checked_digest};
+#[cfg(unix)]
+use crate::{disk::checked_digest, fsx::Object as Id};
 use std::path::Path;
 
 type Folders = BTreeMap<String, (Vec<String>, bool)>;
+type Members = Vec<(String, bool, Id)>;
+type Expected = BTreeMap<String, (u64, String)>;
+
+fn directory(parent: &Directory, members: &[(String, bool, Id)], name: &str) -> Result<Directory> {
+    let (_, _, id) = members
+        .iter()
+        .find(|(item, folder, _)| *folder && item == name)
+        .ok_or(BAD)?;
+    let dir = parent.child(name)?;
+    #[cfg(unix)]
+    ensure(dir.identity() == *id)?;
+    #[cfg(windows)]
+    ensure(dir.identity().last() == Some(id))?;
+    Ok(dir)
+}
+
+// Bind the exact directory entries (including opaque repair directories)
+// and the stamps of regular files. Never trust case-insensitive lookup.
+#[derive(PartialEq, Eq)]
+struct Layer {
+    members: Members,
+    stamps: BTreeMap<String, Stamp>,
+}
+
+impl Layer {
+    fn capture(dir: &Directory, limit: usize) -> Result<Self> {
+        let members = dir.identified_members(limit)?;
+        let mut stamps = BTreeMap::new();
+        for (name, folder, _) in &members {
+            if !folder {
+                stamps.insert(name.clone(), Stamp::read(&dir.read(name)?)?);
+            }
+        }
+        Ok(Self { members, stamps })
+    }
+    fn file(&self, dir: &Directory, name: &str) -> Result<(File, Stamp)> {
+        let stamp = *self
+            .stamps
+            .get(name)
+            .ok_or(Failure::io(io::ErrorKind::NotFound))?;
+        let file = dir.read(name)?;
+        ensure(Stamp::read(&file)? == stamp)?;
+        Ok((file, stamp))
+    }
+    fn signed(&self, dir: &Directory, name: &str) -> Result<(Vec<u8>, Vec<u8>)> {
+        let read = |name: &str, limit| {
+            let (file, stamp) = self.file(dir, name)?;
+            crate::proof::read_bounded(&file, stamp, limit)
+        };
+        Ok((read(name, 4 << 20)?, read(&format!("{name}.sig"), 88)?))
+    }
+}
+
+struct Target {
+    layer: Layer,
+    payload: Option<blake3::Hash>,
+}
+
+/// An offline observation, never a trust or execution grant. Read each
+/// manifest before its payload. Finish with verify() before reporting.
+pub struct EngineSnapshot {
+    drive: Drive,
+    engines: Option<Directory>,
+    versions: Option<Directory>,
+    names: Members,
+    releases: BTreeMap<String, Layer>,
+    folders: Folders,
+    targets: BTreeMap<(String, String), Target>,
+    remaining: usize,
+}
+
+const MAX_ENTRIES: usize = 65536;
+
+impl EngineSnapshot {
+    pub fn open(
+        path: &Path,
+        version: impl Fn(&str) -> bool,
+        target: impl Fn(&str) -> bool,
+    ) -> Result<Self> {
+        let drive = Drive::open(path)?;
+        let engines = maybe(drive.root.child("engines"))?;
+        let versions = engines
+            .as_ref()
+            .map(|dir| maybe(dir.child("llama.cpp")))
+            .transpose()?
+            .flatten();
+        let mut folders = BTreeMap::new();
+        let mut releases = BTreeMap::new();
+        let mut names = Vec::new();
+        if let Some(parent) = &versions {
+            names = parent.identified_members(128)?;
+            for (name, folder, _) in &names {
+                ensure(*folder && version(name))?;
+                let dir = directory(parent, &names, name)?;
+                let release = Layer::capture(&dir, 64)?;
+                let mut targets = Vec::new();
+                let mut source = false;
+                for (item, folder, _) in &release.members {
+                    match (item.as_str(), *folder) {
+                        ("repair", true)
+                        | (
+                            "source.json" | "source.json.sig" | "source.tar.gz" | "SHA256SUMS",
+                            false,
+                        ) => source = true,
+                        (_, true) if target(item) => targets.push(item.clone()),
+                        _ => return Err(BAD),
+                    }
+                }
+                folders.insert(name.clone(), (targets, source));
+                releases.insert(name.clone(), release);
+            }
+        }
+        Ok(Self {
+            drive,
+            engines,
+            versions,
+            names,
+            releases,
+            folders,
+            targets: BTreeMap::new(),
+            remaining: MAX_ENTRIES,
+        })
+    }
+    pub fn folders(&self) -> &Folders {
+        &self.folders
+    }
+
+    fn release(&self, version: &str) -> Result<(Directory, &Layer)> {
+        let parent = self.versions.as_ref().ok_or(BAD)?;
+        Ok((
+            directory(parent, &self.names, version)?,
+            self.releases.get(version).ok_or(BAD)?,
+        ))
+    }
+
+    fn target(&self, version: &str, target: &str) -> Result<Directory> {
+        let (dir, release) = self.release(version)?;
+        ensure(
+            self.folders
+                .get(version)
+                .is_some_and(|(ids, _)| ids.iter().any(|id| id == target)),
+        )?;
+        directory(&dir, &release.members, target)
+    }
+
+    pub fn manifest(&mut self, version: &str, target: Option<&str>) -> Result<(Vec<u8>, Vec<u8>)> {
+        let Some(name) = target else {
+            let (dir, release) = self.release(version)?;
+            return release.signed(&dir, "source.json");
+        };
+        let dir = self.target(version, name)?;
+        let layer = Layer::capture(&dir, 5)?;
+        let signed = layer.signed(&dir, "engine.json")?;
+        let mut repair = false;
+        for (item, folder, _) in &layer.members {
+            match (item.as_str(), *folder) {
+                ("repair", true) => repair = true,
+                ("engine.json" | "engine.json.sig" | "SHA256SUMS", false) | ("payload", true) => (),
+                _ => return Err(BAD),
+            }
+        }
+        ensure(repair == layer.stamps.contains_key("SHA256SUMS"))?;
+        let key = (version.to_owned(), name.to_owned());
+        if let Some(seen) = self.targets.get(&key) {
+            ensure(layer == seen.layer)?;
+        } else {
+            self.targets.insert(
+                key,
+                Target {
+                    layer,
+                    payload: None,
+                },
+            );
+        }
+        Ok(signed)
+    }
+
+    /// Read-only archive handle. The caller audits its signed size, digest
+    /// and archive members before the final path and stamp check.
+    pub fn source(&mut self, version: &str) -> Result<File> {
+        let (dir, release) = self.release(version)?;
+        Ok(release.file(&dir, "source.tar.gz")?.0)
+    }
+
+    /// Paths are relative to payload/. No repair data is authenticated here.
+    pub fn payload(&mut self, version: &str, target: &str, files: &Expected) -> Result<()> {
+        ensure(!files.is_empty() && files.len() <= 4096)?;
+        let mut total = 0u64;
+        for (size, _) in files.values() {
+            ensure(*size <= 4 << 30)?;
+            total = total.checked_add(*size).ok_or(BAD)?;
+        }
+        ensure(total <= 16 << 30)?;
+        let dir = self.target(version, target)?;
+        let record = self
+            .targets
+            .get_mut(&(version.into(), target.into()))
+            .ok_or(BAD)?;
+        ensure(record.payload.is_none() && Layer::capture(&dir, 5)? == record.layer)?;
+        record.payload = Some(record.scan(&dir, Some(files), &mut self.remaining)?);
+        Ok(())
+    }
+
+    pub fn verify(&self) -> Result<()> {
+        let mut remaining = MAX_ENTRIES;
+        for ((version, name), record) in &self.targets {
+            let dir = self.target(version, name)?;
+            if let Some(hash) = record.payload {
+                ensure(record.scan(&dir, None, &mut remaining)? == hash)?;
+            }
+            ensure(record.layer == Layer::capture(&dir, 5)?)?;
+        }
+        for (version, layer) in &self.releases {
+            let (dir, _) = self.release(version)?;
+            ensure(*layer == Layer::capture(&dir, 64)?)?;
+        }
+        if let Some(parent) = &self.versions {
+            ensure(parent.identified_members(128)? == self.names)?;
+        }
+        if let Some(held) = &self.engines {
+            let current = maybe(held.child("llama.cpp"))?;
+            ensure(
+                current.as_ref().map(Directory::identity)
+                    == self.versions.as_ref().map(Directory::identity),
+            )?;
+        }
+        let current = maybe(self.drive.root.child("engines"))?;
+        ensure(
+            current.as_ref().map(Directory::identity)
+                == self.engines.as_ref().map(Directory::identity),
+        )?;
+        self.drive.verify()
+    }
+}
+
+impl Target {
+    fn scan(
+        &self,
+        dir: &Directory,
+        expected: Option<&Expected>,
+        remaining: &mut usize,
+    ) -> Result<blake3::Hash> {
+        let root = directory(dir, &self.layer.members, "payload")?;
+        let mut hash = blake3::Hasher::new();
+        let count = walk_payload(&root, "", 12, remaining, expected, &mut hash)?;
+        ensure(expected.is_none_or(|files| count == files.len()))?;
+        Ok(hash.finalize())
+    }
+}
+
+// Stream a bounded, sorted snapshot of every directory identity and file
+// stamp. Recheck it after all packages without retaining one handle per file.
+fn walk_payload(
+    dir: &Directory,
+    prefix: &str,
+    depth: usize,
+    remaining: &mut usize,
+    expected: Option<&Expected>,
+    hash: &mut blake3::Hasher,
+) -> Result<usize> {
+    let next = depth.checked_sub(1).ok_or(BAD)?;
+    let members = dir.identified_members((*remaining).min(4096))?;
+    ensure(!members.is_empty())?;
+    *remaining = remaining.checked_sub(members.len()).ok_or(BAD)?;
+    serde_json::to_writer(&mut *hash, &(prefix, dir.identity(), &members)).map_err(|_| BAD)?;
+    let mut count = 0;
+    for (name, folder, _) in &members {
+        let path = format!("{prefix}{name}");
+        ensure(path.len() <= 512)?;
+        if *folder {
+            let child = directory(dir, &members, name)?;
+            count += walk_payload(&child, &format!("{path}/"), next, remaining, expected, hash)?;
+        } else {
+            let file = dir.read(name)?;
+            let stamp = Stamp::read(&file)?;
+            if let Some(files) = expected {
+                let (size, digest) = files.get(&path).ok_or(BAD)?;
+                ensure(stamp.len == *size && checked_digest(file, stamp)? == *digest)?;
+            }
+            serde_json::to_writer(&mut *hash, &stamp).map_err(|_| BAD)?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
 
 /// Map stable versions to (target folders, source marker present). The
 /// caller supplies the release policy. No local profile or model scan.
@@ -21,64 +310,10 @@ fn inspect(
     target: impl Fn(&str) -> bool,
     before_recheck: impl FnOnce() -> Result<()>,
 ) -> Result<Folders> {
-    let drive = Drive::open(path)?;
-    let engines = maybe(drive.root.child("engines"))?;
-    let versions = engines
-        .as_ref()
-        .map(|dir| maybe(dir.child("llama.cpp")))
-        .transpose()?
-        .flatten();
-    let mut result = BTreeMap::new();
-    if let Some(parent) = &versions {
-        // staging_members includes the file identities in a bounded,
-        // no-follow enumeration on both supported reader backends.
-        let names = parent.staging_members()?;
-        ensure(names.len() <= 128)?;
-        let mut observations = Vec::new();
-        for (name, folder, _) in &names {
-            ensure(*folder && version(name))?;
-            let dir = parent.child(name)?;
-            let members = dir.staging_members()?;
-            ensure(members.len() <= 64)?;
-            let mut sources = Vec::new();
-            let mut folders = Vec::new();
-            let mut source_present = false;
-            for (item, folder, _) in &members {
-                match (item.as_str(), *folder) {
-                    ("repair", true) => source_present = true,
-                    ("source.json" | "source.json.sig" | "source.tar.gz" | "SHA256SUMS", false) => {
-                        sources.push((item.clone(), Stamp::read(&dir.read(item)?)?));
-                        source_present = true;
-                    }
-                    (_, true) if target(item) => folders.push(item.clone()),
-                    _ => return Err(BAD),
-                }
-            }
-            observations.push((name, dir, members, sources));
-            result.insert(name.clone(), (folders, source_present));
-        }
-        before_recheck()?;
-        for (name, dir, members, sources) in observations {
-            let current = parent.child(name)?;
-            ensure(current.identity() == dir.identity() && current.staging_members()? == members)?;
-            for (file, stamp) in sources {
-                ensure(Stamp::read(&current.read(&file)?)? == stamp)?;
-            }
-        }
-        ensure(parent.staging_members()? == names)?;
-    } else {
-        before_recheck()?;
-    }
-    if let Some(held) = &engines {
-        let current = maybe(held.child("llama.cpp"))?;
-        ensure(
-            current.as_ref().map(Directory::identity) == versions.as_ref().map(Directory::identity),
-        )?;
-    }
-    let current = maybe(drive.root.child("engines"))?;
-    ensure(current.as_ref().map(Directory::identity) == engines.as_ref().map(Directory::identity))?;
-    drive.verify()?;
-    Ok(result)
+    let snapshot = EngineSnapshot::open(path, version, target)?;
+    before_recheck()?;
+    snapshot.verify()?;
+    Ok(snapshot.folders)
 }
 
 #[cfg(all(test, unix))]
@@ -105,6 +340,101 @@ mod tests {
     }
     fn target(name: &str) -> bool {
         matches!(name, "windows-x64-cpu" | "linux-x64-cpu")
+    }
+
+    #[test]
+    fn portable_engine_snapshot_checks_exact_payload_and_metadata() -> Result<()> {
+        trial(|drive, root| {
+            let release = root.join("v1.0.0");
+            let name = "windows-x64-cpu";
+            let package = release.join(name);
+            let payload = package.join("payload");
+            let bin = payload.join("bin");
+            fs::create_dir_all(&bin)?;
+            let server = bin.join("server.exe");
+            let bytes = vec![42; 65537];
+            fs::write(&server, &bytes)?;
+            fs::write(package.join("engine.json"), b"raw")?;
+            let sig = package.join("engine.json.sig");
+            let manifest = || {
+                let mut view = EngineSnapshot::open(drive, version, target)?;
+                let pair = view.manifest("v1.0.0", Some(name))?;
+                assert_eq!(pair, (b"raw".to_vec(), b"sig".to_vec()));
+                Ok::<_, Failure>(view)
+            };
+            assert!(matches!(
+                manifest(),
+                Err(Failure(io::ErrorKind::NotFound, ..))
+            ));
+            fs::write(&sig, [0; 89])?;
+            assert!(manifest().is_err());
+            fs::write(&sig, b"sig")?;
+            let expected =
+                Expected::from([("bin/server.exe".into(), (65537, records::digest(&bytes)))]);
+            let inspect = || {
+                let mut view = manifest()?;
+                view.payload("v1.0.0", name, &expected)?;
+                view.verify()?;
+                Ok::<_, Failure>(view)
+            };
+            inspect()?;
+            fs::create_dir(payload.join("extra"))?;
+            assert!(inspect().is_err());
+            fs::remove_dir(payload.join("extra"))?;
+            fs::write(package.join("extra"), b"private")?;
+            assert!(manifest().is_err());
+            fs::remove_file(package.join("extra"))?;
+            fs::create_dir(package.join("repair"))?;
+            fs::write(package.join("SHA256SUMS"), b"unverified")?;
+            fs::write(package.join("repair/index.bin"), b"unverified")?;
+            let view = inspect()?;
+            let moved = drive.join("moved");
+            fs::rename(&bin, &moved)?;
+            fs::create_dir(&bin)?;
+            fs::rename(moved.join("server.exe"), &server)?;
+            assert!(view.verify().is_err());
+            let view = inspect()?;
+            fs::rename(&sig, moved.join("prior"))?;
+            fs::write(&sig, b"sig")?;
+            assert!(view.verify().is_err());
+            let view = inspect()?;
+            fs::write(&server, b"wrong size")?;
+            assert!(view.verify().is_err() && inspect().is_err());
+            fs::write(&server, vec![0; bytes.len()])?;
+            assert!(inspect().is_err());
+            fs::remove_file(&server)?;
+            assert!(inspect().is_err());
+            symlink(&sig, &server)?;
+            assert!(inspect().is_err());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn portable_engine_snapshot_binds_source_archive() -> Result<()> {
+        trial(|drive, root| {
+            let release = root.join("v2.0.0");
+            fs::create_dir_all(&release)?;
+            let archive = release.join("source.tar.gz");
+            fs::write(&archive, b"inert")?;
+            fs::write(release.join("source.json"), b"raw")?;
+            fs::write(release.join("source.json.sig"), b"sig")?;
+            let mut view = EngineSnapshot::open(drive, version, target)?;
+            assert_eq!(
+                view.manifest("v2.0.0", None)?,
+                (b"raw".to_vec(), b"sig".to_vec())
+            );
+            let mut held = view.source("v2.0.0")?;
+            view.verify()?;
+            fs::rename(&archive, drive.join("old"))?;
+            fs::write(&archive, b"inert")?;
+            let mut bytes = Vec::new();
+            held.read_to_end(&mut bytes)?;
+            assert_eq!(bytes, b"inert");
+            assert!(view.source("v2.0.0").is_err());
+            assert!(view.verify().is_err());
+            Ok(())
+        })
     }
 
     #[test]

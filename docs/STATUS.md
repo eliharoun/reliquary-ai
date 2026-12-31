@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Verify signed runtime inventories and payloads offline on Windows · 30 December 2026
+
+D826 All nine portable action tests passed including conflicting signed commits. The workspace exposed a run refusal masking portable reports and a supervision timeout under load. Fixed the renderer for both listing modes and all 72 CLI tests passed. Runtime inventory, selection, private cache, gallery sizing, quantizer staging and tamper fixtures passed. Combined rerun follows. Native Windows testing remains pending.
+
 ## 4.4 • Show first-turn inspection choices before terminal consent · 30 December 2026
 
 D825 Both terminal provider fixtures, both explicit provider suites and signed cached Ask passed after correcting the collection prompt assertion. Formatting, Clippy, schema, policy and deny passed. Concurrent edits to the portable runtime invalidated the workspace doctest build. A combined rerun follows.

@@ -284,8 +284,8 @@ help-windows = Reliquary AI · Windows (experimental, read-only)
     Use an absolute drive path for each folder.
     rlq save NAME              Search public model metadata only.
     rlq --vault DRIVE list [MODEL]
-    rlq --vault DRIVE engines list
-    List unverified engine folders offline. No execution.
+    rlq --vault DRIVE engines list [--verify-key KEY]
+    List folders or check signed runtime files offline. No execution.
     rlq --vault DRIVE open [--dry-run]
     Preview memory needs offline. Chat is unavailable.
     Without --dry-run, open returns exit code 6.
@@ -547,6 +547,9 @@ engine-imports-unresolved = The program or its declared dependencies could not b
 engine-imports-unsupported = Dependency inspection is unavailable for this target.
 engines-payload = Payload matches the inventory signed by the supplied key.
 engines-no-digest = The inventory lists no publisher checksum.
+engine-offline-boundary = Recovery data and dependencies were not checked. No execution is authorized.
+engine-offline-source = The source archive matches the signed inventory.
+engine-offline-manifest = Inventory SHA-256
 engine-folder-only = Folder names only. No files were verified or run.
 engine-source-records = Source or repair records are present. Completeness is unknown.
 engines-none = No stored engine folders were found.

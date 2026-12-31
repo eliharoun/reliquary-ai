@@ -68,9 +68,18 @@ To see which runtime folders are on the drive, run the following offline check.
 ```
 
 The list shows version and target folder names. A folder can be empty or
-incomplete. This command does not verify signatures, check for updates
-or run any files. Windows currently rejects `--check` and `--verify-key`
-for this command.
+incomplete. To check the files, get the runtime inventory signer's public
+key from an independent, trusted source. Replace the entire example key
+below. A key copied from the drive cannot establish who supplied the files.
+
+```powershell
+.\rlq.exe --vault "E:\My Vault" engines list --verify-key "ed25519:..."
+```
+
+This checks the signed inventories, target files and any included source
+archive offline. A match does not confirm dependencies, recovery data or
+whether a runtime is safe to run. Windows runs no runtime files and does
+not support online update checks here.
 
 In a bundle you have independently verified, **Start on Windows.cmd**
 runs the same inspection without `--dry-run`. It reports that chat is

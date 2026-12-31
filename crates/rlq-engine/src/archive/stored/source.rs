@@ -1,28 +1,8 @@
 //! A signed version-level source archive is stored as inert compressed data.
 use super::*;
-use crate::release::{Asset, hex, stable_tag};
+use crate::archive::portable::{NAME, Source};
 use rlq_vault::disk::assets::Assets;
 
-const NAME: &str = "source.tar.gz";
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Source {
-    version: u8,
-    release: String,
-    commit: String,
-    asset: String,
-    asset_bytes: u64,
-    asset_sha256: String,
-    publisher_sha256: Option<String>,
-    files: Vec<Member>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Member {
-    path: String,
-    size: u64,
-    sha256: String,
-}
 #[derive(Serialize)]
 pub struct SourceEvidence {
     pub commit: String,
@@ -46,7 +26,7 @@ pub struct SourcePlan<'a> {
 pub(super) fn validate_unsigned(raw: &[u8], release: &str) -> Result<Inventory, Failure> {
     let source: Source =
         serde_json::from_value(records::parse(raw).map_err(|_| Payload)?).map_err(|_| Payload)?;
-    source.inventory(release)
+    Ok(source.inventory(release)?)
 }
 
 impl Source {
@@ -55,43 +35,6 @@ impl Source {
             self.asset_bytes,
             self.asset_sha256.clone(),
         )?)
-    }
-    fn inventory(&self, version: &str) -> Result<Inventory, Failure> {
-        if self.version != 1
-            || self.release != version
-            || !stable_tag(version)
-            || !hex(&self.commit, 40)
-            || self.asset != NAME
-            || !hex(&self.asset_sha256, 64)
-            || self.asset_bytes == 0
-            || self.asset_bytes > 8 << 30
-            || self
-                .publisher_sha256
-                .as_ref()
-                .is_some_and(|v| v != &self.asset_sha256)
-            || self.files.len() > 4096
-        {
-            return Err(Payload);
-        }
-        let mut inv = Inventory::default();
-        let prefix = format!("llama.cpp-{}/", self.commit);
-        for item in &self.files {
-            if !item.path.starts_with(&prefix) {
-                return Err(Payload);
-            }
-            inv.add_hashed(&item.path, Kind::File, item.size, &item.sha256)
-                .map_err(|_| Payload)?;
-        }
-        for required in ["LICENSE", "convert_hf_to_gguf.py"] {
-            if inv
-                .files
-                .get(&format!("{prefix}{required}"))
-                .is_none_or(|size| *size == 0)
-            {
-                return Err(Payload);
-            }
-        }
-        Ok(inv)
     }
     fn audit(
         &self,
@@ -105,40 +48,8 @@ impl Source {
         if stamp.len != self.asset_bytes {
             return Err(Payload);
         }
-        let asset = Asset {
-            name: self.asset.clone(),
-            size: stamp.len,
-            digest: self
-                .publisher_sha256
-                .as_ref()
-                .map(|v| format!("sha256:{v}")),
-            browser_download_url: String::new(),
-        };
-        let report = if let Some(requirements) = collect {
-            let prefix = format!("llama.cpp-{}/requirements/", self.commit);
-            let mut remaining = 1usize << 20;
-            inv.stream_tar_gz(&asset, &file, |path, data| {
-                if let Some(name) = path.strip_prefix(&prefix)
-                    && !name.contains('/')
-                    && name.ends_with(".txt")
-                {
-                    remaining = remaining.checked_sub(data.len()).ok_or(Error::Limit)?;
-                    if !requirements.contains_key(name) && requirements.len() >= 128 {
-                        return Err(Error::Limit);
-                    }
-                    let dst = requirements.entry(name.into()).or_default();
-                    if dst.len().saturating_add(data.len()) > 65536 {
-                        return Err(Error::Limit);
-                    }
-                    dst.extend_from_slice(data);
-                }
-                Ok(())
-            })
-        } else {
-            inv.audit_tar_gz(&asset, &file)
-        }
-        .map_err(|_| Payload)?;
-        if report.sha256 != self.asset_sha256 || Stamp::read(&file)? != stamp {
+        self.audit_archive(&inv, &file, collect)?;
+        if Stamp::read(&file)? != stamp {
             return Err(Payload);
         }
         Ok(stamp)
@@ -167,9 +78,7 @@ impl<'a> SourcePlan<'a> {
         ];
         let raw = bounded(input, "source.json", 4 << 20)?;
         let sig = bounded(input, "source.json.sig", 88)?;
-        records::authenticate_runtime(signer, &raw, &sig).map_err(|_| Authentication)?;
-        let manifest: Source = serde_json::from_value(records::parse(&raw).map_err(|_| Payload)?)
-            .map_err(|_| Payload)?;
+        let manifest: Source = authenticated(signer, &raw, &sig)?;
         let mut requirements = BTreeMap::new();
         let stamp = manifest.audit(input, version, collect.then_some(&mut requirements))?;
         let plan = Self {
