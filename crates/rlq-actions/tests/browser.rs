@@ -58,7 +58,7 @@ async fn exercise() -> io::Result<()> {
         let bytes = std::fs::read(saved.first().ok_or(io::ErrorKind::NotFound)?.path())?;
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&bytes)?,
-            serde_json::json!({"version":1,"turns":[["sample","<img src=x>hello"],["second","<img src=x>hello"]]})
+            serde_json::json!({"version":1,"turns":[["sample","\u{feff}<img src=x>hello"],["second","\u{feff}<img src=x>hello"]]})
         );
         std::fs::remove_dir_all(root)?;
         Ok(())
@@ -120,7 +120,7 @@ async fn trial(mut server: rlq_engine::chat::http::Browser, enabled: bool) -> io
                         *messages,
                         serde_json::json!([
                             {"role":"user","content":"sample"},
-                            {"role":"assistant","content":"<img src=x>hello"},
+                            {"role":"assistant","content":"\u{feff}<img src=x>hello"},
                             {"role":"user","content":"second"}
                         ])
                         .as_array()
@@ -131,7 +131,7 @@ async fn trial(mut server: rlq_engine::chat::http::Browser, enabled: bool) -> io
                 }
                 Ok(futures_util::stream::iter([
                     Ok(serde_json::json!({"choices":[{"delta":{"reasoning_content":"hidden"}}]})),
-                    Ok(serde_json::json!({"choices":[{"delta":{"content":"<img src=x>hello"}}]})),
+                    Ok(serde_json::json!({"choices":[{"delta":{"content":"\u{feff}<img src=x>hello"}}]})),
                     Ok(serde_json::json!({"choices":[{"delta":{},"finish_reason":"stop"}]})),
                 ]))
             }),

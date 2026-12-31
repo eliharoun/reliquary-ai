@@ -104,6 +104,7 @@ pub fn chat_asset(route: &str) -> Option<(&'static str, String)> {
                 "chat-clear",
                 "chat-failure",
                 "chat-limit",
+                "chat-save-limit",
                 "chat-save-risk",
                 "chat-request-save",
                 "chat-review-save",

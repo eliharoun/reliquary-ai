@@ -2,10 +2,12 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 import assert from "node:assert/strict";
 const bodies=[], events = [], elements = {send:{disabled:true}, prompt:{focus(){}}, clear:{}, failure:{hidden:true}, limit:{hidden:true}, messages:{replaceChildren(){this.nodes=[];},append(...nodes){this.nodes=nodes}}};
-for (const id of ["close","closed","history","save","saved","review","unsaved","invalid"]) elements[id]={hidden:true,disabled:true};
+for (const id of ["close","closed","history","save","saved","review","unsaved","invalid","save-limit"]) elements[id]={hidden:true,disabled:true};
 const form = {};
 const hostile = "<img src=x onerror=alert(1)>";
-await vm.runInNewContext(readFileSync("crates/rlq-actions/chat/chat.js","utf8"),{
+let reply=hostile;
+const saves=[];
+const start=review=>vm.runInNewContext(readFileSync("crates/rlq-actions/chat/chat.js","utf8"),{
   AbortController,TextEncoder,TextDecoderStream,location:{hash:"#"+'a'.repeat(64)},
   history:{replaceState(a,b,url){ events.push(url); }},
   document:{getElementById:k=>elements[k],querySelector:()=>form,createTextNode:t=>({text:t}),
@@ -16,20 +18,25 @@ await vm.runInNewContext(readFileSync("crates/rlq-actions/chat/chat.js","utf8"),
     assert.equal(opts.redirect,"error");
     if(url==="/chat/session"){
       assert.equal(opts.headers["X-Rlq-Page"],undefined);
-      return new Response(null,{status:204,headers:{"x-rlq-page":"b".repeat(64)}});
+      return new Response(null,{status:204,headers:{"x-rlq-page":"b".repeat(64),...(review?{"x-rlq-history":"review"}:{})}});
     }
     assert.equal(opts.headers["X-Rlq-Page"],"b".repeat(64));
     assert(!opts.body.includes("b".repeat(64)));
     if(url==="/chat/close")return new Response(null,{status:204});
+    if(url==="/chat/save"){
+      saves.push(JSON.parse(opts.body));
+      return new Response(null,{status:204});
+    }
     if(url==="/chat/reply"){
       bodies.push(JSON.parse(opts.body));
       if(bodies.at(-1).prompt==="pause"){
         return await new Promise((resolve,reject)=>opts.signal.addEventListener("abort",()=>reject(Error())));
       }
     }
-    return new Response(hostile,{headers:{"content-type":"text/plain; charset=utf-8"}});
+    return new Response(reply,{headers:{"content-type":"text/plain; charset=utf-8"}});
   }
 });
+await start(false);
 elements.prompt.value=hostile;
 await form.onsubmit({preventDefault(){}});
 assert.deepEqual(events,["/","/chat/session","/chat/reply"]);
@@ -88,3 +95,49 @@ assert.equal(events.at(-1),"/chat/close");
 assert.equal(elements.send.disabled,true);
 assert.equal(elements.closed.hidden,false);
 assert.equal(elements.failure.hidden,true);
+
+// The listener fingerprints the exact UTF-8 reply, including any leading U+FEFF.
+await start(true);
+elements.clear.onclick();
+assert.equal(elements.history.hidden,false);
+const prompt="hello";
+const prefix="\ufeff🧪";
+reply=prefix+"x".repeat(524288-Buffer.byteLength(JSON.stringify([[prompt,prefix]])));
+await submit(prompt);
+assert.equal(elements.messages.nodes[1].node.text.startsWith(prefix),true);
+assert.equal(elements.send.disabled,false);
+const first=reply;
+reply="done";
+await submit("next");
+assert.deepEqual(bodies.at(-1).turns,[[prompt,first]]);
+assert.equal(elements.limit.hidden,false);
+assert.equal(elements.send.disabled,true);
+assert.equal(elements.save.disabled,false);
+const before=events.length;
+await submit("unsent draft");
+assert.equal(events.length,before);
+await elements.save.onclick();
+assert.equal(elements.saved.hidden,false);
+assert.equal(elements.prompt.value,"unsent draft");
+assert.equal(elements.prompt.disabled,true);
+assert.equal(elements.send.disabled,true);
+assert.deepEqual(saves,[{turns:[[prompt,first],["next",reply]]}]);
+
+// A legal 1 MiB response can exceed the 2 MiB transcript cap after JSON escaping.
+for(const extra of [0,1]){
+  elements.clear.onclick();
+  assert.equal(elements["save-limit"].hidden,true);
+  assert.equal(elements.send.disabled,false);
+  const room=2097152+extra-Buffer.byteLength(JSON.stringify({version:1,turns:[[prompt,""]]}));
+  reply='"'.repeat(Math.floor(room/2))+"x".repeat(room%2);
+  await submit(prompt);
+  assert.equal(elements.limit.hidden,false);
+  assert.equal(elements["save-limit"].hidden,extra===0);
+  assert.equal(elements.save.disabled,extra===1);
+  await elements.save.onclick();
+  assert.equal(saves.length,2);
+  assert.equal(elements.unsaved.hidden,true);
+  assert.equal(elements.messages.nodes[1].node.text.length,reply.length);
+}
+await elements.close.onclick();
+assert.equal(elements["save-limit"].hidden,true);

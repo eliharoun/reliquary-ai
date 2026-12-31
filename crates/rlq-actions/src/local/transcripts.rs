@@ -1,11 +1,11 @@
 //! Host-only transcript saves. The terminal supplies complete turns in memory.
 //! Clear works independently of mounted vaults and never accepts caller paths.
 use super::*;
+use crate::terminal_chat::{TRANSCRIPT_LIMIT as MAX_FILE, transcript_bytes};
 use rlq_vault::fsx::{Object, Stamp};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const MAX_FILE: u64 = 2 << 20;
 const FOLDER: &str = "chat-history";
 
 struct Review {
@@ -440,8 +440,7 @@ impl Context {
             {
                 return Err(Fault::Invalid);
             }
-            let raw = serde_json::to_vec(&json!({"version":1,"turns":turns}))
-                .map_err(|_| Fault::Invalid)?;
+            let raw = transcript_bytes(turns)?;
             let check_home = || -> Result<()> {
                 if Directory::absolute(&path)?.identity() != local.identity() {
                     return Err(Fault::Changed);

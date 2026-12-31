@@ -66,7 +66,7 @@ async function test() {
             await page.fill("#prompt","sample");
             await page.click("#send");
             await page.waitForSelector("#prompt:enabled");
-            assert.equal(await page.locator("#messages").textContent(),live?"sampleA":"sample<img src=x>hello");
+            assert.equal(await page.locator("#messages").textContent(),live?"sampleA":"sample\ufeff<img src=x>hello");
             assert.equal(await page.locator("#messages img").count(),0);
             await page.fill("#prompt","second");
             await page.click("#send");

@@ -9,10 +9,13 @@
   const enable = () => { input.disabled = send.disabled = false; input.focus(); };
   const stop = () => { el("failure").hidden = false; };
   const turns = [];
+  // The host stores these pairs in a versioned JSON file capped at 2 MiB.
+  const saveEnvelopeBytes = JSON.stringify({version:1, turns:[]}).length - 2;
   let active, authenticated = false, historyOn = false;
   const save = el("save");
   const resetSave = () => {
     save.disabled = true;
+    el("save-limit").hidden = true;
     el("saved").hidden = el("review").hidden = el("unsaved").hidden = true;
   };
   const post = async (route, body, signal) => {
@@ -92,7 +95,9 @@
     try {
       const response = await post("/chat/reply", turns.length ? {prompt, turns} : {prompt}, request.signal);
       if (response.headers.get("content-type") !== "text/plain; charset=utf-8") throw Error();
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      // The listener fingerprints exact reply text. A leading U+FEFF is model
+      // output here, so preserve it for the next prompt and for history review.
+      const reader = response.body.pipeThrough(new TextDecoderStream("utf-8", {ignoreBOM:true, fatal:true})).getReader();
       let text = "";
       for (;;) {
         const {value, done} = await reader.read();
@@ -104,8 +109,11 @@
       }
       if (!text.trim()) throw Error();
       turns.push([prompt, text]);
-      save.disabled = !historyOn;
-      if (turns.length >= 16 || new TextEncoder().encode(JSON.stringify(turns)).length > 524288) {
+      const historyBytes = new TextEncoder().encode(JSON.stringify(turns)).length;
+      const tooLargeToSave = historyBytes + saveEnvelopeBytes > 2097152;
+      save.disabled = !historyOn || tooLargeToSave;
+      el("save-limit").hidden = !historyOn || !tooLargeToSave;
+      if (turns.length >= 16 || historyBytes > 524288) {
         el("limit").hidden = false;
       } else enable();
     } catch {

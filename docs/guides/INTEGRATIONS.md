@@ -347,6 +347,8 @@ conversation, enable local history before starting, omit `--no-history`
 and approve the requested save in the terminal. Clearing the page only
 clears the displayed conversation.
 
+A saved conversation can use up to 2 MiB, including JSON formatting. A long reply with many quotation marks or line breaks can exceed that limit even when the text fits on screen. If this happens, the browser disables saving and the terminal declines `/save`. You can still read or copy the replies before clearing the chat.
+
 To delete a local copy in the Mac app, open **Drives → Saved chats → Review saved chats**.
 Choose **Review deletion** beside the saved or interrupted chat. Check its ID
 and size, type the exact chat ID and choose **Delete this chat permanently**.

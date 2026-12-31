@@ -10,6 +10,12 @@ use std::io::{BufRead, Read, Write};
 
 pub type SaveTranscript<'a> = dyn FnMut(&[[String; 2]]) -> Result<()> + Send + 'a;
 
+pub(crate) const TRANSCRIPT_LIMIT: u64 = 2 << 20;
+
+pub(crate) fn transcript_bytes(turns: &[[String; 2]]) -> Result<Vec<u8>> {
+    serde_json::to_vec(&serde_json::json!({"version":1,"turns":turns})).map_err(|_| Fault::Invalid)
+}
+
 fn display(out: &mut impl Write, text: &str) -> Result<()> {
     out.write_all(text.as_bytes())
         .and_then(|_| out.flush())
@@ -77,6 +83,8 @@ where
             Input::Save => {
                 if turns.is_empty() {
                     message(&mut out, "terminal-empty")?;
+                } else if full && transcript_bytes(&turns)?.len() as u64 > TRANSCRIPT_LIMIT {
+                    message(&mut out, "terminal-save-limit")?;
                 } else {
                     save.as_mut().ok_or(Fault::Restricted)?(&turns)?;
                     message(&mut out, "terminal-saved")?;
@@ -181,6 +189,44 @@ mod tests {
                 if pieces > 1 { "é" } else { "done" }
             )));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_save_does_not_end_chat_or_request_approval() -> Result<()> {
+        let gate = Gateway::new(8642, "sample").map_err(|_| Fault::Invalid)?;
+        let mut calls = 0;
+        let mut saved = vec![];
+        let mut output = Vec::new();
+        terminal_chat(
+            &gate,
+            b"large\n/save\n/new\nsmall\n/save\n/quit\n".as_slice(),
+            &mut output,
+            |_| {
+                calls += 1;
+                let (chunks, text) = if calls == 1 {
+                    (16, "\"".repeat(65536))
+                } else {
+                    (1, "ok".into())
+                };
+                Ok((0..chunks).map(move |i| {
+                    let finish = (i + 1 == chunks).then_some("stop");
+                    Ok(json!({"choices":[{"delta":{"content":text},"finish_reason":finish}]}))
+                }))
+            },
+            Some(&mut |turns| {
+                saved.push(turns.first().ok_or(Fault::Invalid)?.clone());
+                Ok(())
+            }),
+            || false,
+        )?;
+        assert_eq!(calls, 2);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            saved.first(),
+            Some(&["small".to_string(), "ok".to_string()])
+        );
+        assert!(String::from_utf8_lossy(&output).contains("too large to save"));
         Ok(())
     }
 

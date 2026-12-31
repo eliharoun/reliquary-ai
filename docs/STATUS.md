@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Preserve exact browser replies and refuse oversized conversation saves · 31 December 2026
+
+D902 Browser regressions reproduced text loss and oversized save offers. The terminal regression initially reached the save callback twice. The fix passed five terminal tests, 143 Node tests and the real Chrome disposable test with and without history, including exact second-turn context and saved bytes. The combined D901 to D903 offline workspace exited 0 with 832 passed and 75 ignored. Formatting, policy, English, Clippy, schemas, diff and dependency checks passed. Publisher controls are separate under D903.
+
 ## 3.8 • Open the pinned Qwen 3.5 2B chat model directly from Browse · 31 December 2026
 
 D901 The missing card and unsupported trial failed first. The new native offline and online filters passed with no added network calls. Both the CLI family and exact repository dry runs succeeded with canonical temporary paths. A fresh public download from Browse passed file, revision, size, digest and companion checks, receipt, isolated import, load, Ask, chat, unload, no history and offline lookup. Native Windows CI on 416c0a47 passed restart_sealed_restore. Linux namespace trials were skipped for missing setpriv options or denied user mapping.
