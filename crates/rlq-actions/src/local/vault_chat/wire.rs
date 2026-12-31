@@ -51,6 +51,16 @@ pub(super) struct Wire {
     state: Cell<State>,
 }
 
+impl Drop for Wire {
+    fn drop(&mut self) {
+        // Only the owner enters Streaming. The worker shares its transport
+        // with the watcher and must never shut it down here.
+        if matches!(self.state.get(), State::Streaming(..)) {
+            self.abort_turn();
+        }
+    }
+}
+
 fn valid_proof(proof: &str) -> bool {
     proof.len() == 64
         && proof
@@ -212,11 +222,23 @@ impl Wire {
         Ok(bytes)
     }
 
+    fn abort_turn(&self) {
+        // Closing a descriptor alone may leave a duplicate alive. Shut down
+        // the connection itself so the worker observes the abandoned turn.
+        self.state.set(State::Closed);
+        let _ = self.socket.shutdown(std::net::Shutdown::Both);
+    }
+
     pub(super) fn next(
         &self,
         index: u64,
         live: &mut dyn FnMut() -> bool,
     ) -> Result<Option<String>> {
+        self.read_delta(index, live)
+            .inspect_err(|_| self.abort_turn())
+    }
+
+    fn read_delta(&self, index: u64, live: &mut dyn FnMut() -> bool) -> Result<Option<String>> {
         let State::Streaming(expected, deadline, mut budget) = self.state.replace(State::Closed)
         else {
             return Err(Fault::Restricted);
@@ -452,20 +474,38 @@ mod tests {
     }
 
     #[test]
+    fn dropped_stream_notifies_worker_even_with_a_retained_descriptor() -> Result<()> {
+        let (owner, worker) = connected()?;
+        start(&owner, &worker, 0)?;
+        let retained = owner.socket.try_clone().map_err(|_| Fault::Storage)?;
+        assert!(worker.quiet());
+        drop(owner);
+        assert!(!worker.quiet());
+        drop(retained);
+        Ok(())
+    }
+
+    #[test]
     fn cancellation_interrupts_partial_delivery_and_output_is_bounded() -> Result<()> {
         let (owner, worker) = connected()?;
         start(&owner, &worker, 0)?;
         (&worker.socket)
             .write_all(&[0; 3])
             .map_err(|_| Fault::Storage)?;
+        // A concurrent process launch can temporarily hold another reference
+        // to this descriptor. Cancellation must be observable even then.
+        let retained = owner.socket.try_clone().map_err(|_| Fault::Storage)?;
+        assert!(worker.quiet());
         let mut live = true;
         assert_eq!(
             owner.next(0, &mut || std::mem::take(&mut live)),
             Err(Fault::Cancelled)
         );
+        assert!(!worker.quiet());
         assert!(owner.next(0, &mut || true).is_err());
         drop(owner);
         assert!(!worker.quiet());
+        drop(retained);
 
         let (_owner, worker) = connected()?;
         // Do not read from the other end. Even when backpressured, the

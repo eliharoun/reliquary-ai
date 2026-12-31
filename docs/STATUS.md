@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Shut down abandoned private chat streams even with retained descriptors · 31 December 2026
+
+D880 Linux ARM64 job 163815399608 failed the partial cancellation assertion. A retained descriptor reproduced the symptom locally before the fix. All eight HTTPS vault chat tests passed and the four wire tests passed 100 rounds. Workspace 822 passed, 75 ignored. Formatting, Clippy, policy, schemas and dependency checks passed. Linux HTTPS cross-Clippy stopped at missing aarch64-linux-gnu-gcc. Native ARM64 rerun pending. The earlier Windows staging step passed on 0e67ba66 before the late replacement extension.
+
 ## 4.6 • Validate complete tool disclosures and reply schemas in helper receipts · 31 December 2026
 
 D879 40 private audit tests passed. Both synthetic CLI providers passed. Six synthetic CPU runs verified 1800 loopback exchanges, 100 retries, observer refusals and matching independent scores. The signed scenario checked all 12 grants in 25 inspections and rejected changed descriptions and swapped handles. HTTPS test Clippy passed. No candidate qualification.
