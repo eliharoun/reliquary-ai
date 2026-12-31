@@ -619,8 +619,11 @@ unrelated phrases. It never grants access. The two explicit single-listing
 scopes remain available. A turn with no tools permits only a question or
 answer. External approval must show the current turn’s available actions.
 
-For drive-only questions in that pair, withhold the model list. Keep both
-choices for mixed requests about drives and saved models.
+For drive-only questions in that pair, withhold the model list. For a
+model listing such as “List my saved models”, withhold the drive list
+even after seeing model IDs makes model-specific checks available.
+Keep both choices for mixed requests about drives and saved models,
+including requests asking where saved models are located.
 When a broad request loses both listings, give fixed examples of asking
 for missing details and declining unrelated tasks. Preserve the normal
 question-only instructions and give retry guidance precedence. The choice

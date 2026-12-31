@@ -576,11 +576,7 @@ fn ask_preview_matches_the_initial_offer_without_calling_tools() -> Result<()> {
         ("drives", "Hello", vec!["list_drives"]),
         ("inventory", "Hello", vec![]),
         ("inventory", "How much space is free?", vec!["list_drives"]),
-        (
-            "inventory",
-            "List models",
-            vec!["list_models", "list_drives"],
-        ),
+        ("inventory", "List models", vec!["list_models"]),
         (
             "inventory",
             "Plan a set for 40 GB",

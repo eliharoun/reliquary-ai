@@ -1957,8 +1957,8 @@ func smoke(_ host: Host) {
         if(send.disabled)throw Error('inventory scope refused')
         click('.askPreview')
         await wait(()=>one('.askPreviewResult'),deadline)
-        if(document.querySelectorAll('.askPreviewAction').length!==2||
-           !one('.askPreviewResult').innerText.includes('List saved models')||send.disabled)
+        if(document.querySelectorAll('.askPreviewAction').length!==1||
+           one('.askPreviewAction').textContent!=='List saved models'||send.disabled)
           throw Error('lost first-turn listing preview')
         click('.ollamaAskSend')
         await wait(()=>one('.ollamaAskResult')||one('.ollamaAskError'),deadline)
@@ -2570,8 +2570,8 @@ func smoke(_ host: Host) {
             if(field.value||!send.disabled||one('.askPreviewResult'))throw Error('stale preview or consent')
             click('.askPreview')
             await wait(()=>one('.askPreviewAction'))
-            if(document.querySelectorAll('.askPreviewAction').length!==2||
-               !one('.askPreviewResult').innerText.includes('List saved models')||
+            if(document.querySelectorAll('.askPreviewAction').length!==1||
+               one('.askPreviewAction').textContent!=='List saved models'||
                !one('.askPreviewResult').innerText.includes('additional checks'))
               throw Error('missing first turn checks')
             click('.ollamaAskDrives')

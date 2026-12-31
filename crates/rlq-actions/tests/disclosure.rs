@@ -89,7 +89,7 @@ fn review_every_external_payload() -> Result<()> {
         "List my models.",
         |review| {
             assert_eq!(review.target.recipient, "example.invalid");
-            assert_eq!(review.permitted, ["list_models", "list_drives"]);
+            assert_eq!(review.permitted, ["list_models"]);
             assert_eq!(review.turn, approvals.get() + 1);
             assert_eq!(
                 review.inspections,

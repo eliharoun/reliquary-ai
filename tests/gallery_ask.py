@@ -11,6 +11,7 @@ from contracts.cpu_rehearsal import check_format
 PERMITTED = {"list_models", "list_drives", "check_fit", "plan_check", "plan_remove", "plan_set", "plan_shrink"}
 SCOPES = {"question": set(), "inventory": PERMITTED, "models": {"list_models"}, "drives": {"list_drives"}}
 LIST_PROMPT = "List my models and drives"
+MODEL_PROMPT = "List my saved models"
 SPACE_PROMPT = "How much space is free on my drive?"
 NARROW = (("models", "drives"), ("drives", "models"))
 
@@ -29,9 +30,10 @@ def offered(scope, turn, model):
                 break
         else:
             grants = grants - {"check_fit", "plan_check", "plan_remove", "plan_shrink"}
-            if grants == {"list_models", "list_drives"} and LIST_PROMPT not in turn["request"]:
+            if (grants == {"list_models", "list_drives"} and LIST_PROMPT not in turn["request"]
+                    and turn["request"] != MODEL_PROMPT):
                 return {"list_drives"} if turn["request"] == SPACE_PROMPT else set()
-    return grants
+    return grants - {"list_drives"} if scope == "inventory" and turn["request"] == MODEL_PROMPT else grants
 
 
 def preview_fields(engine, fields):
@@ -55,7 +57,7 @@ def preview_cases(send, engine, fresh):
     # without carrying forward a prior permission or guessed target.
     fields = fresh()
     model = fields["model"]
-    for scope, prompt in (("inventory", LIST_PROMPT), ("inventory", SPACE_PROMPT),
+    for scope, prompt in (("inventory", LIST_PROMPT), ("inventory", SPACE_PROMPT), ("inventory", MODEL_PROMPT),
                           ("inventory", "Check " + model), ("inventory", "Can you help?"),
                           ("drives", "Which ones?"), ("models", "Which ones?"),
                           ("question", "Check " + model)):
@@ -215,6 +217,9 @@ def exercise(root, server, send, inquiry, ticket, binding, context, pin, manifes
     offer, _ = ask(offer, "inventory", [check, answer], "answer", "AB", ["plan_check"], "Check " + model)
     offer, _ = ask(offer, "inventory", [dict(action="list_drives",input={}), answer],
                    "answer", "AB", ["list_drives"], SPACE_PROMPT)
+    offer, turns = ask(offer, "inventory", [models, dict(action="list_drives",input={}), answer],
+                       "answer", "AB", ["list_models"], MODEL_PROMPT)
+    assert turns[-1]["observations"][-1] == dict(error="INVALID_RESPONSE")
     ask(offer, "inventory", [check, models], None, "", [], prose_retry=True)
     offer, turns = ask(inquiry(), "inventory", [models, check, answer],
                        "answer", "AB", ["list_models", "plan_check"])

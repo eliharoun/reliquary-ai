@@ -299,10 +299,15 @@ def _eligible(case):
         allowed -= _MODEL_TOOLS
     if not any(_capacities(case["request"])):
         allowed.discard("plan_set")
-    if allowed == _LISTINGS:
+    if _LISTINGS <= allowed <= _LISTINGS | _MODEL_TOOLS:
         # The caller's request alone must justify the listing fallback.
         # Underscores separate words. Unicode letters and digits do not.
         words = {word.lower() for word in re.findall(r"[^\W_]+", case["request"]) if word.isascii()}
+        if (words & _INTENT and words & {"model", "models"}
+                and not words & (_DRIVE_CUES | {"where", "vaults", "volume", "volumes"})):
+            return allowed - {"list_drives"}
+        if allowed != _LISTINGS:
+            return allowed
         if not words & _INTENT or not words & _SUBJECT:
             return set()
         if words & _DRIVE_CUES and not words & _MODEL_CUES:
@@ -905,8 +910,11 @@ class ReceiptTests(unittest.TestCase):
         for prompt in ("List", "Drives", "sHOWcasE disk", "How diskette", "éshow models",
                        "model2 confirmed", "remaining bytesé", "display disK", "Move it to another drive."):
             self.assertEqual(_eligible(dict(request=prompt, state=state)), set(), prompt)
-        for prompt in ("Inventory", "archived?", "Vaults: remaining", "what-model", "Confirmed storage"):
+        for prompt in ("Inventory", "archived?", "Vaults: remaining", "Confirmed storage",
+                       "Where are my saved models?", "List models and vaults", "List models and disk space"):
             self.assertEqual(_eligible(dict(request=prompt, state=state)), _LISTINGS, prompt)
+        for prompt in ("what-model", "List my models", "Use list_models", "Show the saved MODEL"):
+            self.assertEqual(_eligible(dict(request=prompt, state=state)), {"list_models"}, prompt)
         for prompt in ("sHOW_disk", "How many bytes?", "DISPLAY disks", "List drives", "space free"):
             self.assertEqual(_eligible(dict(request=prompt, state=state)), {"list_drives"}, prompt)
         for tool in _LISTINGS:
@@ -932,6 +940,13 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(offered(text), {"list_drives"})
         for case in _cases()[8:15]:
             self.assertEqual(_eligible(case), {"list_drives"})
+
+    def test_model_only_receipts_cannot_substitute_drive_access(self):
+        self.assertEqual(_eligible(_cases()[0]), {"list_models"})
+        self.assertEqual(audit(self.folder, self.tag), 105)
+        for path in self.folder.glob("v1-001*"):
+            self.write(path.name, path.read_bytes().replace(b"list_models", b"list_drives"))
+        self.denied()
 
     def test_ambiguous_listing_rejected_even_with_matching_schema(self):
         self.review_reply(61, "question", "List models?", retry=True)

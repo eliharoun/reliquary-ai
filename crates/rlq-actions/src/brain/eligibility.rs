@@ -13,6 +13,7 @@ pub(super) struct Eligibility {
     budget: bool,
     listing: bool,
     drive_only: bool,
+    model_only: bool,
     models: BTreeSet<String>,
     fixture: bool,
 }
@@ -59,31 +60,43 @@ fn listing_request(prompt: &str) -> bool {
     })
 }
 
+fn storage_word(word: &str) -> bool {
+    matches!(
+        word,
+        "drive" | "drives" | "disk" | "disks" | "space" | "storage" | "bytes" | "capacity"
+    )
+}
+
+fn model_only(prompt: &str) -> bool {
+    let text = prompt.to_ascii_lowercase();
+    let mut words = text.split(|c: char| !c.is_alphanumeric());
+    words.clone().any(|word| matches!(word, "model" | "models"))
+        && !words.any(|word| {
+            storage_word(word) || matches!(word, "where" | "vaults" | "volume" | "volumes")
+        })
+}
+
 // A request about storage alone should not expose the model inventory.
 // Leave mixed requests to the normal per-turn grant check.
 fn drive_only(prompt: &str) -> bool {
     let text = prompt.to_ascii_lowercase();
     let mut words = text.split(|c: char| !c.is_alphanumeric());
-    words.clone().any(|word| {
-        matches!(
-            word,
-            "drive" | "drives" | "disk" | "disks" | "space" | "storage" | "bytes" | "capacity"
-        )
-    }) && !words.any(|word| {
-        matches!(
-            word,
-            "model"
-                | "models"
-                | "archived"
-                | "archive"
-                | "archives"
-                | "saved"
-                | "confirmed"
-                | "inventory"
-                | "files"
-                | "filesets"
-        )
-    })
+    words.clone().any(storage_word)
+        && !words.any(|word| {
+            matches!(
+                word,
+                "model"
+                    | "models"
+                    | "archived"
+                    | "archive"
+                    | "archives"
+                    | "saved"
+                    | "confirmed"
+                    | "inventory"
+                    | "files"
+                    | "filesets"
+            )
+        })
 }
 
 impl Eligibility {
@@ -91,11 +104,24 @@ impl Eligibility {
     // prerequisites. Do not treat either as a default for a vague request.
     // Single-listing scopes are an explicit user choice.
     pub(super) fn limit_listings(&self, offered: &mut Vec<&Value>) {
-        if offered.len() == 2
-            && ["list_models", "list_drives"]
-                .iter()
-                .all(|name| offered.iter().any(|t| t["action"] == *name))
+        if !["list_models", "list_drives"]
+            .iter()
+            .all(|name| offered.iter().any(|t| t["action"] == *name))
         {
+            return;
+        }
+        // Listing a model can make additional model checks available on the
+        // next turn. That observation never justifies disclosing free space.
+        if self.listing
+            && self.model_only
+            && offered.iter().all(|tool| {
+                tool["action"].as_str().is_some_and(|name| {
+                    matches!(name, "list_models" | "list_drives") || targeted(name)
+                })
+            })
+        {
+            offered.retain(|tool| tool["action"] != "list_drives");
+        } else if offered.len() == 2 {
             if !self.listing {
                 offered.clear();
             } else if self.drive_only {
@@ -107,6 +133,7 @@ impl Eligibility {
     pub(super) fn new(original: &str, prompt: &str, state: Option<&Value>) -> Self {
         let mut result = Self {
             drive_only: drive_only(prompt),
+            model_only: model_only(prompt),
             listing: original == prompt && listing_request(prompt),
             budget: original == prompt && arguments::has_capacity(prompt),
             models: BTreeSet::new(),
@@ -185,15 +212,25 @@ mod tests {
             assert_eq!(one, [&models]);
         }
         for prompt in [
-            "List my models",
             "Which models are on this drive?",
             "Show my disk and archives",
             "Show my INVENTORY",
-            "Use list_models",
+            "Show my models and free space",
+            "List models and vaults",
+            "Where are my saved models?",
         ] {
             let mut both = vec![&models, &drives];
             Eligibility::new(prompt, prompt, None).limit_listings(&mut both);
             assert_eq!(both, [&models, &drives]);
+        }
+        for prompt in ["List my models", "Use list_models", "Which MODEL is saved?"] {
+            let policy = Eligibility::new(prompt, prompt, None);
+            let mut both = vec![&drives, &models];
+            policy.limit_listings(&mut both);
+            assert_eq!(both, [&models]);
+            let mut narrow = vec![&drives];
+            policy.limit_listings(&mut narrow);
+            assert_eq!(narrow, [&drives]);
         }
         for prompt in [
             "Available storage?",

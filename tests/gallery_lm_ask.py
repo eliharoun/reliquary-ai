@@ -4,7 +4,7 @@ import os
 import shutil
 
 from contracts.cpu_rehearsal import check_format
-from gallery_ask import LIST_PROMPT, NARROW, SPACE_PROMPT, check_narrow, offered, preview_actions, preview_cases
+from gallery_ask import LIST_PROMPT, MODEL_PROMPT, NARROW, SPACE_PROMPT, check_narrow, offered, preview_actions, preview_cases
 
 ADDRESS = "127.0.0.1:1234"
 
@@ -124,6 +124,9 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
     ask("inventory", [answer], prompt="Can you help?")
     ask("inventory", [dict(action="list_drives",input={}), answer],
         prompt=SPACE_PROMPT, inspections=["list_drives"])
+    turns = ask("inventory", [models, dict(action="list_drives",input={}), answer],
+                prompt=MODEL_PROMPT, inspections=["list_models"])
+    assert turns[-1]["observations"][-1] == dict(error="INVALID_RESPONSE")
     ask("inventory", [dict(action="plan_check",input=dict(model_id=model)), answer],
         prompt="Check " + model, inspections=["plan_check"])
     ask("inventory", [answer], prompt="Plan for 20 GB.")

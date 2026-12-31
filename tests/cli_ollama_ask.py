@@ -9,7 +9,7 @@ import tempfile
 import termios
 import time
 
-from gallery_ask import LIST_PROMPT, PERMITTED, SCOPES, check_narrow, offered
+from gallery_ask import LIST_PROMPT, MODEL_PROMPT, PERMITTED, SCOPES, check_narrow, offered
 from gallery_loaded import write_loaded_ollama
 from gallery_memory import ADDRESS, INVENTORY, memory_server
 from local_chat import weights
@@ -240,6 +240,9 @@ def exercise(root):
         session("inventory", [answer], inventory_prompt="Can you help?", hidden="question")
         session("inventory", [answer], inventory_prompt="Check " + model)
         session("inventory", [models, answer], inspections=["list_models"], find=True)
+        turns = session("inventory", [models, drives, answer], inspections=["list_models"],
+                        inventory_prompt=MODEL_PROMPT)
+        assert turns[-1]["observations"][-1] == dict(error="INVALID_RESPONSE")
         server.mode = "ask-changed"
         session("question", [answer], code=None)
         server.mode = "valid"

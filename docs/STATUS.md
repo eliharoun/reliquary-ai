@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Withhold drive space from model-only inventory questions · 31 December 2026
+
+D859 The initial preview regression failed before the change. Focused eligibility, preview and disclosure checks, 36 receipt tests, local provider fixtures, gallery inventory and memory, CLI Ask and both native WebKit provider fixtures passed. Six synthetic runs with 1,800 exchanges and the retry audit passed. Fresh real-model qualification and independent review remain pending.
+
 ## 2.3 • Check native Linux loader dependencies during stored runtime selection · 31 December 2026
 
 D858 The focused system grant test and 16 stored archive tests passed with one ignored. Linux Clippy exited 0 for x86_64 and aarch64 with and without gateway-http. Native Linux launch qualification remains pending.
