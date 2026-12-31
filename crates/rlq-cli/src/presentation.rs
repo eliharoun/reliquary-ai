@@ -1246,6 +1246,14 @@ pub(super) fn render(data: &Value, details: bool) -> String {
             deficit_windows(&mut rows, coverage);
             rows.push(t("kit-coverage-note"));
         }
+        if let Some(trial) = data.get("recovery_test") {
+            if let Some(count) = trial.get("reconstructed_blocks").and_then(Value::as_u64) {
+                field(&mut rows, "kit-test-reconstructed", &count.to_string());
+                rows.push(t("kit-test-verified"));
+            } else {
+                rows.push(t("kit-test-shortage"));
+            }
+        }
         rows.join("\n")
     } else if data.get("signature_valid") == Some(&Value::Bool(true))
         && data.get("identity_sha256").is_some()

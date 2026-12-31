@@ -268,7 +268,29 @@ pub fn independent_check_with_donors(
     expected: &str,
     donors: &[String],
 ) -> Result<serde_json::Value> {
-    if !(1..=32).contains(&donors.len()) {
+    independent_group(model, evidence, expected, donors, false)
+}
+
+/// Verify indexed data blocks, reconstructing missing blocks in memory only.
+#[cfg(any(unix, windows))]
+pub fn independent_recovery_test(
+    model: &str,
+    evidence: &str,
+    expected: &str,
+    donors: &[String],
+) -> Result<serde_json::Value> {
+    independent_group(model, evidence, expected, donors, true)
+}
+
+#[cfg(any(unix, windows))]
+fn independent_group(
+    model: &str,
+    evidence: &str,
+    expected: &str,
+    donors: &[String],
+    trial: bool,
+) -> Result<serde_json::Value> {
+    if donors.len() > 32 || (!trial && donors.is_empty()) {
         return Err(Fault::Invalid);
     }
     validate_identity_digest(expected)?;
@@ -286,14 +308,39 @@ pub fn independent_check_with_donors(
         paths.push(path);
     }
     let donors = paths.get(2..).ok_or(Fault::Invalid)?;
-    let (check, external, windows) =
-        rlq_vault::verify_with_donors(model, evidence, expected, donors).map_err(evidence_error)?;
+    let (check, external, windows, reconstructed) = if trial {
+        let result =
+            rlq_vault::test_recovery(model, evidence, expected, donors).map_err(evidence_error)?;
+        (
+            result.check,
+            result.external,
+            result.shortages,
+            result.reconstructed_blocks,
+        )
+    } else {
+        let (check, external, windows) =
+            rlq_vault::verify_with_donors(model, evidence, expected, donors)
+                .map_err(evidence_error)?;
+        (check, external, windows, None)
+    };
     let missing = windows.iter().try_fold(0u64, |sum, row| {
         sum.checked_add(row.blocks).ok_or(Fault::Invalid)
     })?;
     let mut report = independent_report(&check, external, expected)?;
-    report.as_object_mut().ok_or(Fault::Invalid)?.insert("donor_coverage".into(),
-        serde_json::json!({"donors":donors.len(),"missing_blocks":missing,"deficit_windows":windows}));
+    let fields = report.as_object_mut().ok_or(Fault::Invalid)?;
+    if !donors.is_empty() {
+        fields.insert("donor_coverage".into(),
+            serde_json::json!({"donors":donors.len(),"missing_blocks":missing,"deficit_windows":windows}));
+    }
+    if trial {
+        fields.insert(
+            "recovery_test".into(),
+            serde_json::json!({
+                "blocks_verified": reconstructed.is_some(),
+                "reconstructed_blocks": reconstructed
+            }),
+        );
+    }
     Ok(report)
 }
 

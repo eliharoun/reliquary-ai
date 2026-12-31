@@ -496,6 +496,12 @@ def donor_checks(root, run):
         windows = [dict(window=0, blocks=missing)] if missing else []
         assert result == dict(primary, donor_coverage=dict(
             donors=len(donors), missing_blocks=missing, deficit_windows=windows))
+        trial = run("verify", *args, *flags, "--test-recovery", code=status)
+        if status:
+            assert trial["code"] == "DAMAGED"
+            trial = trial["inspection"]
+        assert trial == dict(result, recovery_test=dict(
+            blocks_verified=not missing, reconstructed_blocks=None if missing else 0))
         if plain:
             text = run("verify", *args, *flags, code=status, plain=True)
             assert f"Donor copies checked  {len(donors)}".encode() in text
@@ -513,12 +519,19 @@ def donor_checks(root, run):
 
     clean = run("verify", *args)
     assert clean["intact"] and "donor_coverage" not in clean
+    assert run("verify", *args, "--test-recovery") == dict(
+        clean, recovery_test=dict(blocks_verified=True, reconstructed_blocks=0))
+    refused(model, "--test-recovery")
+    refused(model, "--evidence", proof, "--test-recovery")
+    refused(*args[:-1], "0" * 64, "--test-recovery", code=6)
+    run("restore", *args, "--test-recovery", "--to", root / "unwanted", code=2)
     coverage(clean, left, plain=True)
     # Even when the primary has no shortage, do not accept a donor with
     # conflicting or missing signed metadata.
     signature = left / "repair/model.json.sig.copy"
     saved = signature.read_bytes()
     signature.write_bytes(b"other")
+    refused(*args, "--test-recovery", "--from", left, code=6)
     refused(*args, "--from", left, code=6)
     signature.unlink()
     refused(*args, "--from", left, code=6)
@@ -545,11 +558,28 @@ def donor_checks(root, run):
     same = shutil.copytree(left, root / "private_same")
     damaged = run("verify", *args, code=6)["inspection"]
     assert damaged["deficit"] == damaged["damaged_blocks"] == 2
+    blocked = run("verify", *args, "--test-recovery", code=6)
+    assert blocked["inspection"] == dict(
+        damaged, recovery_test=dict(blocks_verified=False, reconstructed_blocks=None))
+    assert b"Not enough distinct blocks" in run(
+        "verify", *args, "--test-recovery", plain=True, code=6)
     coverage(damaged, left, missing=1, plain=True)
     coverage(damaged, right, missing=1)
     coverage(damaged, left, same, missing=1)
     coverage(damaged, left, right, plain=True)
     coverage(damaged, right, left)
+
+    # The donor supplies one intact data block and one intact parity block.
+    # Only decoding can recover the final one-byte tail.
+    parity = left / "repair/recovery.bin"
+    broken = parity.read_bytes()
+    parity.write_bytes(bytes(65536) + broken[65536:])
+    trial = run("verify", *args, "--from", left, "--test-recovery", code=6)
+    assert trial["code"] == "DAMAGED"
+    assert trial["inspection"] == dict(
+        damaged, donor_coverage=dict(donors=1, missing_blocks=0, deficit_windows=[]),
+        recovery_test=dict(blocks_verified=True, reconstructed_blocks=1))
+    parity.write_bytes(broken)
 
     # Simulate a separately pinned index-free export. Only the last donor's
     # backup index survives. Its presence must not upgrade the primary report.
@@ -566,6 +596,7 @@ def donor_checks(root, run):
     unindexed = run("verify", *args, code=6)["inspection"]
     assert unindexed["deficit"] is None and not unindexed["external_index"]
     coverage(unindexed, left, right)
+    refused(*args, "--test-recovery", "--from", left, code=6)
     refused(*args, "--from", left, code=6)
     (proof / "model.json.sig").write_bytes(b"broken")
     refused(*args, "--from", right, code=6)
@@ -776,6 +807,12 @@ def exercise(root, build):
         dict(path="files/payload", expected_bytes=65537, actual_bytes=65537, reason="changed")
     ]
     assert damage["external_index"] and damage["index_valid"] == [False, False]
+    trial = run("verify", *args, "--test-recovery", code=6)
+    assert trial["code"] == "DAMAGED"
+    assert trial["inspection"] == dict(
+        damage, recovery_test=dict(blocks_verified=True, reconstructed_blocks=1))
+    text = run("verify", *args, "--test-recovery", plain=True, code=6)
+    assert b"Blocks reconstructed in memory  1" in text and b"No files were written" in text
     payload.write_bytes(bytes(65537))
     for name in ["index.bin", "index.copy.bin"]:
         shutil.copyfile(proof / "index.bin", model / "repair" / name)

@@ -84,11 +84,16 @@ impl Proof {
         if check.report.index_valid.contains(&true) && check.report.deficit == 0 {
             return Ok(Vec::new());
         }
+        let sources = Self::donor_trees(donors, require_index)?;
+        coverage(&self.reference, dir, check, &sources, reader)
+    }
+
+    fn donor_trees(donors: &[(Directory, Check)], bounded: bool) -> Result<Vec<Tree<'_>>> {
         let mut sources = Vec::new();
         let mut remaining = 64usize << 20;
         for (folder, _) in donors {
             let tree = Tree::open(folder)?;
-            if require_index {
+            if bounded {
                 // Bound retained path and stamp data across all donor trees.
                 for name in tree.files.keys() {
                     remaining = remaining.checked_sub(name.len() + 256).ok_or(BAD)?;
@@ -96,7 +101,34 @@ impl Proof {
             }
             sources.push(tree);
         }
-        coverage(&self.reference, dir, check, &sources, reader)
+        Ok(sources)
+    }
+
+    fn test_blocks(
+        &self,
+        evidence: &Directory,
+        dir: &Directory,
+        check: &Check,
+        donors: &[(Directory, Check)],
+    ) -> Result<u64> {
+        let reader = self
+            .restore_reader(evidence, dir, check, donors)?
+            .ok_or(BAD)?;
+        let tree = Tree::open(dir)?;
+        let copies = Self::donor_trees(donors, true)?;
+        // The authenticated index covers every padded data block, including
+        // recovered bytes. Discard them without making a file-level SHA claim.
+        let result = self.reference.rescue(
+            &tree,
+            &copies.iter().collect::<Vec<_>>(),
+            reader,
+            |_| Ok(()),
+        )?;
+        tree.stable()?;
+        for copy in copies {
+            copy.stable()?;
+        }
+        Ok(result.reconstructed)
     }
 }
 
@@ -117,7 +149,26 @@ pub fn verify_with_donors(
     expected: &str,
     donors: &[&Path],
 ) -> Result<(Check, bool, Vec<scan::WindowDeficit>)> {
-    verify_group(model, evidence, expected, donors, || Ok(()))
+    let report = verify_group(model, evidence, expected, donors, false, || Ok(()))?;
+    Ok((report.check, report.external, report.shortages))
+}
+
+pub struct RecoveryTest {
+    pub check: Check,
+    pub external: bool,
+    pub shortages: Vec<scan::WindowDeficit>,
+    /// None if coverage was insufficient. A successful trial may need no decoding.
+    pub reconstructed_blocks: Option<u64>,
+}
+
+/// Try indexed data reconstruction without retaining or writing the result.
+pub fn test_recovery(
+    model: &Path,
+    evidence: &Path,
+    expected: &str,
+    donors: &[&Path],
+) -> Result<RecoveryTest> {
+    verify_group(model, evidence, expected, donors, true, || Ok(()))
 }
 
 fn verify_group(
@@ -125,9 +176,10 @@ fn verify_group(
     evidence: &Path,
     expected: &str,
     donors: &[&Path],
+    trial: bool,
     before_recheck: impl FnOnce() -> Result<()>,
-) -> Result<(Check, bool, Vec<scan::WindowDeficit>)> {
-    ensure((1..=32).contains(&donors.len()))?;
+) -> Result<RecoveryTest> {
+    ensure(donors.len() <= 32 && (trial || !donors.is_empty()))?;
     let folder = Directory::absolute(evidence)?;
     let proof = Proof::read(&folder)?;
     ensure(expected == proof.identity_sha256)?;
@@ -152,6 +204,11 @@ fn verify_group(
         })
         .collect::<Result<Vec<_>>>()?;
     let shortages = proof.measure_restore(&folder, &source, &primary, &copies, true)?;
+    let reconstructed_blocks = if trial && shortages.is_empty() {
+        Some(proof.test_blocks(&folder, &source, &primary, &copies)?)
+    } else {
+        None
+    };
     before_recheck()?;
     let held = || std::iter::once(&source).chain(copies.iter().map(|(d, _)| d));
     for (dir, previous) in held().zip(snapshots) {
@@ -162,7 +219,12 @@ fn verify_group(
     }
     proof.recheck_files(&folder)?;
     ensure(Directory::absolute(evidence)?.identity() == folder.identity())?;
-    Ok((primary, external, shortages))
+    Ok(RecoveryTest {
+        check: primary,
+        external,
+        shortages,
+        reconstructed_blocks,
+    })
 }
 
 #[test]
@@ -214,28 +276,30 @@ fn donor_review_rechecks_all_named_inputs() -> std::result::Result<(), Box<dyn s
     let digest = records::digest(field("identity.json")?.as_bytes());
     let intact = || verify_with_donors(&source, &proof, &digest, &[&donor]);
     assert!(intact()?.2.is_empty());
-    for file in [
-        source.join("files/payload"),
-        donor.join("files/payload"),
-        donor.join("repair/model.json.copy"),
-        proof.join("identity.json"),
-    ] {
-        let member = file.strip_prefix(&root)?;
-        let mut replaced = false;
-        let result = verify_group(&source, &proof, &digest, &[&donor], || {
-            let old = root.join("previous");
-            fs::rename(&file, &old)?;
-            fs::copy(&old, &file)?;
-            replaced = true;
-            Ok(())
-        });
-        assert!(
-            replaced,
-            "replacement did not complete for {member:?}: {:?}",
-            result.as_ref().err()
-        );
-        assert!(result.is_err(), "accepted replaced {member:?}");
-        fs::remove_file(root.join("previous"))?;
+    for trial in [false, true] {
+        for file in [
+            source.join("files/payload"),
+            donor.join("files/payload"),
+            donor.join("repair/model.json.copy"),
+            proof.join("identity.json"),
+        ] {
+            let member = file.strip_prefix(&root)?;
+            let mut replaced = false;
+            let result = verify_group(&source, &proof, &digest, &[&donor], trial, || {
+                let old = root.join("previous");
+                fs::rename(&file, &old)?;
+                fs::copy(&old, &file)?;
+                replaced = true;
+                Ok(())
+            });
+            assert!(
+                replaced,
+                "replacement did not complete for {member:?}: {:?}",
+                result.as_ref().err()
+            );
+            assert!(result.is_err(), "accepted replaced {member:?}");
+            fs::remove_file(root.join("previous"))?;
+        }
     }
     assert!(intact()?.2.is_empty());
     fs::remove_dir_all(root)?;

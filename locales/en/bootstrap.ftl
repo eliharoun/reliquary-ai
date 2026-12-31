@@ -315,6 +315,8 @@ kit-windows = Reliquary AI offline recovery (experimental Windows verification)
     Add --identity-sha256 HASH to check the digest you saved separately.
     With both evidence and the saved hash, add --from DONOR for each of up to
     32 other copies. The exit code still describes the original model.
+    With evidence and the saved hash, add --test-recovery to check data
+    blocks in memory using a signed index. Donor folders are optional.
     Windows restore is unavailable. Use a supported Unix host for restoration.
 kit = Reliquary AI offline recovery
     rlq-recover verify MODEL_FOLDER [--evidence EVIDENCE_FOLDER]
@@ -323,6 +325,8 @@ kit = Reliquary AI offline recovery
     To check combined coverage without writing files, use verify with
     --evidence EVIDENCE_FOLDER --identity-sha256 HASH --from DONOR.
     Repeat --from for up to 32 copies. The exit code still describes the original model.
+    With evidence and the saved hash, add --test-recovery to check data
+    blocks in memory using a signed index. Donor folders are optional.
     rlq-recover restore MODEL_FOLDER --evidence EVIDENCE_FOLDER --to NEW_FOLDER
     Use --from OTHER_MODEL_FOLDER for a second copy of the same seal.
     Review the plan before adding --yes. Choose a private destination parent.
@@ -331,6 +335,9 @@ kit = Reliquary AI offline recovery
     against the SHA-256 you kept separately at export. Repeat it when applying a plan.
 independent = Use only evidence you previously saved and kept separately.
 kit-donors = Donor copies checked
+kit-test-reconstructed = Blocks reconstructed in memory
+kit-test-verified = All data blocks matched the signed index. No files were written or restored. Verify the full files after restoring.
+kit-test-shortage = Not enough distinct blocks to test recovery. No files were written. Try adding another copy with --from.
 kit-combined-missing = Missing blocks after combining copies
 kit-coverage-note = Coverage is an estimate. No files were repaired. Keep all copies until restoration is complete.
 programs-checked = The signature and all eight file hashes match. Inventory SHA-256

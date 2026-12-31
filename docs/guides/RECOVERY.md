@@ -295,6 +295,20 @@ Read **Missing blocks after combining copies** separately from the first folderâ
 
 The original folder still returns exit 6 if damaged. With `--json`, look for `donor_coverage` in `error.inspection` when damaged or in `data` when intact. If the combined count is absent, the check did not establish coverage. Keep every copy until you have restored and verified the result on healthy storage.
 
+#### Test recovery without writing files
+
+Add `--test-recovery` to try reconstructing missing blocks in memory. You need the exported evidence, its independently saved digest and at least one authenticated repair index. You can start with just the original folder and add `--from` for each matching copy.
+
+```sh
+rlq-recover verify /drive-a/sealed-model --test-recovery \
+  --evidence /records/model-evidence --identity-sha256 "$RETAINED_DIGEST" \
+  --from /drive-b/sealed-model
+```
+
+A successful test means every data block matched the index. Zero blocks rebuilt using parity can mean another copy supplied the missing data directly. A shortage means you need additional intact blocks. Keep all copies until you have restored and verified the complete files.
+
+A damaged original still returns exit 6. With `--json`, read `recovery_test` in `error.inspection` for a damaged original or in `data` for an intact one. Check `blocks_verified` before using `reconstructed_blocks`. A missing result means verification was inconclusive.
+
 #### Restore to a new folder
 
 If both local copies of `model.json` are missing, the separate export can

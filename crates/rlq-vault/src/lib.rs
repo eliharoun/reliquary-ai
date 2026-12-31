@@ -31,7 +31,10 @@ pub use reader::inventory::{
     StagingReport, engine_folders, inventory_unconfirmed,
 };
 #[cfg(any(unix, windows))]
-pub use reader::{donors::verify_with_donors, inspect_model};
+pub use reader::{
+    donors::{RecoveryTest, test_recovery, verify_with_donors},
+    inspect_model,
+};
 
 pub fn protection(lengths: &[u64]) -> Result<(u64, u64), fsx::Failure> {
     let layout = rlq_repair::Layout::new(lengths)

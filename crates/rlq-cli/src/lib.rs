@@ -4858,6 +4858,8 @@ struct Kit {
     evidence: Option<String>,
     #[arg(long, requires = "evidence")]
     identity_sha256: Option<String>,
+    #[arg(long, requires = "identity_sha256")]
+    test_recovery: bool,
     #[arg(long)]
     to: Option<String>,
     #[arg(long)]
@@ -4877,11 +4879,20 @@ struct Kit {
 }
 #[cfg(any(unix, windows))]
 fn recovery(k: Kit) -> Result<(u8, Value)> {
+    if k.test_recovery && k.verb != "verify" {
+        return Err(Fault::Invalid);
+    }
     if k.verb == "verify" {
         if k.to.is_some() || k.yes || k.dry_run || k.apply_plan.is_some() {
             return Err(Fault::Invalid);
         }
         let report = match (k.evidence.as_deref(), k.from.is_empty()) {
+            (Some(path), _) if k.test_recovery => independent_recovery_test(
+                &k.model,
+                path,
+                k.identity_sha256.as_deref().ok_or(Fault::Invalid)?,
+                &k.from,
+            )?,
             (None, false) => return Err(Fault::Invalid),
             (Some(path), false) => independent_check_with_donors(
                 &k.model,
@@ -4943,6 +4954,8 @@ fn donor_checks_require_independent_evidence_before_filesystem_access() -> Resul
     assert!(verify(&["--identity-sha256", &"0".repeat(64)]).is_err());
     let kit = verify(&["--evidence", "proof", "--identity-sha256", &"0".repeat(64)])?;
     assert_eq!(kit.from, ["first", "second"]);
+    assert!(verify(&["--test-recovery", "--evidence", "proof"]).is_err());
+    assert!(verify(&["--test-recovery", "--identity-sha256", &"0".repeat(64)]).is_err());
     Ok(())
 }
 #[cfg(unix)]

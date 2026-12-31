@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Test recovery against the authenticated block index without writing files · 30 December 2026
+
+D853 The old binary rejected the new option. Independent portable verification, four donor tests, three bootstrap tests and Windows MSVC cross Clippy passed. Tests cover incomplete coverage, recovery of a final partial block, combined donors, changed evidence, unchanged files and the original damage exit. Native Windows execution remains pending. Windows writes stay disabled.
+
 ## 3.8 • Offer a fresh chat check for matching copies of an archive · 30 December 2026
 
 D852 Native offline WebKit passed the archive to chat copy choice, exact second ID and operations, blank runtime fields, context retention, duplicate filters and damage checks without changing the original. The expanded JavaScript suite passed.
