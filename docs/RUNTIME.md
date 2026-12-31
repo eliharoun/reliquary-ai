@@ -713,6 +713,16 @@ The window checks the receipt and inspects the saved copy. The test
 also hashes the archived weights independently. The temporary vault
 is removed when the test exits.
 
+To test the direct path from the bundled card to a first conversation,
+run `python3 -B tests/live_deepseek.py --receipt-chat` on Apple silicon
+with port 11434 free. The trial uses one gallery window throughout.
+It leaves the provider form open while the offline CLI checks the
+vault and the saved copy. A separate hash check pins the exact weights.
+Only then does the trial approve the copy into isolated Ollama, load
+it, ask for the capital of France and unload. The final checks verify
+the separate provider blob, empty memory, absence of chat history and
+the original archive. Each run downloads the model again.
+
 For a native import and chat, run
 `python3 -B tests/live_deepseek.py --save-and-chat`. Keep port 11434
 free. The window reviews the weight digest, size and destination,

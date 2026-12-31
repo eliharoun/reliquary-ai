@@ -83,11 +83,19 @@ def verify_saved(root, vault, env, drive, digest=DIGEST):
 
 
 def receipt_chat(root, vault, env, drive):
+    model = run_receipt(root, vault, env, drive, "qwen35", (DIGEST, WEIGHTS[DIGEST][1]),
+                        lambda: verify_entry(vault, env, DIGEST))
+    assert verify_saved(root, vault, env, drive) == model
+    print("Single-window Qwen download, receipt, import, answer and unload passed")
+
+
+def run_receipt(root, vault, env, drive, trial, pin, inspect):
+    if not __debug__ or trial not in ("qwen35", "deepseek"):
+        raise RuntimeError("Requires a pinned model and enabled assertions")
     from contracts.live_ollama import fingerprint, isolated_server, own
     from contracts.switch_gallery import SwitchingGallery
     from live_qwen import verify_import
 
-    pin = DIGEST, WEIGHTS[DIGEST][1]
     with isolated_server(root / "provider") as (models, server):
         gallery = SwitchingGallery(root, vault, models, server, own)
 
@@ -98,12 +106,12 @@ def receipt_chat(root, vault, env, drive):
             assert not list(models.glob("manifests/**/latest"))
 
         require_empty()
-        with subprocess.Popen([root / "preview", root, "--qwen35-journey", models, drive],
+        with subprocess.Popen([root / "preview", root, f"--{trial}-journey", models, drive],
                               env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as window:
             try:
                 if not select.select([window.stdout], [], [], 1500)[0] or window.stdout.read(128) != b"CHECK_RECEIPT\n":
                     raise RuntimeError("Expected a verified receipt before provider review")
-                model, source = verify_entry(vault, env, DIGEST)
+                model, source = inspect()
                 assert UUID(model).version == 7 and str(UUID(model)) == model
                 before = source.stat()
                 require_empty()
@@ -112,7 +120,7 @@ def receipt_chat(root, vault, env, drive):
                 if window.wait(timeout=540):
                     # Only expose known operation names and UI states, never WebKit exceptions.
                     trace = window.stdout.read(2048).decode("ascii", errors="ignore")
-                    allowed = {"list", "helpers", "helperdownload", "approve", "providercheck",
+                    allowed = {"list", "helpers", "helperdownload", "repository", "hub", "approve", "providercheck",
                                "ollamafolder", "ollamaimport", "ollamamemory", "askpreview",
                                "ollamaask", "ollamachat", "ollamaturn", "ollamaend", "cancel"}
                     steps = [item for item in trace.split('"') if item in allowed]
@@ -127,11 +135,10 @@ def receipt_chat(root, vault, env, drive):
                 if window.poll() is None:
                     window.kill()
                     window.wait()
-        verify_import(root, models, source, gallery, "qwen35", pin)
+        verify_import(root, models, source, gallery, trial, pin)
     assert source.stat() == before and fingerprint(source) == pin
     assert not list((root / "state").glob("session-*"))
-    assert verify_saved(root, vault, env, drive) == model
-    print("Single-window Qwen download, receipt, import, answer and unload passed")
+    return model
 
 
 def main():

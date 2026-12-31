@@ -10,8 +10,10 @@ let trialImports: [String: (digest: String, bytes: Int)] = [
   "--ollama-qwen35-import": ("aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", 1280835840),
 ]
 func smoke(_ host: Host) {
-  let journey = CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--qwen35-journey"
-  let receiptSteps = ["list", "helpers", "helperdownload", "approve", "list"]
+  let deepSeek = CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--deepseek-journey"
+  let journey = deepSeek || (CommandLine.arguments.count == 5 && CommandLine.arguments[2] == "--qwen35-journey")
+  let receiptSteps = deepSeek ? ["list", "repository", "hub", "approve", "list"]
+    : ["list", "helpers", "helperdownload", "approve", "list"]
   guard host.window.title == "Reliquary AI",
     let menu = NSApp.mainMenu?.items.first?.submenu,
     menu.items.first?.title == "About Reliquary AI",
@@ -148,8 +150,31 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 9, ["--starter-review", "--starter-save"].contains(CommandLine.arguments[2]) {
-    let saving = CommandLine.arguments[2] == "--starter-save"
+  func continueReceipt(_ downloading: Process) {
+    guard !downloading.isRunning, downloading.terminationStatus == 0, downloading !== host.process,
+          picks == 0, observedOperations == receiptSteps else { print(observedOperations); exit(10) }
+    // Leave the form open until the parent independently verifies the saved entry.
+    FileHandle.standardOutput.write(Data("CHECK_RECEIPT\n".utf8))
+    guard let id = readLine(), UUID(uuidString: id)?.uuidString.lowercased() == id else { exit(10) }
+    exerciseOllama(id)
+  }
+  if deepSeek || (CommandLine.arguments.count == 9 && ["--starter-review", "--starter-save"].contains(CommandLine.arguments[2])) {
+    let downloading = host.process
+    let saving = deepSeek || CommandLine.arguments[2] == "--starter-save"
+    let args: [String: Any]
+    if deepSeek {
+      guard let pin = trialImports["--ollama-deepseek-import"] else { exit(10) }
+      args = ["repo": "unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF",
+              "revision": "3cb4d15544a2a5e07439592b9a0965b6445fbd34",
+              "file": "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf", "digest": pin.digest,
+              "size": pin.bytes, "total": 1117346735, "saving": true, "journey": true,
+              "expectedDrive": CommandLine.arguments[4]]
+    } else {
+      args = ["repo": CommandLine.arguments[3], "revision": CommandLine.arguments[4],
+              "file": CommandLine.arguments[5], "digest": CommandLine.arguments[6],
+              "size": CommandLine.arguments[7], "total": CommandLine.arguments[8],
+              "saving": saving, "journey": false, "expectedDrive": ""]
+    }
     check("""
       await wait(()=>one('[data-page=sources]'))
       click('[data-page=sources]')
@@ -197,6 +222,18 @@ func smoke(_ host: Host) {
         const receipt=JSON.parse(one('dialog details pre').textContent)
         if(receipt.vault_id!==plan.vault_id||!receipt.model_id||receipt.operation_id!==plan.plan_id)
           throw Error('incorrect download receipt')
+        if(journey){
+          if(receipt.vault_id!==expectedDrive||!one('.savedProvider')?.getClientRects().length||
+             one('.savedProvider').disabled)throw Error('missing receipt provider option')
+          click('.savedProvider')
+          await wait(()=>one('.providerSubmit')||one('dialog .error'),3600)
+          if(!one('.providerSubmit')||one('.providerEngine').value!=='ollama'||
+             one('.providerMode').value!=='copy'||one('.providerTokens').value!==''||
+             one('.tile')?.dataset.id!==receipt.model_id||!one('dialog').textContent.includes(receipt.model_id)||
+             !one('dialog').textContent.includes(expectedDrive)||one('.providerConfirmation,.providerCandidate,.providerLoaded'))
+            throw Error('wrong saved starter or inherited consent')
+          return true
+        }
         click('.openSaved')
         await wait(()=>one('.inspectSaved'))
         click('.inspectSaved')
@@ -211,9 +248,11 @@ func smoke(_ host: Host) {
         click('dialog .actions button')
         await wait(()=>!one('dialog[open]'))
       }
-      """, arguments: ["repo": CommandLine.arguments[3], "revision": CommandLine.arguments[4],
-                        "file": CommandLine.arguments[5], "digest": CommandLine.arguments[6],
-                        "size": CommandLine.arguments[7], "total": CommandLine.arguments[8], "saving": saving]) {
+      """, arguments: args) {
+        if deepSeek {
+          continueReceipt(downloading)
+          return
+        }
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         let expected = ["list","repository","hub"] + (saving ? ["approve","list","inspect"] : ["cancel"])
@@ -1291,12 +1330,7 @@ func smoke(_ host: Host) {
       """, arguments: ["expectedDrive": drive.uuidString.lowercased(), "gemma": gemma, "journey": journey]
     ) {
       if journey {
-        guard !downloading.isRunning, downloading.terminationStatus == 0, downloading !== host.process,
-              picks == 0, observedOperations == receiptSteps else { print(observedOperations); exit(10) }
-        // Leave the form open until the parent independently verifies the saved entry.
-        FileHandle.standardOutput.write(Data("CHECK_RECEIPT\n".utf8))
-        guard let id = readLine(), UUID(uuidString: id)?.uuidString.lowercased() == id else { exit(10) }
-        exerciseOllama(id)
+        continueReceipt(downloading)
         return
       }
       guard observedOperations.filter({ $0 == "approve" }).count == 1,
@@ -1909,10 +1943,11 @@ func smoke(_ host: Host) {
     return
   }
   func exerciseOllama(_ modelID: String) {
-    let pin = trialImports[journey ? "--ollama-qwen35-import" : CommandLine.arguments[2]]
+    let mode = deepSeek ? "--ollama-deepseek-import" : "--ollama-qwen35-import"
+    let pin = trialImports[journey ? mode : CommandLine.arguments[2]]
     let importing = pin != nil
     let inventoryTrial = CommandLine.arguments[2] == "--ollama-inventory"
-    let askQwen35 = journey || CommandLine.arguments[2] == "--ollama-qwen35-import"
+    let askQwen35 = (journey && !deepSeek) || CommandLine.arguments[2] == "--ollama-qwen35-import"
     let publicModel = importing || ["--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2])
     let estimateID = CommandLine.arguments[2] == "--ollama-memory" || inventoryTrial
       ? ProcessInfo.processInfo.environment["RLQ_TEST_ESTIMATE_ID"] ?? "" : ""
@@ -5822,7 +5857,7 @@ host.pick = {
     let home = ProcessInfo.processInfo.environment["RELIQUARY_HOME"] {
     return URL(fileURLWithPath: home).deletingLastPathComponent().appendingPathComponent("kit").path
   }
-  if CommandLine.arguments.count == 5, trialImports[CommandLine.arguments[2]] != nil || CommandLine.arguments[2] == "--qwen35-journey" {
+  if CommandLine.arguments.count == 5, trialImports[CommandLine.arguments[2]] != nil || ["--qwen35-journey", "--deepseek-journey"].contains(CommandLine.arguments[2]) {
     guard picks == 1 else { return nil }
     return CommandLine.arguments[3]
   }

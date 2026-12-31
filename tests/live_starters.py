@@ -35,10 +35,11 @@ def starter(root, spec, size, approve):
 
 
 def prepare(root):
-    subprocess.run(["target/debug/rlq", "--json", "--vault", root / "vault", "vault", "create", "--yes"],
+    created = subprocess.run(["target/debug/rlq", "--json", "--vault", root / "vault", "vault", "create", "--yes"],
                    env=dict(HOME=str(root), RELIQUARY_HOME=str(root / "state"), RELIQUARY_OFFLINE="1"),
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True, timeout=60)
+                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=True, timeout=60)
     compile_host(root, {})
+    return json.loads(created.stdout)["data"]["vault_id"]
 
 
 def exercise(root, save):

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.3 • Verify DeepSeek from bundled discovery to native chat in one window · 31 December 2026
+
+D893 A fresh Unsloth DeepSeek R1 Distill Qwen 1.5B download of 1117346735 bytes passed receipt, offline inspection, isolated Ollama import, chat, empty memory and repeated archive checks on Apple silicon. Repeated Qwen3.5 2B with the rebuilt worker and final gallery passed the full receipt, Ask, chat and unload trial. Native chat regressions passed with test fixtures. Combined checks under D890. No bundled runtime, general helper or acceptance gate qualified.
+
 ## 4.4 • Cancel Ollama Ask when the desktop owner disconnects · 31 December 2026
 
 D892 All three focused owner-loss tests passed. With a stalled loopback inspection proposal the real worker closed the socket, returned only CANCELLED and exited without a retry, new inquiry or file changes. The gallery memory suite also passed load, unload, chat handoff, scoped Ask, trust and replay checks. Combined checks under D890.
