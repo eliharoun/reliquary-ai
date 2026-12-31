@@ -64,6 +64,8 @@ help = Reliquary AI · Local model archives
     ask REQUEST --with ollama|lmstudio --local-model NAME --disclose-to ADDRESS
                                Add --allow-models for model IDs and sizes or
                                --allow-drives for free space on this drive.
+                               Use --cached-save-only PLAN_ID to share one
+                               cached save estimate instead.
                                Use --dry-run to review before sending.
     serve MODEL --for CLIENT --dry-run   Review local routing.
     serve MODEL_ID --for CLIENT --offline --vault PATH --context N
@@ -1039,6 +1041,8 @@ ask-question-only = Send only my question and the response instructions
 ask-allow = Allow vault inspection and previews (--allow-inventory)
 ask-models-only = Share only confirmed model IDs and sizes (--allow-models)
 ask-drives-only = Share only free space on this drive (--allow-drives)
+ask-cached-save-only = Share only the selected repository, revision and cached save
+    details, including size estimates (plan_save). No download or save.
 ask-prompt = Enter your question. Leave it blank to cancel.
 ask-confirm = Type the displayed address including the port to send, or Enter to cancel.
 ask-selected = Selected model

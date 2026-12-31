@@ -204,6 +204,9 @@ enum Cmd {
         #[arg(long, group = "ask_listing", requires_all = ["local_model", "disclose_to"],
             conflicts_with_all = ["allow_inventory", "allow_log", "add_from", "copy_to", "allow_job", "cached_save"])]
         allow_drives: bool,
+        #[arg(long, value_name = "PLAN_ID", group = "ask_listing", requires_all = ["local_model", "disclose_to"],
+            conflicts_with_all = ["allow_inventory", "allow_log", "add_from", "copy_to", "allow_job", "cached_save"])]
+        cached_save_only: Option<String>,
         #[arg(long, requires = "allow_inventory")]
         allow_log: bool,
         #[arg(long, requires = "allow_inventory")]
@@ -2199,6 +2202,7 @@ fn text(data: &Value) -> String {
             lines.push(t(match permitted.map(Vec::as_slice) {
                 Some([action]) if action == "list_models" => "ask-models-only",
                 Some([action]) if action == "list_drives" => "ask-drives-only",
+                Some([action]) if action == "plan_save" => "ask-cached-save-only",
                 _ => "ask-inventory",
             }))
         }
@@ -3397,9 +3401,26 @@ fn sizing_needs_all_inputs_and_is_separate_from_static_checks() {
 fn ask_listing_requires_one_local_grant() {
     let ask = ["rlq", "ask", "test", "--with", "ollama"];
     let target = ["--local-model", "demo", "--disclose-to", "127.0.0.1:11434"];
-    for flag in ["--allow-models", "--allow-drives"] {
-        assert!(Options::try_parse_from(ask.into_iter().chain([flag])).is_err());
-        let command = ask.into_iter().chain(target).chain([flag]);
+    for grant in [
+        &["--allow-models"][..],
+        &["--allow-drives"],
+        &["--cached-save-only", "plan"],
+    ] {
+        for incomplete in [
+            &[][..],
+            &["--local-model", "demo"],
+            &["--disclose-to", "127.0.0.1:11434"],
+        ] {
+            assert!(
+                Options::try_parse_from(
+                    ask.into_iter()
+                        .chain(incomplete.iter().copied())
+                        .chain(grant.iter().copied())
+                )
+                .is_err()
+            );
+        }
+        let command = ask.into_iter().chain(target).chain(grant.iter().copied());
         assert!(Options::try_parse_from(command.clone()).is_ok());
         for extra in [
             &["--allow-inventory"][..],
@@ -3410,10 +3431,25 @@ fn ask_listing_requires_one_local_grant() {
             &["--copy-to", "drive"],
             &["--allow-job", "job"],
             &["--cached-save", "plan"],
+            &["--cached-save-only", "other"],
         ] {
             assert!(Options::try_parse_from(command.clone().chain(extra.iter().copied())).is_err());
         }
     }
+}
+
+#[test]
+fn ask_cached_save_disclosure_is_scoped_to_one_preview() {
+    let preview = success(
+        "ask",
+        json!({"provider":"lmstudio", "model":"demo", "recipient":"127.0.0.1:1234",
+            "inventory":true, "permitted":["plan_save"], "disclosed":false, "execution":false}),
+        &[],
+    );
+    let shown = output(&preview, false, false);
+    assert!(shown.contains(&t("ask-cached-save-only")));
+    assert!(shown.contains("plan_save"));
+    assert!(!shown.contains(&t("ask-inventory")));
 }
 
 #[test]

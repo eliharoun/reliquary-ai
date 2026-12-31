@@ -120,7 +120,7 @@ pub struct Look {
     // recycled for a replacement during this session.
     profile: Option<Directory>,
     inventory: bool,
-    listing_only: Option<&'static str>,
+    single_tool: Option<&'static str>,
     log: bool,
     source: Option<(String, Directory, String)>,
     destination: Option<(String, String)>,
@@ -147,7 +147,7 @@ impl Look {
             selected_job: None,
             cached_save: None,
             inventory,
-            listing_only: None,
+            single_tool: None,
             log: false,
             source: None,
             destination: None,
@@ -324,12 +324,24 @@ impl Look {
             _ => return Err(Fault::Restricted),
         };
         let mut look = Self::new(home, vault, true)?;
-        look.listing_only = Some(name);
+        look.single_tool = Some(name);
         look.bind_helper()
     }
 
+    // Bind the historical preview from a fresh offline scope. No live save
+    // or delegation capability is needed to read the selected estimate.
+    #[cfg(feature = "https")]
+    pub(super) fn cached_only(home: PathBuf, vault: PathBuf, plan_id: &str) -> Result<Self> {
+        let mut look = Self::new(home, vault, true)?
+            .bind_helper()?
+            .select_save(Some(plan_id))?;
+        look.single_tool = Some("plan_save");
+        look.verify_scope()?;
+        Ok(look)
+    }
+
     pub(crate) fn helper_call(&self, name: &str, args: Value) -> Result<Value> {
-        if self.listing_only.is_some() || name != "plan_check" {
+        if self.single_tool.is_some() || name != "plan_check" {
             return self.call(name, args);
         }
         // A plain request to check a model must not propose a repair.
@@ -497,10 +509,6 @@ impl Look {
                 schema: json!(schemars::schema_for!(ShrinkSelection)),
             },
         ]);
-        if let Some(allowed) = self.listing_only {
-            tools.retain(|spec| spec.name == allowed);
-            return tools;
-        }
         if let Some((_, preview)) = &self.cached_save {
             tools.push(ToolSpec {
                 name: "plan_save",
@@ -511,7 +519,12 @@ impl Look {
                     "variant":{"type":"string","const":"original"}}
                 }),
             });
-        } else if self.save.is_some() {
+        }
+        if let Some(allowed) = self.single_tool {
+            tools.retain(|spec| spec.name == allowed);
+            return tools;
+        }
+        if self.cached_save.is_none() && self.save.is_some() {
             tools.push(ToolSpec {
                 name: "plan_save",
                 description: "agent-save",
@@ -727,7 +740,7 @@ impl Look {
         if let Some(profile) = &self.profile {
             profile.verify().map_err(|_| Fault::Changed)?;
         }
-        if self.listing_only.is_some_and(|allowed| name != allowed)
+        if self.single_tool.is_some_and(|allowed| name != allowed)
             || (!self.inventory && name != "search_models")
             || args.to_string().len() > 4096
             || !args.is_object()
@@ -748,6 +761,7 @@ impl Look {
                 }
                 preview.clone()
             }
+            "plan_save" if self.single_tool.is_some() => return Err(Fault::Restricted),
             "plan_save" => {
                 self.preview_save(serde_json::from_value(args).map_err(|_| Fault::Invalid)?)?
             }

@@ -510,13 +510,40 @@ Replace the example identifiers. Removing `--dry-run` sends the request to the s
 
 If Ollama reports the loaded model’s context length, `ask` keeps that setting. For example, a model loaded with a 512-token context keeps 512 tokens even if Ollama normally starts models with 4,096. If the reported context changes during a request, Reliquary stops. Check the loaded model and context before retrying.
 
-Choose at most one of the three permission flags. The two listing options cannot be combined with additional grants. Only add `--allow-inventory` to share read-only details of the selected vault, including identifiers, sizes, fit estimates and change previews. Previews can read an entire model. Replies are untrusted text. No model reply can approve a change. Installed provider qualification remains pending.
+Choose one scope at most. Use `--allow-models`, `--allow-drives` or `--cached-save-only PLAN_ID` on its own. Each limits the provider to one kind of inspection. Only add `--allow-inventory` to share read-only details of the selected vault, including identifiers, sizes, fit estimates and change previews. Previews can read an entire model. Replies are untrusted text. No model reply can approve a change. Installed provider qualification remains pending.
 
 With inventory access, add `--allow-log` for recent action names, `--add-from /absolute/folder` for a folder preview, or `--copy-to /absolute/backup` for a registered backup vault. Review the permitted inspections with `--dry-run`. Folder and backup paths stay in the host. Counts, sizes, warnings and identifiers can reach the provider. The host lists completed inspections separately from generated text and stops after six steps. If no final reply arrives, the summary counts inspections, rejected replies, previews requiring approval and blocked previews. Counts include repeated inspections. The suggested commands come from a fixed list of read-only CLI operations. Review any proposed changes separately.
 
 To share progress for one job, add `--allow-inventory --allow-job PLAN_ID`. The host checks the signed request and claim against the selected vault. The provider can request the current state, phase and byte counts. It cannot select another job, receive the job or approval ID from this inspection, or cancel the job.
 
-To estimate a previously requested public archive without contacting its source, add `--allow-inventory --cached-save PLAN_ID`. Select a signed, pinned archive request from the same vault. This shares the repository name, revision, age and cost information with the selected provider. It grants no download permission. Refresh the metadata and review a new plan before saving. Cached estimates cannot establish current availability, disk space or access.
+### Estimate one pending archive without sharing inventory
+
+Use this when an agent has already requested approval to save a public
+archive. Connect the original vault and use the same private profile.
+Run `rlq approvals` to find the plan ID for a pending save. The request
+must be signed and pinned to a specific revision.
+
+Replace `PLAN_ID` and `demo:latest` below. Preview the permission first.
+
+```sh
+rlq ask "How large was the download estimate for the original archive?" \
+  --with ollama --local-model demo:latest --disclose-to 127.0.0.1:11434 \
+  --cached-save-only PLAN_ID --dry-run --json
+```
+
+Check that `data.permitted` contains only `plan_save`. For LM Studio,
+use `--with lmstudio`, the loaded model ID and `--disclose-to 127.0.0.1:1234`.
+Remove `--dry-run` when ready to send the question.
+
+The provider receives the repository name and can inspect the cached
+revision, request time, file counts and byte estimates. Keep the plan ID
+out of your question. Reliquary AI keeps it and the file paths local.
+The inspection cannot list other models, read drive space, contact the
+source, approve the request or download files.
+
+These are historical estimates. Check current disk space and refresh the
+metadata before saving. If you also want vault inventory access, use
+`--allow-inventory --cached-save PLAN_ID` instead of the single permission.
 
 ## Local MCP inspection and offline jobs
 

@@ -294,6 +294,22 @@ impl Context {
             consent,
         )
     }
+    pub fn local_ask_cached(
+        &self,
+        provider: &str,
+        model: &str,
+        recipient: &str,
+        plan_id: &str,
+        prompt: &str,
+        consent: AskConsent<'_>,
+    ) -> Result<Value> {
+        self.ask_with_scope(
+            (provider, model, recipient),
+            || Look::cached_only(self.home.clone(), self.vault.clone(), plan_id),
+            prompt,
+            consent,
+        )
+    }
     fn ask_with_scope(
         &self,
         (provider, model, recipient): (&str, &str, &str),

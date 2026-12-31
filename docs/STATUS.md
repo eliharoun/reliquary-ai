@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Limit local Ask to a single signed cached archive estimate · 30 December 2026
+
+D817 The previous fixture CLI refused the new option. Both local provider fixtures passed offline preview, revoked cache, damaged request, wrong vault, conflicting grants, repo and listing refusal, no source traffic and unchanged state. General Ask, signed scope, human disclosure and parser tests passed. Workspace 777 passed and 74 ignored. Locked builds, native, Unix offline and Windows cross Clippy, policy, language, schema, format, deny and diff passed. These fixtures do not qualify an installed provider.
+
 ## 4.6 • Audit incompatible helper replies and exercise signed histories in CI · 30 December 2026
 
 D816 35 audit tests, signed synthetic CPU campaign with 1800 exchanges, signed and frozen evidence, gallery and CLI parity, policy, schema, language, Clippy, format, deny, workflow parsing and shell syntax passed locally. Hosted Linux run pending. Experimental guidance retained 70 exact actions in isolated Qwen but lost all 15 clarifications. Discarded that change after the trial, leaving the previously tested D815 runtime intact. Workspace 775 passed and 74 ignored during the experiment. No qualification or gate pass.

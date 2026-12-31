@@ -1496,3 +1496,123 @@ fn late_cancellation_cannot_erase_unmeasured_bytes() -> Result<()> {
     std::fs::remove_dir_all(root.join(name)).map_err(|_| Fault::Storage)?;
     Ok(())
 }
+
+#[cfg(all(test, feature = "https"))]
+#[test]
+fn cached_only_restricts_schema_dispatch_and_lifetime() -> Result<()> {
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|_| Fault::Storage)?;
+    let name = format!("rlq-cached-{}", Uuid::now_v7());
+    Directory::absolute(&tmp)?.mkdir(&name)?;
+    let path = tmp.join(name);
+    let home = path.join("home");
+    let vault = path.join("vault");
+    let cx = Context::new(home.clone(), vault.clone(), true)?;
+    let mut plan = cx.plan(Input::Create {
+        name: "demo".into(),
+    })?;
+    cx.apply(&plan.input, &plan, Approval::script(&plan), |_| {})?;
+    let id = Uuid::now_v7();
+    let select = || Look::cached_only(home.clone(), vault.clone(), &id.to_string());
+    assert!(select().is_err());
+    // A synthetic signed historical estimate, never presented for approval.
+    let revision = "a".repeat(40);
+    plan.plan_id = id.to_string();
+    plan.caller = format!("mcp.save.{}", Uuid::now_v7());
+    plan.input = Input::Hub {
+        repo: "maker/demo".into(),
+        revision: revision.clone(),
+        name: "demo".into(),
+        variant: Some("archive".into()),
+        expected: vec![],
+        use_hf_token: false,
+        cached_token: false,
+        include: vec![],
+        exclude: vec![],
+        limit: None,
+        between: None,
+    };
+    plan.network = true;
+    plan.offline = false;
+    plan.effect = Effect::Costly;
+    plan.trust_change = false;
+    plan.copy_bytes = 42;
+    plan.download_bytes = 42;
+    plan.remote = Some(crate::RemotePlan {
+        source_url: format!("https://huggingface.co/maker/demo/tree/{revision}"),
+        revision,
+        uploader: "maker".into(),
+        creator: None,
+        variant: "archive".into(),
+        licence: None,
+        licence_review: crate::licences::review(None)?,
+        bytes: 42,
+        selected: vec![],
+        excluded: vec![],
+        missing: vec![],
+        reuse: None,
+        protected_bytes: 0,
+        recovery_bytes: 0,
+        index_bytes: 0,
+        retry_allowance_bytes: 42,
+    });
+    plan.plan_hash = plan.digest()?;
+    let ticket = Ticket {
+        plan,
+        vault: vault.clone(),
+        scope: cx.scope()?,
+    };
+    let local = Directory::absolute(&home)?;
+    local.agent_put(
+        id,
+        AgentRecord::Request,
+        &serde_json::to_vec(&ticket).map_err(|_| Fault::Invalid)?,
+    )?;
+    let look = select()?;
+    let specs = look.helper_specs();
+    let [spec] = specs.as_slice() else {
+        return Err(Fault::Invalid);
+    };
+    assert_eq!(spec.name, "plan_save");
+    assert!(!look.external(spec));
+    assert_eq!(
+        spec.schema.pointer("/properties/repo/const"),
+        Some(&json!("maker/demo"))
+    );
+    for action in [
+        "list_models",
+        "list_drives",
+        "plan_check",
+        "search_models",
+        "get_log",
+        "get_job",
+        "request_approval",
+        "apply_plan",
+    ] {
+        assert_eq!(look.helper_call(action, json!({})), Err(Fault::Restricted));
+        assert_eq!(look.call(action, json!({})), Err(Fault::Restricted));
+    }
+    for args in [
+        json!({"repo":"other/demo"}),
+        json!({"repo":"maker/demo","variant":"gguf"}),
+        json!({"repo":"maker/demo","revision":"main"}),
+    ] {
+        assert_eq!(look.helper_call("plan_save", args), Err(Fault::Restricted));
+    }
+    let args = json!({"repo":"maker/demo"});
+    let preview = look.helper_call("plan_save", args.clone())?;
+    assert_eq!(preview.get("download_bytes"), Some(&json!(42)));
+    assert_eq!(preview.get("network"), Some(&json!(false)));
+    assert!(!preview.to_string().contains(&id.to_string()));
+    let verify = look.dialogue_guard()?;
+    std::fs::rename(
+        home.join(format!("agent-{id}.request")),
+        path.join("withheld"),
+    )
+    .map_err(|_| Fault::Storage)?;
+    assert!(verify().is_err());
+    assert!(look.helper_call("plan_save", args).is_err());
+    std::fs::remove_dir_all(path).map_err(|_| Fault::Storage)?;
+    Ok(())
+}

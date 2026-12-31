@@ -369,6 +369,7 @@ fn ask_menu(o: &mut Options) -> Result<Cmd> {
         allow_inventory: permission == 1,
         allow_models: permission == 2,
         allow_drives: permission == 3,
+        cached_save_only: None,
         allow_log: false,
         add_from: None,
         copy_to: None,
@@ -1609,6 +1610,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             allow_inventory,
             allow_models,
             allow_drives,
+            cached_save_only,
             allow_log,
             add_from,
             copy_to,
@@ -1619,7 +1621,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
             if stored.is_some() || o.yes {
                 return Err(Fault::Invalid);
             }
-            if (allow_models || allow_drives)
+            if (allow_models || allow_drives || cached_save_only.is_some())
                 && !matches!(provider.as_deref(), Some("ollama" | "lmstudio"))
             {
                 return Err(Fault::Invalid);
@@ -1641,7 +1643,9 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                     } else {
                         AskConsent::ExplicitTarget
                     };
-                    let result = if allow_models || allow_drives {
+                    let result = if let Some(plan_id) = cached_save_only {
+                        cx.local_ask_cached(provider, &model, &target, &plan_id, &prompt, consent)?
+                    } else if allow_models || allow_drives {
                         cx.local_ask_listing(
                             provider,
                             &model,
