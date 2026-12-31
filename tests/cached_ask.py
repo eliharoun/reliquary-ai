@@ -51,11 +51,26 @@ def trial(root,origin):
             ctx=json.loads(body["messages"][1]["content"])
             if provider=="ollama":
                 assert body["think"] is False
-                check_format(body["format"],ctx["permitted"],ctx["request"])
-                if only and not ctx["observations"]:
-                    guide=body["messages"][0]["content"]
-                    assert 'plan_save' in guide and '"variant":"original"' in guide
-                    assert REPO not in guide and "list_models" not in guide
+                assert "response_format" not in body
+                schema=body["format"]
+            else:
+                assert "format" not in body and "think" not in body
+                assert body["response_format"]["json_schema"]["strict"] is True
+                schema=body["response_format"]["json_schema"]["schema"]
+                assert body["response_format"]==dict(type="json_schema",
+                    json_schema=dict(name="reply",strict=True,schema=schema))
+            check_format(schema,ctx["permitted"],ctx["request"])
+            # The grammar must retain both constants on every retry without
+            # reflecting the rejected tool's arguments back to the provider.
+            save,=[branch["properties"] for branch in schema["anyOf"]
+                   if branch["properties"].get("action",{}).get("const")=="plan_save"]
+            assert save["input"]["properties"]=={
+                "repo":{"type":"string","const":REPO}, "variant":{"type":"string","const":"original"}}
+            assert b"other/input" not in raw
+            if only and not ctx["observations"]:
+                guide=body["messages"][0]["content"]
+                assert 'plan_save' in guide and '"variant":"original"' in guide
+                assert REPO not in guide and "list_models" not in guide
             if only:
                 assert [t["action"] for t in ctx["permitted"]]==["plan_save"]
                 assert all(obs == {"error":"INVALID_RESPONSE"} or obs.get("action")=="plan_save"
@@ -150,6 +165,7 @@ def trial(root,origin):
                     for mode in (("other","list_models","list_drives") if only else ("other",)):
                         run(code=10)
                         assert len(requests)==2 and requests[1]["observations"]==[{"error":"INVALID_RESPONSE"}]
+                        assert requests[0]["permitted"]==requests[1]["permitted"]
                         assert calls==[inventory,chat,inventory]*2
                     assert before==snapshot()
                     mode="revoked"

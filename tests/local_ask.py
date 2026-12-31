@@ -90,34 +90,38 @@ def trial(root,provider,port,inventory,chat):
             doc=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert doc["model"]==model and doc["stream"] is False
             assert (doc.get("options") or doc)["temperature"]==0
+            ctx=json.loads(doc["messages"][1]["content"])
             if provider == "ollama":
                 options = {"temperature": 0}
                 if mode.startswith("context-"):
                     options["num_ctx"] = 512
                 assert doc["options"] == options and doc["think"] is False
+                assert "response_format" not in doc
+                grammar = doc["format"]
             else:
-                assert "think" not in doc
-            assert doc.get("format") or doc["response_format"]["type"]=="json_schema"
-            ctx=json.loads(doc["messages"][1]["content"])
-            if provider == "ollama":
-                check_format(doc["format"], ctx["permitted"], ctx["request"])
-                choices = doc["format"]["anyOf"]
-                keys = [tuple(option["required"]) for option in choices]
-                assert ("answer",) in keys and ("question",) in keys
-                assert any("action" in key for key in keys) == bool(ctx["permitted"])
-                if ctx["permitted"]:
-                    actions = [c["properties"]["action"]["const"] for c in choices if "action" in c["properties"]]
-                    assert actions == [tool["action"] for tool in ctx["permitted"]]
-                    instruction = doc["messages"][0]["content"]
-                    observed = any("result" in row for row in ctx["observations"])
-                    assert ("Do not repeat completed checks" in instruction) == observed
-                    example = '{"action":"list_models","input":{}}'
-                    if mode == "budget":
-                        assert "plan_set" in actions and "first call plan_set" in instruction
-                        assert example not in instruction
-                    else:
-                        assert (example in instruction) == ("list_models" in actions and not observed)
-                assert all(option.get("additionalProperties") is False for option in choices)
+                assert "format" not in doc and "think" not in doc
+                assert doc["response_format"]["json_schema"]["strict"] is True
+                grammar = doc["response_format"]["json_schema"]["schema"]
+                assert doc["response_format"] == {
+                    "type":"json_schema", "json_schema":{"name":"reply","strict":True,"schema":grammar}}
+            check_format(grammar, ctx["permitted"], ctx["request"])
+            choices = grammar["anyOf"]
+            keys = [tuple(option["required"]) for option in choices]
+            assert ("answer",) in keys and ("question",) in keys
+            assert any("action" in key for key in keys) == bool(ctx["permitted"])
+            if ctx["permitted"]:
+                actions = [c["properties"]["action"]["const"] for c in choices if "action" in c["properties"]]
+                assert actions == [tool["action"] for tool in ctx["permitted"]]
+                instruction = doc["messages"][0]["content"]
+                observed = any("result" in row for row in ctx["observations"])
+                assert ("Do not repeat completed checks" in instruction) == observed
+                example = '{"action":"list_models","input":{}}'
+                if mode == "budget":
+                    assert "plan_set" in actions and "first call plan_set" in instruction
+                    assert example not in instruction
+                else:
+                    assert (example in instruction) == ("list_models" in actions and not observed)
+            assert all(option.get("additionalProperties") is False for option in choices)
             assert ctx["request"] == question() and str(root) not in str(doc)
             offers = {tool["action"] for tool in ctx["permitted"]}
             if mode != "check" and not any(row.get("action") == "list_models" for row in ctx["observations"]):
@@ -136,7 +140,6 @@ def trial(root,provider,port,inventory,chat):
                 if ctx["observations"]:
                     assert ctx["observations"] == [{"error": "INVALID_RESPONSE"}]
                     assert ctx["permitted"] == [] and "64GB" not in json.dumps(doc)
-                    grammar = doc["format"] if provider == "ollama" else doc["response_format"]["json_schema"]["schema"]
                     assert sorted(c["required"] for c in grammar["anyOf"]) == [["answer"], ["question"]]
                     reply = {"question": "How much space is available?"}
                 else:
@@ -147,7 +150,6 @@ def trial(root,provider,port,inventory,chat):
                 if ctx["observations"]:
                     assert ctx["observations"] == [{"error": "INVALID_RESPONSE"}]
                     assert ctx["permitted"] == []
-                    grammar = doc["format"] if provider == "ollama" else doc["response_format"]["json_schema"]["schema"]
                     assert sorted(c["required"] for c in grammar["anyOf"]) == [["answer"], ["question"]]
                     reply = {"question": "Which model?"}
                 else:
@@ -203,7 +205,6 @@ def trial(root,provider,port,inventory,chat):
                     reply = {"action":"plan_check","input":{"model_id":target}}
                 elif mode == "wrong-id":
                     assert seen[1:] == [{"error":"INVALID_RESPONSE"}] and not offers
-                    grammar = doc["format"] if provider == "ollama" else doc["response_format"]["json_schema"]["schema"]
                     assert sorted(c["required"] for c in grammar["anyOf"]) == [["answer"], ["question"]]
                     reply = {"question":"Which model?"}
             if mode=="check" and not ctx["observations"]:

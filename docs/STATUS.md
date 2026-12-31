@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Constrain LM Studio replies to each approved inspection turn · 30 December 2026
+
+D827 The prior fixture failed the new cached archive schema test. Rebuilt cached, gallery, explicit and terminal provider suites passed including withheld tools, retries and pinned repository inputs. Fourteen focused Rust tests passed. The combined host workspace passed 794 with 74 ignored at four test threads including the corrected portable renderer and unchanged orphan prevention timeout. Format, policy, language, schema, native and Windows cross-Clippy, deny and diff passed. Real LM Studio, native Windows and acceptance gates remain pending.
+
 ## 2.1 • Verify signed runtime inventories and payloads offline on Windows · 30 December 2026
 
 D826 All nine portable action tests passed including conflicting signed commits. The workspace exposed a run refusal masking portable reports and a supervision timeout under load. Fixed the renderer for both listing modes and all 72 CLI tests passed. Runtime inventory, selection, private cache, gallery sizing, quantizer staging and tamper fixtures passed. Combined rerun follows. Native Windows testing remains pending.

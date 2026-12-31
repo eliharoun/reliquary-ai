@@ -572,12 +572,12 @@ all listings, network source tools and mutations. Only the repository in
 the signed request and the optional original variant are valid. A missing
 or changed cache must stop the request without an online fallback.
 
-Set `think: false` for structured Ollama questions. Offer only answers and clarification questions when the scope has no tools. Otherwise enumerate exactly the action names in the current host grant. Reject malformed, duplicate or unknown entries before sending. Validate the returned action and its arguments against the live scope independently of model generation.
+Set `think: false` for structured Ollama questions. Send the same per-turn schema to LM Studio in its strict JSON response format. Offer only answers and clarification questions when the scope has no tools. Otherwise enumerate exactly the action names in the current host grant. Reject malformed, duplicate or unknown entries before sending. Validate the returned action and its arguments against the live scope independently of model generation.
 
 When a collection estimate is permitted and the request contains a supported
-purpose and an explicit budget, Ollama receives fixed instructions about the
+purpose and an explicit budget, both local providers receive fixed instructions about the
 size and purpose fields. For a single explicit English list such as
-“for vision, coding”, the Ollama plan_set schema limits uses to the listed
+“for vision, coding”, the plan_set schema limits uses to the listed
 catalogue terms in order. The host constructs this constraint from fixed
 catalogue names. It never inserts arbitrary request text into the grammar.
 Unknown, repeated or conflicting terms leave the general grammar in place.

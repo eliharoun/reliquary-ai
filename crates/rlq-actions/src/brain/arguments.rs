@@ -1,4 +1,4 @@
-//! Ollama generation hints. Never accept a grammar from provider text or
+//! Local provider generation hints. Never accept a grammar from provider text or
 //! splice arbitrary schemas into a generation request. Host checks still
 //! decide whether an inspection is authorised and the arguments are valid.
 use super::*;

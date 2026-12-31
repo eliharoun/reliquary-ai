@@ -2,6 +2,7 @@
 import json
 import shutil
 
+from contracts.cpu_rehearsal import check_format
 from gallery_ask import LIST_PROMPT, NARROW, SPACE_PROMPT, check_narrow, offered, preview_actions, preview_cases
 
 ADDRESS = "127.0.0.1:1234"
@@ -61,7 +62,8 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
             held.replace(original)
         spent(fields)
 
-    def ask(scope, replies, *, kind="answer", text="AB", inspections=None, prompt=LIST_PROMPT):
+    def ask(scope, replies, *, kind="answer", text="AB", inspections=None, prompt=LIST_PROMPT,
+            prose_retry=False):
         fields = fresh(scope)
         if scope == "inventory":
             fields["prompt"] = prompt
@@ -84,9 +86,21 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
             turn = json.loads(user["content"])
             assert set(turn) == {"request", "permitted", "observations"}
             assert turn["request"] == fields["prompt"]
+            # Apply the same per-turn grammar contract used for Ollama, inside
+            # LM Studio's strict response_format rather than a format override.
+            response = body["response_format"]
+            schema = response["json_schema"]["schema"]
+            assert response == dict(type="json_schema", json_schema=dict(name="reply", strict=True, schema=schema))
+            assert response["json_schema"]["strict"] is True and "format" not in body
+            check_format(schema, turn["permitted"], turn["request"])
             tools = [item["action"] for item in turn["permitted"]]
             assert len(tools) == len(set(tools))
-            assert set(tools) == offered(scope, turn, model)
+            if prose_retry and turns:
+                assert len(turns) == 1 and turns[0]["permitted"] and not tools
+                assert turn["observations"] == [dict(error="INVALID_RESPONSE")]
+                assert all(value not in str(body) for value in replies[0]["input"].values())
+            else:
+                assert set(tools) == offered(scope, turn, model)
             if scope == "question":
                 assert drive not in str(body) and model not in str(body)
                 assert not any("result" in item for item in turn["observations"])
@@ -111,6 +125,14 @@ def exercise(root, studio, send, preview, drive, model, context, pin, weight):
         prompt=SPACE_PROMPT, inspections=["list_drives"])
     ask("inventory", [dict(action="plan_check",input=dict(model_id=model)), answer],
         prompt="Check " + model, inspections=["plan_check"])
+    ask("inventory", [answer], prompt="Plan for 20 GB.")
+    # A rejected invented prerequisite removes even previously available
+    # listing branches. Only answer or clarification may be returned.
+    for rejected in (dict(action="plan_set", input=dict(size="3967GB", uses="translation,coding,vision")),
+                     dict(action="plan_check", input=dict(model_id="private-rejected-target"))):
+        ask("inventory", [rejected, models], kind=None, prose_retry=True)
+        ask("inventory", [rejected, dict(question="Which?")], kind="question", text="Which?",
+            prose_retry=True)
     for scope, other in NARROW:
         denied = dict(action="list_" + other, input={})
         allowed = dict(action="list_" + scope, input={})
