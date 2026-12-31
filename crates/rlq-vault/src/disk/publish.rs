@@ -102,6 +102,27 @@ pub struct DownloadHint<'a> {
     data: Vec<u8>,
 }
 impl<'a> DownloadHint<'a> {
+    /// A cancelled review can precede staging. Bind its optional picker to
+    /// the exact slot state without granting access to any transfer bytes.
+    pub fn observation(
+        vault: &Vault,
+        local: &Directory,
+        selection: &str,
+    ) -> Result<Option<String>> {
+        vault.unchanged()?;
+        local.controlled()?;
+        let slot = slot(vault, ("download", selection))?;
+        let key = format!("work-{}-{slot}", vault.id);
+        let Some(file) = maybe(local.read(&key))? else {
+            return Ok(None);
+        };
+        let stamp = Stamp::read(&file)?;
+        let data = crate::proof::read_bounded(&file, stamp, 4096)?;
+        ensure(Stamp::read(&local.read(&key)?)? == stamp)?;
+        let bytes = serde_json::to_vec(&(stamp, records::digest(&data))).map_err(|_| BAD)?;
+        Ok(Some(records::digest(&bytes)))
+    }
+
     pub fn begin(vault: &Vault, local: &'a Directory, job: Uuid, selection: &str) -> Result<Self> {
         vault.unchanged()?;
         local.controlled()?;

@@ -13,6 +13,8 @@ mod engine_repair_local;
 mod engines;
 #[cfg(feature = "https")]
 mod fetch;
+#[cfg(feature = "https")]
+mod hub_shortcut;
 pub(super) use engines::ENGINE_LIMIT;
 mod kits;
 mod ollama_import;

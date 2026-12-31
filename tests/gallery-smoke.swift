@@ -1282,35 +1282,80 @@ func smoke(_ host: Host) {
       click('dialog .primary')
       const interrupted=await readHub()
       if(interrupted.input.between!==closedWindow)throw Error('missing closed schedule')
-      const spent=one('dialog .primary')
-      spent.click()
-      // The worker emits determinate progress only after consuming the
-      // approval. The closed hours prevent any payload race with SIGUSR1.
-      await wait(()=>one('dialog .progress progress[value]'))
-      if(one('dialog .progress progress').value!==0)throw Error('scheduled transfer started early')
-      click('dialog .actions button')
-      await wait(()=>one('.reviewInterruptedHub')||one('dialog .error'))
-      if(!one('.reviewInterruptedHub')||!one('dialog').textContent.includes(interrupted.input.revision)||
-         !one('dialog').textContent.includes('synthetic/input')||!spent.disabled||spent.isConnected)
-        throw Error('missing interrupted Hub review')
+      const interruptHub=async()=>{
+        const spent=one('dialog .primary')
+        spent.click()
+        // The worker emits determinate progress only after consuming the
+        // approval. The closed hours prevent any payload race with SIGUSR1.
+        await wait(()=>one('dialog .progress progress[value]'))
+        if(one('dialog .progress progress').value!==0)throw Error('scheduled transfer started early')
+        click('dialog .actions button')
+        await wait(()=>one('.reviewInterruptedHub')||one('dialog .error'))
+        if(!one('.reviewInterruptedHub')||!one('.rememberHub')||
+           !one('dialog').textContent.includes(interrupted.input.revision)||
+           !one('dialog').textContent.includes('synthetic/input')||!spent.disabled||spent.isConnected)
+          throw Error('missing interrupted Hub review')
+        return spent
+      }
+      const checkPicker=async()=>{
+        await wait(()=>one('dialog[open] .variant'))
+        if(one('.variant').value!==interrupted.input.variant||one('.hubInclude').value!=='*.bin'||
+           one('.hubExclude').value!=='skip.bin'||one('.speedLimit').value!=='5'||
+           one('.windowStart').value!==startTime||one('.windowEnd').value!==endTime||
+           !one('dialog').textContent.includes(interrupted.input.revision))
+          throw Error('interrupted settings changed')
+      }
+      const spent=await interruptHub()
       click('.reviewInterruptedHub')
-      await wait(()=>one('dialog[open] .variant'))
-      if(one('.variant').value!==interrupted.input.variant||one('.hubInclude').value!=='*.bin'||
-         one('.hubExclude').value!=='skip.bin'||one('.speedLimit').value!=='5'||
-         one('.windowStart').value!==startTime||one('.windowEnd').value!==endTime||
-         !one('dialog').textContent.includes(interrupted.input.revision))
-        throw Error('interrupted settings changed')
+      await checkPicker()
+      click('dialog .primary')
+      const second=await readHub()
+      if(second.input.between!==closedWindow||second.input.revision!==interrupted.input.revision||
+         second.vault_id!==interrupted.vault_id||second.plan_id===interrupted.plan_id||
+         second.plan_hash===interrupted.plan_hash)throw Error('incorrect immediate retry')
+      const spentAgain=await interruptHub()
+      click('.rememberHub')
+      const checkShortcut=async()=>{
+        await wait(()=>one('dialog[open] .savedHubReview')&&one('dialog .forgetHub'))
+        if(!one('dialog').textContent.includes('synthetic/input')||
+           !one('dialog').textContent.includes(second.input.revision))throw Error('wrong Hub shortcut')
+      }
+      await checkShortcut()
+      click('dialog .actions button')
+      await wait(()=>!one('dialog[open]'))
+      click('.savedHub')
+      await checkShortcut()
+      click('.savedHubReview')
+      await wait(()=>one('dialog[open] .fetchSavedHub'))
+      for(const detail of [second.input.revision, '*.bin', 'skip.bin', '5MB/s', closedWindow])
+        if(!one('dialog').textContent.includes(detail))throw Error('incomplete saved Hub settings')
+      click('.fetchSavedHub')
+      await checkPicker()
       one('.windowStart').value=''
       one('.windowEnd').value=''
       click('dialog .primary')
       const fresh=await readHub()
       if(fresh.plan_id===interrupted.plan_id||fresh.plan_hash===interrupted.plan_hash||
          fresh.vault_id!==interrupted.vault_id||fresh.input.revision!==interrupted.input.revision||
+         fresh.plan_id===second.plan_id||fresh.plan_hash===second.plan_hash||
          fresh.input.between!==undefined)throw Error('interrupted approval reused')
       spent.click()
+      spentAgain.click()
       click('dialog .primary')
       await inspectReceipt(5)
       click('[data-page=sources]')
+      click('.savedHub')
+      await wait(()=>one('dialog[open] .forgetHub'))
+      click('.forgetHub')
+      await wait(()=>one('.forgetHubInput')&&one('.confirmForgetHub'))
+      if(!one('.confirmForgetHub').disabled)throw Error('missing shortcut removal confirmation')
+      for(const text of ['REMOVE ', 'REMOVE']){
+        one('.forgetHubInput').value=text
+        one('.forgetHubInput').dispatchEvent(new Event('input'))
+        if(one('.confirmForgetHub').disabled===(text==='REMOVE'))throw Error('inexact removal confirmation')
+      }
+      click('.confirmForgetHub')
+      await wait(()=>!one('dialog[open]'))
       click('.sourceChanges')
       await wait(()=>one('.checkSources'))
       if(one('.sourceObservation'))throw Error('history should be empty')
@@ -1407,8 +1452,10 @@ func smoke(_ host: Host) {
       try? host.input.fileHandleForWriting.close()
       host.process.waitUntilExit()
       guard host.process.terminationStatus == 0 else { exit(4) }
-      guard let retry = observedOperations.lastIndex(of: "hub"), retry >= 2,
-        Array(observedOperations[(retry - 2)...retry]) == ["hub", "approve", "hub"]
+      let retryFlow = ["hub", "approve", "hub", "approve", "rememberhub", "savedhub", "restorehub", "repository", "hub"]
+      guard let retry = observedOperations.lastIndex(of: "hub"), retry + 1 >= retryFlow.count,
+        observedOperations[...retry].suffix(retryFlow.count).elementsEqual(retryFlow),
+        observedOperations[retry...].prefix(7).elementsEqual(["hub", "approve", "list", "inspect", "runcheck", "savedhub", "forgethub"])
       else { print(observedOperations); exit(10) }
       for op in ["hub", "direct"] {
         guard let start = observedOperations.lastIndex(of: op),

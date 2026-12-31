@@ -179,6 +179,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
+      if (op === 'rememberhub') return { error: reply.error }
       if (op === 'transferusage' || op === 'approvalestimate') return null
       if (op === 'approve' && !reply.result && operation?.reopenHub?.(reply.error)) return
       if (['reports','reportreview','reportapply','reportlocation'].includes(op)) return null
@@ -295,6 +296,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     if (op === 'direct' || op === 'alternative') return {plan:reply.result,sourceDigest:reply.source_digest}
     return reply.result
   } catch {
+    if (op === 'rememberhub') return { error: 'CHECK_INCOMPLETE' }
     if (op === 'transferusage' || op === 'approvalestimate') return null
     if (['reports','reportreview','reportapply','reportlocation'].includes(op)) return null
     if ((op === 'installclient' && edit === clientSetupFailure) ||
@@ -1362,10 +1364,32 @@ async function plan(op, fields, m, d, donors, edit, folder, helper, listedFiles)
           edit()
         })
         reopen.classList.add('reviewInterruptedHub')
+        const remember = button(w.rememberHub, async () => {
+          if (busy || reviewing || !dialog.open || !remember.isConnected || remember.disabled) return
+          remember.disabled = true
+          if (!valid()) return problem('PLAN_CHANGED')
+          const row = await request('rememberhub', {drive:drive.id, job:p.plan_id, hash:p.plan_hash})
+          if (!valid()) return problem('PLAN_CHANGED')
+          if (!savedHubMatches(row) || row.drive !== drive.id || row.job !== p.plan_id ||
+              row.repo !== fields.repo || row.revision !== fields.revision) {
+            // Saving consumes the shortcut offer even on failure. Only the
+            // local picker can be reopened, never the spent download plan.
+            const code = typeof row?.error === 'string' && /^[A-Z_]{1,64}$/.test(row.error)
+              ? row.error : row ? 'PLAN_CHANGED' : 'CHECK_INCOMPLETE'
+            const message = el('p', 'error rememberHubError', w.rememberHubFailed)
+            message.role = 'alert'
+            sheet(w.interruptedHub, message, el('p','muted',code),
+              fact(w.repository, safe(fields.repo)), fact(w.revision, fields.revision),
+              fact(w.destination, label(drive)), el('p','',w.rememberHubRecovery),
+              el('p','muted',w.interruptedHubHint), actions(close(), reopen))
+            return
+          }
+          showSavedHub(row)
+        }, 'rememberHub')
         sheet(w.interruptedHub, el('p', '', w[error]),
           fact(w.repository, safe(fields.repo)), fact(w.revision, fields.revision),
           fact(w.destination, label(drive)), el('p', 'muted', w.interruptedHubHint),
-          actions(close(), reopen))
+          el('p','muted',w.rememberHubHint), actions(close(), remember, reopen))
         return true
       } : null,
       summary: el('div', '',

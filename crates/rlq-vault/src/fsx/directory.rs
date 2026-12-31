@@ -6,6 +6,7 @@ mod client_revision;
 mod contention;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod diagnostic;
+mod hub_shortcut;
 pub use cache_removal::CacheRemoval;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use diagnostic::ConsentProgram;

@@ -91,6 +91,7 @@ function sourcePage(title) {
       'div',
       'tools',
       button(w.directLink, () => directForm(), 'link webSource'),
+      button(w.savedHub, openSavedHub, 'link savedHub'),
       local,
       chat,
     ),
@@ -274,7 +275,7 @@ async function loadListing(fields) {
   heading.focus()
   live.textContent = format('resultCount', { count: rows.length })
 }
-function transferSettings(direct = false) {
+function transferSettings(direct = false, saved) {
   const rate = el('input', 'rename speedLimit')
   rate.type = 'number'
   rate.min = '1'
@@ -284,6 +285,8 @@ function transferSettings(direct = false) {
   const start = el('input', 'rename windowStart')
   const end = el('input', 'rename windowEnd')
   start.type = end.type = 'time'
+  if (saved?.limit) rate.value = saved.limit.slice(0,-4)
+  if (saved?.between) [start.value,end.value] = saved.between.split('-')
   const error = el('p', 'error')
   error.role = 'alert'
   const details = el(
@@ -319,6 +322,7 @@ function transferSettings(direct = false) {
     }
     return fields
   }
+  if (saved?.limit || saved?.between) details.open = true
   return { details, read }
 }
 export function hubPatterns(raw) {
@@ -334,9 +338,11 @@ export function hubPatterns(raw) {
   return patterns.join('\n')
 }
 
-function hubFilters() {
+function hubFilters(saved) {
   const include = el('textarea','rename hubInclude')
   const exclude = el('textarea','rename hubExclude')
+  include.value = saved?.include || ''
+  exclude.value = saved?.exclude || ''
   for (const input of [include,exclude]) {
     input.rows = 3
     input.spellcheck = false
@@ -365,6 +371,7 @@ function hubFilters() {
     }
     return fields
   }
+  if (include.value || exclude.value) details.open = true
   return {details,read}
 }
 
@@ -431,6 +438,80 @@ export function canReopenHub(p, fields, drive, files, active, offline, error) {
     hubReviewSummary(p, fields, drive, files) !== null && !('reuse' in p.remote)
 }
 
+export function savedHubMatches(row, summary) {
+  if (!row || !alertUUID(row.drive) || !alertUUID(row.job) ||
+      typeof row.digest !== 'string' || !/^[a-f0-9]{64}$/.test(row.digest) ||
+      typeof row.revision !== 'string' || !/^[a-f0-9]{40}$/.test(row.revision) ||
+      typeof row.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(row.repo) ||
+      row.repo.split('/').some(part => part === '.' || part === '..' || part.length > 128)) return false
+  if (summary === undefined) return Object.keys(row).length === 5
+  if (!savedHubMatches(summary) || Object.keys(summary).some(k => summary[k] !== row[k]) ||
+      Object.keys(row).some(k => !(Object.hasOwn(summary,k) || ['variant','include','exclude','limit','between'].includes(k))) ||
+      typeof row.variant !== 'string' || !row.variant || new TextEncoder().encode(row.variant).length > 4096 ||
+      /[\p{Cc}\p{Cs}\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069]/u.test(row.variant)) return false
+  for (const key of ['include','exclude'])
+    if (key in row && (typeof row[key] !== 'string' || hubPatterns(row[key]) !== row[key])) return false
+  if ('limit' in row && (typeof row.limit !== 'string' || !/^(?:[1-9][0-9]{0,3}|10000)MB\/s$/.test(row.limit))) return false
+  if ('between' in row && (typeof row.between !== 'string' ||
+      !/^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.between) ||
+      row.between.slice(0,5) === row.between.slice(6))) return false
+  return true
+}
+
+async function openSavedHub() {
+  const row = await request('savedhub')
+  if (row?.empty === true) return sheet(w.savedHub, el('p','',w.savedHubEmpty), actions(close()))
+  if (row) showSavedHub(row)
+}
+
+function showSavedHub(row) {
+  if (!savedHubMatches(row)) return problem('PLAN_CHANGED')
+  const drive = active
+  const selected = drive?.id === row.drive
+  const current = node => !busy && !reviewing && dialog.open && node.isConnected && !node.disabled
+  const review = primary(w.reviewInterruptedHub, async () => {
+    if (!current(review) || !selected || drive !== active) return
+    const saved = await request('restorehub', {drive:row.drive,digest:row.digest})
+    if (!saved) return
+    if (drive !== active || !savedHubMatches(saved,row)) return problem('PLAN_CHANGED')
+    const fetch = primary(w.fetchSavedHub, () => {
+      if (!current(fetch) || offline || drive !== active) return
+      return repository({repo:row.repo, revision:row.revision}, saved)
+    })
+    fetch.classList.add('fetchSavedHub')
+    fetch.disabled = offline
+    sheet(w.savedHub, fact(w.repository,row.repo), fact(w.revision,row.revision),
+      fact(w.destination,label(drive)), fact(w.variant,saved.variant),
+      ...['include','exclude'].flatMap(key => saved[key] ? saved[key].split('\n').map(pattern =>
+        fact(key === 'include' ? w.hubInclude : w.hubExclude,pattern)) : []),
+      saved.limit ? fact(w.speedLimit,saved.limit) : null,
+      saved.between ? fact(w.downloadHours,saved.between) : null,
+      el('p','muted',offline ? w.savedHubOffline : w.fetchSavedHubHint), actions(close(),fetch))
+  })
+  review.classList.add('savedHubReview')
+  const forget = button(w.forgetHub, () => {
+    if (!current(forget)) return
+    const input = el('input','rename forgetHubInput')
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    const remove = button(w.forgetHub, async () => {
+      if (!current(remove) || input.value !== 'REMOVE') return
+      remove.disabled = true
+      const result = await request('forgethub',{digest:row.digest,confirmation:input.value})
+      if (result?.removed === true) return dismiss()
+      if (result) problem('PLAN_CHANGED')
+    },'danger confirmForgetHub')
+    remove.disabled = true
+    input.oninput = () => { remove.disabled = input.value !== 'REMOVE' }
+    sheet(w.forgetHub, fact(w.repository,row.repo),fact(w.revision,row.revision),
+      el('p','',w.forgetHubHint),el('label','',w.forgetHubConfirm,input),actions(close(),remove))
+  },'link forgetHub')
+  sheet(w.savedHub, fact(w.repository,row.repo),fact(w.revision,row.revision),
+    fact(w.destination,drives.find(d => d.id === row.drive)?.label || row.drive),
+    el('p','muted',selected ? w.savedHubHint : w.savedHubSelect),
+    actions(close(),forget,selected ? review : button(w.drives,pickDestination,'link')))
+}
+
 const hubPageSize = 16
 export function hubOmissionPage(rows,index) {
   return rows.slice(index*hubPageSize,(index+1)*hubPageSize)
@@ -465,7 +546,7 @@ function hubSelection(p,summary) {
   return section
 }
 
-async function repository({ repo, revision, file, preferred }) {
+async function repository({ repo, revision, file, preferred }, saved) {
   const drive = active
   const current = () => active === drive && offline === false
   if (!current()) return problem('SOURCE_UNAVAILABLE')
@@ -474,7 +555,9 @@ async function repository({ repo, revision, file, preferred }) {
   if (!current()) return problem('PLAN_CHANGED')
   const options = modelOptions(info.files)
   const picker = el('select', 'rename variant')
-  const initial = initialOption(options, file, preferred)
+  const initial = saved ? options.find(o => o.value === saved.variant) : initialOption(options, file, preferred)
+  if (saved && (!initial || saved.drive !== drive?.id || info.repo !== saved.repo ||
+      info.revision !== saved.revision)) return problem('PLAN_CHANGED')
   if (!initial) {
     const placeholder = el('option', '', w.selectVariant)
     placeholder.value = ''
@@ -489,8 +572,8 @@ async function repository({ repo, revision, file, preferred }) {
     picker.append(item)
   }
   const note = el('p', 'muted')
-  const settings = transferSettings()
-  const filters = hubFilters()
+  const settings = transferSettings(false, saved)
+  const filters = hubFilters(saved)
   const review = primary(w.reviewDownload, () => {
     if (busy || reviewing || !dialog.open || !review.isConnected || review.disabled ||
         !picker.isConnected || !picker.value) return

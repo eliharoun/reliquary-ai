@@ -154,7 +154,9 @@ function unfinishedWork() {
     }
     entries.append(item)
   }
-  sheet(w.unfinished, fact(w.drive, driveInfo(active)), warning(w.history), entries, actions(close()))
+  const shortcut = collection.unfinished.some(item => item.action === 'download')
+    ? button(w.savedHub, openSavedHub, 'link savedHubWork') : null
+  sheet(w.unfinished, fact(w.drive, driveInfo(active)), warning(w.history), shortcut, entries, actions(close()))
 }
 // A folder name alone never establishes an eligible deletion. The worker
 // must rederive the selection and bind the model to the current vault.

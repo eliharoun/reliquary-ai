@@ -3161,7 +3161,58 @@ test('conversion requires separate writer approval and space for both copies', (
     assert.equal(conversionReceiptMatches({...receipt,...bad},plan),false)
 })
 
-import { canReopenHub, hubPatterns, hubReviewSummary, hubOmissionPage } from '../desktop/sources.mjs'
+import { canReopenHub, hubPatterns, hubReviewSummary, hubOmissionPage, savedHubMatches } from '../desktop/sources.mjs'
+
+test('saved Hub summaries disclose only the pinned repository, drive and interrupted job binding', () => {
+  const summary = {drive:evidenceVault, job:evidencePin.model, digest:evidenceDigest,
+    repo:'synthetic/input', revision:'b'.repeat(40)}
+  assert.ok(savedHubMatches(summary))
+  for (const bad of [null, false, [], 'synthetic/input', {}, [summary]])
+    assert.ok(!savedHubMatches(bad))
+  for (const key of Object.keys(summary)) {
+    const omitted = {...summary}
+    delete omitted[key]
+    assert.ok(!savedHubMatches(omitted))
+    for (const value of [null, 1, '', [summary[key]], summary[key]+'\n'])
+      assert.ok(!savedHubMatches({...summary,[key]:value}),key)
+  }
+  for (const patch of [{drive:evidenceVault.replace('-7000','-4000')},{job:evidencePin.model.toUpperCase()},
+    {digest:'e'.repeat(63)},{digest:'G'.repeat(64)},{revision:'main'},{revision:'A'.repeat(40)},
+    {repo:'https://huggingface.co/synthetic/input'},{repo:'synthetic/../input'},{repo:'synthetic/secret?token=x'},
+    {repo:'synthetic/\u202einput'},{variant:'archive'},{binding:evidenceDigest},{path:'/private'},{include:''}])
+    assert.ok(!savedHubMatches({...summary,...patch}),JSON.stringify(patch))
+})
+
+test('restoring a Hub shortcut requires the exact summary and normalized transfer controls', () => {
+  const summary = {drive:evidenceVault, job:evidencePin.model, digest:evidenceDigest,
+    repo:'synthetic/input', revision:'b'.repeat(40)}
+  const row = {...summary,variant:'archive',include:'*.bin\ndocs/**',exclude:'notes/*',
+    limit:'5MB/s',between:'13:30-18:15'}
+  assert.ok(savedHubMatches(row,summary))
+  assert.ok(savedHubMatches({...summary,variant:'archive'},summary))
+  assert.ok(savedHubMatches({...summary,variant:'weights/model.gguf',include:'',exclude:''},summary))
+  for (const limit of ['1MB/s','10000MB/s'])
+    assert.ok(savedHubMatches({...row,limit,between:'23:59-00:00'},summary))
+  assert.ok(!savedHubMatches(summary,summary))
+  assert.ok(!savedHubMatches(row))
+  for (const patch of [{drive:evidenceVault.replace('1234','abcd')},{job:evidencePin.model.replace('5678','cdef')},
+    {digest:'f'.repeat(64)},{repo:'synthetic/other'},{revision:'d'.repeat(40)}]) {
+    assert.ok(!savedHubMatches({...row,...patch},summary))
+    assert.ok(!savedHubMatches(row,{...summary,...patch}))
+  }
+  for (const key of ['plan_hash','token','use_hf_token','source_url','folder','approval'])
+    assert.ok(!savedHubMatches({...row,[key]:'unexpected'},summary))
+  const invalid = {
+    variant:['','x'.repeat(4097),'model\u202e.gguf'],
+    include:[' *.bin','a\n\nb','../file','a\r\nb','a\n'.repeat(32)+'b'],
+    exclude:['file ','a\n','a//b','/private','a\\b'],
+    limit:['','0MB/s','10001MB/s','1.5MB/s','5Mb/s','5MB/s\n'],
+    between:['','00:00-00:00','13:30-13:30','24:00-00:00','12:60-12:00','13:00-25:00','1:00-02:00']
+  }
+  for (const [key,values] of Object.entries(invalid))
+    for (const value of [null, false, 5, [row[key]], ...values])
+      assert.ok(!savedHubMatches({...row,[key]:value},summary),key+' '+JSON.stringify(value))
+})
 
 test('Hub filters enforce raw UTF-8 and line bounds before trimming or dropping blanks', () => {
   assert.equal(hubPatterns('   \n\t\n'), '')

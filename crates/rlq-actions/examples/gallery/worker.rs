@@ -292,6 +292,24 @@ enum Request {
         revision: String,
     },
     #[cfg(feature = "https")]
+    Rememberhub {
+        drive: String,
+        job: String,
+        hash: String,
+    },
+    #[cfg(feature = "https")]
+    Savedhub {},
+    #[cfg(feature = "https")]
+    Forgethub {
+        digest: String,
+        confirmation: String,
+    },
+    #[cfg(feature = "https")]
+    Restorehub {
+        drive: String,
+        digest: String,
+    },
+    #[cfg(feature = "https")]
     Hub {
         repo: String,
         revision: String,
@@ -737,6 +755,10 @@ struct Session {
     drives: Vec<ConnectedVault>,
     selected: Option<String>,
     review: Option<DesktopReview>,
+    #[cfg(feature = "https")]
+    picker_review: bool,
+    #[cfg(feature = "https")]
+    interrupted_hub: Option<Plan>,
     #[cfg(target_os = "macos")]
     client_change: Option<(String, ClientChange)>,
     decline: Option<(String, DeclineReview)>,
@@ -1017,6 +1039,10 @@ impl Session {
         let drill = self.drill.take();
         let export = self.export.take();
         let pending = self.review.take();
+        #[cfg(feature = "https")]
+        let picker_review = std::mem::take(&mut self.picker_review);
+        #[cfg(feature = "https")]
+        let interrupted_hub = self.interrupted_hub.take();
         #[cfg(target_os = "macos")]
         let client_change = self.client_change.take();
         let sizing = self.sizing.take();
@@ -1667,6 +1693,32 @@ impl Session {
             #[cfg(feature = "https")]
             Request::Repository { repo, revision } => return desktop_repository(&repo, &revision),
             #[cfg(feature = "https")]
+            Request::Rememberhub { drive, job, hash } => {
+                let plan = interrupted_hub.ok_or(Fault::Replay)?;
+                if self.selected.as_ref() != Some(&drive)
+                    || plan.vault_id.as_ref() != Some(&drive)
+                    || plan.plan_id != job
+                    || plan.plan_hash != hash
+                {
+                    return Err(Fault::Changed);
+                }
+                return self.connected_context(&drive)?.remember_hub(&plan);
+            }
+            #[cfg(feature = "https")]
+            Request::Savedhub {} => return Context::saved_hub(&self.home),
+            #[cfg(feature = "https")]
+            Request::Forgethub {
+                digest,
+                confirmation,
+            } => return Context::forget_hub(&self.home, &digest, &confirmation),
+            #[cfg(feature = "https")]
+            Request::Restorehub { drive, digest } => {
+                if self.selected.as_ref() != Some(&drive) {
+                    return Err(Fault::Changed);
+                }
+                return self.connected_context(&drive)?.restore_hub(&digest);
+            }
+            #[cfg(feature = "https")]
             Request::Hub {
                 repo,
                 revision,
@@ -1701,7 +1753,11 @@ impl Session {
                         exclude.as_deref().unwrap_or_default(),
                     ),
                 )?;
-                return self.present_for_drive(&drive, review);
+                let preview = self.present_for_drive(&drive, review)?;
+                // Helper and recommendation plans also use Input::Hub but
+                // depend on catalogue checks outside the ordinary picker.
+                self.picker_review = true;
+                return Ok(preview);
             }
             #[cfg(feature = "https")]
             Request::Helperdownload {
@@ -2630,6 +2686,21 @@ impl Session {
                     .collect::<Vec<_>>();
                 #[cfg(feature = "https")]
                 let candidate = review.ollama_followup();
+                // A stopped download can supply the next request's shortcut
+                // metadata only. Never retain the approval or the review.
+                #[cfg(feature = "https")]
+                let hub = (picker_review
+                    && confirmation.is_none()
+                    && review.plan().plan_hash == hash
+                    && matches!(
+                        review.plan().input,
+                        Input::Hub {
+                            use_hf_token: false,
+                            cached_token: false,
+                            ..
+                        }
+                    ))
+                .then(|| review.plan().clone());
                 let output = review.approve_typed(&hash, confirmation.as_deref(), |e| {
                     if e.phase == "entry-sealed"
                         && let Some(url) = urls.get(self.sealed.len())
@@ -2638,7 +2709,12 @@ impl Session {
                     }
                     let message = translate(&e.message_key);
                     let _ = emit(&json!({"event":e,"message":message}));
-                })?;
+                });
+                #[cfg(feature = "https")]
+                if matches!(&output, Err(Fault::Cancelled | Fault::Paused)) {
+                    self.interrupted_hub = hub;
+                }
+                let output = output?;
                 #[cfg(feature = "https")]
                 if let (Some(candidate), Some(model)) = (candidate, output.model_id.as_ref())
                     && output.ollama_tag == Some(format!("reliquary/{}", output.operation_id))
@@ -2922,6 +2998,10 @@ pub fn run() -> io::Result<()> {
         drives: vec![],
         selected: None,
         review: None,
+        #[cfg(feature = "https")]
+        picker_review: false,
+        #[cfg(feature = "https")]
+        interrupted_hub: None,
         #[cfg(target_os = "macos")]
         client_change: None,
         decline: None,
@@ -2979,6 +3059,8 @@ pub fn run() -> io::Result<()> {
                 session.candidates.clear();
                 #[cfg(feature = "https")]
                 {
+                    session.picker_review = false;
+                    session.interrupted_hub = None;
                     session.inquiry = None;
                     session.imported = None;
                 }

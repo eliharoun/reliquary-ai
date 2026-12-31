@@ -79,6 +79,18 @@ The local TLS rate test measures committed progress after the first 8 MiB of a s
 
 The Hub and resumable direct HTTPS readers poll the schedule during pending payload requests and pending response body reads. A window interruption drops the request or stream and allows the HTTP driver to process the closure while waiting for the next window. Completed checkpoints remain available. Reopening checks source metadata before requesting further payload bytes. The local TLS trial uses a real minute boundary with separate stalls before headers and during a body, observes connection closure, interrupts the clients and checks checkpoint reuse. Two additional downloads keep the original process open across a one-minute closed interval. After that interval the server must see fresh metadata checks and only the missing range for an unchanged file. A changed validator must prevent further payload requests. The trial makes no change to the system clock.
 
+The Mac gallery may explicitly save one signed local shortcut immediately
+after a cancelled or paused anonymous Hub transfer. Only the worker's
+consumed review supplies the fields. Retire the opportunity on the next
+request. Bind the choice to the profile, vault root, descriptor, receipt
+and opaque transfer slot, including its absence before staging starts.
+Leave the ordinary opaque work hints unchanged.
+Never persist the plan, credentials or download authority in the shortcut.
+Viewing and restoring must work offline. Fetching the exact revision
+requires an explicit request and a new review before downloading.
+Refuse replacement of an existing shortcut. Removal requires the
+current digest and typed confirmation, even without the vault connected.
+
 ### 3.5 Runtime switching
 
 Route by authorised model identity. Keep one runtime per loaded model while resources allow. Account for active requests, compatible context and backend. Use least-recently-used eviction among idle instances only. Default idle timeout ten minutes, configurable. Queue within a bound, cancel disconnected work, emit protocol-valid keep-alives, never unload mid-reply and use 503 with Retry-After when a model cannot fit or the queue is full. Never silently substitute a model.

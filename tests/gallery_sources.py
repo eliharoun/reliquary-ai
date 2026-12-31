@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import tomllib
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from https_gate import REPO, REV, tls
@@ -378,9 +379,13 @@ def trial(root, server):
     )
     binary = "target/fixture-gallery"
     assert b"RLQ_FIXTURE_PORT" in Path(binary).read_bytes()
-    with subprocess.Popen(
-        [binary], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-    ) as worker:
+    with ExitStack() as workers:
+        def start(environment):
+            return workers.enter_context(subprocess.Popen(
+                [binary], env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+            ))
+
+        worker = start(env)
 
         def send(op, error=None, expect_sealed=0, **fields):
             print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
@@ -472,15 +477,25 @@ def trial(root, server):
         closed = (now + datetime.timedelta(hours=5)).strftime("%H:%M-") + (
             now + datetime.timedelta(hours=6)
         ).strftime("%H:%M")
+        def stop_waiting(waiting):
+            stop = threading.Timer(1.5, worker.send_signal, args=(signal.SIGUSR1,))
+            stop.start()
+            try:
+                approve(waiting, error="CANCELLED")
+            finally:
+                stop.cancel()
+                stop.join()
+            assert not payloads
+
+        if "--source-checks" not in sys.argv:
+            send("list", drive=other)
+            curated = send("recommend", **pin, between=closed)
+            stop_waiting(curated)
+            send("rememberhub", drive=other, job=curated["plan_id"],
+                 hash=curated["plan_hash"], error="PLAN_USED")
+            send("list", drive=active)
         waiting = send("hub", **choice, between=closed)
-        stop = threading.Timer(1.5, worker.send_signal, args=(signal.SIGUSR1,))
-        stop.start()
-        try:
-            approve(waiting, error="CANCELLED")
-        finally:
-            stop.cancel()
-            stop.join()
-        assert not payloads
+        stop_waiting(waiting)
         before = len(requests)
         approve(waiting, error="PLAN_USED")
         assert len(requests) == before
@@ -492,8 +507,10 @@ def trial(root, server):
         send("hub", **choice, error="SOURCE_RESTRICTED")
         denied = False
         assert not payloads
-        pinned = dict(choice, drive=active)
-        plan = send("hub", **pinned)
+        server.native_selection = True  # Include a second file only the filters omit.
+        pinned = dict(choice, drive=active, include="file.bin\nskip.bin", exclude="skip.*")
+        assert send("savedhub") == {"empty": True}
+        plan = send("hub", **pinned, limit=controls["limit"])
         interrupted = plan["plan_id"]
         stall = True
 
@@ -515,10 +532,44 @@ def trial(root, server):
         # The interrupted transfer retained staging, not authority. Only a
         # fresh review can contact the pinned metadata endpoint again.
         before, attempts = len(requests), list(payloads)
+        remember = dict(drive=active, job=interrupted, hash=plan["plan_hash"])
+        shortcut = send("rememberhub", **remember)
+        digest = shortcut["digest"]
+        assert len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
+        assert shortcut == dict(drive=active, job=interrupted, digest=digest,
+                                repo=REPO, revision=REV)
+        send("rememberhub", **remember, error="PLAN_USED")
+        assert send("savedhub") == shortcut
+        approve(plan, error="PLAN_USED")
+        worker.stdin.close()
+        assert worker.wait(timeout=10) == 0
+
+        # Restart fully offline. Merely viewing or restoring the shortcut
+        # must not mutate the private profile, vault, or transfer checkpoint.
+        def snapshot():
+            return {p: (s.st_ino, s.st_size, s.st_mtime_ns)
+                    for p in root.rglob("*") for s in (p.lstat(),)}
+
+        worker = start(dict(env, RELIQUARY_OFFLINE="1"))
+        assert send("list", drive=active)["offline"]
+        prior = snapshot()
+        assert send("savedhub") == shortcut
+        send("restorehub", drive=other, digest=digest, error="PLAN_CHANGED")
+        restored = send("restorehub", drive=active, digest=digest)
+        assert restored == dict(shortcut, variant="archive", include=pinned["include"],
+                                exclude=pinned["exclude"], limit=controls["limit"])
+        approve(plan, error="PLAN_USED")
+        assert snapshot() == prior
+        worker.stdin.close()
+        assert worker.wait(timeout=10) == 0
+
+        worker = start(env)
+        assert not send("list", drive=active)["offline"]
+        assert send("restorehub", drive=active, digest=digest) == restored
         approve(plan, error="PLAN_USED")
         send("hub", **dict(pinned, drive=other), error="PLAN_CHANGED")
-        assert len(requests) == before
-        retry = send("hub", **pinned)
+        assert len(requests) == before and payloads == attempts
+        retry = send("hub", **{k: v for k, v in restored.items() if k not in ("digest", "job")})
         metadata = (f"/api/models/{REPO}/revision/{REV}?blobs=true", None)
         assert requests[before:] == [metadata] and payloads == attempts
         assert retry["vault_id"] == active and retry["input"] == plan["input"]
@@ -528,9 +579,24 @@ def trial(root, server):
         approve(retry, error="PLAN_USED")
         assert requests[before:] == [metadata] and payloads == attempts
         assert list(paused.rglob("data.part"))
+        # A second genuine interruption cannot replace an existing shortcut.
+        blocked = send("hub", **pinned, between=closed)
+        stop = threading.Timer(1.5, worker.send_signal, args=(signal.SIGUSR1,))
+        stop.start()
+        try:
+            approve(blocked, error="CANCELLED")
+        finally:
+            stop.cancel()
+            stop.join()
+        assert payloads == attempts
+        before = len(requests)
+        send("rememberhub", drive=active, job=blocked["plan_id"],
+             hash=blocked["plan_hash"], error="PLAN_CHANGED")
+        assert send("savedhub") == shortcut
+        assert len(requests) == before
         # A fresh review can also change the speed limit and time window.
         plan = send("hub", **pinned, **controls)
-        assert requests[before:] == [metadata, metadata] and payloads == attempts
+        assert requests[before:] == [metadata] and payloads == attempts
         assert all(plan["input"][k] == v for k, v in controls.items())
         assert plan["plan_id"] not in (interrupted, retry["plan_id"])
         staging = root / "Travel" / ".reliquary" / "staging"
@@ -538,9 +604,19 @@ def trial(root, server):
         untouched.mkdir(mode=0o700)
         (untouched / "data.part").write_bytes(b"unrelated")
         receipt = approve(plan)
+        server.native_selection = False
         assert list(staging.glob("transfer-*")) == [untouched]
         assert (untouched / "data.part").read_bytes() == b"unrelated"
         assert interrupted not in (receipt["operation_id"], receipt["model_id"])
+        before, attempts = len(requests), list(payloads)
+        send("restorehub", drive=active, digest=digest, error="PLAN_CHANGED")
+        wrong = ("0" if digest[0] != "0" else "1") + digest[1:]
+        send("forgethub", digest=wrong, confirmation="REMOVE", error="PLAN_CHANGED")
+        send("forgethub", digest=digest, confirmation="remove", error="SOURCE_RESTRICTED")
+        assert send("savedhub") == shortcut
+        assert send("forgethub", digest=digest, confirmation="REMOVE") == {"removed": True}
+        assert send("savedhub") == {"empty": True}
+        assert len(requests) == before and payloads == attempts
         archived = check_saved(plan, receipt)
         assert next((root / "Travel").rglob("file.bin")).read_bytes() == body
         from gallery_source_checks import exercise

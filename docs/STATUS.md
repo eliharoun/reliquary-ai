@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.4 • Save interrupted Hub download settings for offline review · 30 December 2026
+
+D830 The native early cancellation case initially failed before staging. After binding that empty slot and isolating the curated fixture on a second vault, the native Mac and HTTPS worker tests passed including restart, offline restoration, replay and stale settings. Three private record tests and 125 Node tests passed. A concurrent build invalidated doctest artifacts. The final locked workspace passed 804 with 74 ignored. Format, Clippy, policy, language, schema, deny and diff passed. Hardware and gates remain open.
+
 ## 2.1 • Verify Windows runtime recovery files against signed payloads · 30 December 2026
 
 D829 An early build preceded the new recovery module. Final host workspace passed 801 with 74 ignored, including signed source and target recovery, altered checksums, missing and changed indexes, parity and late file replacement. Runtime inventory, engine installation matrix and conversion kit passed. Formatting, policy, language, schema, native and Windows cross-Clippy, deny and diff passed. Windows CI passed D828. Native D829 verification and gates remain pending.

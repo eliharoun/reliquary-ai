@@ -132,13 +132,27 @@ On Mac, choose [**Reliquary AI → Work Offline…**](../../desktop/README.md#wo
 
 ## Retry a download
 
-If a Hugging Face download stops or pauses in the Mac gallery, choose
-**Review interrupted download** before closing the message. This reopens
-the same revision, variant, filters, speed limit and hours without contacting
-the source. Check the settings, then choose **Review download** to check
-the pinned revision online. Review the files and destination before approving
-the new download. Keep the staging files so Reliquary AI can recheck saved
-progress. If you closed the message, select the same revision again.
+If a Hugging Face download stops or pauses in the Mac gallery, keep the
+partial files on the drive. Choose **Review interrupted download** to
+reopen the picker immediately, or **Save settings for later** to return
+after restarting the app.
+
+1. Connect and select the original vault. In **Browse**, choose
+   **Saved download settings**. You can also find this under unfinished work.
+2. Choose **Review interrupted download**. Check the repository, pinned
+   revision, variant, filters, speed limit and hours offline.
+3. Choose **Check files on Hugging Face** to refresh the file list online.
+   Adjust the settings if needed, then choose **Review download**. Check the
+   files and destination before approving. Reliquary AI rechecks saved progress
+   before reusing it.
+
+You can keep one shortcut per private profile. Saving it creates a local
+signing key if needed. It stores your choices on this computer, including
+any filter text. It contains no account credentials or permission to download.
+Once the job finishes or another attempt replaces it, the shortcut is stale.
+Choose **Remove shortcut** and type `REMOVE` to clear the settings. This leaves
+models and partial files untouched. If you closed the original message
+without saving, select the same revision again.
 
 When the Hub returns an already expired delivery link with a clear expiry
 time, signature and key ID, the CLI can request the same pinned file once
