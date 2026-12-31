@@ -1064,6 +1064,13 @@ impl Session {
         let candidates = std::mem::take(&mut self.candidates);
         #[cfg(feature = "https")]
         let inquiry = self.inquiry.take();
+        // A reported absence permits a load review only. All other
+        // requests retire it, including a new local preview or cancellation.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        let inquiry = inquiry.filter(|token| {
+            !token.load_only()
+                || matches!(&req, Request::Ollamamemory { action, .. } if action == "load")
+        });
         #[cfg(feature = "https")]
         let imported = self.imported.take();
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]

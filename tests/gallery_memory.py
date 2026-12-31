@@ -257,6 +257,8 @@ def exercise(root):
                     elif turn:
                         assert "".join(parts) == "Synthetic reply"
                         assert set(calls[:calls.index("/api/chat")]) == INVENTORY
+                    elif op == "providerloaded":
+                        assert calls == ["/api/ps"], calls
                     elif not metadata and not post:
                         assert not calls, (op, calls)
                     if post:
@@ -349,8 +351,13 @@ def exercise(root):
                 spent(token)
 
                 # A new load review can open chat, but cannot submit any prompt.
-                token = change(inquiry(), "unload")
-                token = change(token, "load")
+                change(inquiry(), "unload")
+                previous = inquiry()
+                result = send("providerloaded", **binding, id=previous, engine="ollama",
+                              followup="ollama", confirmation=ADDRESS)
+                assert not server.loaded and result["loaded"] is False and "inquiry" not in result
+                offer = ticket(result["load_review"])
+                token = change(offer, "load")
                 session = start(token)
                 send("cancel")
                 send("ollamaend", **binding, id=session, refuse=True)

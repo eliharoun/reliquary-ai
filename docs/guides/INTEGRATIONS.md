@@ -306,6 +306,8 @@ and earlier turns even when Reliquary AI history is off. The [Qwen walkthrough](
 7. To ask a question without sharing the chat, choose **End chat and ask a separate question**. This clears the conversation and draft. The new question starts with no vault access. Review the permissions and confirm the address again.
 8. To free memory after a reply, choose **End chat and manage memory**. This clears the conversation and any draft, then rechecks the saved model locally. Select **Unload from memory** and confirm the request to release the model. Closing the chat alone leaves Ollama in control of when it releases memory.
 
+If Ollama has released the model since you loaded it, choose **Review loading this model** when the check reports it is missing from memory. Check the tag and context, then type `LOAD 127.0.0.1:11434` to approve loading only. You can cancel without loading anything. Start chat separately once the model is loaded.
+
 The Mac app keeps this conversation in memory only, even if history is enabled. Sessions last up to an hour or 16 turns. Each message can use up to 8,192 UTF-8 bytes. A long conversation can reach the size limit sooner. If the session expires or the model changes, compare it again before reconnecting. Clearing the window cannot remove data already sent to Ollama.
 
 If you see a warning that Reliquary AI couldn't confirm the session ended, quit and reopen the app before starting another chat. Check Ollama separately if you also want to unload the model.

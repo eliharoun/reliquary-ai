@@ -380,20 +380,35 @@ async function reviewImportedOllama(drive, model, folder, tag, inputs, edit) {
 
 // A different reported context is only a suggestion for local comparison.
 // Never accept a continuation ticket, service text or any other extra fields.
-export function providerObservedContext(reply, fields) {
+const inventoryUUID = s => typeof s === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s)
+
+function unmatchedInventory(reply, fields) {
   const {id, drive, model, context, engine, followup, confirmation} = fields
   const valid = n => Number.isSafeInteger(n) && n > 0 && n <= 4294967295
-  const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s)
-  const observed = reply?.observed_context
   const approved = engine === 'ollama' ? followup === engine && confirmation === ollamaAddress :
     engine === 'lmstudio' && !('followup' in fields) && confirmation === '127.0.0.1:1234'
-  if (!approved ||
-      ![id,drive,model].every(uuid) || new Set([id,drive,model]).size !== 3 ||
-      !valid(context) || !valid(observed) || observed === context ||
-      reply.id !== id || reply.vault_id !== drive || reply.model_id !== model ||
-      reply.engine !== engine || reply.context !== context || reply.inventory_match !== false ||
-      reply.execution !== false || reply.history !== false || Object.keys(reply).length !== 9) return null
-  return observed
+  return approved && [id,drive,model].every(inventoryUUID) && new Set([id,drive,model]).size === 3 &&
+    valid(context) && reply?.id === id && reply.vault_id === drive && reply.model_id === model &&
+    reply.engine === engine && reply.context === context && reply.inventory_match === false &&
+    reply.execution === false && reply.history === false
+}
+
+export function providerObservedContext(reply, fields) {
+  const observed = reply?.observed_context
+  return unmatchedInventory(reply, fields) && Object.keys(reply).length === 9 &&
+    Number.isSafeInteger(observed) && observed > 0 && observed <= 4294967295 &&
+    observed !== fields.context ? observed : null
+}
+
+export function providerLoadOffer(reply, fields) {
+  const offer = reply?.load_review
+  if (fields.engine !== 'ollama' || !unmatchedInventory(reply, fields) ||
+    Object.keys(reply).length !== 10 || reply.loaded !== false ||
+    !inventoryUUID(offer?.id) ||
+    [fields.id, fields.drive, fields.model].includes(offer.id) || offer.address !== ollamaAddress ||
+    Object.keys(offer).length !== 2) return null
+  return offer
 }
 
 function providerInquiry(model, engine, mode, inputs, {id, address}, cancel, edit, candidate) {
@@ -421,6 +436,21 @@ function providerInquiry(model, engine, mode, inputs, {id, address}, cancel, edi
         actions(close(), button(w.adjust, edit, 'providerAdjust')))
     })
     if (rejected) return
+    const offer = providerLoadOffer(reply, {...fields, context})
+    if (!offline && active === drive && offer) {
+      reviewing = true
+      const load = button(w.providerReviewLoad, () => {
+        if (busy || !reviewing || !load.isConnected || !dialog.open) return
+        if (offline || active !== drive) return cancel()
+        ollamaMemoryReview(model, candidate, context, offer, cancel, true)
+      }, 'providerReviewLoad')
+      const back = button(w.cancel, cancel, 'providerCancel')
+      sheet(w.providerLoaded, el('section', 'providerNotLoaded',
+        el('strong', '', w.providerNotLoaded), details(),
+        el('p', '', w.providerLoadNotice)), warning(w.providerAdvisory), actions(back, load))
+      back.focus({preventScroll:true})
+      return
+    }
     const observed = providerObservedContext(reply, {...fields, context})
     if (!offline && active === drive && observed !== null) {
       const adjust = button(w.providerUseObserved, () => {

@@ -326,7 +326,45 @@ def exercise(root, expiry=False):
                         assert send("providerloaded", followup="ollama", refuse=True, **fields) == "PLAN_USED"
                         send("ollamachat", refuse=True, **{k: v for k, v in fields.items() if k != "engine"})
 
-                        invalid_rows = [[], [mismatch, mismatch], [row, mismatch], [alias],
+                        # Confirmed absence permits only a separate typed load.
+                        # Even the fresh ID must never grant another GET, chat,
+                        # Ask preview, question, or unload.
+                        local.rows = []
+                        for op, extra in [
+                            ("providerloaded", dict(engine=engine, confirmation="127.0.0.1:11434")),
+                            ("ollamachat", dict(confirmation="127.0.0.1:11434")),
+                            ("askpreview", dict(engine=engine, scope="question", prompt="private-prompt")),
+                            ("ollamaask", dict(scope="question", prompt="private-prompt",
+                                               confirmation="ASK 127.0.0.1:11434")),
+                            ("ollamamemory", dict(action="unload", confirmation="UNLOAD 127.0.0.1:11434")),
+                            ("ollamamemory", dict(action="load", confirmation="127.0.0.1:11434")),
+                            ("cancel", {}),
+                        ]:
+                            fields = preview(engine)
+                            reply = send("providerloaded", contact=engine, followup="ollama", **fields)
+                            identifier = fresh(reply["load_review"]["id"])
+                            assert reply == dict(id=fields["id"], vault_id=drive, model_id=model,
+                                                 engine=engine, context=context, inventory_match=False,
+                                                 loaded=False, execution=False, history=False,
+                                                 load_review=dict(id=identifier, address=fields["confirmation"]))
+                            if op == "cancel":
+                                send(op)
+                            else:
+                                send(op, drive=drive, model=model, id=identifier, refuse=True, **extra)
+                            send("ollamamemory", drive=drive, model=model, id=identifier, action="load",
+                                 confirmation="LOAD 127.0.0.1:11434", refuse=True)
+                            spent(fields)
+                        fields = preview(engine)
+                        held_pin = root / "absent-check.pin"
+                        local.during = lambda: pin.rename(held_pin)
+                        try:
+                            send("providerloaded", contact=engine, followup="ollama",
+                                 refuse=True, mutation=True, **fields)
+                        finally:
+                            local.during = None
+                            held_pin.rename(pin)
+                        spent(fields)
+                        invalid_rows = [[mismatch, mismatch], [row, mismatch], [alias],
                                         [mismatch, alias], [dict(mismatch, digest="a" * 64)],
                                         [dict(mismatch, remote_host="hidden-sentinel")],
                                         [dict(mismatch, size=0)]]

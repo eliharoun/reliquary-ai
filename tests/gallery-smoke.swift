@@ -1679,7 +1679,7 @@ func smoke(_ host: Host) {
         await wait(()=>one('.providerSubmit'))
         if(one('.providerTokens').value!==tokens)throw Error('provider context was not carried forward')
       }else click('.providerCheck')
-      const review=async(fromEstimate=false)=>{
+      const review=async(fromEstimate=false,checkAbsence=false)=>{
         await wait(()=>one('.providerSubmit'))
         if(one('.providerEngine').value!=='ollama')throw Error('unexpected provider')
         enter('.providerTokens',tokens)
@@ -1705,10 +1705,23 @@ func smoke(_ host: Host) {
         }
         await wait(()=>one('.providerResults'),deadline)
         if(!one('.providerMatch')||!one('.ollamaMemoryManage'))throw Error('matched tested provider required')
-        click('.ollamaMemoryManage')
-        await checkMemory()
+        if(checkAbsence){
+          click('.providerLoaded')
+          await wait(()=>one('.providerInquiry'))
+          const field=one('.providerConfirmation')
+          if(field.value||!one('.providerConfirm').disabled)throw Error('inventory approval reused')
+          enter('.providerConfirmation',address)
+          click('.providerConfirm')
+          await wait(()=>one('.providerNotLoaded'),deadline)
+          if(field.value||!one('.providerNotLoaded').textContent.includes(modelID)||
+             document.activeElement!==one('.providerCancel')||!one('.providerReviewLoad')||
+             one('.ollamaMemoryManage,.ollamaAsk,.ollamaChat,.providerInventoryMatch,.ollamaMemoryReview'))
+            throw Error('unloaded model offered the wrong action')
+          click('.providerReviewLoad')
+        }else click('.ollamaMemoryManage')
+        await checkMemory(checkAbsence)
       }
-      const checkMemory=async()=>{
+      const checkMemory=async(loadOnly=false)=>{
         await wait(()=>one('.ollamaMemoryReview'),deadline)
         const text=one('.ollamaMemoryReview').textContent
         for(const value of [modelID,storePath,address,tokens]){
@@ -1716,8 +1729,8 @@ func smoke(_ host: Host) {
         }
         if(document.activeElement!==one('.ollamaMemoryCancel')||!one('.ollamaMemoryApply').disabled||
           !one('.ollamaMemoryConfirmation').disabled||!one('input.ollamaLoad[type=radio]')||
-          !one('input.ollamaUnload[type=radio]')||
-          one('.ollamaLoad').checked||one('.ollamaUnload').checked||one('.ollamaMemoryConfirmation').value)
+          (loadOnly?!!one('.ollamaUnload,.ollamaChat,.ollamaAsk'):!one('input.ollamaUnload[type=radio]'))||
+          one('.ollamaLoad').checked||one('.ollamaUnload')?.checked||one('.ollamaMemoryConfirmation').value)
           throw Error('memory review must default to cancel without preselection')
       }
       const confirm=(action)=>{
@@ -1792,7 +1805,12 @@ func smoke(_ host: Host) {
             throw Error('quick verification did not stop for separate approval')
           click('.ollamaMemoryManage')
           await checkMemory()
-        }else await review(publicModel)
+        }else if(!publicModel&&restartTest){
+          await review(false,true)
+          confirm('LOAD')
+          click('.ollamaMemoryCancel')
+          await review(false,true)
+        }else await review(publicModel,publicModel)
       }
       confirm('LOAD')
       await expectResult(true)
@@ -2073,9 +2091,14 @@ func smoke(_ host: Host) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
         let lookup = publicModel ? ["discoverfolder", "ollamahints", "providercheck"] : ["discoverfolder", "providercheck"]
-        let selection = importing
+        var selection = importing
           ? ["providercheck", "ollamafolder", "ollamaimport", "approve", "providercheck"]
           : lookup + ["cancel"] + (publicModel && !inventoryTrial ? ["providercheck"] : []) + lookup
+        if !publicModel && restartTest {
+          selection += ["providerloaded", "cancel"] + lookup + ["providerloaded"]
+        } else if publicModel && !importing && !inventoryTrial {
+          selection.append("providerloaded")
+        }
         let turn = ["ollamachat", "ollamaturn", "ollamaend"]
         let chats = inventoryTrial ? [] : (restartTest ? turn + turn : turn)
         let asks = askQwen35 ? ["askpreview", "ollamaask"] : (inventoryTrial
@@ -2084,7 +2107,7 @@ func smoke(_ host: Host) {
         let opening = (publicModel ? ["list", "runcheck"] : ["list"]) + selection + ["ollamamemory"]
         let estimateAsk = estimateID.isEmpty ? [] : ["askestimates", "askpreview", "ollamaask"]
         let expected = opening + asks + chats + separateAsk + estimateAsk + ["ollamamemory", "cancel"]
-        guard host.process.terminationStatus == 0, picks == (importing ? 1 : 2),
+        guard host.process.terminationStatus == 0, picks == (importing ? 1 : (!publicModel && restartTest ? 3 : 2)),
           observedOperations == expected,
           !publicModel || !FileManager.default.fileExists(atPath: history)
         else { print(observedOperations); exit(10) }
@@ -5343,7 +5366,8 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) {
-    guard picks <= (CommandLine.arguments[2] == "--ollama-chat" ? 5 : 2) else { return nil }
+    let maxPicks = ["--ollama-chat": 5, "--ollama-memory": 3][CommandLine.arguments[2]] ?? 2
+    guard picks <= maxPicks else { return nil }
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 7, CommandLine.arguments[2] == "--ollama-receipt" {

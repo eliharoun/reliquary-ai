@@ -217,7 +217,7 @@ function askReplyMatches(data, fields, count) {
 // Escape stops either pending provider request via the dialog's dismiss handler.
 let interruptOllamaMemory
 
-function ollamaMemoryReview(model, candidate, context, inquiry, cancel) {
+function ollamaMemoryReview(model, candidate, context, inquiry, cancel, loadOnly = false) {
   const drive = active
   const details = () => el('div', '', modelInfo(model), fact(w.ollamaFolder, candidate.folder),
     fact(w.item, candidate.item), fact(w.providerAddress, inquiry.address), fact(w.fitContext, context))
@@ -270,11 +270,11 @@ function ollamaMemoryReview(model, candidate, context, inquiry, cancel) {
       el('div', '', el('strong', '', title), el('div', 'muted', hint)))}
   }
   const load = choice('ollamaLoad', w.ollamaLoad, w.ollamaLoadHint)
-  const unload = choice('ollamaUnload', w.ollamaUnload, w.ollamaUnloadHint)
-  const selected = () => load.radio.checked ? 'load' : unload.radio.checked ? 'unload' : null
+  const unload = loadOnly ? null : choice('ollamaUnload', w.ollamaUnload, w.ollamaUnloadHint)
+  const selected = () => load.radio.checked ? 'load' : unload?.radio.checked ? 'unload' : null
   typed.oninput = () => { apply.disabled = typed.value !== ollamaMemoryPhrase(selected()) }
   sheet(w.ollamaManage, el('div', 'ollamaMemoryReview', details(),
-    el('p', '', w.ollamaMemoryScope), load.label, unload.label, warning(w.ollamaMemoryDisclosure),
+    el('p', '', w.ollamaMemoryScope), load.label, unload?.label ?? null, warning(w.ollamaMemoryDisclosure),
     el('label', '', instruction, typed)), actions(back, apply))
   back.focus({preventScroll:true})
 }

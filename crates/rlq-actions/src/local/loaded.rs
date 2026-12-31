@@ -100,6 +100,8 @@ impl Target {
 // constructor can issue a ticket that crosses the actions boundary.
 enum ReviewOrigin {
     Gallery,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    GalleryLoadOnly,
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
         all(
@@ -216,6 +218,11 @@ impl Context {
 
 impl DesktopLoaded {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub fn load_only(&self) -> bool {
+        matches!(self.origin, ReviewOrigin::GalleryLoadOnly)
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn verify_installation(&self) -> Result<()> {
         if !self.installation.ok_or(Fault::Unsupported)?.unchanged() {
             return Err(Fault::Changed);
@@ -245,6 +252,8 @@ impl DesktopLoaded {
     fn verify_current(&self, cx: &Context) -> Result<()> {
         let authorized = match &self.origin {
             ReviewOrigin::Gallery => cx.offline_desktop(),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            ReviewOrigin::GalleryLoadOnly => return Err(Fault::Restricted),
             #[cfg(any(
                 all(target_os = "macos", target_arch = "aarch64"),
                 all(
@@ -343,9 +352,21 @@ impl DesktopLoaded {
             return Err(Fault::Restricted);
         };
         // Even a diagnostic must prove exact identity and exclude aliases.
-        let observed = memory::observed_context(&doc, tag, manifest)?.ok_or(Fault::Changed)?;
+        let observed = memory::observed_context(&doc, tag, manifest)?;
         self.verify(cx)?;
         self.verify_installation()?;
+        let Some(observed) = observed else {
+            // The original deadline still applies. This ticket cannot be used
+            // as a general inquiry, even if another client loads the model.
+            self.inventory_used = true;
+            self.origin = ReviewOrigin::GalleryLoadOnly;
+            self.id = Uuid::now_v7().to_string();
+            let report = json!({"id":id,"vault_id":drive,"model_id":model,"engine":"ollama",
+                "context":self.context,"inventory_match":false,"loaded":false,
+                "execution":false,"history":false,
+                "load_review":{"id":self.id,"address":self.address()}});
+            return Ok((Some(self), report));
+        };
         let mut report = self.inventory_report("ollama", observed)?;
         if observed != self.context {
             return Ok((None, report));

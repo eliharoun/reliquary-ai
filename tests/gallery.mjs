@@ -2024,7 +2024,7 @@ test('private cache review binds the original, target, signer, action and destin
 })
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
-import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, providerObservedContext, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
+import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, providerObservedContext, providerLoadOffer, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {askEstimatePageMatches, askPreviewMatches, canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireOllamaChat} from '../desktop/ollama-chat.mjs'
 
@@ -2532,6 +2532,32 @@ test('running app inventory is bound to the matched comparison and exact loopbac
     for (const change of [{id:id.replace('1234','abcd')},{engine:'other'},{model_id:'other'},{vault_id:'other'},
       {context:513},{context:'512'},{inventory_match:false},{history:true},{execution:true},{loaded:true}])
       assert.ok(!providerLoadedMatches({...reply,...change},expected))
+  }
+})
+
+test('Ollama absence offers a separate load review only for the exact inventory request', () => {
+  const id = '0193a000-1111-7000-8000-1111ccdd1234'
+  const drive = id.replace('1234','abcd'), model = id.replace('1234','1111')
+  const request = {drive,model,id,engine:'ollama',context:512,followup:'ollama',confirmation:'127.0.0.1:11434'}
+  const offer = {id:id.replace('1234','4321'),address:request.confirmation}
+  const reply = {id,vault_id:drive,model_id:model,engine:'ollama',context:512,
+    inventory_match:false,loaded:false,execution:false,history:false,load_review:offer}
+  assert.deepEqual(providerLoadOffer(reply,request),offer)
+  assert.equal(providerObservedContext(reply,request),null)
+  assert.ok(!providerLoadedMatches(reply,request))
+  for (const patch of [{followup:undefined},{engine:'lmstudio'},{confirmation:'127.0.0.1:1234'},
+    {drive:model},{context:128},{id:offer.id}])
+    assert.equal(providerLoadOffer(reply,{...request,...patch}),null)
+  for (const patch of [{inquiry:offer},{observed_context:128},{engine:'lmstudio'},{vault_id:model},
+    {model_id:drive},{id:model},{inventory_match:true},{loaded:true},{history:true},{execution:true}])
+    assert.equal(providerLoadOffer({...reply,...patch},request),null)
+  for (const load_review of [null,{id,address:offer.address},{...offer,id:drive},{...offer,id:model},
+    {...offer,id:'bad'},{...offer,address:'localhost:11434'},{...offer,action:'unload'}])
+    assert.equal(providerLoadOffer({...reply,load_review},request),null)
+  for (const key of Object.keys(reply)) {
+    const missing = {...reply}
+    delete missing[key]
+    assert.equal(providerLoadOffer(missing,request),null)
   }
 })
 

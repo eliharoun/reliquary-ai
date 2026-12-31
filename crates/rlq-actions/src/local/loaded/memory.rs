@@ -189,12 +189,18 @@ impl DesktopLoaded {
     ) -> Result<(Self, Value)> {
         let load = loading(action)?;
         if self.id != id
+            || (self.load_only() && !load)
             || self.drive != drive
             || self.model != model
             || ollama::port() != 11434
             || confirmation != format!("{} {}", action.to_ascii_uppercase(), self.address())
         {
             return Err(Fault::Restricted);
+        }
+        // Only the typed load decision can consume an absence review.
+        // The usual local checks and service preflight still run below.
+        if self.load_only() {
+            self.origin = ReviewOrigin::Gallery;
         }
         let Target::Ollama { tag, manifest } = &self.target else {
             return Err(Fault::Restricted);

@@ -324,6 +324,10 @@ tasks:
                 )
             assert not server.loaded
             assert set(server.calls) == {"/api/version", "/api/tags", "/api/ps", "/api/generate", "/api/chat"}
+            # The first GET's load review was cancelled. Only the second,
+            # separately approved load may start preflight and change residency.
+            assert server.calls[:6] == ["/api/ps", "/api/ps", "/api/version", "/api/tags",
+                                        "/api/ps", "/api/generate"], server.calls
             assert [path for path in server.calls if path in {"/api/chat", "/api/generate"}] == [
                 "/api/generate", *(["/api/chat"] * (13 if estimate_id else 11)), "/api/generate",
             ]

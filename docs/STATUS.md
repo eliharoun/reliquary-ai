@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Offer a separate load review when Ollama releases a model · 30 December 2026
+
+D848 All 13 focused loaded tests and 130 JavaScript tests passed. Local gallery inventory and memory suites and native WebKit chat checks passed with disposable providers, including cancellation and separate load consent. Updated the live review to require the inventory operation and large-file deadline before the second host build. The fresh 1,280,835,840-byte Qwen3.5 2B trial exited 0. Verified the download, offline entry, private import, inventory absence, separate load approval, gallery and CLI answers, scoped Ask, native chats, unchanged stored files and unload without history. This used isolated Ollama, not a bundled runtime. Combined checks under D846.
+
 ## 1.4 • Exercise private Windows recovery staging before publication · 30 December 2026
 
 D847 All 15 evidence tests and Windows x86_64 MSVC cross Clippy on vault and CLI targets passed. The five new native cases include simulated sync failure and same-length mutation. CI now requires twenty native cases including the existing journal probe. Native Windows execution and durability remain pending. Combined checks are recorded under D846.
