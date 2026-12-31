@@ -475,6 +475,12 @@ fn live_cpu_preflight() -> Result<()> {
         }
         Ok(())
     };
+    if env::var_os("RLQ_CPU_PAIRS").is_some() {
+        if env::var_os("RLQ_CPU_REHEARSAL").is_some() {
+            return Err(Fault::Invalid);
+        }
+        return pairs::live(&root, &mut cpu, &verify);
+    }
     if env::var_os("RLQ_CPU_REHEARSAL").is_some() {
         return rehearsal::live(&root, &mut cpu, &verify);
     }
@@ -494,5 +500,7 @@ fn live_cpu_preflight() -> Result<()> {
     verify()
 }
 
+#[cfg(test)]
+mod pairs;
 #[cfg(test)]
 mod rehearsal;

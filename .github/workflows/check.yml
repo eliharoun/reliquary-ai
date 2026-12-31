@@ -244,6 +244,7 @@ jobs:
           python3 -B tests/ask.py
           python3 -B evals/ask/test_score.py
           if [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]; then
+            python3 -B tests/contracts/ask_pairs.py
             python3 -B tests/contracts/cpu_rehearsal.py
             /usr/bin/python3 -B tests/helper_cpu.py --signed
             /usr/bin/python3 -B tests/helper_evidence.py

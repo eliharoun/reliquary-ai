@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Measure clarification and refusal fields on independent paired prompts · 31 December 2026
+
+D867 Three independent prompt and summary tests passed. The Rust mock rejected a listing and used the permitted retry, and stopped on transport loss. The signed grant scenario passed 25 inspections and refused swapped handles. Replaced two unchecked JSON test accesses after Clippy rejected them. The pinned Qwen3.5 2B run passed gallery, hash, CPU import, unload and unchanged file checks at 4096 tokens with zero reported VRAM. All 12 unclear vault requests used questions, only four of 12 unrelated requests used answers and four pairs matched both fields in 24 exchanges. No semantic verdict or qualification.
+
 ## 2.7 • Retry a local provider comparison with a smaller context · 31 December 2026
 
 D866 135 Node checks passed. A native offline WebKit trial with an inert GGUF passed the oversized fit, smaller context, fresh readiness and reduced offline comparison for both Ollama copy and LM Studio connected mode. Verified the exact operations, no picker or service contact and unchanged files. No live provider inference in this fixture.

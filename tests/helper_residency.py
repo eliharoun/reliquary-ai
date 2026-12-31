@@ -69,7 +69,9 @@ def test_binary():
     return binary
 
 
-def exercise(root, model, *, rehearsal=False, review_replies=False, weight_digest=DIGEST):
+def exercise(root, model, *, rehearsal=False, review_replies=False, weight_digest=DIGEST, pairs=False):
+    if pairs and (rehearsal or review_replies):
+        raise ValueError("Paired probes run separately from the frozen suite")
     if review_replies:
         from contracts.cpu_rehearsal import require_terminal, review, terminal_decision, terminal_assessment
         require_terminal()
@@ -106,7 +108,7 @@ def exercise(root, model, *, rehearsal=False, review_replies=False, weight_diges
         with watch(roots, mapped=weight) as verify_files:
             before = snapshot()
             seen = set()
-            for trial in range(1, 2 if rehearsal else 4):
+            for trial in range(1, 2 if rehearsal or pairs else 4):
                 assert gallery._inventory("/api/ps") == []
                 verify_files()
                 load(server, tag, True)
@@ -121,6 +123,9 @@ def exercise(root, model, *, rehearsal=False, review_replies=False, weight_diges
                                RLQ_RESIDENCY_RUNNER=str(pid), RLQ_RESIDENCY_WEIGHT=str(weight),
                                RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
                     env.pop("RLQ_CPU_REHEARSAL", None)
+                    env.pop("RLQ_CPU_PAIRS", None)
+                    if pairs:
+                        env.update(RLQ_CPU_PAIRS="1", RELIQUARY_OFFLINE="1", RELIQUARY_LANGUAGE="en")
                     if rehearsal:
                         env.update(grants, RLQ_CPU_REHEARSAL="1", RELIQUARY_OFFLINE="1", RELIQUARY_LANGUAGE="en")
                     with observe(observer, pid) as (before_task, finish):
@@ -130,7 +135,7 @@ def exercise(root, model, *, rehearsal=False, review_replies=False, weight_diges
                         seen.add(identity)
                         result = checked_run(
                             [harness, "brain::evaluation::provider::live_cpu_preflight", "--exact", "--ignored"],
-                            env=env, verify=verify_files, timeout=3600 if rehearsal else 240)
+                            env=env, verify=verify_files, timeout=3600 if rehearsal else (1200 if pairs else 240))
                         if result.returncode or "1 passed" not in result.stdout:
                             raise RuntimeError("CPU preflight failed. Check service identity, mapped weights and case outcome.")
                         current, final = runner(server, weight)
@@ -155,6 +160,9 @@ def exercise(root, model, *, rehearsal=False, review_replies=False, weight_diges
                                   f"{counts['inspected']} inspected first, {counts['retry_inspected']} rejected first. "
                                   f"Failed: {counts['failed']} without inspection, "
                                   f"{counts['failed_inspected']} with inspection.")
+                    elif pairs:
+                        from contracts.ask_pairs import summarize
+                        print(summarize((root / "pair-shapes.json").read_bytes()))
                     elif not rehearsal:
                         print("One inventory inspection through CPU adapter.")
                     print(f"Runner RSS before/after {initial}/{final} KiB.")

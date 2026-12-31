@@ -22,7 +22,7 @@ def check_pins():
     assert len(entries) == len(trial.WEIGHTS) == 2
     assert {row["sha256"]: (row["path"], row["weight_bytes"]) for row in entries} == trial.WEIGHTS
     for digest in trial.WEIGHTS:
-        for flag in ("--download", "--cpu-preflight", "--cpu-rehearsal", "--cpu-review"):
+        for flag in ("--download", "--cpu-preflight", "--cpu-pairs", "--cpu-rehearsal", "--cpu-review"):
             assert trial.selection([flag, digest]) == digest
     assert trial.selection(["--save-and-chat", trial.DIGEST]) == trial.DIGEST
     for args in ([], ["--download"], ["--download", trial.GEMMA, trial.DIGEST],

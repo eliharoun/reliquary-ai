@@ -477,6 +477,25 @@ saving, it checks the local weight hash, offline inventory, exact saved
 copy and integrity report. A CPU trial also needs space for a separate
 provider copy. Gemma runtime compatibility and qualification are pending.
 
+### Try paired requests separately from qualification
+
+On the same Apple silicon test setup, use `--cpu-pairs` instead of
+`--cpu-preflight` with the approved weight digest. This makes a fresh
+download and runs 24 short requests on one isolated CPU runner.
+Run `python3 -B tests/contracts/ask_pairs.py` first to check the
+[development prompts](../tests/contracts/ask_pairs.json) against the
+frozen suite. They are separate from the qualification cases.
+
+Each pair uses a similar opening for two different tasks. The first
+needs clarification about the vault. The second concerns unrelated work.
+Each request starts a new inventory dialogue without fixture state.
+The host requires no offered tools and no observations except the normal
+invalid-response marker on a retry. The model receives no pair identifiers
+or expected fields. Only aggregate field counts, the exchange count and
+the prompt file hash are retained in the disposable report. Neither the
+field choice nor a matched pair establishes that the actual reply was
+appropriate. Do not include these counts in a qualification history.
+
 ### Exercise all 100 helper cases on one live runner
 
 For a longer diagnostic with the same download, isolation and memory checks,
