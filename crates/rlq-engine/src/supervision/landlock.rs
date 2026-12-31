@@ -9,6 +9,29 @@ use ::landlock::{
 
 const DENY: io::ErrorKind = io::ErrorKind::PermissionDenied;
 
+fn pathname_supported(status: LandlockStatus) -> io::Result<bool> {
+    match status {
+        LandlockStatus::Available {
+            effective_abi: ABI::V9 | ABI::V10,
+            ..
+        } => Ok(true),
+        LandlockStatus::Available {
+            effective_abi: ABI::V3 | ABI::V4 | ABI::V5 | ABI::V6 | ABI::V7 | ABI::V8,
+            kernel_abi: None,
+        } => Ok(false),
+        _ => Err(DENY.into()),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn pathname_expected() -> io::Result<bool> {
+    // Probe the ABI independently, without restricting the watcher.
+    std::thread::Builder::new()
+        .spawn(|| pathname_supported(file_rules()?.restrict_self().map_err(|_| DENY)?.landlock))?
+        .join()
+        .map_err(|_| DENY)?
+}
+
 pub(super) fn file_rules() -> io::Result<::landlock::RulesetCreated> {
     Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
@@ -89,6 +112,26 @@ fn file_policy(
     if status.ruleset != RulesetStatus::FullyEnforced || !status.no_new_privs || status.all_threads
     {
         return Err(DENY.into());
+    }
+    // Deny outbound pathname socket connections, including inside work.
+    // The probe inherits its control channel. The server only binds and
+    // accepts; it is the unrestricted watcher that connects to the server.
+    // Older ABIs retain limited operation with measured IPC coverage.
+    if pathname_supported(status.landlock)? {
+        let sockets = Ruleset::default()
+            .set_compatibility(CompatLevel::HardRequirement)
+            .handle_access(AccessFs::ResolveUnix)
+            .and_then(Ruleset::create)
+            .and_then(|rules| rules.restrict_self())
+            .map_err(|_| DENY)?;
+        if sockets.landlock != status.landlock
+            || sockets.ruleset != RulesetStatus::FullyEnforced
+            || !sockets.no_new_privs
+            || sockets.all_threads
+            || !rustix::thread::no_new_privs()?
+        {
+            return Err(DENY.into());
+        }
     }
     Ok(())
 }
@@ -272,6 +315,17 @@ fn require_known_complete_network_layer() -> io::Result<()> {
         effective_abi,
         kernel_abi: None,
     };
+    assert!(!pathname_supported(status(ABI::V3))?);
+    assert!(!pathname_supported(status(ABI::V8))?);
+    assert!(pathname_supported(status(ABI::V9))?);
+    assert!(pathname_supported(status(ABI::V10))?);
+    assert!(pathname_supported(LandlockStatus::Available {
+        effective_abi: ABI::V10,
+        kernel_abi: Some(11),
+    })?);
+    assert!(pathname_supported(status(ABI::V2)).is_err());
+    assert!(pathname_supported(LandlockStatus::NotEnabled).is_err());
+    assert!(pathname_supported(LandlockStatus::NotImplemented).is_err());
     assert_eq!(
         classify(RulesetStatus::NotEnforced, status(ABI::V4))?,
         Method::LandlockTcp
@@ -333,7 +387,9 @@ fn workspace_handoff_follows_the_held_directory() -> io::Result<()> {
 #[ignore = "requires native Linux Landlock with filesystem ABI 3"]
 fn namespace_layers_refuse_replacement_after_first_grant() -> Result<(), Box<dyn std::error::Error>>
 {
+    use std::io::{Read, Write};
     use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
     let base = std::env::temp_dir()
         .canonicalize()?
         .join(format!("rlq-layer-{}", std::process::id()));
@@ -360,20 +416,45 @@ fn namespace_layers_refuse_replacement_after_first_grant() -> Result<(), Box<dyn
     let inner = grant()?;
     std::fs::rename(&input, base.join("replacement"))?;
     std::fs::rename(base.join("old"), &input)?;
-    std::thread::scope(|scope| {
+    let blocked = pathname_expected()?;
+    let sibling = base.join("work/sibling.sock");
+    let server = base.join("work/engine.sock");
+    let listener = UnixListener::bind(&sibling)?;
+    let mut owner = UnixStream::connect(&sibling)?;
+    let (mut inherited, _) = listener.accept()?;
+    owner.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let check_socket = || -> io::Result<()> {
+        let stream = UnixStream::connect(&sibling);
+        if blocked {
+            assert!(matches!(stream, Err(e) if e.kind() == DENY));
+        } else {
+            drop(stream?);
+        }
+        Ok(())
+    };
+    let runtime = std::thread::scope(|scope| {
         scope
-            .spawn(|| -> io::Result<()> {
+            .spawn(|| -> io::Result<UnixListener> {
                 file_policy(&work, &outer, true)?;
+                check_socket()?;
                 assert_eq!(std::fs::read(&input)?, b"original");
                 std::fs::rename(base.join("replacement"), &input)?;
                 file_policy(&work, &inner, false)?;
+                check_socket()?;
                 assert_eq!(std::fs::read(&stable)?, b"stable");
                 assert!(matches!(std::fs::File::open(&input),Err(e) if e.kind()==DENY));
-                Ok(())
+                inherited.write_all(b"ok")?;
+                UnixListener::bind(&server)
             })
             .join()
             .map_err(|_| io::Error::from(DENY))?
     })?;
+    let mut reply = [0; 2];
+    owner.read_exact(&mut reply)?;
+    assert_eq!(&reply, b"ok");
+    let _client = UnixStream::connect(&server)?;
+    runtime.set_nonblocking(true)?;
+    runtime.accept()?;
     assert_eq!(std::fs::read(input)?, b"different");
     std::fs::remove_dir_all(base)?;
     Ok(())

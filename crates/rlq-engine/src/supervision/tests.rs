@@ -277,8 +277,25 @@ fn watcher() -> Test {
         format!("watcher launch: {e}")
     })?;
     #[cfg(target_os = "linux")]
+    if Path::new("landlock").exists() || Path::new("namespace").exists() {
+        use crate::isolation::{Coverage, Protection};
+        let observed = job.isolation();
+        if super::landlock::pathname_expected()? {
+            assert_eq!(observed.unrelated_ipc, Coverage::Blocked);
+            // Resolver controls may be absent on the host.
+            assert_ne!(observed.resolver_socket, Coverage::Reachable);
+        } else {
+            assert_eq!(observed.unrelated_ipc, Coverage::Reachable);
+            assert_ne!(observed.resolver_socket, Coverage::Blocked);
+        }
+        assert_eq!(observed.dns, Coverage::Untested);
+        assert_eq!(observed.protection(), Protection::Missing);
+        #[cfg(feature = "gateway-http")]
+        assert!(!observed.offline_boundary());
+    }
+    #[cfg(target_os = "linux")]
     if Path::new("landlock").exists() {
-        use crate::isolation::{Coverage, Method, Protection};
+        use crate::isolation::{Coverage, Method};
         let observed = job.isolation();
         let udp = match observed.method {
             Method::LandlockTcp => Coverage::Reachable,
@@ -291,13 +308,11 @@ fn watcher() -> Test {
         );
         assert_eq!((observed.udp4, observed.udp6), (udp, udp));
         assert_eq!(observed.inherited, Coverage::Blocked);
-        assert_eq!(observed.unrelated_ipc, Coverage::Reachable);
-        assert_eq!(observed.protection(), Protection::Missing);
         assert!(job.boundary.is_none());
     }
     #[cfg(target_os = "linux")]
     if Path::new("namespace").exists() {
-        use crate::isolation::{Coverage, Method, Protection};
+        use crate::isolation::{Coverage, Method};
         let observed = job.isolation();
         assert_eq!(observed.method, Method::Namespace);
         for path in [
@@ -309,11 +324,6 @@ fn watcher() -> Test {
         ] {
             assert_eq!(path, Coverage::Blocked);
         }
-        assert_eq!(observed.unrelated_ipc, Coverage::Reachable);
-        assert_eq!(observed.dns, Coverage::Untested);
-        // A plain network namespace leaves pathname sockets available.
-        assert_ne!(observed.resolver_socket, Coverage::Blocked);
-        assert_eq!(observed.protection(), Protection::Missing);
         assert!(job.boundary.is_some());
     }
     #[cfg(target_os = "macos")]

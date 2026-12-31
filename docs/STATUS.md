@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Restrict Linux pathname socket connections on Landlock ABI 9 and newer · 30 December 2026
+
+D850 Four Landlock harness tests passed. Twelve namespace harness tests passed after retrying the disposable socket outside the restricted shell. Clippy passed for both Linux targets with and without gateway-http. Native launch, resolver and DNS qualification remain pending.
+
 ## 2.3 • Require specific wrong-team evidence in the Mac publisher control · 30 December 2026
 
 D849 The five-test signature run exited 1 with four passing tests including the ad hoc contract and new diagnostic checks. The pinned offline_developer_id_control still failed before team discrimination with invalid-signature on both explicit controls and both teams. Native launch remains blocked.
