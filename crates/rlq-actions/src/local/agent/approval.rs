@@ -646,8 +646,11 @@ impl Review {
         local: &Directory,
         id: Uuid,
     ) -> Result<Option<(String, Value)>> {
-        let review = Self::read_request_at(home.to_owned(), local, id)?;
-        let p = review.plan();
+        Self::read_request_at(home.to_owned(), local, id)?.pending_row(local)
+    }
+
+    fn pending_row(&self, local: &Directory) -> Result<Option<(String, Value)>> {
+        let p = self.plan();
         let now = Timestamp::now().as_second();
         if p.expires_at <= now {
             return Ok(None);
@@ -661,14 +664,57 @@ impl Review {
         {
             return Err(Fault::Restricted);
         }
-        review.verify_job_scope(local)?;
+        self.verify_job_scope(local)?;
         Ok(Some((
-            digest(&review.request)?,
+            digest(&self.request)?,
             json!({
                 "plan_id":p.plan_id, "action":p.input.id(), "effect":p.effect,
                 "network":p.network, "expires_at":p.expires_at
             }),
         )))
+    }
+
+    /// Owner-only historical costs. Never rebuild, refresh or grant a request.
+    pub fn pending_estimate(home: PathBuf, id: &str) -> Result<Value> {
+        Self::estimate_checked(home, id, || Ok(()))
+    }
+
+    fn estimate_checked(
+        home: PathBuf,
+        id: &str,
+        before_recheck: impl FnOnce() -> Result<()>,
+    ) -> Result<Value> {
+        let held = Self::review_decline(home, id)?;
+        let review = Self::read_request_at(held.home.clone(), &held.local, held.id)?;
+        let plan = review.plan();
+        if !online::pinned(plan) {
+            return Err(Fault::Restricted);
+        }
+        let vault = review.context.open()?;
+        let generation = vault.generation(review.vault())?;
+        if plan.vault_id != Some(vault.id.to_string()) {
+            return Err(Fault::Changed);
+        }
+        let remote = plan.remote.as_ref().ok_or(Fault::Damage)?;
+        let estimate = json!({
+            "created_at":plan.created_at,"files":remote.selected.len(),
+            "missing_count":remote.missing.len(),"download_bytes":plan.download_bytes,
+            "peak_bytes":plan.peak_bytes,"recovery_bytes":remote.recovery_bytes,
+            "index_bytes":remote.index_bytes,
+        });
+        before_recheck()?;
+        generation
+            .verify_vault(&vault, review.vault())
+            .map_err(|_| Fault::Changed)?;
+        let (binding, summary) = review.pending_row(&held.local)?.ok_or(Fault::Expired)?;
+        if binding != held.binding || summary != held.summary {
+            return Err(Fault::Changed);
+        }
+        held.current()?;
+        if Timestamp::now().as_second() >= plan.expires_at {
+            return Err(Fault::Expired);
+        }
+        Ok(json!({"summary":summary,"estimate":estimate}))
     }
 
     /// Owner-only discovery. Never pass file names or unverified IDs to the
@@ -1214,6 +1260,10 @@ fn owner_declines_are_redacted_one_use_and_exclusive_with_approval() -> Result<(
     let grant = Review::load(home.clone(), &id, true)?;
     let ready = inspect()?;
     let duplicate = inspect()?;
+    assert_eq!(
+        Review::pending_estimate(home.clone(), &id),
+        Err(Fault::Restricted)
+    );
     let binding = ready.binding().to_owned();
     assert_eq!(
         binding,
@@ -1519,6 +1569,7 @@ fn cached_only_restricts_schema_dispatch_and_lifetime() -> Result<()> {
     // A synthetic signed historical estimate, never presented for approval.
     let revision = "a".repeat(40);
     plan.plan_id = id.to_string();
+    plan.vault_id = Some(cx.open()?.id.to_string());
     plan.caller = format!("mcp.save.{}", Uuid::now_v7());
     plan.input = Input::Hub {
         repo: "maker/demo".into(),
@@ -1539,6 +1590,7 @@ fn cached_only_restricts_schema_dispatch_and_lifetime() -> Result<()> {
     plan.trust_change = false;
     plan.copy_bytes = 42;
     plan.download_bytes = 42;
+    plan.peak_bytes = 106;
     plan.remote = Some(crate::RemotePlan {
         source_url: format!("https://huggingface.co/maker/demo/tree/{revision}"),
         revision,
@@ -1548,13 +1600,19 @@ fn cached_only_restricts_schema_dispatch_and_lifetime() -> Result<()> {
         licence: None,
         licence_review: crate::licences::review(None)?,
         bytes: 42,
-        selected: vec![],
+        selected: vec![crate::RemoteItem {
+            role: "weights".into(),
+            path: "private.gguf".into(),
+            size: 42,
+            algorithm: "sha256".into(),
+            hash: "b".repeat(64),
+        }],
         excluded: vec![],
         missing: vec![],
         reuse: None,
         protected_bytes: 0,
-        recovery_bytes: 0,
-        index_bytes: 0,
+        recovery_bytes: 40,
+        index_bytes: 24,
         retry_allowance_bytes: 42,
     });
     plan.plan_hash = plan.digest()?;
@@ -1569,6 +1627,33 @@ fn cached_only_restricts_schema_dispatch_and_lifetime() -> Result<()> {
         AgentRecord::Request,
         &serde_json::to_vec(&ticket).map_err(|_| Fault::Invalid)?,
     )?;
+    let key = id.to_string();
+    let estimate = || Review::pending_estimate(home.clone(), &key);
+    let before = local.entries()?;
+    let generation = cx.open()?.generation(&vault)?;
+    assert_eq!(
+        estimate()?,
+        json!({
+            "summary":{"plan_id":key,"action":"save","effect":"costly","network":true,
+                "expires_at":ticket.plan.expires_at},
+            "estimate":{"created_at":ticket.plan.created_at,"files":1,"missing_count":0,
+                "download_bytes":42,"peak_bytes":106,"recovery_bytes":40,"index_bytes":24}
+        })
+    );
+    assert_eq!(before, local.entries()?);
+    generation.verify()?;
+    let detached = path.join("detached");
+    let moved = Review::estimate_checked(home.clone(), &key, || {
+        std::fs::rename(&vault, &detached).map_err(|_| Fault::Storage)
+    });
+    assert_eq!(moved, Err(Fault::Changed));
+    std::fs::rename(&detached, &vault).map_err(|_| Fault::Storage)?;
+    let refused = Review::estimate_checked(home.clone(), &key, || {
+        Review::review_decline(home.clone(), &key)?.decline(&key)
+    });
+    assert_eq!(refused, Err(Fault::Replay));
+    assert_eq!(estimate(), Err(Fault::Replay));
+    // Declining approval retains the original signed historical estimate.
     let look = select()?;
     let specs = look.helper_specs();
     let [spec] = specs.as_slice() else {

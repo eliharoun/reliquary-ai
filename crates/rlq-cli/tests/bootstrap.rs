@@ -8,6 +8,9 @@ fn f36_help_fits_on_every_platform() {
             panic!("Missing {key}");
         };
         assert!(help.contains("Reliquary AI"));
+        if key == "help" {
+            assert!(help.contains("approvals --estimate PLAN_ID"));
+        }
         for (index, line) in help.lines().enumerate() {
             assert!(
                 line.len() <= 80,

@@ -179,7 +179,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     }
     const reply = await window.webkit.messageHandlers.library.postMessage({ op, ...fields })
     if (reply.error) {
-      if (op === 'transferusage') return null
+      if (op === 'transferusage' || op === 'approvalestimate') return null
       if (op === 'approve' && !reply.result && operation?.reopenHub?.(reply.error)) return
       if (['reports','reportreview','reportapply','reportlocation'].includes(op)) return null
       if ((op === 'installclient' && edit === clientSetupFailure) ||
@@ -295,7 +295,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     if (op === 'direct' || op === 'alternative') return {plan:reply.result,sourceDigest:reply.source_digest}
     return reply.result
   } catch {
-    if (op === 'transferusage') return null
+    if (op === 'transferusage' || op === 'approvalestimate') return null
     if (['reports','reportreview','reportapply','reportlocation'].includes(op)) return null
     if ((op === 'installclient' && edit === clientSetupFailure) ||
         (op === 'changeclient' && edit === clientChangeFailure) ||

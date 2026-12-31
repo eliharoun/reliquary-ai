@@ -523,7 +523,16 @@ archive. Connect the original vault and use the same private profile.
 Run `rlq approvals` to find the plan ID for a pending save. The request
 must be signed and pinned to a specific revision.
 
-Replace `PLAN_ID` and `demo:latest` below. Preview the permission first.
+To check the totals yourself, run `rlq approvals --estimate PLAN_ID` or
+open **Drives → Agent jobs → Pending approvals → View cached estimate**
+in the Mac gallery. This works offline without starting a model. The
+figures reflect the original request. Available space and the amount
+left to download may have changed. Viewing the estimate grants no
+approval. The estimate becomes unavailable when the request expires
+or is settled.
+
+To ask a local model about the estimate, replace `PLAN_ID` and
+`demo:latest` below. Preview the permission first.
 
 ```sh
 rlq ask "How large was the download estimate for the original archive?" \

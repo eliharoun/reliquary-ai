@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.1 • Review pending archive costs offline in the gallery and CLI · 30 December 2026
+
+D818 Native Mac gallery, CLI parity, disconnected and settled refusal, gallery jobs, 121 gallery tests and 778 workspace tests passed with 74 ignored. Format, policy, language, schema, Clippy, Windows CLI cross-check and dependency checks passed. Hardware and gates remain pending.
+
 ## 4.4 • Limit local Ask to a single signed cached archive estimate · 30 December 2026
 
 D817 The previous fixture CLI refused the new option. Both local provider fixtures passed offline preview, revoked cache, damaged request, wrong vault, conflicting grants, repo and listing refusal, no source traffic and unchanged state. General Ask, signed scope, human disclosure and parser tests passed. Workspace 777 passed and 74 ignored. Locked builds, native, Unix offline and Windows cross Clippy, policy, language, schema, format, deny and diff passed. These fixtures do not qualify an installed provider.

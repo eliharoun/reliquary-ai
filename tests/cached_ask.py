@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 import json
 import subprocess
+import sys
 import tempfile
 import threading
 import delegation
@@ -158,6 +159,9 @@ def trial(root,origin):
                         request.write_bytes(original)
             finally:
                 server.shutdown()
+    from contracts.pending_estimate import verify
+    verify(root,vault,pid,REPO,REV,len(BODY),native=sys.argv[1:]==["--native"])
+    assert len(origin.requests)==count and not origin.payloads
     print("Signed cached archive estimate, scope, tamper refusal and no source traffic passed")
 
 with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0),Origin) as origin:

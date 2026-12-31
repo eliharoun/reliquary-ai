@@ -82,6 +82,8 @@ help = Reliquary AI · Local model archives
     job PLAN_ID                Check a private agent job after disconnecting.
     job PLAN_ID --cancel       Stop an agent job in a separate terminal.
     approvals [--offset N]     List pending agent requests offline.
+    approvals --estimate PLAN_ID
+                               Review a pending save estimate offline.
     approve PLAN_ID            Review one agent request in a separate terminal.
     decline PLAN_ID            Decline one pending request offline.
     mcp --vault PATH           Offline inspection over standard input and output.
@@ -944,6 +946,13 @@ agent-cancel = Stop during preflight or payload copying. Sealing cannot be stopp
 agent-plan-id = Plan ID
 agent-job-id = Job ID
 agent-approvals-empty = No pending agent requests found.
+agent-estimate-title = Historical save estimate
+agent-estimate-scope = No network request or approval was made.
+    These figures describe the original request. Current costs may differ.
+agent-estimate-created = Estimate created at Unix time
+agent-estimate-missing = Missing file categories
+agent-estimate-recovery = Recovery data
+agent-estimate-index = Indexes
 agent-approvals-unavailable = Requests hidden because they could not be verified
 agent-approvals-review = This list grants no approval. Review the current details in a separate trusted terminal with rlq approve PLAN_ID. To decline offline, run rlq decline PLAN_ID.
 agent-request-change = Change

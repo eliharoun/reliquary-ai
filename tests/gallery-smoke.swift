@@ -104,6 +104,35 @@ func smoke(_ host: Host) {
       }
     }
   }
+  if CommandLine.arguments.count == 4, CommandLine.arguments[2] == "--pending-estimate" {
+    check("""
+      click('[data-page=drives]')
+      await wait(()=>one('.agentJobs'))
+      click('.agentJobs')
+      await wait(()=>one('.pendingApprovals'))
+      click('.pendingApprovals')
+      await wait(()=>one('.viewCachedEstimate'))
+      click('.viewCachedEstimate')
+      await wait(()=>one('.cachedEstimate'))
+      const text=one('dialog').innerText
+      if(!text.includes(planID)||!text.includes('historical estimates')||
+         !text.includes('Recovery data')||!text.includes('Index data')||
+         ['undefined','synthetic/input','file.bin','mcp.save.','NaN'].some(s=>text.includes(s))||
+         one('dialog input, dialog .declineRequest, dialog .approvalCommand'))
+        throw Error('invalid pending estimate')
+      click('.estimateBack')
+      await wait(()=>one('.approvalsPage'))
+      if(one('.approvalCommand')?.textContent!=='rlq approve '+planID)throw Error('request changed')
+      """, arguments: ["planID": CommandLine.arguments[3]]) {
+        guard observedOperations.suffix(3).elementsEqual(["approvals","approvalestimate","approvals"]) else { exit(10) }
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0 else { exit(4) }
+        print("Native offline pending estimate and return to approvals passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 9, ["--starter-review", "--starter-save"].contains(CommandLine.arguments[2]) {
     let saving = CommandLine.arguments[2] == "--starter-save"
     check("""

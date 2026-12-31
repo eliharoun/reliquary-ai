@@ -422,6 +422,9 @@ enum Request {
     Approvals {
         offset: Option<String>,
     },
+    Approvalestimate {
+        id: String,
+    },
     Declinereview {
         id: String,
     },
@@ -1991,6 +1994,9 @@ impl Session {
                     .filter(|n| n.to_string() == raw)
                     .ok_or(Fault::Invalid)?;
                 return Review::list_approvals(self.home.clone(), offset);
+            }
+            Request::Approvalestimate { id } => {
+                return Review::pending_estimate(self.home.clone(), &id);
             }
             Request::Declinereview { id } => {
                 let review = Review::review_decline(self.home.clone(), &id)?;

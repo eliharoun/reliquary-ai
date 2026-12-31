@@ -455,6 +455,11 @@ export function transferUsageMatches(report, today = new Date().toISOString().sl
   return Number.isSafeInteger(total) && remaining_bytes === Math.max(0, report.limit_bytes - total)
 }
 
+function jobByteAmount(count) {
+  const exact = count === 1 ? w.usageByte : format('sizeBytes', {count})
+  return count < 1000 ? exact : format('usageAmount', {size:bytes(count),exact})
+}
+
 async function transferUsage(offset) {
   if (busy) return
   const report = await request('transferusage')
@@ -467,8 +472,7 @@ async function transferUsage(offset) {
     return sheet(w.transferUsage, error, controls)
   }
   const row = (key, count) => {
-    const exact = count === 1 ? w.usageByte : format('sizeBytes', {count})
-    const item = fact(w[key], count < 1000 ? exact : format('usageAmount', {size:bytes(count),exact}))
+    const item = fact(w[key], jobByteAmount(count))
     item.classList.add(key)
     return item
   }
@@ -512,11 +516,54 @@ export function approvalPageMatches(page, offset) {
   return true
 }
 
-export function declineReviewMatches(review, item, now = Date.now()) {
+function pendingSummaryMatches(review, item, now) {
   const valid = row => approvalPageMatches({approvals:[row],next_offset:null,unavailable:0},0)
   return valid(item) && valid(review?.summary) && Object.keys(review).length === 2 &&
-    typeof review.binding === 'string' && /^[a-f0-9]{64}$/.test(review.binding) &&
     Object.keys(item).every(key => item[key] === review.summary[key]) && now < item.expires_at * 1000
+}
+
+export function approvalEstimateMatches(review, item, now = Date.now()) {
+  if (!pendingSummaryMatches(review,item,now) || item.action !== 'save') return false
+  const e = review.estimate
+  const fields = ['created_at','files','missing_count','download_bytes','peak_bytes','recovery_bytes','index_bytes']
+  return !!e && Object.keys(e).length === fields.length &&
+    fields.every(key => Number.isSafeInteger(e[key]) && e[key] >= 0) &&
+    e.files > 0 && e.created_at > 0 && e.created_at * 1000 <= now
+}
+
+async function viewCachedEstimate(item, control, back) {
+  if (busy || !control.isConnected || !dialog.open || item.action !== 'save') return
+  if (Date.now() >= item.expires_at * 1000) return back()
+  control.disabled = true
+  const review = await request('approvalestimate',{id:item.plan_id},null)
+  if (!control.isConnected || !dialog.open) return
+  const controls = actions(close(),button(w.pendingApprovals,back,'estimateBack'))
+  if (!approvalEstimateMatches(review,item)) {
+    return sheet(w.cachedEstimate,warning(w.declineStale),controls)
+  }
+  const e = review.estimate
+  const details = el('section','workItem cachedEstimate',
+    fact(w.planID,item.plan_id),
+    fact(w.estimateCreated,new Date(e.created_at * 1000).toLocaleString('en-GB')),
+    fact(w.expiry,new Date(item.expires_at * 1000).toLocaleString('en-GB')),
+    fact(w.downloadSize,jobByteAmount(e.download_bytes)),
+    fact(w.peak,jobByteAmount(e.peak_bytes)),
+    fact(w.estimateRecovery,jobByteAmount(e.recovery_bytes)),
+    fact(w.estimateIndex,jobByteAmount(e.index_bytes)),
+    fact(w.fileCount,String(e.files)),fact(w.estimateMissing,String(e.missing_count)))
+  sheet(w.cachedEstimate,el('p','',w.estimateHistory),details,controls)
+  const timer = setInterval(() => {
+    if (!details.isConnected || !dialog.open) return clearInterval(timer)
+    if (Date.now() >= item.expires_at * 1000) {
+      clearInterval(timer)
+      details.replaceWith(warning(w.approvalExpired))
+    }
+  },1000)
+}
+
+export function declineReviewMatches(review, item, now = Date.now()) {
+  return pendingSummaryMatches(review,item,now) &&
+    typeof review.binding === 'string' && /^[a-f0-9]{64}$/.test(review.binding)
 }
 
 export function declineFields(review, item, typed, now = Date.now()) {
@@ -592,7 +639,10 @@ async function pendingApprovals(jobsOffset, offset = 0) {
     const decline = button(w.declineRequest, () => {
       if (decline.isConnected) return reviewDecline(item, () => pendingApprovals(jobsOffset,offset))
     },'danger declineRequest')
-    const controls = el('div','',instruction,el('div','driveChoices',decline))
+    const estimate = item.action === 'save' ? button(w.viewCachedEstimate,
+      () => viewCachedEstimate(item,estimate,() => pendingApprovals(jobsOffset,offset)),
+      'viewCachedEstimate') : null
+    const controls = el('div','',instruction,el('div','driveChoices',estimate,decline))
     deadlines.set(controls, until)
     list.append(el('section', 'workItem approvalItem',approvalSummary(item),controls))
   }

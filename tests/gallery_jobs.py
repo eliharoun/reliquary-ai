@@ -60,6 +60,7 @@ def exercise(root):
             call("request_approval", args)
             ticket = dict(id=args["plan_id"])
             row, = send("approvals")["approvals"]
+            send("approvalestimate", "SOURCE_RESTRICTED", **ticket)
             review = send("declinereview", **ticket)
             assert review["summary"] == row and set(review) == {"binding", "summary"}
             assert len(bytes.fromhex(review["binding"])) == 32

@@ -1098,16 +1098,24 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         return Ok((0, success(action, data, &[])));
     }
     #[cfg(feature = "mcp")]
-    if let Some(Cmd::Jobs { offset } | Cmd::Approvals { offset }) = &o.command {
-        let approvals = matches!(o.command, Some(Cmd::Approvals { .. }));
-        *action = if approvals { "approvals" } else { "jobs" };
+    if let Some(cmd @ (Cmd::Jobs { .. } | Cmd::Approvals { .. })) = &o.command {
+        *action = match cmd {
+            Cmd::Approvals {
+                estimate: Some(_), ..
+            } => "approvals.estimate",
+            Cmd::Approvals { .. } => "approvals",
+            _ => "jobs",
+        };
         if o.yes || o.permanently || o.dry_run || o.apply_plan.is_some() || o.vault.is_some() {
             return Err(Fault::Invalid);
         }
-        let data = if approvals {
-            Review::list_approvals(home_path()?, *offset)?
-        } else {
-            Review::list_jobs(home_path()?, *offset)?
+        let data = match cmd {
+            Cmd::Approvals {
+                estimate: Some(id), ..
+            } => Review::pending_estimate(home_path()?, id)?,
+            Cmd::Approvals { offset, .. } => Review::list_approvals(home_path()?, *offset)?,
+            Cmd::Jobs { offset } => Review::list_jobs(home_path()?, *offset)?,
+            _ => return Err(Fault::Invalid),
         };
         return Ok((0, success(action, data, &[])));
     }

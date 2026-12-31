@@ -103,6 +103,8 @@ enum Cmd {
     Approvals {
         #[arg(long, default_value_t = 0)]
         offset: usize,
+        #[arg(long, value_name = "PLAN_ID", conflicts_with = "offset")]
+        estimate: Option<String>,
     },
     #[cfg(all(unix, feature = "mcp"))]
     Usage,
@@ -1479,6 +1481,75 @@ fn approval_summary(request: &Value) -> Option<String> {
         safe(action),
         t("agent-expiry")
     ))
+}
+
+fn approval_estimate(data: &Value) -> Option<String> {
+    let estimate = data.get("estimate")?;
+    let mut lines = vec![
+        t("agent-estimate-title"),
+        t("agent-estimate-scope"),
+        approval_summary(data.get("summary")?)?,
+        format!(
+            "{}  {}",
+            t("agent-estimate-created"),
+            estimate.get("created_at")?.as_i64()?
+        ),
+    ];
+    for (field, label) in [
+        ("files", "selected-files"),
+        ("missing_count", "agent-estimate-missing"),
+    ] {
+        lines.push(format!("{}  {}", t(label), estimate.get(field)?.as_u64()?));
+    }
+    for (field, label) in [
+        ("download_bytes", "download-size"),
+        ("peak_bytes", "peak-size"),
+        ("recovery_bytes", "agent-estimate-recovery"),
+        ("index_bytes", "agent-estimate-index"),
+    ] {
+        lines.push(format!(
+            "{}  {} {}",
+            t(label),
+            estimate.get(field)?.as_u64()?,
+            t("agent-usage-unit")
+        ));
+    }
+    Some(lines.join("\n"))
+}
+
+#[cfg(all(test, unix, feature = "mcp"))]
+#[test]
+fn historical_estimate_is_separate_from_listing_and_approval() {
+    let command = ["rlq", "approvals", "--estimate", "plan"];
+    assert!(Options::try_parse_from(command).is_ok());
+    assert!(Options::try_parse_from(["rlq", "approvals", "--estimate"]).is_err());
+    for n in ["0", "16"] {
+        assert!(Options::try_parse_from(["rlq", "approvals", "--offset", n]).is_ok());
+        assert!(Options::try_parse_from(command.into_iter().chain(["--offset", n])).is_err());
+    }
+    let data = json!({
+        "summary":{"plan_id":"plan-id","action":"save","effect":"costly","network":true,"expires_at":1900000000},
+        "estimate":{"created_at":1899998200,"files":12,"missing_count":0,"download_bytes":9001,
+            "peak_bytes":10004,"recovery_bytes":993,"index_bytes":10}
+    });
+    let response = success("approvals.estimate", data.clone(), &[]);
+    let plain = output(&response, false, false);
+    for field in [
+        "plan-id",
+        "1900000000",
+        "1899998200",
+        "12",
+        "9001 bytes",
+        "10004 bytes",
+        "993 bytes",
+        "10 bytes",
+    ] {
+        assert!(plain.contains(field));
+    }
+    assert!(plain.contains(&t("agent-estimate-scope")));
+    assert!(plain.contains(&format!("{}  0", t("agent-estimate-missing"))));
+    assert!(!plain.contains(&t("agent-approvals-review")));
+    assert_eq!(output(&response, true, false), response.to_string());
 }
 
 fn lmstudio_report(data: &Value) -> bool {
@@ -3751,6 +3822,9 @@ fn output(value: &Value, json: bool, details: bool) -> String {
             lines.push(
                 if value.get("action").and_then(Value::as_str) == Some("mcp.change") {
                     client_change_text(v)
+                } else if value.get("action").and_then(Value::as_str) == Some("approvals.estimate")
+                {
+                    approval_estimate(v).unwrap_or_else(|| t("agent-approvals-unavailable"))
                 } else if value.get("action").and_then(Value::as_str) == Some("shrink.sizing") {
                     sizing_text(v)
                 } else if value.get("action").and_then(Value::as_str) == Some("shrink.convert") {

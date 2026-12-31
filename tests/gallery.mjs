@@ -155,7 +155,7 @@ import { validAlternative, webPlanMatches } from '../desktop/library.mjs'
 import { disclosureMatches } from '../desktop/jobs.mjs'
 import { reportPageMatches, reportPhrase, reportReviewMatches, reportReceiptMatches } from '../desktop/jobs.mjs'
 import { reportLocationFields, reportLocationStatus } from '../desktop/jobs.mjs'
-import { declineReviewMatches, declineFields } from '../desktop/jobs.mjs'
+import { approvalEstimateMatches, declineReviewMatches, declineFields } from '../desktop/jobs.mjs'
 
 test('Finder receives only a verified reference and the renderer requires a bare boolean outcome', () => {
   const row = {id:'a'.repeat(64),state:'saved',bytes:1}
@@ -459,6 +459,38 @@ test('pending approvals expose only bounded read-only summaries with exact scope
     {action:'save',network:false},{caller:'private'},{command:'rlq approve'},{expires_at:'1800000000'},
     {expires_at:0},{expires_at:8640000000001}])
     assert.ok(!approvalPageMatches({...page,approvals:[{...item(0),...change}]},0))
+})
+
+test('historical estimates require a live matching save and only disclose counts, sizes and time', () => {
+  const now = 1800000000000
+  const item = {plan_id:evidenceVault, action:'save', effect:'costly', network:true, expires_at:1800000010}
+  const estimate = {created_at:1799999500,files:3,missing_count:2,download_bytes:12345,
+    peak_bytes:200000,recovery_bytes:654,index_bytes:256}
+  const result = {summary:{...item},estimate}
+  assert.ok(approvalEstimateMatches(result,item,now))
+  assert.ok(approvalEstimateMatches({...result,estimate:{...estimate,download_bytes:0,missing_count:0}},item,now))
+  assert.ok(!approvalEstimateMatches(result,item,item.expires_at * 1000))
+  for (const bad of [null,{},[],{...result,repo:'private'},{...result,binding:evidenceDigest},
+    {...result,summary:null},{...result,estimate:null}])
+    assert.ok(!approvalEstimateMatches(bad,item,now))
+  for (const change of [{plan_id:'0193a000-1111-7000-8000-000000000005'},
+    {expires_at:item.expires_at + 1},{effect:'permanent'},{network:false},{caller:'private'}])
+    assert.ok(!approvalEstimateMatches({...result,summary:{...item,...change}},item,now))
+  for (const change of [{action:'copy',network:false},{action:'add',network:false},{network:false},
+    {plan_id:'invalid'},{effect:'change'},{extra:'private'}]) {
+    const summary = {...item,...change}
+    assert.ok(!approvalEstimateMatches({...result,summary},summary,now))
+  }
+  const valid = value => approvalEstimateMatches({...result,estimate:value},item,now)
+  for (const change of [{files:0},{created_at:0},{created_at:now/1000+1},{path:'private'},
+    {approval:true},{revision:'private'},{network:true}]) assert.ok(!valid({...estimate,...change}))
+  for (const key of Object.keys(estimate)) {
+    const subset = {...estimate}
+    delete subset[key]
+    assert.ok(!valid(subset))
+    for (const bad of [null,'1',false,-1,1.5,NaN,Number.MAX_SAFE_INTEGER+1])
+      assert.ok(!valid({...estimate,[key]:bad}))
+  }
 })
 
 test('declining requires the exact live pending row, worker binding and typed plan ID', () => {
