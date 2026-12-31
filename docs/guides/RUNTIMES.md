@@ -71,6 +71,31 @@ returns candidate assets. A stable release that points to a nightly build
 cannot supply a qualified bundle. Automatic acquisition and launch remain
 unavailable pending compatible stable assets and independent verification.
 
+**Checking a drive on Windows**
+
+Use an independently verified publisher key for this offline, read-only check.
+
+```powershell
+.\rlq.exe --vault "E:\My Vault" engines list --verify-key "ed25519:..."
+```
+
+Replace the example key with the complete public key. Without a key, the
+command lists folders only. The Windows check never launches a runtime,
+creates a cache or checks for updates.
+
+For each signed target, compare **Minimum OS** (`minimum_os`) with your
+installed version. The platform check compares the target with the OS and
+CPU architecture of the CLI binary, which can differ from the computer’s
+CPU under emulation. In JSON, `platform_match` is `same_platform`,
+`different_os`, `different_arch` or `unknown`. Targets marked
+`runtime_companion: true` supply support files only.
+
+For each release, `platform_engine` is `same_platform` if at least one
+engine matches, `absent` if none match or `unknown` if the CLI platform is
+unknown. Even a match leaves the OS version, GPU and drivers unchecked.
+Check the dependency and recovery results separately. A platform match
+does not authorize execution.
+
 ## Budget for engines
 
 ```sh

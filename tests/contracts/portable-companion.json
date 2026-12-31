@@ -1,0 +1,5 @@
+{
+  "key": "ed25519:O1+GpZz+n7ERgHHNSQHQOYw7M9nqL5cdgOO8xpvHeJs=",
+  "signature": "jniOL2fba3xyAhfjvAYWyWDz3rprNWz4vJHLD0+6KvfF9go29nMzfc2dNkYf1NNzSaX7aNycFHo35Ut+fPkwCg==",
+  "manifest": "{\"asset\": \"cudart-llama-bin-win-cuda-13.5-x64.zip\", \"asset_bytes\": 237, \"asset_sha256\": \"197351863413622c8cf4af22fff4ce27256d447913e83611c750d021dec6d2c3\", \"commit\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"files\": [{\"path\": \"cudart64_13.dll\", \"role\": \"library\", \"sha256\": \"3321675705932e37c55c0ba4b0870788177e3f5670b9d7ea7a3206e287dd5ead\", \"size\": 5}, {\"path\": \"LICENSE\", \"role\": \"notice\", \"sha256\": \"4ce99dd032b384a65ef7848719dac1c12563e640aa3e4f0656a4771ffb8ef2df\", \"size\": 14}], \"minimum_os\": \"10\", \"release\": \"v1.2.3\", \"target\": \"windows-x64-cudart\", \"version\": 1}"
+}

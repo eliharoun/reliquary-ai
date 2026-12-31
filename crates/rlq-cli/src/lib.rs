@@ -2767,7 +2767,11 @@ fn text(data: &Value) -> String {
             )
         };
         if signed_portable {
-            out.push_str(&format!("\n{}", t("engine-offline-boundary")));
+            out.push_str(&format!(
+                "\n{}\n{}",
+                t("engine-offline-boundary"),
+                t("engine-platform-boundary")
+            ));
         }
         if metadata {
             out.push_str(&format!("\n{}", t("engine-folder-only")));
@@ -2787,6 +2791,14 @@ fn text(data: &Value) -> String {
                 }
                 continue;
             }
+            if signed_portable {
+                let summary = match row.get("platform_engine").and_then(Value::as_str) {
+                    Some("same_platform") => "engine-platform-present",
+                    Some("absent") => "engine-platform-absent",
+                    _ => "engine-platform-unknown",
+                };
+                out.push_str(&format!("\n{}", t(summary)));
+            }
             if signed_portable && let Some(source) = row.get("source").filter(|v| v.is_object()) {
                 out.push_str(&format!(
                     "\n{}\n{}",
@@ -2803,6 +2815,24 @@ fn text(data: &Value) -> String {
                         out.push_str(&format!("\n{}  {}", safe(target), t("engines-payload")));
                         if signed_portable {
                             out.push_str(&format!("\n{}", recovery(item)));
+                            if item.get("runtime_companion") == Some(&Value::Bool(true)) {
+                                out.push_str(&format!("\n{}", t("engine-platform-companion")));
+                            }
+                            let platform = match item.get("platform_match").and_then(Value::as_str)
+                            {
+                                Some("same_platform") => "engine-target-platform",
+                                Some("different_os") => "engine-target-os",
+                                Some("different_arch") => "engine-target-arch",
+                                _ => "engine-target-unknown",
+                            };
+                            out.push_str(&format!("\n{}", t(platform)));
+                            if let Some(minimum) = item.get("minimum_os").and_then(Value::as_str) {
+                                out.push_str(&format!(
+                                    "\n{}  {}",
+                                    t("engine-minimum-os"),
+                                    safe(minimum)
+                                ));
+                            }
                             if let Some(digest) =
                                 item.get("manifest_sha256").and_then(Value::as_str)
                             {
@@ -3152,6 +3182,73 @@ fn windows_engines(o: &Options) -> Result<(u8, Value)> {
 }
 
 #[test]
+fn portable_platform_summary_distinguishes_companions_from_engines() {
+    for (host, summary, target, label, companion) in [
+        (
+            "same_platform",
+            "engine-platform-present",
+            "same_platform",
+            "engine-target-platform",
+            false,
+        ),
+        (
+            "absent",
+            "engine-platform-absent",
+            "same_platform",
+            "engine-target-platform",
+            true,
+        ),
+        (
+            "absent",
+            "engine-platform-absent",
+            "different_os",
+            "engine-target-os",
+            false,
+        ),
+        (
+            "absent",
+            "engine-platform-absent",
+            "different_arch",
+            "engine-target-arch",
+            false,
+        ),
+        (
+            "unknown",
+            "engine-platform-unknown",
+            "unknown",
+            "engine-target-unknown",
+            false,
+        ),
+    ] {
+        let report = json!({"metadata_only":false,"execution":false,"engine_versions":[{
+            "version":"v1.2.3","platform_engine":host,"inventories":[{
+                "target":if companion {"windows-x64-cudart"} else {"windows-x64-cpu"},
+                "minimum_os":"Windows 10\nexample","platform_match":target,
+                "runtime_companion":companion,"execution":false
+            }]
+        }]});
+        let text = output(&success("engines.list", report, &[]), false, false);
+        for key in [
+            "engine-platform-boundary",
+            "engine-offline-boundary",
+            summary,
+            label,
+        ] {
+            assert!(text.contains(&t(key)));
+        }
+        assert!(text.contains(&format!(
+            r"{}  Windows 10\u000aexample",
+            t("engine-minimum-os")
+        )));
+        assert_eq!(text.contains(&t("engine-platform-companion")), companion);
+        assert_eq!(
+            text.contains(&t("engine-platform-present")),
+            host == "same_platform"
+        );
+    }
+}
+
+#[test]
 fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
     for flags in [
         &[][..],
@@ -3193,6 +3290,7 @@ fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
         assert!(plain.contains(field));
     }
     assert!(!plain.contains(&t("engines-payload")));
+    assert!(!plain.contains(&t("engine-platform-boundary")));
     let signed = json!({"metadata_only":false,"execution":false,"engine_versions":[{
         "version":"v1.2.3","source":{"execution":false,"recovery_verified":true},"inventories":[{
             "target":"windows-x64-cpu","manifest_sha256":"a".repeat(64),"execution":false,

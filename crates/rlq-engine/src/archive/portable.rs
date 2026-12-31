@@ -18,6 +18,8 @@ pub struct PortableManifest {
     pub manifest_sha256: String,
     pub files: BTreeMap<String, (u64, String)>,
     pub publisher_digest: bool,
+    /// Minimum version declared by a signed target. Sources have no platform.
+    pub minimum_os: Option<String>,
 }
 
 pub(super) fn authenticated<T: serde::de::DeserializeOwned>(
@@ -59,6 +61,7 @@ pub fn verify_portable_source(
         commit: source.commit,
         manifest_sha256: records::digest(raw),
         publisher_digest: source.publisher_sha256.is_some(),
+        minimum_os: None,
         files: BTreeMap::from([(NAME.into(), (source.asset_bytes, source.asset_sha256))]),
     })
 }
@@ -100,6 +103,7 @@ impl Manifest {
             commit: self.commit.clone(),
             manifest_sha256: records::digest(raw),
             publisher_digest: self.publisher_sha256.is_some(),
+            minimum_os: Some(self.minimum_os.clone()),
             files: self
                 .files
                 .iter()
@@ -354,6 +358,7 @@ mod tests {
         assert_eq!(verified.commit, "a".repeat(40));
         assert_eq!(verified.manifest_sha256, records::digest(ENGINE));
         assert!(verified.publisher_digest);
+        assert_eq!(verified.minimum_os.as_deref(), Some("13.3"));
         assert_eq!(verified.files.len(), 2);
         assert_eq!(
             verified.files.get("bin/llama-server.exe"),
@@ -393,6 +398,7 @@ mod tests {
         assert_eq!(verified.commit, "a".repeat(40));
         assert_eq!(verified.manifest_sha256, records::digest(SOURCE));
         assert!(!verified.publisher_digest);
+        assert!(verified.minimum_os.is_none());
         assert_eq!(
             verified.files,
             BTreeMap::from([(

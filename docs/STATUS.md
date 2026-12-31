@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Report signed runtime targets and distinguish CUDA companions · 30 December 2026
+
+D836 The signed Windows companion fixture passed on macOS along with all 19 focused portable tests and the standalone verifier. The combined locked workspace including D835 passed 810 tests with 74 ignored. All 128 Node tests, Windows MSVC cross Clippy, native and gallery Clippy, format, schema, language, policy, dependency and diff checks exited 0. Native Windows CLI verification and gates remain pending.
+
 ## 3.6 • Bind runtime removal to affected conversion kits · 30 December 2026
 
 D835 The initial CLI warning test failed before implementation. Workspace tests passed (807 passed, 74 ignored). After tightening the final preview and ticket checks, all 11 removal and two desktop tests passed, as did the interrupted engine matrix and conversion kit checks covering added, removed and replaced targets. Node, format, Clippy, policy, language, schema and dependency checks exited 0. Gates pending.

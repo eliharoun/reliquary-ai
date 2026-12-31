@@ -81,6 +81,25 @@ def windows_kits(root, build, env, snapshot):
 def windows_engines(root, build, env, snapshot):
     from runtime_inventory import KEY, OTHER, SIG, fixture
 
+    # The CLI can run under emulation. Use its PE machine field, not Python's CPU.
+    with (build / "rlq.exe").open("rb") as executable:
+        executable.seek(0x3C)
+        executable.seek(int.from_bytes(executable.read(4), "little"))
+        assert executable.read(4) == b"PE\0\0"
+        machine = int.from_bytes(executable.read(2), "little")
+    cpu = {0x8664: "x64", 0xAA64: "arm64"}.get(machine)
+    platform_text = {
+        "same_platform": "Same OS and CPU architecture as this CLI.",
+        "different_os": "Different OS from this CLI.",
+        "different_arch": "Different CPU architecture from this CLI.",
+        "unknown": "Platform match unknown.",
+    }
+    engine_text = {
+        "same_platform": "An engine matches this CLI’s OS and CPU architecture.",
+        "absent": "No engine matches this CLI’s OS and CPU architecture.",
+        "unknown": "This CLI’s platform is unknown.",
+    }
+
     # Use only inert names and bytes. Runtime discovery must not depend on
     # the model tree or treat any adjacent record as proof of installation.
     vault = root / "private_runtime_drive"
@@ -109,6 +128,15 @@ def windows_engines(root, build, env, snapshot):
                 if signed:
                     assert b"Payload matches the inventory signed by the supplied key." in proc.stdout
                     assert b"No execution is authorized." in proc.stdout
+                    assert b"Platform matching does not check the OS version, GPU or drivers." in proc.stdout
+                    for version in verified_rows:
+                        assert engine_text[version["platform_engine"]].encode() in proc.stdout
+                        for entry in version["inventories"]:
+                            assert platform_text[entry["platform_match"]].encode() in proc.stdout
+                            assert b"Minimum OS  " + entry["minimum_os"].encode() in proc.stdout
+                    companions = sum(entry["runtime_companion"] for version in verified_rows
+                                     for entry in version["inventories"])
+                    assert proc.stdout.count(b"Companion files only.") == companions
                     sets = sum(len(row["inventories"]) + int(row["source_present"]) for row in verified_rows)
                     assert proc.stdout.count(b"Recovery data is absent.") == sets
                     assert (b"The program or its declared dependencies could not be verified for this target. "
@@ -117,6 +145,8 @@ def windows_engines(root, build, env, snapshot):
                 else:
                     assert b"These engine folders have not been verified for execution." in proc.stdout
                     assert b"Folder names only. No files were verified or run." in proc.stdout
+                    assert b"Minimum OS" not in proc.stdout
+                    assert not any(line.encode() in proc.stdout for line in engine_text.values())
                 for row in rows:
                     for name in [row["version"], *row["directories"]]:
                         assert name.encode() in proc.stdout
@@ -175,8 +205,10 @@ def windows_engines(root, build, env, snapshot):
     rows = [dict(version="v1.2.3", directories=[target.name], source_present=False, verified=False)]
     inventory = dict(target=target.name, manifest_sha256=sha256(raw).hexdigest(), commit="a"*40,
                      files=len(files), publisher_digest=False, execution=False, recovery_verified=False,
-                     static_dependencies="unresolved")
-    verified_rows = [dict(rows[0], inventories=[inventory], source=None)]
+                     static_dependencies="unresolved", minimum_os=json.loads(raw)["minimum_os"],
+                     platform_match="different_os" if cpu else "unknown", runtime_companion=False)
+    verified_rows = [dict(rows[0], inventories=[inventory], source=None,
+                          platform_engine="absent" if cpu else "unknown")]
     flags = ("--verify-key", KEY, "--offline")
     listing()
     listing(*flags)
@@ -201,8 +233,31 @@ def windows_engines(root, build, env, snapshot):
     unknown.rmdir()
     listing(*flags)
 
-    # The Windows archive contains only repeated fixture text and a notice.
+    # A signed, same-platform CUDA library alone is never a runnable engine.
+    # Only the disposable public key and detached test signature are retained.
     target.rename(vault / "private_held_target")
+    target = release / "windows-x64-cudart"
+    (target / "payload").mkdir(parents=True)
+    companion_files = {"cudart64_13.dll": b"inert", "LICENSE": b"fixture notice"}
+    for name, data in companion_files.items():
+        (target / "payload" / name).write_bytes(data)
+    fixture_data = json.loads((Path(__file__).parent / "contracts/portable-companion.json").read_text())
+    raw = fixture_data["manifest"].encode()
+    (target / "engine.json").write_bytes(raw)
+    (target / "engine.json.sig").write_bytes(fixture_data["signature"].encode())
+    flags = ("--verify-key", fixture_data["key"], "--offline")
+    companion = dict(inventory, target=target.name, files=2, minimum_os="10", runtime_companion=True,
+                     platform_match={"x64":"same_platform", "arm64":"different_arch"}.get(cpu,"unknown"),
+                     manifest_sha256=sha256(raw).hexdigest())
+    rows = [dict(version="v1.2.3", directories=[target.name], source_present=False, verified=False)]
+    verified_rows = [dict(rows[0], inventories=[companion], source=None,
+                          platform_engine="absent" if cpu else "unknown")]
+    listing(*flags)
+    listing(*flags, plain=True)
+    listing("--verify-key", OTHER, code=4)
+
+    # The Windows archive contains only repeated fixture text and a notice.
+    target.rename(vault / "private_held_companion")
     target = release / "windows-x64-cpu"
     (target / "payload/bin").mkdir(parents=True)
     (target / "payload/bin/llama-server.exe").write_bytes(b"inert test payload " * 4200)
@@ -221,9 +276,12 @@ def windows_engines(root, build, env, snapshot):
                   asset_sha256=sha256(archive.read_bytes()).hexdigest(), asset_bytes=archive.stat().st_size,
                   commit="a"*40, publisher_digest=False, execution=False, recovery_verified=False)
     windows = dict(inventory, target=target.name, files=2, publisher_digest=True,
+                   minimum_os=json.loads(raw)["minimum_os"],
+                   platform_match={"x64":"same_platform", "arm64":"different_arch"}.get(cpu,"unknown"),
                    manifest_sha256=sha256(raw).hexdigest())
     rows = [dict(version="v1.2.3", directories=[target.name], source_present=True, verified=False)]
-    verified_rows = [dict(rows[0], inventories=[windows], source=source)]
+    verified_rows = [dict(rows[0], inventories=[windows], source=source,
+                          platform_engine={"x64":"same_platform", "arm64":"absent"}.get(cpu,"unknown"))]
     listing(*flags)
     listing(*flags, plain=True)
     for directory in (release, target):

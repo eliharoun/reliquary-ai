@@ -481,12 +481,47 @@ mod transactions {
             item.get("static_dependencies"),
             Some(&serde_json::json!("matched"))
         );
-        for field in ["execution", "recovery_verified"] {
+        assert_eq!(item.get("minimum_os"), Some(&serde_json::json!("13.3")));
+        for field in ["execution", "recovery_verified", "runtime_companion"] {
             assert_eq!(item.get(field), Some(&serde_json::json!(false)));
         }
         assert_eq!(
             report.pointer("/engine_versions/0/verified"),
             Some(&serde_json::json!(false))
+        );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn portable_signed_companion_alone_has_no_engine() -> TestResult {
+        let (root, _) = fixture()?;
+        let target = root.join("engines/llama.cpp/v1.2.3/windows-x64-cudart");
+        let sample: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/contracts/portable-companion.json"
+        ))?;
+        let field = |name: &str| sample.get(name).and_then(|v| v.as_str()).ok_or("fixture");
+        fs::create_dir_all(target.join("payload"))?;
+        fs::write(target.join("payload/cudart64_13.dll"), b"inert")?;
+        fs::write(target.join("payload/LICENSE"), b"fixture notice")?;
+        fs::write(target.join("engine.json"), field("manifest")?)?;
+        fs::write(target.join("engine.json.sig"), field("signature")?)?;
+        let report = rlq_actions::portable_verified_engines(&root, field("key")?)
+            .map_err(|_| "companion")?;
+        let version = report
+            .pointer("/engine_versions/0")
+            .ok_or("missing version")?;
+        assert_eq!(
+            version.pointer("/inventories/0/runtime_companion"),
+            Some(&serde_json::json!(true))
+        );
+        assert_eq!(
+            version.pointer("/inventories/0/static_dependencies"),
+            Some(&serde_json::json!("unresolved"))
+        );
+        assert_ne!(
+            version.get("platform_engine"),
+            Some(&serde_json::json!("same_platform"))
         );
         fs::remove_dir_all(root)?;
         Ok(())
@@ -661,13 +696,20 @@ mod transactions {
             portable_verified_engines(&root, OTHER),
             Err(Fault::UnknownIdentity)
         );
+        let (platform, engine) = match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", "aarch64") => ("same_platform", "same_platform"),
+            ("macos", "x86_64") => ("different_arch", "absent"),
+            ("linux" | "windows", "x86_64" | "aarch64") => ("different_os", "absent"),
+            _ => ("unknown", "unknown"),
+        };
         let expected = json!({
             "checked_online":false, "metadata_only":false, "execution":false,
             "engine_versions":[{
-                "version":"v1.2.3", "directories":["macos-arm64-metal"],
+                "version":"v1.2.3", "directories":["macos-arm64-metal"], "platform_engine":engine,
                 "source_present":false, "source":null, "verified":false,
                 "inventories":[{
                     "target":"macos-arm64-metal", "commit":"a".repeat(40), "files":3,
+                    "minimum_os":"13.3", "runtime_companion":false, "platform_match":platform,
                     "manifest_sha256":rlq_vault::records::digest(raw),
                     "publisher_digest":false, "execution":false, "recovery_verified":false,
                     "static_dependencies":"unresolved"

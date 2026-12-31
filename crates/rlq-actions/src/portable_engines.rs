@@ -32,6 +32,50 @@ fn package_error(error: Failure) -> Fault {
     }
 }
 
+// Compare only the signed target label with this CLI build. An emulated
+// process need not share the hardware architecture. This checks neither
+// OS versions nor CPU features, drivers, GPU availability or launch policy.
+struct Platform<'a> {
+    os: &'a str,
+    arch: Option<&'static str>,
+    engine: &'static str,
+}
+
+impl<'a> Platform<'a> {
+    fn new(os: &'a str, arch: &str) -> Self {
+        let arch = match (os, arch) {
+            ("windows" | "linux" | "macos", "aarch64") => Some("arm64"),
+            ("windows" | "linux" | "macos", "x86_64") => Some("x64"),
+            _ => None,
+        };
+        Self {
+            os,
+            arch,
+            engine: if arch.is_some() { "absent" } else { "unknown" },
+        }
+    }
+
+    // Called only for authenticated members of the known target matrix.
+    fn observe(&mut self, target: &str) -> (&'static str, bool) {
+        let companion = target.ends_with("-cudart");
+        let status = match (self.arch, target.split_once('-')) {
+            (Some(_), Some((os, _))) if os != self.os => "different_os",
+            (Some(arch), Some((_, rest))) => match rest.split_once('-') {
+                Some((name, _)) if name == arch => {
+                    if !companion {
+                        self.engine = "same_platform";
+                    }
+                    "same_platform"
+                }
+                Some(_) => "different_arch",
+                None => "unknown",
+            },
+            _ => "unknown",
+        };
+        (status, companion)
+    }
+}
+
 /// Check all present sources and targets. Discard the entire result on
 /// failure, including a change to an earlier package during a later read.
 pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
@@ -62,6 +106,7 @@ pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
             commit = Some(checked.commit);
         }
         let mut inventories = Vec::new();
+        let mut platform = Platform::new(std::env::consts::OS, std::env::consts::ARCH);
         for target in &directories {
             let (checked, dependencies) =
                 inspect_portable_engine(&version, target, key, &mut reader).map_err(
@@ -80,7 +125,10 @@ pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
             let recovery = reader
                 .recovery(&version, Some(target), &checked.files)
                 .map_err(package_error)?;
+            let minimum_os = checked.minimum_os.ok_or(Fault::Damage)?;
+            let (platform_match, companion) = platform.observe(target);
             inventories.push(json!({
+                "minimum_os":minimum_os, "platform_match":platform_match, "runtime_companion":companion,
                 "target":target, "manifest_sha256":checked.manifest_sha256,
                 "static_dependencies":dependencies,
                 "commit":checked.commit, "files":checked.files.len(),
@@ -90,11 +138,40 @@ pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
         }
         versions.push(json!({
             "version":version,"directories":directories,"source_present":source_present,
-            "verified":false,"inventories":inventories,"source":source
+            "platform_engine":platform.engine, "verified":false,"inventories":inventories,"source":source
         }));
     }
     reader.verify().map_err(evidence_error)?;
     Ok(
         json!({"engine_versions":versions,"checked_online":false,"metadata_only":false,"execution":false}),
     )
+}
+
+#[test]
+fn portable_platform_compares_binary_only_and_excludes_companions() {
+    let mut x64 = Platform::new("windows", "x86_64");
+    assert_eq!(x64.observe("windows-x64-cudart"), ("same_platform", true));
+    assert_eq!(x64.observe("windows-arm64-cpu"), ("different_arch", false));
+    assert_eq!(x64.observe("linux-x64-cpu"), ("different_os", false));
+    assert_eq!(x64.engine, "absent");
+    assert_eq!(x64.observe("windows-x64-cuda"), ("same_platform", false));
+    assert_eq!(x64.observe("macos-arm64-metal"), ("different_os", false));
+    assert_eq!(x64.engine, "same_platform");
+
+    let mut arm = Platform::new("windows", "aarch64");
+    assert_eq!(arm.observe("windows-x64-cpu"), ("different_arch", false));
+    assert_eq!(arm.engine, "absent");
+    assert_eq!(
+        arm.observe("windows-arm64-vulkan"),
+        ("same_platform", false)
+    );
+    assert_eq!(arm.engine, "same_platform");
+
+    for mut platform in [
+        Platform::new("windows", "x86"),
+        Platform::new("other", "x86_64"),
+    ] {
+        assert_eq!(platform.observe("windows-x64-cpu"), ("unknown", false));
+        assert_eq!(platform.engine, "unknown");
+    }
 }
