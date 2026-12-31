@@ -588,6 +588,7 @@ lmstudio-connected = A link would leave the weights in the vault. Keep the drive
 lmstudio-preview = Preview only. LM Studio compatibility remains unverified. No files were moved, copied or linked.
 lmstudio-invalid = The LM Studio review is incomplete or inconsistent. Check the vault and selected folder again.
 lmstudio-loaded-review = Read the model list from LM Studio at the address above? This sends no model name, files or chat messages. Verify the service independently. Type the address to continue or press Enter to cancel.
+lmstudio-loaded-context = LM Studio reported a different context size. Check the value in LM Studio, then repeat the check with
 lmstudio-loaded-mismatch = Could not confirm one loaded model. Choose a publisher/model folder containing only the matching GGUF and check the loaded model key, file size and context.
 lmstudio-loaded-result = LM Studio reports one loaded model with the expected key, format, size and context. The service does not confirm the loaded file checksum or whether inference is local. Chat remains disabled.
 run-runtime = No compatible runtime has been verified. Check the engine inventory.

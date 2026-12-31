@@ -169,7 +169,7 @@ rlq run MODEL --engine lmstudio --provider-folder /path/to/publisher/model --che
 
 Check the model ID and address, then type `127.0.0.1:1234` to allow a single read of the [LM Studio model list](https://lmstudio.ai/docs/developer/rest/list). Press Enter to cancel. You can first add `--dry-run` to limit the check to local files. The live check requires interactive approval and refuses offline mode.
 
-Reliquary AI compares the local file with your archive and checks the reported publisher, model key, format, size and loaded context. If necessary, specify the loaded context with `--context 4096`, substituting your token count. The server does not attest the loaded file’s digest. [LM Link can serve requests remotely](https://lmstudio.ai/docs/developer/core/lmlink) even through a local address. This check sends no prompts, loads no weights and leaves chat disabled.
+Reliquary AI compares the local file with your archive and checks the reported publisher, model key, format, size and loaded context. If only the context differs, the check fails and suggests the reported size. Verify that number in LM Studio, then repeat the command with the suggested option, for example `--context 4096`. Confirm the address again. A changed profile, model pin or weight file invalidates the review. The server does not attest the loaded file’s digest. [LM Link can serve requests remotely](https://lmstudio.ai/docs/developer/core/lmlink) even through a local address. This check sends no prompts, loads no weights and leaves chat disabled.
 
 ## Import into local Ollama
 

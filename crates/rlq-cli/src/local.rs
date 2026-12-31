@@ -2119,17 +2119,31 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
                             return Err(Fault::Restricted);
                         }
                         let folder = provider_folder.as_deref().ok_or(Fault::Invalid)?;
+                        let mut hint = None;
                         let mut review = cx
-                            .lmstudio_loaded_review(&model, context, folder, |id, address| {
-                                emit(true, &format!("{id}  {address}"))?;
-                                if line("lmstudio-loaded-review")? != address {
-                                    return Err(Fault::Cancelled);
-                                }
-                                Ok(())
-                            })
+                            .lmstudio_loaded_review_with_hint(
+                                &model,
+                                context,
+                                folder,
+                                |id, address| {
+                                    emit(true, &format!("{id}  {address}"))?;
+                                    if exact_line("lmstudio-loaded-review")? != address {
+                                        return Err(Fault::Cancelled);
+                                    }
+                                    Ok(())
+                                },
+                                |observed| hint = Some(observed),
+                            )
                             .inspect_err(|e| {
                                 if matches!(e, Fault::Unsupported) {
-                                    let _ = emit(true, &t("lmstudio-loaded-mismatch"));
+                                    let message = match hint {
+                                        Some(tokens) => format!(
+                                            "{} --context {tokens}",
+                                            t("lmstudio-loaded-context")
+                                        ),
+                                        None => t("lmstudio-loaded-mismatch"),
+                                    };
+                                    let _ = emit(true, &message);
                                 }
                             })?;
                         review.run.history = cx.chat_history_enabled(no_history)?;

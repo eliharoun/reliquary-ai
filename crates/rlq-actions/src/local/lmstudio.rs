@@ -18,28 +18,18 @@ pub(super) fn component(path: &Path) -> Result<&str> {
         .ok_or(Fault::Invalid)
 }
 
-pub(super) fn loaded(
-    doc: &Value,
-    publisher: &str,
-    key: &str,
-    size: u64,
-    context: u32,
+fn checked_context(
+    requested: u32,
+    observed: u32,
+    verify: impl FnOnce() -> Result<()>,
+    hint: impl FnOnce(u32),
 ) -> Result<()> {
-    instance(doc, publisher, key, size, context).map(|_| ())
-}
-
-fn instance<'a>(
-    doc: &'a Value,
-    publisher: &str,
-    key: &str,
-    size: u64,
-    context: u32,
-) -> Result<(&'a str, &'a Value)> {
-    let (id, row, observed) = observed_instance(doc, publisher, key, size)?;
-    if observed != context {
+    verify()?;
+    if observed != requested {
+        hint(observed);
         return Err(Fault::Unsupported);
     }
-    Ok((id, row))
+    Ok(())
 }
 
 /// Advisory only. Never return the service's routing identity to the gallery.
@@ -116,7 +106,10 @@ pub(super) fn ask_identity(
     size: u64,
     context: u32,
 ) -> Result<(String, String)> {
-    let (id, row) = instance(doc, publisher, key, size, context)?;
+    let (id, row, observed) = observed_instance(doc, publisher, key, size)?;
+    if observed != context {
+        return Err(Fault::Unsupported);
+    }
     Ok((id.to_owned(), digest(row)?))
 }
 
@@ -129,6 +122,19 @@ impl Context {
         context: Option<u64>,
         folder: &Path,
         approve: impl FnOnce(&str, &str) -> Result<()>,
+    ) -> Result<ProviderReview> {
+        self.lmstudio_loaded_review_with_hint(selector, context, folder, approve, |_| {})
+    }
+
+    /// A different verified context is a hint for a new review only. Never
+    /// offer it if local evidence changed while waiting for the service.
+    pub fn lmstudio_loaded_review_with_hint(
+        &self,
+        selector: &str,
+        context: Option<u64>,
+        folder: &Path,
+        approve: impl FnOnce(&str, &str) -> Result<()>,
+        hint: impl FnOnce(u32),
     ) -> Result<ProviderReview> {
         if self.caller != "cli" {
             return Err(Fault::Restricted);
@@ -150,8 +156,16 @@ impl Context {
             return Err(Fault::Unsupported);
         }
         let stamp = Stamp::read(&root.read(name)?)?;
-        let vault = self.open()?;
+        let profile = Profile::capture(self)?;
+        let binding = profile.binding(self)?;
+        let (vault, dir, model) = self.resolve(selector)?;
         let generation = vault.generation(&self.vault)?;
+        let pin_name = format!("{}-{}.pin", vault.id, model.id);
+        let read_pin = || -> Result<Stamp> {
+            let local = self.local(false)?.ok_or(Fault::UnknownIdentity)?;
+            Ok(Stamp::read(&local.read(&pin_name)?)?)
+        };
+        let pin = read_pin()?;
         let (report, selection) = self.provider_selection(
             selector,
             context,
@@ -169,16 +183,22 @@ impl Context {
             return Err(Fault::Unsupported);
         }
         let verify = || -> Result<()> {
+            profile.verify(self, &binding)?;
             self.verify_input(&vault, &selection)?;
-            generation.verify().map_err(|_| Fault::Changed)?;
-            if Directory::absolute(&path)?.identity() != root.identity()
+            generation
+                .verify_vault(&vault, &self.vault)
+                .map_err(|_| Fault::Changed)?;
+            dir.verify().map_err(|_| Fault::Changed)?;
+            if report.run.model_id != model.id
+                || Directory::absolute(&path)?.identity() != root.identity()
                 || root.entries()? != entries
                 || Stamp::read(&root.read(name)?)? != stamp
+                || read_pin().map_err(|_| Fault::Changed)? != pin
             {
                 return Err(Fault::Changed);
             }
             root.verify()?;
-            Ok(())
+            profile.verify(self, &binding)
         };
         verify()?;
         approve(&report.run.model_id, ADDRESS)?;
@@ -186,8 +206,8 @@ impl Context {
         let bytes = rlq_source::local_chat::exchange("http://127.0.0.1:1234/api/v1/models", None)
             .map_err(|_| Fault::Offline)?;
         let doc = records::parse(&bytes).map_err(|_| Fault::Invalid)?;
-        loaded(&doc, publisher, &key, stamp.len, inputs.context)?;
-        verify()?;
+        let observed = observed_context(&doc, publisher, &key, stamp.len)?;
+        checked_context(inputs.context, observed, verify, hint)?;
         Ok(report)
     }
 }
@@ -202,11 +222,6 @@ fn advisory_context_requires_exact_loaded_identity_and_never_relaxes_routing() -
     let doc = json!({"models":[row]});
     let observe = |value: &Value| observed_context(value, "publisher", key, 42);
     assert_eq!(observe(&doc)?, 128);
-    loaded(&doc, "publisher", key, 42, 128)?;
-    assert_eq!(
-        loaded(&doc, "publisher", key, 42, 512),
-        Err(Fault::Unsupported)
-    );
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
         all(
@@ -250,5 +265,24 @@ fn advisory_context_requires_exact_loaded_identity_and_never_relaxes_routing() -
     }
     assert!(observe(&json!({"models":[row,row]})).is_err());
     assert!(observe(&json!({"models":[row,{"key":"other/model","type":"llm","loaded_instances":[instance]}]})).is_err());
+    Ok(())
+}
+
+#[test]
+fn terminal_context_hint_never_survives_revocation_or_grants_a_match() -> Result<()> {
+    let mut hints = Vec::new();
+    checked_context(128, 128, || Ok(()), |n| hints.push(n))?;
+    for actual in [128, 4096] {
+        assert_eq!(
+            checked_context(128, actual, || Err(Fault::Changed), |n| hints.push(n)),
+            Err(Fault::Changed)
+        );
+    }
+    assert!(hints.is_empty());
+    assert_eq!(
+        checked_context(128, 4096, || Ok(()), |n| hints.push(n)),
+        Err(Fault::Unsupported)
+    );
+    assert_eq!(hints, [4096]);
     Ok(())
 }

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Recheck LM Studio terminal consent and explain context differences · 30 December 2026
+
+D822 The prior fixture accepted padded confirmation. Rebuilding the separate HTTPS fixture binary resolved the stale rerun. The disposable terminal suite passed exact consent, a fresh 128-token match, invalid contexts, profile and pin replacement, no writes and no chat. Nested sandbox probes failed locally. Host engine tests passed 170 with 52 ignored. After correcting the later CLI test the combined host workspace passed 787 with 74 ignored. Formatting, Clippy, dependency and schema checks passed. Real LM Studio remains untested.
+
 ## 2.7 • Offer a fresh comparison for LM Studio context differences · 30 December 2026
 
 D821 Native Mac tests covered both folder paths, mismatch, adjustment, fresh confirmation and a separate synthetic Ask. Worker replay, metadata refusal, CLI inventory, focused Rust, 122 JavaScript tests, Clippy and schema passed. The initial concurrent native run found the fixture port occupied and passed in isolation. Real LM Studio and hardware qualification remain pending.
