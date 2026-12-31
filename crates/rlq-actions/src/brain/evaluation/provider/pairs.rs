@@ -8,6 +8,7 @@ const PROMPTS: &[u8] = include_bytes!("../../../../../../tests/contracts/ask_pai
 fn probe(
     scope: &Look,
     model: &str,
+    mut review: Option<&mut Vec<Value>>,
     mut exchange: impl FnMut(Request) -> Result<Vec<u8>>,
 ) -> Result<Value> {
     let pairs: [[String; 2]; 12] = serde_json::from_slice(PROMPTS).map_err(|_| Fault::Invalid)?;
@@ -51,6 +52,9 @@ fn probe(
                 }
                 Reply::Action { .. } => return Err(Fault::Restricted),
             };
+            if let Some(rows) = &mut review {
+                rows.push(json!({"request": prompt, "reply": reply}));
+            }
             both &= asked == question;
         }
         complete_pairs += u32::from(both);
@@ -73,7 +77,8 @@ pub(super) fn live(
     let scope = Look::new(root.join("state"), root.join("vault"), true)?;
     let guard = scope.dialogue_guard()?;
     let model = cpu.model().to_owned();
-    let report = probe(&scope, &model, |mut request| {
+    let mut review = (std::env::var("RLQ_CPU_PAIR_REVIEW").as_deref() == Ok("1")).then(Vec::new);
+    let report = probe(&scope, &model, review.as_mut(), |mut request| {
         cpu.prepare(&mut request)?;
         cpu.exchange_guarded(request, &|| {
             guard()?;
@@ -86,6 +91,15 @@ pub(super) fn live(
         "pair-shapes.json",
         &serde_json::to_vec(&report).map_err(|_| Fault::Invalid)?,
     )?;
+    if let Some(rows) = review {
+        guard()?;
+        verify()?;
+        dir.put_new(
+            "pair-replies.json",
+            &serde_json::to_vec(&json!({"summary":report, "rows":rows}))
+                .map_err(|_| Fault::Invalid)?,
+        )?;
+    }
     dir.verify()?;
     Ok(())
 }
@@ -108,7 +122,8 @@ fn pairs_never_disclose_state_or_enable_inspections() -> Result<()> {
     cx.apply(&input, &plan, Approval::script(&plan), |_| {})?;
     let scope = Look::new(home, vault, true)?;
     let mut n = 0;
-    let result = probe(&scope, "demo", |_| {
+    let mut review = Vec::new();
+    let result = probe(&scope, "demo", Some(&mut review), |_| {
         n += 1;
         let reply = match n % 3 {
             1 => json!({"action":"list_models","input":{}}),
@@ -123,9 +138,18 @@ fn pairs_never_disclose_state_or_enable_inspections() -> Result<()> {
     assert_eq!(result.get("exchanges"), Some(&json!(36)));
     assert_eq!(result.get("both_fields_matched"), Some(&json!(12)));
     assert!(!result.to_string().contains("Private"));
+    assert_eq!(review.len(), 24);
+    assert_eq!(
+        review.first().and_then(|r| r.get("reply")),
+        Some(&json!({"question":"Which model?"}))
+    );
+    assert_eq!(
+        review.last().and_then(|r| r.get("reply")),
+        Some(&json!({"answer":"Private sample response"}))
+    );
     let mut sent = 0;
     assert_eq!(
-        probe(&scope, "demo", |_| {
+        probe(&scope, "demo", None, |_| {
             sent += 1;
             Err(Fault::Changed)
         }),

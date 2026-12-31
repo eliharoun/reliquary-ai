@@ -31,7 +31,7 @@ def check_import_worker(worker):
 
 def selection(args):
     if len(args) != 2 or args[1] not in WEIGHTS or args[0] not in (
-        "--download", "--save-and-chat", "--cpu-preflight", "--cpu-pairs", "--cpu-rehearsal", "--cpu-review"
+        "--download", "--save-and-chat", "--cpu-preflight", "--cpu-pairs", "--cpu-pairs-review", "--cpu-rehearsal", "--cpu-review"
     ) or (args[0] == "--save-and-chat" and args[1] != DIGEST):
         raise SystemExit("Choose a trial and an exact pinned SHA-256. The chat trial requires Qwen.")
     return args[1]
@@ -80,7 +80,8 @@ def main():
         raise SystemExit("Requires macOS with assertions enabled")
     digest = selection(sys.argv[1:])
     reviewing = sys.argv[1] == "--cpu-review"
-    if reviewing:
+    pair_review = sys.argv[1] == "--cpu-pairs-review"
+    if reviewing or pair_review:
         from contracts.cpu_rehearsal import require_terminal
         require_terminal()
     if os.environ.get("RELIQUARY_OFFLINE") == "1":
@@ -88,7 +89,7 @@ def main():
     if b"RLQ_FIXTURE_PORT" in Path("target/debug/examples/gallery").read_bytes():
         raise SystemExit("Build the ordinary HTTPS gallery first")
     chat = sys.argv[1] == "--save-and-chat"
-    cpu = reviewing or sys.argv[1] in ("--cpu-preflight", "--cpu-pairs", "--cpu-rehearsal")
+    cpu = reviewing or sys.argv[1] in ("--cpu-preflight", "--cpu-pairs", "--cpu-pairs-review", "--cpu-rehearsal")
     if chat:
         check_import_worker(Path("target/debug/examples/gallery"))
         if os.environ.get("RLQ_GALLERY_CACHED_ASK") == "1":
@@ -115,7 +116,7 @@ def main():
             import helper_residency
             helper_residency.exercise(root, model, rehearsal=reviewing or sys.argv[1] == "--cpu-rehearsal",
                                       review_replies=reviewing, weight_digest=digest,
-                                      pairs=sys.argv[1] == "--cpu-pairs")
+                                      pairs=pair_review or sys.argv[1] == "--cpu-pairs", pair_review=pair_review)
         elif chat:
             live_smollm.exercise(root, model, filename=FILE, pin=(DIGEST, 1280835840), native_import="qwen35")
 

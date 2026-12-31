@@ -69,7 +69,12 @@ def test_binary():
     return binary
 
 
-def exercise(root, model, *, rehearsal=False, review_replies=False, weight_digest=DIGEST, pairs=False):
+def exercise(root, model, *, rehearsal=False, review_replies=False, weight_digest=DIGEST, pairs=False, pair_review=False):
+    if pair_review:
+        if not pairs:
+            raise ValueError("Review requires paired probes")
+        from contracts.cpu_rehearsal import require_terminal
+        require_terminal()
     if pairs and (rehearsal or review_replies):
         raise ValueError("Paired probes run separately from the frozen suite")
     if review_replies:
@@ -124,6 +129,9 @@ def exercise(root, model, *, rehearsal=False, review_replies=False, weight_diges
                                RLQ_RESIDENCY_TAG=tag, RLQ_RESIDENCY_DIGEST=digest)
                     env.pop("RLQ_CPU_REHEARSAL", None)
                     env.pop("RLQ_CPU_PAIRS", None)
+                    env.pop("RLQ_CPU_PAIR_REVIEW", None)
+                    if pair_review:
+                        env["RLQ_CPU_PAIR_REVIEW"] = "1"
                     if pairs:
                         env.update(RLQ_CPU_PAIRS="1", RELIQUARY_OFFLINE="1", RELIQUARY_LANGUAGE="en")
                     if rehearsal:
@@ -162,7 +170,9 @@ def exercise(root, model, *, rehearsal=False, review_replies=False, weight_diges
                                   f"{counts['failed_inspected']} with inspection.")
                     elif pairs:
                         from contracts.ask_pairs import summarize
-                        print(summarize((root / "pair-shapes.json").read_bytes()))
+                        from contracts.ask_pairs import read_summary
+                        summary = read_summary(root)
+                        print(summarize(summary))
                     elif not rehearsal:
                         print("One inventory inspection through CPU adapter.")
                     print(f"Runner RSS before/after {initial}/{final} KiB.")
@@ -190,3 +200,6 @@ def exercise(root, model, *, rehearsal=False, review_replies=False, weight_diges
         require_terminal()
         counts = review(root / "rehearsal", tag, terminal_decision, terminal_assessment)
         print("Independent review, unscored.", counts)
+    if pair_review:
+        from contracts.ask_pairs import display
+        display(root, summary)

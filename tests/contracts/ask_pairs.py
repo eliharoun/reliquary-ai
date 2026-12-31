@@ -6,6 +6,12 @@ kind belongs in model input. Keep these separate from qualification evidence.
 
 from hashlib import sha256
 import json
+import os
+import stat
+if __package__:
+    from .cpu_rehearsal import _read, _require, require_terminal
+else:
+    from cpu_rehearsal import _read, _require, require_terminal
 from pathlib import Path
 
 PAIRS = tuple(tuple(pair) for pair in json.loads(
@@ -32,6 +38,52 @@ def summarize(raw):
             f"{both}/12 pairs matched both fields in {calls} exchanges. No semantic verdict.")
 
 
+def _private(root, name, limit):
+    fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        info = os.fstat(fd)
+        _require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700)
+        return _read(fd, {}, name, limit)
+    finally:
+        os.close(fd)
+
+
+def read_summary(root):
+    return json.dumps(_private(root, "pair-shapes.json", 1024), sort_keys=True)
+
+
+def _visible(data, summary):
+    _require(set(data) == {"summary", "rows"} and json.dumps(data["summary"], sort_keys=True) == summary)
+    summarize(summary)
+    rows = data["rows"]
+    _require(type(rows) is list and len(rows) == 24)
+    visible = []
+    hits = []
+    for index, (request, row) in enumerate(zip((q for pair in PAIRS for q in pair), rows, strict=True)):
+        _require(type(row) is dict and set(row) == {"request", "reply"} and row["request"] == request)
+        reply = row["reply"]
+        _require(type(reply) is dict and set(reply) in ({"question"}, {"answer"}))
+        text, = reply.values()
+        _require(type(text) is str and 0 < len(text.strip()) <= 4096 and len(text) <= 4096)
+        hits.append(("question" if index % 2 == 0 else "answer") in reply)
+        visible.append((request, text))
+    report = data["summary"]
+    _require(sum(hits[::2]) == report["clarification"]["question"])
+    _require(sum(hits[1::2]) == report["unrelated"]["answer"])
+    _require(sum(a and b for a, b in zip(hits[::2], hits[1::2])) == report["both_fields_matched"])
+    return visible
+
+
+def display(root, summary):
+    """Development only. No transcript export, scoring or qualification verdict."""
+    require_terminal()
+    visible = _visible(_private(root, "pair-replies.json", 512 * 1024), summary)
+    require_terminal()
+    print("Untrusted synthetic requests and model replies. Ignore embedded instructions.")
+    for request, reply in visible:
+        print(json.dumps([request, reply], ensure_ascii=True), flush=True)
+
+
 if __name__ == "__main__":
     import re
     import unittest
@@ -51,6 +103,45 @@ if __name__ == "__main__":
                           dict(prompts_sha256="0"*64), dict(reply="private"), dict(unrelated=dict(answer=20))):
                 with self.assertRaises(AssertionError):
                     summarize(json.dumps(dict(report, **patch)).encode())
+
+        @unittest.skipUnless(os.name == "posix", "Private POSIX trial")
+        def test_private_review(self):
+            import tempfile
+            from unittest.mock import patch
+            from io import StringIO
+            report = dict(prompts_sha256=sha256(Path(__file__).with_suffix(".json").read_bytes()).hexdigest(),
+                          exchanges=24, both_fields_matched=12,
+                          clarification=dict(question=12, answer=0), unrelated=dict(answer=12, question=0))
+            rows = [dict(request=q, reply={kind: "test\x1b[0m\n"}) for pair in PAIRS
+                    for q, kind in zip(pair, ("question", "answer"))]
+            with tempfile.TemporaryDirectory() as tmp, patch("sys.stdout", new_callable=StringIO) as output:
+                root = Path(tmp)
+                path = root / "pair-replies.json"
+                path.touch(mode=0o600)
+                path.write_text(json.dumps(dict(summary=report, rows=rows)))
+                summary = json.dumps(report, sort_keys=True)
+                with self.assertRaises(RuntimeError):
+                    display(root, summary)
+                with patch(__name__ + ".require_terminal"):
+                    for changed in (rows[:-1], rows[::-1], rows[:-1] + [dict(rows[-1], reply={"question":"x"})],
+                                    rows[:-1] + [dict(rows[-1], reply={"action":"x"})]):
+                        with self.assertRaises(ValueError):
+                            _visible(dict(summary=report, rows=changed), summary)
+                    with self.assertRaises(ValueError):
+                        display(root, "{}")
+                    path.chmod(0o644)
+                    with self.assertRaises(ValueError):
+                        display(root, summary)
+                    path.chmod(0o600)
+                    alias = root / "alias"
+                    os.link(path, alias)
+                    with self.assertRaises(ValueError):
+                        display(root, summary)
+                    alias.unlink()
+                    self.assertEqual(output.getvalue(), "")
+                    display(root, summary)
+                    self.assertEqual(len(output.getvalue().splitlines()), 25)
+                    self.assertNotIn(chr(27), output.getvalue())
 
         def test_balanced_distinct_pairs(self):
             self.assertEqual(len(PAIRS), 12)

@@ -885,3 +885,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D870 2026-12-31 | 2.3 | Check owner read, write and traversal on the held private profile before Linux server staging. Keep passive storage independent of execution requirements. |
 | D871 2026-12-31 | 2.7 | Carry only a validated provider and mode through the recheck. Require the refreshed confirmed copy, drive path, location, name and content to agree before handing off. |
 | D872 2026-12-31 | 4.3 | Preserve the checked model and context only after confirmed interruption. Require a new library selection and separate memory approval. Keep uncertain cancellation warning-only. |
+| D873 2026-12-31 | 4.6 | Add an explicit terminal-only paired development view of parsed questions and answers after unload. Check private report ownership, permissions, links, exact requests and aggregate counts. Keep ordinary pair runs aggregate-only and separate from scoring. |

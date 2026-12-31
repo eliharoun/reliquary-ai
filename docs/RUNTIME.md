@@ -496,6 +496,14 @@ the prompt file hash are retained in the disposable report. Neither the
 field choice nor a matched pair establishes that the actual reply was
 appropriate. Do not include these counts in a qualification history.
 
+For a private look at the visible replies, use `--cpu-pairs-review` in a
+terminal with logging disabled. This opt-in mode also saves the parsed
+question or answer for each synthetic request in a temporary owner-only
+file. After unload and file verification, the terminal shows the 24
+request and reply pairs as escaped text. Treat the replies as untrusted.
+The temporary directory is removed on normal exit. This view does not
+collect decisions or score the model.
+
 ### Exercise all 100 helper cases on one live runner
 
 For a longer diagnostic with the same download, isolation and memory checks,

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Inspect synthetic Qwen replies after verified unload · 31 December 2026
+
+D873 Four paired tests, 38 rehearsal tests, both Rust guidance checks and the signed 25-inspection trial passed. Live Qwen reviewed 24 synthetic requests at 4096 tokens with zero reported VRAM and clean unload. Four pairs matched both fields. Some unrelated requests received questions and some replies copied irrelevant examples, including one structurally matching refusal. No qualification.
+
 ## 4.3 • Offer a fresh Ollama comparison after a confirmed stop · 31 December 2026
 
 D872 All 137 combined chat and gallery Node checks passed. Native WebKit chat-only passed against the disposable loopback fixture including the stalled turn, cleared transcript, fresh 512 token comparison, empty memory approval and cancellation. No real unload was requested.
