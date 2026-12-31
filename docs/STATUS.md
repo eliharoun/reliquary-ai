@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Record the paired Qwen example comparison and retain existing guidance · 31 December 2026
+
+D923 Fresh Qwen3.5 2B CPU trial verified the weight, isolated import, 4096 context, zero reported VRAM, clean unload and unchanged files. All 12 clarifications used question but only one unrelated request used answer, leaving one of 12 pairs matched in 24 exchanges versus four previously. No semantic verdict. Restored the original instructions and rebuilt. Four pair checks and 40 rehearsal checks passed. An overlapping rebuild removed an artifact during the first workspace doctests. Final locked offline suite exited 0 with 833 passed, 76 ignored and zero failures. Format, Clippy, policy, language, schema and dependency checks passed. Hosted CI and acceptance gates pending.
+
 ## 4.4 • Bind LM Studio Ask to the selected inventory entry across turns · 31 December 2026
 
 D922 The previous CLI failed the synthetic LM Studio regression. After rebuilding, both local provider suites passed including variant changes, changed context before retry, unrelated inventory updates and existing Ollama cases. No installed LM Studio was available for live testing.
