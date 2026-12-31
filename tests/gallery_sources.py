@@ -478,6 +478,7 @@ def trial(root, server):
             now + datetime.timedelta(hours=6)
         ).strftime("%H:%M")
         def stop_waiting(waiting):
+            prior_payloads = list(payloads)
             stop = threading.Timer(1.5, worker.send_signal, args=(signal.SIGUSR1,))
             stop.start()
             try:
@@ -485,7 +486,7 @@ def trial(root, server):
             finally:
                 stop.cancel()
                 stop.join()
-            assert not payloads
+            assert payloads == prior_payloads
 
         if "--source-checks" not in sys.argv:
             send("list", drive=other)
@@ -628,7 +629,15 @@ def trial(root, server):
         before = len(requests)
         send("direct", url=link, **controls, error="INVALID_INPUT")
         assert len(requests) == before
-        plan = send("direct", url=link, sha256=hashlib.sha256(body).hexdigest(), **controls)
+        direct_fields = dict(url=link, sha256=hashlib.sha256(body).hexdigest())
+        waiting = send("direct", **direct_fields, limit=controls["limit"], between=closed)
+        stop_waiting(waiting)
+        before = len(requests)
+        approve(waiting, error="PLAN_USED")
+        assert send("savedhub") == {"empty": True}
+        assert len(requests) == before
+        plan = send("direct", **direct_fields, **controls)
+        assert plan["plan_id"] != waiting["plan_id"] and plan["plan_hash"] != waiting["plan_hash"]
         assert all(plan["input"][k] == v for k, v in controls.items())
         assert link not in json.dumps(plan) and "/desktop.bin" not in payloads
         direct = check_saved(plan, approve(plan))
@@ -744,6 +753,7 @@ def trial(root, server):
                 **os.environ,
                 "RLQ_SOURCE_FOCUS": "1" if focused else "0",
                 "RLQ_TEST_CLOSED_WINDOW": closed,
+                "RLQ_TEST_DIRECT_SHA256": hashlib.sha256(body).hexdigest(),
                 "RLQ_FIXTURE_PORT": env["RLQ_FIXTURE_PORT"],
                 "RLQ_FIXTURE_CA": env["RLQ_FIXTURE_CA"],
             },

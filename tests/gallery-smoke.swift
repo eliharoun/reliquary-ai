@@ -1124,7 +1124,8 @@ func smoke(_ host: Host) {
     return
   }
   if ProcessInfo.processInfo.environment["RLQ_FIXTURE_PORT"] != nil {
-    guard let closedWindow = ProcessInfo.processInfo.environment["RLQ_TEST_CLOSED_WINDOW"]
+    guard let closedWindow = ProcessInfo.processInfo.environment["RLQ_TEST_CLOSED_WINDOW"],
+      let directSHA = ProcessInfo.processInfo.environment["RLQ_TEST_DIRECT_SHA256"]
     else { exit(10) }
     check(
       """
@@ -1397,10 +1398,39 @@ func smoke(_ host: Host) {
       one('.windowEnd').value='07:00'
       click('dialog .primary')
       if(!one('.transferSettings .error').textContent.includes('SHA-256'))throw Error('direct schedule digest')
+      one('.directSHA').value=directSHA
+      one('.speedLimit').value='2'
+      one('.windowStart').value=startTime
+      one('.windowEnd').value=endTime
+      click('dialog .primary')
+      await wait(()=>one('dialog details details summary'))
+      click('dialog details details summary')
+      await wait(()=>one('dialog details pre'))
+      const directPlan=JSON.parse(one('dialog details pre').textContent)
+      if(directPlan.input.between!==closedWindow)throw Error('missing direct window')
+      const spentDirect=one('dialog .primary')
+      spentDirect.click()
+      await wait(()=>one('dialog .progress progress[value]'))
+      if(one('dialog .progress progress').value!==0)throw Error('direct started early')
+      click('dialog .actions button')
+      await wait(()=>one('dialog[open] .reviewInterruptedWeb'))
+      if(one('.rememberHub')||spentDirect.isConnected||!spentDirect.disabled||
+         one('dialog').textContent.includes('fixture.invalid'))throw Error('invalid direct interruption')
+      click('.reviewInterruptedWeb')
+      await wait(()=>one('dialog .directURL'))
+      if(one('.directURL').value!=='https://fixture.invalid/desktop.bin'||one('.directSHA').value!==directSHA||
+         one('.speedLimit').value!=='2'||one('.windowStart').value!==startTime||one('.windowEnd').value!==endTime)
+        throw Error('direct settings changed')
+      spentDirect.click()
       one('.windowStart').value=one('.windowEnd').value=''
       one('.speedLimit').value='2'
       click('dialog .primary')
       await wait(()=>one('dialog .actions button:nth-child(3)'))
+      click('dialog details details summary')
+      await wait(()=>one('dialog details pre'))
+      const newDirect=JSON.parse(one('dialog details pre').textContent)
+      if(newDirect.plan_id===directPlan.plan_id||newDirect.plan_hash===directPlan.plan_hash||
+         newDirect.vault_id!==directPlan.vault_id||newDirect.input.between!==undefined)throw Error('stale direct review')
       if(!one('dialog').innerText.includes('2MB/s'))throw Error('direct rate')
       if(!one('dialog').textContent.includes('desktop.bin'))throw Error('direct review')
       click('dialog .primary')
@@ -1447,7 +1477,7 @@ func smoke(_ host: Host) {
       await wait(()=>one('.noBudget'))
       if(one('dialog .primary'))throw Error('unexpected conversion action')
       """, arguments: ["largePreviews": ProcessInfo.processInfo.environment["RLQ_SOURCE_FOCUS"] != "1",
-                       "closedWindow": closedWindow]
+                       "closedWindow": closedWindow, "directSHA": directSHA]
     ) {
       try? host.input.fileHandleForWriting.close()
       host.process.waitUntilExit()
@@ -1456,6 +1486,9 @@ func smoke(_ host: Host) {
       guard let retry = observedOperations.lastIndex(of: "hub"), retry + 1 >= retryFlow.count,
         observedOperations[...retry].suffix(retryFlow.count).elementsEqual(retryFlow),
         observedOperations[retry...].prefix(7).elementsEqual(["hub", "approve", "list", "inspect", "runcheck", "savedhub", "forgethub"])
+      else { print(observedOperations); exit(10) }
+      guard let firstDirect = observedOperations.firstIndex(of: "direct"),
+        observedOperations[firstDirect...].prefix(4).elementsEqual(["direct", "approve", "direct", "approve"])
       else { print(observedOperations); exit(10) }
       for op in ["hub", "direct"] {
         guard let start = observedOperations.lastIndex(of: op),

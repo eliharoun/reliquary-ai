@@ -152,6 +152,7 @@ test('drill export binds the displayed result and a fresh folder in the selected
     assert.ok(!drillSavedMatches({...receipt,...patch},plan))
 })
 import { validAlternative, webPlanMatches } from '../desktop/library.mjs'
+import { canReopenWeb } from '../desktop/sources.mjs'
 import { disclosureMatches } from '../desktop/jobs.mjs'
 import { reportPageMatches, reportPhrase, reportReviewMatches, reportReceiptMatches } from '../desktop/jobs.mjs'
 import { reportLocationFields, reportLocationStatus } from '../desktop/jobs.mjs'
@@ -265,6 +266,24 @@ test('a missing public file requires its own review, URL binding and web archive
   assert.ok(!webPlanMatches(web,'alternative',fields,drive,sourceDigest))
   assert.ok(!webPlanMatches(p,'alternative',fields,drive,fields.sha256))
   assert.ok(!webPlanMatches(p,'alternative',fields,drive,undefined))
+  for (const [op,plan,form] of [['direct',web,direct],['alternative',p,fields]]) {
+    const reopen = (error, active = drive, offline = false, edited = form, operation = op) =>
+      canReopenWeb(operation, drive, active, offline, error,
+        () => webPlanMatches(plan, op, edited, drive, sourceDigest))
+    for (const error of ['TRANSFER_PAUSED','CANCELLED']) {
+      assert.equal(reopen(error),true)
+      for (const other of [null,{...drive},{id:out.model_id}])
+        assert.equal(reopen(error,other),false)
+      for (const state of [true,null,0,'false'])
+        assert.equal(reopen(error,drive,state),false)
+      for (const change of [{sha256:'f'.repeat(64)},{limit:'6MB/s'},{between:'22:00-06:00'},
+        {url:form.url+'?token=x'},{repo:'another/repo'}])
+        assert.equal(reopen(error,drive,false,{...form,...change}),false)
+      assert.equal(reopen(error,drive,false,form,'hub'),false)
+    }
+    for (const error of ['PLAN_CHANGED','SOURCE_RESTRICTED','PLAN_USED','CHECK_INCOMPLETE',null])
+      assert.equal(reopen(error),false)
+  }
   assert.ok(savedReceiptMatches(out,p,drive.id,expected))
   assert.ok(!savedReceiptMatches(out,p,drive.id))
   assert.ok(!savedReceiptMatches(out,web,drive.id,expected))

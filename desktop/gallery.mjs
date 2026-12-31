@@ -107,6 +107,8 @@ async function dismiss() {
     await request('cancel', {}, null)
   }
   dialog.close()
+  // Release the interrupted direct-link editor on both Close and Escape.
+  if (dialog.querySelector('.reviewInterruptedWeb')) dialog.replaceChildren()
   if (trigger?.isConnected) trigger.focus({ preventScroll: true })
   else main.querySelector('h1')?.focus({ preventScroll: true })
 }
@@ -181,7 +183,7 @@ async function request(op, fields = {}, text = w.working, edit) {
     if (reply.error) {
       if (op === 'rememberhub') return { error: reply.error }
       if (op === 'transferusage' || op === 'approvalestimate') return null
-      if (op === 'approve' && !reply.result && operation?.reopenHub?.(reply.error)) return
+      if (op === 'approve' && !reply.result && operation?.reopenDownload?.(reply.error)) return
       if (['reports','reportreview','reportapply','reportlocation'].includes(op)) return null
       if ((op === 'installclient' && edit === clientSetupFailure) ||
           (op === 'changeclient' && edit === clientChangeFailure) ||
@@ -1301,8 +1303,8 @@ async function plan(op, fields, m, d, donors, edit, folder, helper, listedFiles)
   const validHub = () => !offline && active === drive && p?.created_at <= Date.now()/1000 &&
     Date.now()/1000 < p.expires_at && hubReviewSummary(p, fields, drive, listedFiles)
   const selection = op === 'hub' && validHub()
-  const validWeb = () => !offline && drive && active === drive &&
-    webPlanMatches(p,op,fields,drive,response.sourceDigest) &&
+  const matchesWeb = () => webPlanMatches(p,op,fields,drive,response.sourceDigest)
+  const validWeb = () => !offline && drive && active === drive && matchesWeb() &&
     p.created_at <= Date.now()/1000 && Date.now()/1000 < p.expires_at
   if ((web && !validWeb()) || (op === 'hub' && !selection) ||
       (op === 'save' && !folderSaveMatches(p, fields, folder, active?.id)) ||
@@ -1354,7 +1356,20 @@ async function plan(op, fields, m, d, donors, edit, folder, helper, listedFiles)
       id: p.plan_id,
       online: p.network,
       // Keep only a route back to the local form. The old approval is spent.
-      reopenHub: op === 'hub' && edit ? error => {
+      reopenDownload: web && edit ? error => {
+        const valid = () => canReopenWeb(op, drive, active, offline, error, matchesWeb)
+        if (!valid()) return false
+        const reopen = primary(w.reviewInterruptedWeb, () => {
+          if (busy || reviewing || !dialog.open || !reopen.isConnected || reopen.disabled) return
+          reopen.disabled = true
+          if (!valid()) return problem('PLAN_CHANGED')
+          edit()
+        })
+        reopen.classList.add('reviewInterruptedWeb')
+        sheet(w.interruptedWeb, el('p', '', w[error]), fact(w.destination, label(drive)),
+          el('p', 'muted', w.interruptedWebHint), actions(close(), reopen))
+        return true
+      } : op === 'hub' && edit ? error => {
         const valid = () => canReopenHub(p, fields, drive, listedFiles, active, offline, error)
         if (!valid()) return false
         const reopen = primary(w.reviewInterruptedHub, () => {

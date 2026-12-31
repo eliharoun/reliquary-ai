@@ -154,6 +154,12 @@ Choose **Remove shortcut** and type `REMOVE` to clear the settings. This leaves
 models and partial files untouched. If you closed the original message
 without saving, select the same revision again.
 
+For a direct HTTPS link or alternative source, choose **Review interrupted
+download** before closing the message. The app reopens your link, checksum,
+source details and schedule without contacting the site. Review the download
+again to check the source, then approve the new plan. Closing the message
+discards this form. Links cannot be saved as shortcuts.
+
 When the Hub returns an already expired delivery link with a clear expiry
 time, signature and key ID, the CLI can request the same pinned file once
 more. Both the Hub date and local clock must indicate expiry. A denial,

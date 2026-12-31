@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.4 • Reopen interrupted direct downloads without saving links · 30 December 2026
+
+D833 The native test initially waited for a closed details panel. After opening it, the Mac HTTPS trial passed with restored checksum, link, rate and schedule, distinct approvals and one payload. The full worker passed replay and shortcut checks. All 125 Node tests, language, policy and diff checks passed. Alternative-source recovery has shared UI logic and unit coverage.
+
 ## 4.4 • End an Ollama chat and ask a separate question · 30 December 2026
 
 D832 The old vague inventory fixture failed after eligibility tightening. An explicit listing prompt preserved the six inspection limit check. The native Mac synthetic Ollama suite passed including two private chats, fresh Ask, no carried observations or grants, no provider requests during preview, separate unload and stalled-turn cancellation. No live model was used for this change.

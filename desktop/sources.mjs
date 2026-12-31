@@ -438,6 +438,13 @@ export function canReopenHub(p, fields, drive, files, active, offline, error) {
     hubReviewSummary(p, fields, drive, files) !== null && !('reuse' in p.remote)
 }
 
+// A spent web plan can only lead back to the current in-memory editor.
+// Recheck its binding even after expiry. Submitting the form creates a new plan.
+export function canReopenWeb(op, drive, active, offline, error, matches) {
+  return (op === 'direct' || op === 'alternative') && (error === 'CANCELLED' || error === 'TRANSFER_PAUSED') &&
+    offline === false && !!drive && active === drive && matches() === true
+}
+
 export function savedHubMatches(row, summary) {
   if (!row || !alertUUID(row.drive) || !alertUUID(row.job) ||
       typeof row.digest !== 'string' || !/^[a-f0-9]{64}$/.test(row.digest) ||
