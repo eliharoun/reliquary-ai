@@ -159,6 +159,23 @@ fn portable_metadata_does_not_grant_trust() -> Result<(), Box<dyn std::error::Er
         Ok(())
     };
     drill("identity_unconfirmed", "unreadable")?;
+    let key = "ed25519:U7eWV1dMVcE3EEV/fTI8CD9KMnAF8dPUdEVTqt0j/Hg=";
+    let opened = rlq_actions::portable_open(&root, key).map_err(|_| "open")?;
+    assert_eq!(opened.get("execution"), Some(&serde_json::json!(false)));
+    assert_eq!(
+        opened
+            .pointer("/estimates/0/model_id")
+            .and_then(|v| v.as_str()),
+        Some(id)
+    );
+    assert_eq!(
+        opened.pointer("/estimates/0/chat_input"),
+        Some(&serde_json::json!("unconfirmed"))
+    );
+    assert_eq!(
+        opened.pointer("/runtime_inventory/engine_versions"),
+        Some(&serde_json::json!([]))
+    );
     let recovery = root.join("recovery");
     fs::create_dir(&recovery)?;
     drill("identity_unconfirmed", "missing")?;
@@ -717,8 +734,17 @@ mod transactions {
             }]
         });
         assert_eq!(verify(), Ok(expected.clone()));
+        let opened = rlq_actions::portable_open(&root, KEY).map_err(|_| "signed open")?;
+        assert_eq!(opened.get("runtime_inventory"), Some(&expected));
+        assert_eq!(opened.get("estimates"), Some(&json!([])));
+        assert_eq!(opened.get("execution"), Some(&json!(false)));
+        assert_eq!(
+            rlq_actions::portable_open(&root, OTHER),
+            Err(Fault::UnknownIdentity)
+        );
         fs::write(&server, b"inert fixturE")?;
         assert_eq!(verify(), Err(Fault::Damage));
+        assert_eq!(rlq_actions::portable_open(&root, KEY), Err(Fault::Damage));
         fs::write(&server, b"inert fixture")?;
         let extra = payload.join("bin/extra");
         fs::write(&extra, b"unsigned")?;

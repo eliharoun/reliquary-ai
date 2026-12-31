@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.8 • Check signed engines alongside Windows open estimates · 30 December 2026
+
+D844 A test caught the launch refusal renderer hiding estimates and Clippy caught a moved path in a test. Both corrected. Three snapshot tests, twelve portable action integration tests, five open tests, standalone verifier, Windows MSVC cross Clippy and combined D842 checks passed. Tests include replacing a shard with identical bytes and switching drives with the same descriptor. Native Windows commands and both aliases await CI.
+
 ## 3.8 • Keep gallery health and search tied to the same model copy · 30 December 2026
 
 D843 The new duplicate-copy regression failed before the fix. All 129 Node tests passed. Native WebKit used two copies of the same inert GGUF, truncated only one, and passed filter counts, exact ID search, switching, obsolete controls and healthy-copy inspection with unchanged snapshots. Added native CI coverage. D842 workspace and static checks passed. Human usability trials pending.

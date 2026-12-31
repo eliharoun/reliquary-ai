@@ -83,6 +83,20 @@ Replace the example key with the complete public key. Without a key, the
 command lists folders only. The Windows check never launches a runtime,
 creates a cache or checks for updates.
 
+To check model memory needs and stored engines together, use the same
+public key with **open** in preview mode.
+
+```powershell
+.\rlq.exe open --vault "E:\My Vault" --dry-run --verify-key "ed25519:..." --offline
+```
+
+The command checks that both reports refer to the same connected vault.
+It discards both results if either check fails. Without a key, the preview
+estimates memory from model headers alone. The engine key never confirms
+model identity. In JSON, look under `estimates` for models and
+`runtime_inventory.engine_versions` for engines. Windows chat remains
+unavailable even when a target matches.
+
 For each signed target, compare **Minimum OS** (`minimum_os`) with your
 installed version. The platform check compares the target with the OS and
 CPU architecture of the CLI binary, which can differ from the computer’s

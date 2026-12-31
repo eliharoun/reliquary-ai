@@ -279,7 +279,13 @@ enum Cmd {
         #[arg(long)]
         context: Option<u64>,
     },
+    #[cfg(not(windows))]
     Open,
+    #[cfg(windows)]
+    Open {
+        #[arg(long)]
+        verify_key: Option<String>,
+    },
     ImportOllama {
         model: String,
         #[arg(long)]
@@ -2490,6 +2496,8 @@ fn text(data: &Value) -> String {
     // individual rows below instead of treating them as a run refusal.
     if data.get("execution") == Some(&Value::Bool(false))
         && !data.get("engine_versions").is_some_and(Value::is_array)
+        && !(data.get("estimates").is_some_and(Value::is_array)
+            && data.get("runtime_inventory").is_some_and(Value::is_object))
     {
         let message = t(match data.get("status").and_then(Value::as_str) {
             Some("failed_verification") => "damaged",
@@ -2745,6 +2753,16 @@ fn text(data: &Value) -> String {
                     safe(id)
                 ));
             }
+        }
+        if let Some(inventory) = data.get("runtime_inventory")
+            && inventory
+                .get("engine_versions")
+                .is_some_and(Value::is_array)
+            && inventory.get("estimates").is_none()
+            && inventory.get("metadata_only") == Some(&Value::Bool(false))
+            && inventory.get("execution") == Some(&Value::Bool(false))
+        {
+            out.push_str(&format!("\n\n{}", text(inventory)));
         }
         return out;
     }
@@ -3353,27 +3371,67 @@ fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
     Ok(())
 }
 
-// A portable Windows launch can inspect unconfirmed headers only. It must
+// Portable Windows can inspect unconfirmed headers and signed runtime files. It must
 // not rely on a profile, a remembered drive or the working directory.
 #[cfg(any(windows, test))]
-fn windows_open(o: &Options) -> Result<(u8, Value)> {
+fn windows_open(o: &Options, key: Option<&str>) -> Result<(u8, Value)> {
     if o.yes || o.permanently || o.apply_plan.is_some() || o.kit.is_some() {
         return Err(Fault::Invalid);
     }
     let root = o.vault.as_deref().ok_or(Fault::Invalid)?;
-    let report = portable_fit(root, None, None, None, None)?;
     let message = t("windows-open-review");
+    if let Some(key) = key {
+        if !o.dry_run {
+            return Err(Fault::Invalid);
+        }
+        let report = portable_open(root, key)?;
+        return Ok((0, success("open", report, &[message])));
+    }
+    let report = portable_fit(root, None, None, None, None)?;
+    let next = "rlq open --vault DRIVE --dry-run --verify-key KEY --offline";
     if o.dry_run {
-        return Ok((0, success("open", json!(report), &[message])));
+        return Ok((
+            0,
+            success(
+                "open",
+                json!(report),
+                &[message, t("windows-open-key"), next.into()],
+            ),
+        ));
     }
     Ok((
         6,
         json!({
-            "schema":1, "action":"open", "ok":false, "warnings":[],
+            "schema":1, "action":"open", "ok":false, "warnings":[t("windows-open-key")],
             "error":{"code":"NO_VERIFIED_RUNTIME","message":message,
-                "inspection":report,"safe":t("safe"),"next":["rlq --vault DRIVE check --drill"]}
+                "inspection":report,"safe":t("safe"),"next":[next]}
         }),
     ))
+}
+
+#[test]
+fn portable_open_separates_model_and_engine_checks() -> Result<()> {
+    let data = json!({"estimates":[], "execution":false, "runtime_inventory":{
+        "engine_versions":[],"metadata_only":false,"execution":false
+    }});
+    let plain = output(
+        &success("open", data, &[t("windows-open-review")]),
+        false,
+        false,
+    );
+    for key in [
+        "windows-open-review",
+        "fit-estimate",
+        "engines-none",
+        "engine-offline-boundary",
+        "engine-platform-boundary",
+    ] {
+        assert!(plain.contains(&t(key)), "{key}");
+    }
+    let o = Options::try_parse_from(["rlq", "open", "--vault", "missing"])
+        .map_err(|_| Fault::Invalid)?;
+    assert_eq!(windows_open(&o, Some("key")), Err(Fault::Invalid));
+    Ok(())
 }
 
 #[test]
@@ -3407,7 +3465,8 @@ fn windows_open_needs_an_explicit_vault_and_never_accepts_write_approval() -> Re
     ] {
         let options = Options::try_parse_from(["rlq"].iter().chain(flags).chain(["open"].iter()))
             .map_err(|_| Fault::Invalid)?;
-        assert_eq!(windows_open(&options), Err(Fault::Invalid));
+        assert_eq!(windows_open(&options, None), Err(Fault::Invalid));
+        assert_eq!(windows_open(&options, Some("key")), Err(Fault::Invalid));
     }
     Ok(())
 }
@@ -4583,9 +4642,9 @@ fn run_cli() -> ExitCode {
             return windows_engines(&o);
         }
         #[cfg(windows)]
-        if matches!(&o.command, Some(Cmd::Open)) {
+        if let Some(Cmd::Open { verify_key }) = &o.command {
             action = "open";
-            return windows_open(&o);
+            return windows_open(&o, verify_key.as_deref());
         }
         #[cfg(windows)]
         if let Some(result) = search_request(&o, o.apply_plan.is_some(), &mut action)? {

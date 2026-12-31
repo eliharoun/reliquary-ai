@@ -79,6 +79,25 @@ impl<'a> Platform<'a> {
 /// Check all present sources and targets. Discard the entire result on
 /// failure, including a change to an earlier package during a later read.
 pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
+    let (reader, inventory) = inspect(path, key)?;
+    reader.verify().map_err(evidence_error)?;
+    Ok(inventory)
+}
+
+/// Read the signed runtime sets and estimate unconfirmed model headers.
+/// Neither result grants launch permission or confirms model identity.
+pub fn portable_open(path: &Path, key: &str) -> Result<Value> {
+    let (reader, inventory) = inspect(path, key)?;
+    let fit = super::fit::portable_fit_with(path, None, None, None, None, Some(&reader))?;
+    let mut result = serde_json::to_value(fit).map_err(|_| Fault::Damage)?;
+    let fields = result.as_object_mut().ok_or(Fault::Damage)?;
+    fields.insert("runtime_inventory".into(), inventory);
+    fields.insert("execution".into(), Value::Bool(false));
+    Ok(result)
+}
+
+// The caller must recheck the held snapshot before returning any report.
+fn inspect(path: &Path, key: &str) -> Result<(EngineSnapshot, Value)> {
     rlq_vault::records::public(key).map_err(|_| Fault::UnknownIdentity)?;
     let path = export_path(path.to_str().ok_or(Fault::Invalid)?)?;
     let mut reader = EngineSnapshot::open(path, stable_tag, |name| {
@@ -141,10 +160,10 @@ pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
             "platform_engine":platform.engine, "verified":false,"inventories":inventories,"source":source
         }));
     }
-    reader.verify().map_err(evidence_error)?;
-    Ok(
+    Ok((
+        reader,
         json!({"engine_versions":versions,"checked_online":false,"metadata_only":false,"execution":false}),
-    )
+    ))
 }
 
 #[test]

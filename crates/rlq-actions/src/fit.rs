@@ -256,6 +256,17 @@ pub fn portable_fit(
     context: Option<u64>,
     listing: Option<SuppliedDevice<'_>>,
 ) -> Result<FitReport> {
+    portable_fit_with(path, selector, on, context, listing, None)
+}
+
+pub(super) fn portable_fit_with(
+    path: &std::path::Path,
+    selector: Option<&str>,
+    on: Option<&str>,
+    context: Option<u64>,
+    listing: Option<SuppliedDevice<'_>>,
+    engines: Option<&rlq_vault::EngineSnapshot>,
+) -> Result<FitReport> {
     if context == Some(0) {
         return Err(Fault::Invalid);
     }
@@ -279,24 +290,34 @@ pub fn portable_fit(
         return Err(Fault::Altered);
     }
     let mut estimates = Vec::new();
-    drive.visit_headers::<Fault>(selected.as_deref(), |entry, manifest, headers| {
-        append_rows(
-            &mut estimates,
-            unconfirmed_model(entry),
-            &manifest.data,
-            context,
-            &hardware,
-            |path, size| {
-                headers.gguf(path, size).map_err(|e| {
-                    if e.0 == std::io::ErrorKind::Unsupported {
-                        Fault::Unsupported
-                    } else {
-                        evidence_error(e)
-                    }
-                })
-            },
-        )
-    })?;
+    let verify = || -> Result<()> {
+        if let Some(reader) = engines {
+            reader.verify_with_models(&drive).map_err(evidence_error)?;
+        }
+        Ok(())
+    };
+    drive.visit_headers_checked::<Fault>(
+        selected.as_deref(),
+        |entry, manifest, headers| {
+            append_rows(
+                &mut estimates,
+                unconfirmed_model(entry),
+                &manifest.data,
+                context,
+                &hardware,
+                |path, size| {
+                    headers.gguf(path, size).map_err(|e| {
+                        if e.0 == std::io::ErrorKind::Unsupported {
+                            Fault::Unsupported
+                        } else {
+                            evidence_error(e)
+                        }
+                    })
+                },
+            )
+        },
+        verify,
+    )?;
     let mut result = report(estimates, selector.is_none(), hardware, hypothetical)?;
     result.supplied_device = supplied_device;
     Ok(result)

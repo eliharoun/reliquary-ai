@@ -1543,3 +1543,4 @@ drill-runtime-mac = This release matches independent approval. A live test still
 drill-runtime-pin = This drill selected the version automatically. Review the exact version before approving a live test.
 drill-runtime-cache-space = There is too little local space for the private runtime cache and safety reserve.
 drill-runtime-session-space = There is too little local space for the runtime session and safety reserve.
+windows-open-key = To inspect stored engines too, replace DRIVE with the vault path and KEY with the public signing key you verified independently.

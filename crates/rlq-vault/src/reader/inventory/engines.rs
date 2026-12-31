@@ -154,6 +154,24 @@ impl EngineSnapshot {
         &self.folders
     }
 
+    /// Bind a combined read-only report to one observed vault generation.
+    /// A copied descriptor and matching public key alone cannot join drives.
+    pub fn verify_with_models(&self, models: &Connected) -> Result<()> {
+        let a = &self.drive;
+        let b = &models.drive;
+        ensure(
+            a.root.identity() == b.root.identity()
+                && a.control.identity() == b.control.identity()
+                && a.descriptor == b.descriptor
+                && a.writer == b.writer
+                && a.journal.as_ref().map(Directory::identity)
+                    == b.journal.as_ref().map(Directory::identity)
+                && a.activity == b.activity,
+        )?;
+        self.verify()?;
+        models.verify()
+    }
+
     fn release(&self, version: &str) -> Result<(Directory, &Layer)> {
         let parent = self.versions.as_ref().ok_or(BAD)?;
         Ok((
@@ -386,6 +404,39 @@ mod tests {
     }
     fn target(name: &str) -> bool {
         matches!(name, "windows-x64-cpu" | "linux-x64-cpu")
+    }
+
+    #[test]
+    fn portable_engine_snapshot_rejects_another_model_generation() -> Result<()> {
+        trial(|drive, root| {
+            let open = || EngineSnapshot::open(drive, version, target);
+            let engines = open()?;
+            let models = inventory_unconfirmed(drive)?;
+            engines.verify_with_models(&models)?;
+
+            // The same descriptor bytes on a different root are not this drive.
+            let other = drive.with_file_name("copy");
+            fs::create_dir_all(other.join(".reliquary"))?;
+            fs::create_dir(other.join("models"))?;
+            let descriptor = drive.join(".reliquary/vault.json");
+            fs::copy(&descriptor, other.join(".reliquary/vault.json"))?;
+            let copy = inventory_unconfirmed(&other)?;
+            copy.verify()?;
+            engines.verify()?;
+            assert!(engines.verify_with_models(&copy).is_err());
+
+            // Invalidating only the engine tree also invalidates the joint report.
+            fs::create_dir_all(root.join("v1.0.0/windows-x64-cpu"))?;
+            models.verify()?;
+            assert!(engines.verify_with_models(&models).is_err());
+            let current = open()?;
+            current.verify_with_models(&models)?;
+            fs::rename(&descriptor, drive.join("old-descriptor"))?;
+            fs::copy(drive.join("old-descriptor"), &descriptor)?;
+            assert!(current.verify_with_models(&models).is_err());
+            let fresh = inventory_unconfirmed(drive)?;
+            open()?.verify_with_models(&fresh)
+        })
     }
 
     #[test]

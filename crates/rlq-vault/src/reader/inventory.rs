@@ -243,11 +243,26 @@ impl Connected {
     pub fn visit_headers<E: From<Failure>>(
         &self,
         selected: Option<&str>,
+        visit: impl FnMut(
+            &ListedRecord,
+            &records::Manifest,
+            HeaderView<'_>,
+        ) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        self.visit_headers_checked(selected, visit, || Ok(()))
+    }
+
+    /// Revalidate additional evidence after every header has been visited
+    /// and before rechecking the held payload fingerprints, even on an empty drive.
+    pub fn visit_headers_checked<E: From<Failure>>(
+        &self,
+        selected: Option<&str>,
         mut visit: impl FnMut(
             &ListedRecord,
             &records::Manifest,
             HeaderView<'_>,
         ) -> std::result::Result<(), E>,
+        recheck: impl FnOnce() -> std::result::Result<(), E>,
     ) -> std::result::Result<(), E> {
         self.verify()?;
         let mut snapshots = Vec::new();
@@ -274,6 +289,7 @@ impl Connected {
             ensure(observations(&dir)? == entry.metadata)?;
         }
         ensure(selected.is_none() || !snapshots.is_empty())?;
+        recheck()?;
         // Inventory verification alone covers the records and directories.
         // Recheck payload stamps too, including models visited before the
         // last callback. No weight contents are read by this pass.

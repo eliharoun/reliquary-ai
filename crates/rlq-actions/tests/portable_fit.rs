@@ -66,7 +66,26 @@ fn f21_connected_estimates_are_never_trust_or_measurements()
     let alias = root.join("linked");
     fs::hard_link(&shard, &alias)?;
     assert!(run(512).is_err());
-    fs::remove_file(alias)?;
+    fs::remove_file(&alias)?;
+    let drive = rlq_vault::inventory_unconfirmed(&root)?;
+    // Replacing a shard during the final runtime check invalidates the
+    // entire report, even if the replacement contains identical bytes.
+    let mut rechecked = false;
+    let changed = drive.visit_headers_checked::<rlq_vault::fsx::Failure>(
+        None,
+        |_, _, headers| {
+            headers.gguf("files/model-00002-of-00002.gguf", 356)?;
+            Ok(())
+        },
+        || {
+            fs::rename(&shard, &alias)?;
+            fs::copy(&alias, &shard)?;
+            rechecked = true;
+            Ok(())
+        },
+    );
+    assert!(rechecked && changed.is_err());
+    drop(drive);
     let drive = rlq_vault::inventory_unconfirmed(&root)?;
     let mut visited = false;
     let changed = drive.visit_headers::<rlq_vault::fsx::Failure>(None, |_, _, headers| {

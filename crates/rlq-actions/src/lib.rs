@@ -412,7 +412,7 @@ pub fn portable_list(path: &std::path::Path, selector: Option<&str>) -> Result<s
 #[cfg(any(unix, windows))]
 mod portable_engines;
 #[cfg(any(unix, windows))]
-pub use portable_engines::portable_verified_engines;
+pub use portable_engines::{portable_open, portable_verified_engines};
 
 /// List recognized runtime folders without reading payloads or granting trust.
 #[cfg(any(unix, windows))]

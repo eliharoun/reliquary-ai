@@ -164,6 +164,45 @@ def windows_engines(root, build, env, snapshot):
                                              checked_online=False, metadata_only=not signed,
                                              execution=False)
 
+    def readiness(key, versions, code=0):
+        # Reuse the signed split model and the exact engine packages. The
+        # engine-only fixture above deliberately has an unreadable model tree.
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            combined = Path(tmp) / "combined"
+            shutil.copytree(root / "fit", combined)
+            if engines.exists():
+                shutil.copytree(engines, combined / "engines/llama.cpp")
+            before = snapshot()
+            for alias in ("rlq.exe", "reliquary.exe"):
+                for output in ("--json", "--plain"):
+                    result = subprocess.run([(build / alias).resolve(), output, "open", "--vault", combined,
+                                             "--dry-run", "--verify-key", key, "--offline"],
+                                            cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+                    assert result.returncode == code and snapshot() == before
+                    assert not (root / "unused").exists()
+                    assert key.encode() not in result.stdout + result.stderr
+                    assert b"private_" not in result.stdout + result.stderr
+                    if code:
+                        assert b"estimates" not in result.stdout and b"Memory estimates" not in result.stderr
+                        continue
+                    if output == "--plain":
+                        assert b"The model identity is unconfirmed." in result.stdout
+                        assert b"No execution is authorized." in result.stdout
+                        assert b"Chat is unavailable." in result.stdout
+                        for version in versions:
+                            assert engine_text[version["platform_engine"]].encode() in result.stdout
+                            for entry in version["inventories"]:
+                                assert entry["target"].encode() in result.stdout
+                        continue
+                    reply = json.loads(result.stdout)
+                    assert reply["action"] == "open" and reply["ok"]
+                    data = reply["data"]
+                    model, = data["estimates"]
+                    assert model["chat_input"] == "unconfirmed" and not data["execution"]
+                    assert data["runtime_inventory"] == dict(engine_versions=versions, checked_online=False,
+                                                           metadata_only=False, execution=False)
+
+    readiness(KEY, [])
     rows = []
     listing()
     listing(selected=False, code=2)
@@ -213,7 +252,9 @@ def windows_engines(root, build, env, snapshot):
     listing()
     listing(*flags)
     listing(*flags, plain=True)
+    readiness(flags[1], verified_rows)
     listing("--verify-key", OTHER, code=4)
+    readiness(OTHER, [], code=4)
     for path, original in [(signature, SIG), (record, raw)]:
         path.unlink()
         listing(*flags, code=4)
@@ -254,7 +295,9 @@ def windows_engines(root, build, env, snapshot):
                           platform_engine="absent" if cpu else "unknown")]
     listing(*flags)
     listing(*flags, plain=True)
+    readiness(flags[1], verified_rows)
     listing("--verify-key", OTHER, code=4)
+    readiness(OTHER, [], code=4)
 
     # The Windows archive contains only repeated fixture text and a notice.
     target.rename(vault / "private_held_companion")
@@ -284,6 +327,7 @@ def windows_engines(root, build, env, snapshot):
                           platform_engine={"x64":"same_platform", "arm64":"absent"}.get(cpu,"unknown"))]
     listing(*flags)
     listing(*flags, plain=True)
+    readiness(flags[1], verified_rows)
     for directory in (release, target):
         repair = directory / "repair"
         sums = directory / "SHA256SUMS"
@@ -300,6 +344,7 @@ def windows_engines(root, build, env, snapshot):
         sums.unlink()
     listing(*flags)
     archive.write_bytes(bytes(source["asset_bytes"]))
+    readiness(flags[1], [], code=6)
     listing(*flags, code=6)
     listing()
 
@@ -398,6 +443,7 @@ def windows_fit(root, build, env, snapshot):
             if command[0] == "open":
                 assert b"Chat is unavailable. No model was started." in output
                 assert (b"NO_VERIFIED_RUNTIME" in output) == (status == 6)
+                assert b"rlq open --vault DRIVE --dry-run --verify-key KEY --offline" in output
         for flags in [("--yes",), ("--permanently",), ("--yes", "--apply-plan", "missing.json"),
                       ("--kit", root / "absent", "--kit-key", "invalid")]:
             open_vault(*flags, status=2)
