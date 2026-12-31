@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Test Linux controller refusal before namespace creation · 30 December 2026
+
+D839 The new portable regression first failed, then 12 namespace tests and four Landlock tests passed on macOS with disposable sockets. The combined D838 checks passed except the known Mac Developer ID control. Native Linux execution and isolation qualification remain pending.
+
 ## 2.3 • Distinguish offline integrity errors from requirement rejection · 30 December 2026
 
 D838 After correcting the expected ad hoc refusal exit from 1 to 3, offline_signature_contract passed. The pinned offline_developer_id_control still failed (combined command exit 101). Both explicit rules return invalid-signature on the signed image, unlike the distinct ad hoc results. This rules out a team comparison as the first failure. Keep launch blocked. Combined workspace passed 810 with 74 ignored. Format, Clippy, schema, policy, language, diff and deny checks passed.

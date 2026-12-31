@@ -47,7 +47,7 @@ def uid_map_refused(result):
             and result.stderr == b"unshare: write failed /proc/self/uid_map: Operation not permitted\n")
 
 
-def namespace_blocker(abi):
+def namespace_blocker(abi, restricted=None):
     """CI capability selection only. A failed worker is never an unsupported host."""
     if abi < 3:
         return "Landlock ABI 3 required"
@@ -67,6 +67,10 @@ def namespace_blocker(abi):
         return "setpriv lacks Landlock options"
     if counts != [1, 1]:
         raise RuntimeError("Ambiguous setpriv Landlock support")
+    # This refusal requires file rules, but no user or network namespace.
+    # A subsequent unshare denial must never mask a failed controller trial.
+    if restricted is not None:
+        restricted()
     trial = subprocess.run([trusted_tool("unshare"), "--user", "--map-current-user", "--net",
                             "--", helper, "--help"], **options)
     if (trial.returncode == 1 and not trial.stdout
@@ -105,8 +109,12 @@ def system_files():
 
 
 def namespace_tool(program, control):
-    args = [trusted_tool("unshare"), "--user", "--map-current-user", "--net", "--",
-            trusted_tool("setpriv"), "--no-new-privs", "--landlock-access",
+    return [trusted_tool("unshare"), "--user", "--map-current-user", "--net", "--",
+            *file_tool(program, control)]
+
+
+def file_tool(program, control):
+    args = [trusted_tool("setpriv"), "--no-new-privs", "--landlock-access",
             "fs:read-dir,read-file,execute,write-file,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,"
             "make-fifo,make-block,make-sym,refer,truncate",
             "--landlock-rule", "path-beneath:read-dir,read-file,write-file,remove-file,make-reg,make-sock,truncate:."]
@@ -197,6 +205,23 @@ def foreign_landlock_controller(program, cwd, listeners, request):
         assert not select.select(listeners, [], [], 0.1)[0]
 
 
+def restricted_controller(program, control, cwd, listeners):
+    # Mirror the required file controls and sole sibling socket. The peer
+    # is the true parent, but Python must never qualify as our watcher.
+    # Send only the task ID, never a network mode or ports.
+    command = file_tool(program[0], control) + program
+    path = cwd / "other.sock"
+    with socket.socket(socket.AF_UNIX) as sibling:
+        sibling.bind(str(path))
+        try:
+            sibling.listen()
+            foreign_landlock_controller(command, cwd, [*listeners, sibling],
+                                        struct.pack("!i", os.getpid()))
+        finally:
+            path.unlink()
+    assert not any(cwd.iterdir())
+
+
 def confirm_mapping_denial(program, control, cwd, listeners, ports):
     # Exercise the full restricted invocation. An ordinary worker refusal
     # (exit 1 without the exact mapping diagnostic) is not sufficient.
@@ -207,10 +232,10 @@ def confirm_mapping_denial(program, control, cwd, listeners, ports):
         raise RuntimeError("Private worker did not confirm the namespace mapping denial")
 
 
-def ci_namespace_ready(confirm):
+def ci_namespace_ready(confirm, restricted=None):
     from linux_landlock import kernel_abi, run_cases
     abi = kernel_abi()
-    blocker = namespace_blocker(abi)
+    blocker = namespace_blocker(abi, restricted)
     if blocker == MAPPING_DENIED:
         confirm()
     if blocker:
@@ -255,9 +280,16 @@ def main(*, ci=False):
         foreign_landlock_controller(program, cwd, listeners, bytes([0]) + ports)
         trial([], ports, 1)
         print("Unrestricted pipe and foreign controller refused. Loopback controls quiet.", flush=True)
-        if ci and not ci_namespace_ready(
-                lambda: confirm_mapping_denial(program, control, cwd, listeners, ports)):
-            return
+        def restricted():
+            restricted_controller(program, control, cwd, listeners)
+            print("File-restricted foreign controller refused. Controls quiet.", flush=True)
+
+        if ci:
+            if not ci_namespace_ready(
+                    lambda: confirm_mapping_denial(program, control, cwd, listeners, ports), restricted):
+                return
+        else:
+            restricted()
         tool = namespace_tool(program[0], control)
         trial(tool, ports, 1)
         path = Path(cwd) / "other.sock"

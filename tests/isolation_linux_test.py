@@ -1,6 +1,9 @@
 """Portable checks for native namespace fixture prerequisites. No helper runs."""
 from contextlib import redirect_stdout
 import io
+import os
+from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -82,6 +85,45 @@ class NamespaceTests(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     check(body)
 
+    def test_restricted_foreign_controller_before_mapping_denial(self):
+        with (patch.object(checks, "trusted_tool", side_effect=lambda name: "/usr/bin/" + name),
+              patch.object(checks.subprocess, "run", side_effect=[result(), result(b"", 1, MAP_DENIED)])):
+            restricted = Mock()
+            self.assertEqual(checks.namespace_blocker(8, restricted), checks.MAPPING_DENIED)
+            restricted.assert_called_once_with()
+        with (patch.object(checks, "trusted_tool", return_value="/usr/bin/setpriv"),
+              patch.object(checks.subprocess, "run", return_value=result(BASE))):
+            restricted = Mock()
+            self.assertIsNotNone(checks.namespace_blocker(8, restricted))
+            restricted.assert_not_called()
+
+    def test_restricted_controller_sends_only_real_task_and_rejects_ack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            control = cwd.parent / "write-control"
+            program = ["/worker", "--runtime-network-probe"]
+            with (patch.object(checks, "trusted_tool", side_effect=lambda name: "/usr/bin/" + name),
+                  patch.object(checks, "system_files", return_value={}),
+                  patch.object(checks, "foreign_landlock_controller") as controller):
+                checks.restricted_controller(program, control, cwd, [])
+                controller.assert_called_once()
+                command, where, listeners, request = controller.call_args.args
+                self.assertEqual(where, cwd)
+                self.assertEqual(command[:3], ["/usr/bin/setpriv", "--no-new-privs", "--landlock-access"])
+                self.assertIn(f"path-beneath:read-file:{control}", command)
+                self.assertEqual(command[-3:], ["--", *program])
+                self.assertEqual(request, struct.pack("!i", os.getpid()))
+                self.assertEqual(len(listeners), 1)
+            # Emulate a worker that incorrectly accepts this controller.
+            script = ("import os,struct; assert os.read(0,5)==struct.pack('!i',os.getppid()); "
+                      "raise SystemExit(1)")
+            with patch.object(checks, "file_tool", return_value=[]):
+                checks.restricted_controller([sys.executable, "-B", "-c", script], control, cwd, [])
+                rogue = script.replace("raise", "os.write(0,b'\\x01'); raise")
+                with self.assertRaises(AssertionError):
+                    checks.restricted_controller([sys.executable, "-B", "-c", rogue], control, cwd, [])
+            self.assertFalse(list(cwd.iterdir()))
+
     def test_unsupported_prerequisites(self):
         for abi in (0, 1, 2):
             self.blocked(abi)
@@ -126,7 +168,6 @@ class NamespaceTests(unittest.TestCase):
     def test_mapping_denial_needs_an_identical_private_worker_refusal(self):
         refusal = result(b"", 1, MAP_DENIED)
         self.assertEqual(self.probe(8, result(), refusal), checks.MAPPING_DENIED)
-        from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)
             program = ["/worker", "--runtime-network-probe"]
