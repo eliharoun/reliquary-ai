@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Exercise signed runtime selection on both Linux architectures · 30 December 2026
+
+D831 Mac shared selection and launch refusals passed with signed inert files. Both Linux architecture fixtures passed offline static verification on the Mac. Workflow dispatch, YAML, shell and Python syntax checks passed. Native Linux results depend on the hosted runs. No production runtime was approved.
+
 ## 3.4 • Save interrupted Hub download settings for offline review · 30 December 2026
 
 D830 The native early cancellation case initially failed before staging. After binding that empty slot and isolating the curated fixture on a second vault, the native Mac and HTTPS worker tests passed including restart, offline restoration, replay and stale settings. Three private record tests and 125 Node tests passed. A concurrent build invalidated doctest artifacts. The final locked workspace passed 804 with 74 ignored. Format, Clippy, policy, language, schema, deny and diff passed. Hardware and gates remain open.

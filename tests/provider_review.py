@@ -231,6 +231,10 @@ def trial(root, *, generation=False, pair=False):
         from runtime_selection import exercise
         exercise(root, vault, run)
         return
+    if sys.argv[1:] == ["--linux-runtime-selection"]:
+        from runtime_selection import exercise
+        exercise(root, vault, run, linux_selection=True)
+        return
     lm=root/"external"
     lm.mkdir()
     file=lm/NAME

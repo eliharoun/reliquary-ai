@@ -271,8 +271,35 @@ def signed_tools(root, run, public, signature, *, linux_machine=None):
     return install, target, (data, roles)
 
 
-def exercise(root, vault, run, *, budget=False, generation=False):
-    machine = os.uname().machine if generation and sys.platform == "linux" else None
+def launch_refusals(root, vault, model, version, public):
+    """A valid cache and signatures do not authorize any launch capability."""
+    def snapshot():
+        return {p:(s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns)
+                for p in root.rglob("*") for s in [p.lstat()]}
+
+    before = snapshot()
+    command = ["target/debug/reliquary", "--json", "--offline", "--vault", vault]
+    fields = ["--context", "512", "--engine-version", version, "--verify-key", public]
+    for action, request in (
+        ("diagnostic.chat-v1", ["run", model, "--diagnostic", "--dry-run"]),
+        ("serve.text-v1", ["serve", model, "--for", "codex", "--dry-run"]),
+        ("serve.text-v1", ["serve", model, "--for", "claude-code", "--dry-run"]),
+        ("run.chat", ["run", model, "--chat", "--no-history"]),
+    ):
+        result = subprocess.run([*command, *request, *fields], input=b"", capture_output=True,
+                                env=dict(HOME=str(root), RELIQUARY_HOME=str(root/"state")), timeout=60)
+        assert result.returncode == 10, (action, result.returncode)
+        assert all(value.encode() not in result.stdout + result.stderr for value in (public, str(root)))
+        reply = json.loads(result.stdout)
+        assert reply["action"] == action and reply["ok"] is False and "data" not in reply
+        assert reply["error"]["code"] == "SOURCE_RESTRICTED" and "plan" not in reply["error"]
+        assert snapshot() == before
+
+
+def exercise(root, vault, run, *, budget=False, generation=False, linux_selection=False):
+    if linux_selection:
+        assert sys.platform == "linux" and not generation and not budget
+    machine = os.uname().machine if (generation or linux_selection) and sys.platform == "linux" else None
     if machine:
         from gallery_output import fixture_key
         _, sign, public = fixture_key()
@@ -309,8 +336,8 @@ def exercise(root, vault, run, *, budget=False, generation=False):
             assert not row["runtime"]["launch_authorized"]
         return row
 
+    minimum = "22.04" if machine else "13.3"
     if generation:
-        minimum = "22.04" if machine else "13.3"
         install("v1.9.0", minimum)
         install("v1.10.0", minimum)
         args=["engines","cache","v1.10.0",target,"--verify-key",public]
@@ -342,7 +369,7 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     assert check()["status"] == "missing_runtime"
     assert drill()["status"]=="missing_runtime"
     for version in ["v1.9.0","v1.10.0"]:
-        install(version, "13.3")
+        install(version, minimum)
     install("v2.0.0", "99.0")
     versions = run("engines","list","--verify-key",public)["engine_versions"]
     assert len(versions)==3
@@ -359,39 +386,41 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     assert chosen["server_sha256"]==sha(data["llama-server"])
     assert chosen["library_count"]==3 and chosen["required_library_count"]==2
     assert chosen["code_bytes"]==sum(len(data[name]) for name,role in roles.items() if role in ("server","library"))
-    assert ".dylib" not in json.dumps(chosen)
+    leaf = "leaf.so" if machine else "leaf.dylib"
+    assert ".dylib" not in json.dumps(chosen) and leaf not in json.dumps(chosen)
     pin = check("--engine-version", "v1.9.0")["runtime"]
-    from generation_history import exercise as history_trial
-    history_trial(root,vault,auto,pin,check,drill,public)
-    # A matching runtime cannot stand in for the missing evaluated weights.
-    from helper_fixture import observations
-    from helper_evidence import domain, key as observer, public as observer_key
-    evaluation = root/"evaluation"
-    evaluation.mkdir(mode=0o700)
-    observed = observations()
-    for history in observed["candidates"]:
-        for attempt in history["history"]:
-            attempt["environment"]["runtime_digest"] = chosen["manifest_sha256"]
-    raw = json.dumps(observed).encode()
-    for name, record_bytes in [("evaluation.json",raw), ("evaluation.json.sig",b64encode(observer.sign(domain+raw)))]:
-        file=evaluation/name
-        file.write_bytes(record_bytes)
-        file.chmod(0o600)
-    def helper(version,code=0):
-        before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
-        view=run("ask","test","--dry-run","--evaluation-from",evaluation,
-                 "--verify-key",observer_key,"--evaluation-sha256",sha(raw),
-                 "--runtime-key",public,"--engine-version",version,code=code)
-        assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
-        if not code:
-            assert not view["qualified"] and not view["execution"]
-            assert not view["helper"]["selected"]
-            local=view["helper"]["evaluation"]["local"]
-            assert not local["pinned_entry_verified"] and not local["weight_verified_locally"]
-            return local["runtime"]
-    assert helper("v1.10.0")=="manifest_match"
-    assert helper("v1.9.0")=="manifest_mismatch"
-    assert helper("v2.0.0")=="missing"
+    if not machine:
+        from generation_history import exercise as history_trial
+        history_trial(root,vault,auto,pin,check,drill,public)
+        # A matching runtime cannot stand in for the missing evaluated weights.
+        from helper_fixture import observations
+        from helper_evidence import domain, key as observer, public as observer_key
+        evaluation = root/"evaluation"
+        evaluation.mkdir(mode=0o700)
+        observed = observations()
+        for history in observed["candidates"]:
+            for attempt in history["history"]:
+                attempt["environment"]["runtime_digest"] = chosen["manifest_sha256"]
+        raw = json.dumps(observed).encode()
+        for name, record_bytes in [("evaluation.json",raw), ("evaluation.json.sig",b64encode(observer.sign(domain+raw)))]:
+            file=evaluation/name
+            file.write_bytes(record_bytes)
+            file.chmod(0o600)
+        def helper(version,code=0):
+            before = {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+            view=run("ask","test","--dry-run","--evaluation-from",evaluation,
+                     "--verify-key",observer_key,"--evaluation-sha256",sha(raw),
+                     "--runtime-key",public,"--engine-version",version,code=code)
+            assert before == {p:p.lstat().st_mtime_ns for p in root.rglob("*")}
+            if not code:
+                assert not view["qualified"] and not view["execution"]
+                assert not view["helper"]["selected"]
+                local=view["helper"]["evaluation"]["local"]
+                assert not local["pinned_entry_verified"] and not local["weight_verified_locally"]
+                return local["runtime"]
+        assert helper("v1.10.0")=="manifest_match"
+        assert helper("v1.9.0")=="manifest_mismatch"
+        assert helper("v2.0.0")=="missing"
     assert drill()==auto
     assert drill("--engine-version","v1.9.0")["runtime"]==pin
     assert drill("--engine-version","v2.0.0")["status"]=="missing_runtime"
@@ -429,7 +458,7 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     def human_cache(message):
         output = plain("run","sample","--verify-key",public,"--dry-run")
         assert message in output and blocked in output
-        assert chosen["server_sha256"].encode() in output and b"leaf.dylib" not in output
+        assert chosen["server_sha256"].encode() in output and leaf.encode() not in output
         assert b"Additional temporary space per session" in output
         assert b"Required server libraries  2" in output
         assert b"Signed libraries  3" in output and str(chosen["code_bytes"]).encode() in output
@@ -439,11 +468,14 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     cached = check()["runtime"]
     assert cached == dict(chosen, cache_verified=True, cache_peak_bytes=0, cache_copy_bytes=0)
     assert drill()["runtime"] == cached
+    if linux_selection:
+        assert cached["minimum_os"] == minimum and not cached["generated_text"]
+    launch_refusals(root, vault, auto["model_id"], chosen["version"], public)
     output = plain("check","--drill","--verify-key",public,"--engine-version",chosen["version"],code=6)
     assert blocked in output and b"Private cache data matches this signed inventory." in output
     cache = root/"state"/plan["destination"].split("/")[-1]
     payload = cache/"payload"/"llama-server"
-    cached_lib=cache/"payload"/"leaf.dylib"
+    cached_lib=cache/"payload"/leaf
     original_lib=cached_lib.read_bytes()
     cached_lib.write_bytes(original_lib[::-1])
     check(code=6)
@@ -452,7 +484,8 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     assert check()["runtime"]==cached
     original_payload = payload.read_bytes()
     payload.write_bytes(original_payload[::-1])
-    helper("v1.10.0",code=6)
+    if not machine:
+        helper("v1.10.0",code=6)
     check(code=6)
     assert drill()["status"]=="runtime_verification_failed"
     assert check("--engine-version","v1.9.0")["runtime"] == pin
@@ -479,6 +512,9 @@ def exercise(root, vault, run, *, budget=False, generation=False):
     assert drill()["status"]=="runtime_verification_failed"
     assert check("--engine-version","v1.9.0")["runtime"] == pin
     assert drill("--engine-version","v1.9.0")["runtime"]==pin
+    if linux_selection:
+        print(target, "signed offline selection, cache, drill, tamper and launch refusals passed")
+        return
     extra = root/"archive"
     extra.mkdir()
     (extra/"notice.txt").write_text("fixture")
