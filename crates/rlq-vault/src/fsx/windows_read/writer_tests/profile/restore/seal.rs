@@ -167,7 +167,7 @@ pub(super) fn exercise(
         }
         members.push(result?);
     }
-    let inspect = || {
+    let check_members = || {
         guard()?;
         stage.check_names(&[
             ("README.txt".into(), false),
@@ -187,12 +187,19 @@ pub(super) fn exercise(
         for member in &members {
             member.check()?;
         }
+        guard()
+    };
+    let inspect = |after_scan: &mut dyn FnMut() -> Result<()>| {
+        check_members()?;
         if !proof.scan(stage)?.intact() {
             return Err(BAD);
         }
-        guard()
+        // A digest alone cannot bind a freshly reopened file to the
+        // original private handle, even after a successful scan.
+        after_scan()?;
+        check_members()
     };
-    inspect()?;
+    inspect(&mut || Ok(()))?;
     match trial {
         Trial::CorruptParity => {
             let mut file = members
@@ -209,22 +216,29 @@ pub(super) fn exercise(
             file.write_all(&[first ^ 1])?;
             file.sync_all()?;
             assert!(!proof.scan(stage)?.intact());
-            assert_eq!(inspect(), Err(BAD));
+            assert_eq!(inspect(&mut || Ok(())), Err(BAD));
         }
         Trial::SwapRecord => {
             let original = members.iter().find(|m| m.name == "model.json").ok_or(BAD)?;
-            let held = create(output.root, "held", guard)?;
-            fs::rename(path.join("stage/model.json"), path.join("held/model.json"))?;
-            recheck(&held, "model.json", &original.file)?;
-            let mut replacement = private_create(stage, "model.json")?;
-            replacement.write_all(&record)?;
-            replacement.sync_all()?;
-            assert_ne!(Stamp::read(&replacement)?.id, original.stamp.id);
+            let mut swapped = false;
+            let result = inspect(&mut || {
+                let held = create(output.root, "held", guard)?;
+                fs::rename(path.join("stage/model.json"), path.join("held/model.json"))?;
+                recheck(&held, "model.json", &original.file)?;
+                let mut replacement = private_create(stage, "model.json")?;
+                replacement.write_all(&record)?;
+                replacement.sync_all()?;
+                assert_ne!(Stamp::read(&replacement)?.id, original.stamp.id);
+                swapped = true;
+                Ok(())
+            });
+            assert!(swapped);
             assert!(proof.scan(stage)?.intact());
             assert_eq!(original.check(), Err(BAD));
-            assert_eq!(inspect(), Err(BAD));
+            assert_eq!(result, Err(BAD));
+            assert_eq!(inspect(&mut || Ok(())), Err(BAD));
         }
-        Trial::Clean => inspect()?,
+        Trial::Clean => inspect(&mut || Ok(()))?,
         Trial::ShortWrite | Trial::SyncFailure => return Err(BAD),
     }
     Ok(())

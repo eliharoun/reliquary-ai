@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Recheck Windows recovery member identities after the final scan · 31 December 2026
+
+D876 Windows cross-Clippy and 15 evidence tests passed. Combined offline workspace checks passed 821 tests with 75 ignored. Formatting, policy, schema, lint and dependency checks passed. Native NTFS execution and durability remain pending and production writes stay disabled.
+
 ## 4.6 • Reject generic refusal guidance after reviewing paired Qwen replies · 31 December 2026
 
 D875 The 24-request isolated trial exited 0 with zero reported VRAM, verified unload and unchanged files. All 12 unrelated requests used answer but at least one asked for more details. All 12 vault requests also used answer, including actual questions. Zero pairs matched both fields. Restored the original locale exactly and passed language checks, 38 audit cases and two focused Rust tests. No qualification.
