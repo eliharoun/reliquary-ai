@@ -304,11 +304,12 @@ archives. Both interfaces stop when the selected files are unavailable.
 
 ### On macOS
 
-1. Open **Drives → Manage → Local runtimes → Download runtime**. Enter the stable version, the publisher’s independently verified public key and the platforms you need.
-2. Choose the signed records folder, then a separate private download location outside your vaults and profile. The app will create a new folder such as `llama-v1.2.3` there.
-3. Check both paths and the signer fingerprint. **Check release** contacts GitHub for the latest release and tag. It sends the requested version and leaves the archives untouched.
-4. Review the commit, file sizes, signed hashes and any missing GitHub checksums. Save the displayed staging folder name if you might need to resume. **Download runtime** rechecks the release, downloads the archives and verifies them against the signed records.
-5. To install offline, choose **Add signed runtime** and select the verified folder. Installation has a separate review. Neither action launches a model.
+1. Open **Drives → Manage → Local runtimes** and select **Check GitHub release**. After you confirm, the app lists missing files. If no platform has a complete download, **Download runtime** is disabled. You can check again later or use **Add signed runtime** with a local copy.
+2. Choose **Download runtime**. The app fills in the checked tag and offers only complete platform selections. Choose the platforms you need and enter the publisher’s independently verified public key.
+3. Choose the signed records folder, then a separate private download location outside your vaults and profile. The app will create a new folder such as `llama-v1.2.3` there.
+4. Check both paths and the signer fingerprint. **Check release** contacts GitHub for the latest release and tag. It sends the requested version and leaves the archives untouched.
+5. Review the commit, file sizes, signed hashes and any missing GitHub checksums. Save the displayed staging folder name if you might need to resume. **Download runtime** rechecks the release, downloads the archives and verifies them against the signed records.
+6. To install offline, choose **Add signed runtime** and select the verified folder. Installation has a separate review. Neither action launches a model.
 
 After an interruption, repeat the same choices and enter the earlier
 `.fetch-….partial` folder name in the optional field before choosing

@@ -26,6 +26,11 @@ def compile_host(root, env):
       if (use !== 'diagnostic') runtime.capabilities[use] = true
       showRunCheck(active, selected, check, {...fields, signer, context:512}, () => {})
     }
+    // Synthetic partial listing for the chooser only. No picker or worker request.
+    window.smokeRuntimeChooser = () => runtimeInstall(active, true, {latest:{
+      tag:'v1.2.3',extended:{missing:extendedTargets.filter(t=>
+        !['linux-x64-cuda','macos-arm64-metal'].includes(t))}
+    }})
     window.smokeConversion = (created, stale = false) => {
       if (created === null) return showConversionUncertain(active)
       const copy = rows[0]

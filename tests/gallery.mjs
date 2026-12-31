@@ -1589,7 +1589,7 @@ test('kit removal binds the exact scope, signer and stage, including exhausted c
     assert.ok(!check({...pending,files:[{...files[0],...change}]},true))
 })
 
-import { runtimeMatches, runtimeReleaseMatches } from '../desktop/runtimes.mjs'
+import { runtimeMatches, runtimeReleaseMatches, availableRuntimeSelections } from '../desktop/runtimes.mjs'
 
 const storedRuntime = {
   target: 'macos-arm64-metal', execution: false, manifest_sha256: 'f'.repeat(64),
@@ -1630,6 +1630,19 @@ test('online inventory binds the release tag and distinguishes missing assets fr
     {standard:{...group,complete:true}},{extended:complete},{standard:{...group,candidates:[]}},
     {standard:{...group,without_digest:group.missing}},{extended:{...group,missing:['unknown']}}])
     assert.ok(!runtimeReleaseMatches({...latest,...change}))
+})
+
+test('runtime download choices require the entire listed selection, including CUDA companions', () => {
+  const all = installTargets('extended')
+  const choices = missing => availableRuntimeSelections({extended:{missing}})
+  assert.deepEqual(choices(all), [])
+  assert.deepEqual(choices(all.filter(id => id !== 'linux-x64-cuda')), [])
+  assert.deepEqual(choices(all.filter(id => !id.startsWith('linux-x64-cuda'))), ['linux-x64-cuda'])
+  assert.deepEqual(choices(all.filter(id => id !== 'macos-arm64-metal')), ['macos-arm64-metal'])
+  assert.ok(choices(['linux-x64-cudart']).includes('standard'))
+  assert.ok(!choices(['linux-x64-cudart']).includes('extended'))
+  assert.ok(!choices(['linux-x64-cudart']).includes('linux-x64-cuda'))
+  assert.deepEqual(choices([]), availableRuntimeSelections())
 })
 
 test('desktop release coverage accepts all supported platform IDs from the engine matrix', () => {

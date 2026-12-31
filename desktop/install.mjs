@@ -4,7 +4,9 @@ function runtimeInstall(d, download = false, defaults = {}) {
   const version = el('input', 'rename installVersion')
   const key = el('input', 'rename installKey')
   const resume = el('input', 'rename fetchResume')
-  version.value = defaults.version || ''
+  const latest = download ? defaults.latest : undefined
+  version.value = latest?.tag || defaults.version || ''
+  version.readOnly = Boolean(latest)
   key.value = defaults.key || ''
   for (const input of [version, key, resume]) {
     input.autocomplete = 'off'
@@ -12,12 +14,19 @@ function runtimeInstall(d, download = false, defaults = {}) {
   }
   version.placeholder = w.installExample
   const select = el('select', 'rename installSelection')
-  for (const id of ['standard', 'extended', ...extendedTargets.filter((id) => !id.endsWith('-cudart'))]) {
+  const choices = availableRuntimeSelections(latest)
+  if (!choices.includes('standard')) {
+    const prompt = el('option', '', w.installSelection)
+    prompt.value = ''
+    prompt.disabled = true
+    select.append(prompt)
+  }
+  for (const id of choices) {
     const option = el('option', '', w.installTargets[id])
     option.value = id
     select.append(option)
   }
-  select.value = defaults.selection || 'standard'
+  select.value = defaults.selection || (choices.includes('standard') ? 'standard' : '')
   const selected = el('p', 'muted')
   select.onchange = () => { selected.textContent = installTargets(select.value).join(' · ') }
   select.onchange()
@@ -46,6 +55,8 @@ function runtimeInstall(d, download = false, defaults = {}) {
     const tag = version.value.trim()
     if (!stableRuntime(tag) || tag.slice(1).split('.').some((n) => Number(n) > 4294967295))
       return invalid(version, w.installVersionInvalid)
+    if (latest && latest.tag !== tag) return invalid(version, w.installVersionInvalid)
+    if (!choices.includes(select.value)) return invalid(select, w.runtimeChooseListed)
     const publicKey = kitPublicKey(key.value)
     if (!publicKey) return invalid(key, w.kitKeyInvalid)
     const requestFields = { drive: d.id, version: tag, key: publicKey, selection: select.value }

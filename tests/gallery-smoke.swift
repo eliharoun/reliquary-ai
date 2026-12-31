@@ -4878,6 +4878,28 @@ func smoke(_ host: Host) {
           groups.push(missing)
         }
         if(!groups[0].every(id=>groups[1].includes(id)))throw Error('inconsistent missing targets')
+        const missing=new Set(groups[1])
+        const unavailable=['macos-arm64-metal',...['linux','windows'].flatMap(os=>
+          ['x64','arm64'].map(arch=>os+'-'+arch))].every(id=>id==='macos-arm64-metal'?
+          missing.has(id):missing.has(id+'-cpu') && missing.has(id+'-vulkan') &&
+            (missing.has(id+'-cuda') || missing.has(id+'-cudart')))
+        if(one('.fetchRuntime').disabled!==unavailable || !!one('.runtimeUnavailable')!==unavailable ||
+          one('.installRuntime').disabled)throw Error('runtime availability')
+        if(!unavailable){
+          click('.fetchRuntime')
+          await wait(()=>one('.installVersion'))
+          if(!one('.installVersion').readOnly || one('.installVersion').value!==values[0] ||
+            [...one('.installSelection').options].some(o=>missing.has(o.value)))
+            throw Error('missing runtime offered')
+        }
+        window.smokeRuntimeChooser()
+        const platform=one('.installSelection')
+        if(!one('.installVersion').readOnly||one('.installVersion').value!=='v1.2.3'||
+          platform.value!==''||Array.from(platform.options,o=>o.value).join(',')!==',macos-arm64-metal')
+          throw Error('partial listing selected a fallback or offered incomplete CUDA')
+        click('.chooseFetch')
+        await wait(()=>platform.getAttribute('aria-invalid')==='true')
+        if(!one('.installError').textContent)throw Error('missing platform choice guidance')
         """) {
           try? host.input.fileHandleForWriting.close()
           host.process.waitUntilExit()

@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Offer only complete runtime downloads after a release check · 31 December 2026
+
+D908 CLI and native Mac checks confirmed v1.2.0 at 7b923e60af99239b876f33c192b736623ab573cf still lacks all five standard and all seventeen extended assets. Native unavailable and synthetic partial chooser checks passed. No runtime downloaded or approved.
+
 ## 1.12 • Interrupt Windows restore reconciliation after each parent sync · 31 December 2026
 
 D907 Windows x64 cross-Clippy, seven portable and fifteen evidence tests passed. The native restart case awaits CI. Power loss and production writes remain unqualified.

@@ -50,6 +50,14 @@ export function runtimeMatches(data, drive, checked, online) {
       k.evidence.release === k.release && k.evidence.target === k.target : k.evidence === null))
 }
 
+// Called only after runtimeReleaseMatches. Missing digests are a separate
+// disclosure. They never count as missing files or confer publisher trust.
+export function availableRuntimeSelections(latest) {
+  const missing = new Set(latest?.extended.missing)
+  return ['standard', 'extended', ...extendedTargets.filter(id => !id.endsWith('-cudart'))]
+    .filter(id => installTargets(id).every(target => !missing.has(target)))
+}
+
 function runtimeReleaseView(r) {
   function coverage(g, cls, title) {
     return el('section', 'workItem ' + cls, el('h3', '', title),
@@ -60,6 +68,7 @@ function runtimeReleaseView(r) {
   return el('div', 'runtimeRelease', el('h3', '', w.runtimeRelease),
     fact(w.runtimeTag, r.tag), fact(w.runtimeCommit, r.commit),
     r.annotation_sha ? fact(w.runtimeAnnotation, r.annotation_sha) : null,
+    !availableRuntimeSelections(r).length ? el('p', 'runtimeUnavailable', w.runtimeUnavailable) : null,
     coverage(r.standard, 'runtimeStandard', w.runtimeStandard),
     coverage(r.extended, 'runtimeExtended', w.runtimeExtended),
     el('p', 'muted', w.runtimeReleaseLimits))
@@ -131,8 +140,8 @@ async function runtimeInventory(d, key, online = false, expectedKit = null) {
   }, 'runtimeOnline')
   check.disabled = offline
   const download = button(w.fetchRuntime, () => runtimeInstall(d, true,
-    {version:data.latest?.tag, key}), 'fetchRuntime')
-  download.disabled = offline
+    {latest:data.latest, key}), 'fetchRuntime')
+  download.disabled = offline || !availableRuntimeSelections(data.latest).length
   const show = () => sheet(w.runtimeInventory, fact(w.drive, driveInfo(d)),
     data.latest ? runtimeReleaseView(data.latest) : null,
     count === 0 ? el('p', '', w.runtimeEmpty) :

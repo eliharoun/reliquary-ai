@@ -1609,6 +1609,8 @@
   "runtimeAnnotation": "Annotated tag",
   "runtimeStandard": "Standard runtime set",
   "runtimeExtended": "Extended runtime set",
+  "runtimeUnavailable": "This release has no complete download for a supported platform. You can install a signed local copy or check again when new files are published.",
+  "runtimeChooseListed": "Choose a platform listed for this release.",
   "runtimeComplete": "All required assets are listed.",
   "runtimeNoDigest": "No publisher digest",
   "runtimeReleaseLimits": "The tag resolves to the commit shown. A release listing alone does not verify the publisher or qualify a download.",
