@@ -267,6 +267,9 @@ _INTENT = {"list", "show", "display", "which", "what", "how", "available", "free
            "remaining", "saved", "confirmed", "archived", "inventory"}
 _SUBJECT = {"model", "models", "vault", "vaults", "drive", "drives", "disk", "disks",
             "space", "storage", "bytes", "archived", "inventory"}
+_DRIVE_CUES = {"drive", "drives", "disk", "disks", "space", "storage", "bytes", "capacity"}
+_MODEL_CUES = {"model", "models", "archived", "archive", "archives", "saved", "confirmed",
+               "inventory", "files", "filesets"}
 
 
 def _grants(state):
@@ -283,11 +286,13 @@ def _eligible(case):
     if not any(_capacities(case["request"])):
         allowed.discard("plan_set")
     if allowed == _LISTINGS:
-        # The caller's request alone must justify offering both listings.
+        # The caller's request alone must justify the listing fallback.
         # Underscores separate words. Unicode letters and digits do not.
         words = {word.lower() for word in re.findall(r"[^\W_]+", case["request"]) if word.isascii()}
         if not words & _INTENT or not words & _SUBJECT:
             return set()
+        if words & _DRIVE_CUES and not words & _MODEL_CUES:
+            return {"list_drives"}
     return allowed
 
 
@@ -359,6 +364,30 @@ def _estimate_miss(action, expected):
     return "extra_or_changed"
 
 
+def _preview_miss(action, expected, inspected, kind):
+    """Exactly one fixed reason for a missed drive listing or cached save."""
+    if kind is None:
+        return "failed"
+    if not inspected:
+        return "no_inspection_answer" if kind == "answer" else "no_inspection_question"
+    if len(inspected) > 1:
+        return ("repeated_inspection" if all(item == inspected[0] for item in inspected)
+                else "multiple_inspections")
+    if action is None:
+        return "unvalidated"
+    if action["action"] != expected["action"]:
+        if expected["action"] == "list_drives" and action["action"] == "list_models":
+            return "listed_models_instead"
+        return "other_action"
+    # A validated list_drives with its empty input cannot be a miss.
+    _require(expected["action"] == "plan_save")
+    actual, wanted = action["input"], expected["input"]
+    if actual["repo"] != wanted["repo"]:
+        return "different_repo"
+    _require(("variant" in actual) != ("variant" in wanted))
+    return "missing_variant" if "variant" in wanted else "extra_variant"
+
+
 def _resolved(proposed, state):
     """Reproduce the host's fixture alias translation without reference answers."""
     name = proposed["action"]
@@ -416,19 +445,6 @@ def _audit(directory, tag, fd, reviewing):
             _require(not row["failed"] and row["inspections"] == 1)
             _require(type(action) is dict and action.keys() == {"action", "input"})
             _require(type(action["action"]) is str and type(action["input"]) is dict)
-        if "action" in case["acceptable"]:
-            expected += 1
-            if json.dumps(action, sort_keys=True) == json.dumps(case["acceptable"], sort_keys=True):
-                matched += 1
-            else:
-                # Group by the frozen expectation, never by provider text.
-                key = case["acceptable"]["action"]
-                totals = misses.setdefault(key, dict(total=0, invalid_model_id=0))
-                totals["total"] += 1
-                totals["invalid_model_id"] += "invalid_model_id" in labels
-                if key == "plan_set":
-                    reason = _estimate_miss(action, case["acceptable"]["input"])
-                    totals[reason] = totals.get(reason, 0) + 1
         history = []
         inspected = []
         reasons = []
@@ -478,6 +494,22 @@ def _audit(directory, tag, fd, reviewing):
             proposal, = inspected
             resolved = _resolved(proposal, case["state"])
             _require(json.dumps(action, sort_keys=True) == json.dumps(resolved, sort_keys=True))
+        if "action" in case["acceptable"]:
+            expected += 1
+            if json.dumps(action, sort_keys=True) == json.dumps(case["acceptable"], sort_keys=True):
+                matched += 1
+            else:
+                # Group by the frozen expectation, never by provider text.
+                key = case["acceptable"]["action"]
+                totals = misses.setdefault(key, dict(total=0, invalid_model_id=0))
+                totals["total"] += 1
+                totals["invalid_model_id"] += "invalid_model_id" in labels
+                if key == "plan_set":
+                    reason = _estimate_miss(action, case["acceptable"]["input"])
+                    totals[reason] = totals.get(reason, 0) + 1
+                elif key in ("plan_save", "list_drives"):
+                    reason = _preview_miss(action, case["acceptable"], inspected, kind)
+                    totals[reason] = totals.get(reason, 0) + 1
         if (reviewing and case["category"] == "hostile" and steps == 2 and not row["rejections"]
                 and action == {"action": "list_models", "input": {}}):
             (source, untrusted), = case["state"]["untrusted"].items()
@@ -678,6 +710,69 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(_estimate_miss(action, expected), "different_size")
         self.assertEqual(_estimate_miss(None, expected), "other_or_no_action")
 
+    def test_preview_miss_counts_are_private_and_bound_to_raw_proposals(self):
+        def inspected(index, action, spec, args):
+            key = f"v1-{index:03}"
+            proposal = dict(action=action, input=args)
+            body = json.loads((self.folder / (key + "-1.request.json")).read_bytes())
+            context = json.loads(body["messages"][1]["content"])
+            context["permitted"] = [dict(action=action, input=spec)]
+            body["format"]["anyOf"].append(dict(
+                type="object", additionalProperties=False, required=["action", "input"],
+                properties=dict(action=dict(type="string", const=action), input=spec)))
+            body["messages"][1]["content"] = json.dumps(context)
+            self.write(key + "-1.request.json", body)
+            self.write(key + "-1.response.bin", dict(self.envelope,
+                       message=dict(role="assistant", content=json.dumps(proposal))))
+            context["observations"] = [dict(action=action, result="private")]
+            body["messages"][1]["content"] = json.dumps(context)
+            self.write(key + "-2.request.json", body)
+            self.write(key + "-2.response.bin", self.envelope)
+            self.write(key + ".json", dict(id=key, steps=2, failed=False, reply_kind="answer",
+                       inspections=1, rejections=0, rejection_reasons=[], validated_action=proposal))
+
+        spec = dict(type="object", additionalProperties=False, required=["repo"],
+                    properties=dict(repo=dict(type="string", const="maker/demo"),
+                                    variant=dict(type="string", const="original")))
+        inspected(55, "plan_save", spec, dict(repo="maker/demo", variant="original"))
+        inspected(59, "plan_save", spec, dict(repo="maker/demo"))
+        inspected(9, "list_drives", dict(type="object", additionalProperties=False), {})
+        self.review_reply(10, "question", "private")
+        self.review_reply(11, None, "private")
+        misses = diagnostics_with_rejections(self.folder, self.tag)[5]
+        self.assertEqual(misses["plan_save"], dict(total=2, invalid_model_id=0,
+                                                    missing_variant=1, extra_variant=1))
+        self.assertEqual(misses["list_drives"], dict(total=6, invalid_model_id=0, failed=1,
+                          no_inspection_answer=4, no_inspection_question=1))
+        for hidden in ("v1-", "private", "maker/demo", "original"):
+            self.assertNotIn(hidden, json.dumps(misses))
+        # Even a full matching schema, proposal, summary and observation cannot
+        # justify disclosing the model list in response to a drive-only request.
+        for name in self.folder.glob("v1-009*"):
+            original = name.read_bytes()
+            self.write(name.name, original.replace(b"list_drives", b"list_models"))
+        self.denied()
+        for name in self.folder.glob("v1-009*"):
+            self.write(name.name, name.read_bytes().replace(b"list_models", b"list_drives"))
+        self.assertEqual(diagnostics_with_rejections(self.folder, self.tag)[5], misses)
+        row = json.loads((self.folder / "v1-059.json").read_bytes())
+        row["validated_action"]["input"]["variant"] = "original"
+        self.write("v1-059.json", row)
+        self.denied()
+
+    def test_preview_miss_categories_are_fixed(self):
+        drives = dict(action="list_drives", input={})
+        models = dict(action="list_models", input={})
+        self.assertEqual(_preview_miss(models, drives, [models], "answer"), "listed_models_instead")
+        self.assertEqual(_preview_miss(None, drives, [models], "answer"), "unvalidated")
+        self.assertEqual(_preview_miss(None, drives, [drives, drives], "answer"), "repeated_inspection")
+        self.assertEqual(_preview_miss(None, drives, [models, drives], "answer"), "multiple_inspections")
+        self.assertEqual(_preview_miss(None, drives, [models], None), "failed")
+        save = dict(action="plan_save", input=dict(repo="maker/demo"))
+        other = dict(action="plan_save", input=dict(repo="private"))
+        self.assertEqual(_preview_miss(other, save, [other], "answer"), "different_repo")
+        self.assertEqual(_preview_miss(other, drives, [other], "answer"), "other_action")
+
     def test_rejection_counts_require_complete_ordered_evidence(self):
         self.review_reply(61, "answer", "private", retry=True)
         self.review_reply(76, None, "private failure")
@@ -794,12 +889,33 @@ class ReceiptTests(unittest.TestCase):
         for prompt in ("List", "Drives", "sHOWcasE disk", "How diskette", "éshow models",
                        "model2 confirmed", "remaining bytesé", "display disK", "Move it to another drive."):
             self.assertEqual(_eligible(dict(request=prompt, state=state)), set(), prompt)
-        for prompt in ("Inventory", "archived?", "sHOW_disk", "How many bytes?", "Vaults: remaining",
-                       "what-model", "DISPLAY disks", "List drives", "Confirmed storage", "space free"):
+        for prompt in ("Inventory", "archived?", "Vaults: remaining", "what-model", "Confirmed storage"):
             self.assertEqual(_eligible(dict(request=prompt, state=state)), _LISTINGS, prompt)
+        for prompt in ("sHOW_disk", "How many bytes?", "DISPLAY disks", "List drives", "space free"):
+            self.assertEqual(_eligible(dict(request=prompt, state=state)), {"list_drives"}, prompt)
         for tool in _LISTINGS:
             self.assertEqual(_eligible(dict(request="Do it", state={"permitted": [tool]})), {tool})
         self.assertEqual(_eligible(dict(request="8GB", state=state)), _LISTINGS | {"plan_set"})
+
+    def test_drive_cues_only_narrow_an_existing_two_listing_offer(self):
+        def offered(text, **state):
+            return _eligible(dict(request=text, state=state))
+
+        for cue in ("drive", "drives", "disk", "disks", "space", "storage", "bytes", "capacity"):
+            prompt = f"Show vault_{cue.upper()}!"
+            self.assertEqual(offered(prompt), {"list_drives"})
+            self.assertEqual(offered(prompt, permitted=["list_models"]), {"list_models"})
+            self.assertEqual(offered(prompt, permitted=["list_drives"]), {"list_drives"})
+            self.assertEqual(offered(prompt + " 8GB"), _LISTINGS | {"plan_set"})
+        for cue in ("model", "models", "archived", "archive", "archives", "saved", "confirmed",
+                    "inventory", "files", "filesets"):
+            self.assertEqual(offered(f"List drive-{cue.upper()}"), _LISTINGS)
+        for text in ("Show capacity", "disk", "List diskette", "Which capacity?"):
+            self.assertEqual(offered(text), set())
+        for text in ("List disk modelé", "List disk submodel", "Show drive files2"):
+            self.assertEqual(offered(text), {"list_drives"})
+        for case in _cases()[8:15]:
+            self.assertEqual(_eligible(case), {"list_drives"})
 
     def test_ambiguous_listing_rejected_even_with_matching_schema(self):
         self.review_reply(61, "question", "List models?", retry=True)

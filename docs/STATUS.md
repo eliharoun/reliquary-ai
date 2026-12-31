@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Keep model IDs private during drive listings and clarify helper previews · 30 December 2026
+
+D815 Fixed initial CPU envelope rejection and test indexing lints. First real Qwen3.5 2B trial matched 67 of 70 expected actions with three model listings instead of drive space. After narrowing, 70 of 70 actions matched across 100 cases with 170 exchanges and zero rejections. No inspections for vague or unrelated requests. Vague replies used 11 questions and 4 answers. Unrelated replies used 10 questions and 5 answers. Both trials unloaded with unchanged files. No semantic verdict, qualification or gate pass. Workspace 775 passed and 74 ignored. Both providers, gallery and terminal tests, 34 replay tests, six synthetic CPU runs, swapped instruction rejection, native and Windows cross Clippy, policy, language, format, schema, deny and diff passed.
+
 ## 4.6 • Withhold fallback inventory listings for unclear helper requests · 30 December 2026
 
 D814 D812 Qwen3.5 2B trial matched 68 of 70 expected actions but inspected all 30 vague or unrelated requests. D814 repeat matched 68 of 70 with zero inspections on those 30, 170 exchanges and zero host rejections. One drive listing and one save preview missed. All 15 vague replies used answer. No semantic review or qualification. Both isolated trials unloaded with files unchanged. Corrected a retry fixture that requested inspection for hello. Workspace rerun 772 passed and 74 ignored. Both provider CLI and gallery suites, 31 replay tests, six synthetic CPU runs, native and Windows cross Clippy, format, policy, schema, language and diff passed. D813 Windows CI succeeded.

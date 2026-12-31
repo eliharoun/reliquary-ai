@@ -209,7 +209,7 @@ impl Context {
             .map(|s| s.name)
             .collect::<Vec<_>>();
         let mut turn = 0u8;
-        let (reply, inspections) = brain::external_dialogue(&scope, prompt, |context| {
+        let disclose = |context: &Value, withheld| {
             scope.verify_scope()?;
             turn += 1;
             let mut schema = reply_schema();
@@ -234,11 +234,7 @@ impl Context {
             }
             let instruction = if offered.is_empty() {
                 brain::remove_actions(&mut schema)?;
-                if brain::prose_retry(context) {
-                    "ask-instruction-clarify"
-                } else {
-                    "ask-instruction-no-tools"
-                }
+                brain::prose_instruction(context, withheld)
             } else {
                 "ask-instruction"
             };
@@ -295,7 +291,8 @@ impl Context {
             let response = exchange(target, &payload)?;
             scope.verify_scope()?;
             Ok(response)
-        })?;
+        };
+        let (reply, inspections) = brain::external_dialogue(&scope, prompt, disclose)?;
         scope.verify_scope()?;
         brain::finish_dialogue(
             json!({"external":true,"provider":provider,"recipient":target.recipient,"model":target.model,

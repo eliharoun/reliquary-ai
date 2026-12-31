@@ -65,7 +65,8 @@ impl CpuOllama {
             .and_then(Value::as_str)
             .ok_or(Fault::Restricted)?;
         let context = records::parse(text.as_bytes()).map_err(|_| Fault::Restricted)?;
-        let mut expected = Provider::Ollama.request(&self.model, &context)?;
+        let mut expected =
+            Provider::Ollama.turn_request(&self.model, &context, request.withheld)?;
         if prepared {
             *expected.body.get_mut("options").ok_or(Fault::Invalid)? = self.options();
         }
@@ -174,6 +175,31 @@ mod tests {
         doc.to_string().into_bytes()
     }
 
+    #[test]
+    fn cpu_rejects_swapped_prose_guidance_even_with_identical_user_content() -> Result<()> {
+        let cpu = adapter()?;
+        let context = json!({"request":"Can you help?", "observations":[], "permitted":[]});
+        for withheld in [true, false] {
+            let mut request = Provider::Ollama.turn_request(MODEL, &context, withheld)?;
+            let other = Provider::Ollama.turn_request(MODEL, &context, !withheld)?;
+            assert_eq!(
+                request.body.pointer("/messages/1"),
+                other.body.pointer("/messages/1")
+            );
+            cpu.prepare(&mut request)?;
+            cpu.validate(&request, true)?;
+            *request
+                .body
+                .pointer_mut("/messages/0")
+                .ok_or(Fault::Invalid)? = other
+                .body
+                .pointer("/messages/0")
+                .ok_or(Fault::Invalid)?
+                .clone();
+            assert_eq!(cpu.validate(&request, true), Err(Fault::Restricted));
+        }
+        Ok(())
+    }
     #[test]
     fn exact_cpu_request_and_expiry_independent_residency() -> Result<()> {
         let mut cpu = adapter()?;

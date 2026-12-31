@@ -12,6 +12,7 @@ pub(super) fn targeted(name: &str) -> bool {
 pub(super) struct Eligibility {
     budget: bool,
     listing: bool,
+    drive_only: bool,
     models: BTreeSet<String>,
     fixture: bool,
 }
@@ -58,23 +59,54 @@ fn listing_request(prompt: &str) -> bool {
     })
 }
 
+// A request about storage alone should not expose the model inventory.
+// Leave mixed requests to the normal per-turn grant check.
+fn drive_only(prompt: &str) -> bool {
+    let text = prompt.to_ascii_lowercase();
+    let mut words = text.split(|c: char| !c.is_alphanumeric());
+    words.clone().any(|word| {
+        matches!(
+            word,
+            "drive" | "drives" | "disk" | "disks" | "space" | "storage" | "bytes" | "capacity"
+        )
+    }) && !words.any(|word| {
+        matches!(
+            word,
+            "model"
+                | "models"
+                | "archived"
+                | "archive"
+                | "archives"
+                | "saved"
+                | "confirmed"
+                | "inventory"
+                | "files"
+                | "filesets"
+        )
+    })
+}
+
 impl Eligibility {
     // A broad inventory grant can collapse to two lookups after checking
     // prerequisites. Do not treat either as a default for a vague request.
     // Single-listing scopes are an explicit user choice.
     pub(super) fn limit_listings(&self, offered: &mut Vec<&Value>) {
-        if !self.listing
-            && offered.len() == 2
+        if offered.len() == 2
             && ["list_models", "list_drives"]
                 .iter()
                 .all(|name| offered.iter().any(|t| t["action"] == *name))
         {
-            offered.clear();
+            if !self.listing {
+                offered.clear();
+            } else if self.drive_only {
+                offered.retain(|tool| tool["action"] == "list_drives");
+            }
         }
     }
 
     pub(super) fn new(original: &str, prompt: &str, state: Option<&Value>) -> Self {
         let mut result = Self {
+            drive_only: drive_only(prompt),
             listing: original == prompt && listing_request(prompt),
             budget: original == prompt && arguments::has_capacity(prompt),
             models: BTreeSet::new(),
@@ -154,14 +186,28 @@ mod tests {
         }
         for prompt in [
             "List my models",
-            "Available storage?",
-            "What is on the disk?",
+            "Which models are on this drive?",
+            "Show my disk and archives",
             "Show my INVENTORY",
             "Use list_models",
         ] {
             let mut both = vec![&models, &drives];
             Eligibility::new(prompt, prompt, None).limit_listings(&mut both);
             assert_eq!(both, [&models, &drives]);
+        }
+        for prompt in [
+            "Available storage?",
+            "What is on the disk?",
+            "How much free space?",
+            "List DRIVES",
+        ] {
+            let policy = Eligibility::new(prompt, prompt, None);
+            let mut both = vec![&models, &drives];
+            policy.limit_listings(&mut both);
+            assert_eq!(both, [&drives]);
+            let mut narrow = vec![&models];
+            policy.limit_listings(&mut narrow);
+            assert_eq!(narrow, [&models]);
         }
     }
 

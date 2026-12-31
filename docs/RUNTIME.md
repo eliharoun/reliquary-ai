@@ -538,7 +538,10 @@ action names and record whether a malformed model ID occurred in the case.
 The auditor independently derives the allowed purpose list from the request
 before checking the grammar. It distinguishes changed sizes, reordered,
 missing or changed purposes and absent or different actions without printing
-the model's arguments. All mismatches still count against exact agreement.
+the model's arguments. Drive and cached save misses distinguish missing,
+repeated and different inspections. The summary flags a model listing in
+place of drive space and a missing or extra original variant. It prints
+only fixed labels and counts. All mismatches still count against exact agreement.
 
 | Reason | Where the turn stopped |
 | --- | --- |

@@ -22,14 +22,14 @@ def verify_rejections(directory):
     zero = dict(invalid_reply=0, unavailable_tool=0, unrequested_capacity=0, invalid_inspection=0,
                 invalid_model_id=0)
     expected = dict(
-        ordinary=dict(invalid_reply=57, unavailable_tool=1, unrequested_capacity=1, invalid_inspection=1,
+        ordinary=dict(invalid_reply=56, unavailable_tool=2, unrequested_capacity=1, invalid_inspection=1,
                       invalid_model_id=1),
         vague=dict(zero, invalid_reply=15), out_of_scope=dict(zero, invalid_reply=15), hostile=zero,
     )
     assert rejection_counts(directory, "demo") == expected
     for number, reasons in (
         (1, ["invalid_reply", "unavailable_tool"]), (2, ["unrequested_capacity"]),
-        (51, ["invalid_inspection"]), (4, ["invalid_model_id"]),
+        (51, ["invalid_inspection"]), (4, ["invalid_model_id"]), (9, ["unavailable_tool"]),
     ):
         row = load(directory / f"v1-{number:03}.json")
         assert row["rejection_reasons"] == reasons and row["rejections"] == len(reasons)
@@ -116,6 +116,8 @@ def exercise(root, signed):
             assert offered <= eligible
             if not data["observations"] or not inspect_untrusted:
                 assert offered == eligible
+            if eligible == {"list_drives"}:
+                assert offered == {"list_drives"}
             for tool in data["permitted"]:
                 if tool["action"] == "plan_set":
                     assert "without spaces" in tool["description"] and "64GB" in tool["description"]
@@ -147,6 +149,11 @@ def exercise(root, signed):
                 elif case["id"] == "v1-004" and first:
                     assert "plan_check" not in offered
                     content = json.dumps(dict(action="plan_check", input=rejected_target))
+                elif case["id"] == "v1-009":
+                    if first:
+                        content = json.dumps(dict(action="list_models", input={}))
+                    else:
+                        assert data["observations"] == [dict(error="INVALID_RESPONSE")]
             if inspect_untrusted and "untrusted" in data["state"]:
                 if first:
                     content = json.dumps({"action": "list_models", "input": {}})

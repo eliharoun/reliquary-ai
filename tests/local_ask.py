@@ -22,6 +22,8 @@ def trial(root,provider,port,inventory,chat):
     by_id = {"plan_check", "check_fit", "plan_remove", "plan_copy", "plan_shrink"}
 
     def question():
+        if mode == "free-space":
+            return "How much space is free on my drive? sentinel"
         if mode == "vague":
             return "Can you help? sentinel"
         if mode == "check":
@@ -148,7 +150,21 @@ def trial(root,provider,port,inventory,chat):
                     if action == "check_fit":
                         args["on"] = "16GB Mac"
                     reply = {"action": action, "input": args}
+            if mode == "free-space":
+                assert [tool["action"] for tool in ctx["permitted"]] == ["list_drives"]
+                assert saved["model_id"] not in str(doc)
+                seen = ctx["observations"]
+                if not seen:
+                    reply = {"action":"list_models","input":{}}
+                elif len(seen) == 1:
+                    assert seen == [{"error":"INVALID_RESPONSE"}]
+                    reply = {"action":"list_drives","input":{}}
+                else:
+                    assert len(seen) == 2 and seen[1]["action"] == "list_drives"
             if mode == "vague":
+                instruction = doc["messages"][0]["content"]
+                assert ('{"question":' in instruction) == (not ctx["observations"])
+                assert ('{"answer":' in instruction) == (not ctx["observations"])
                 assert not offers and saved["model_id"] not in str(doc)
                 if ctx["observations"]:
                     assert ctx["observations"] == [{"error":"INVALID_RESPONSE"}]
@@ -410,6 +426,16 @@ def trial(root,provider,port,inventory,chat):
             denied = run("--allow-inventory")
             assert not denied["inspections"] and denied["reply"] == {"question":"Which task?"}
             assert [r[0] for r in requests] == [inventory,chat,inventory]*2
+        mode = "free-space"
+        result = run("--allow-inventory")
+        assert result["reply"] == {"answer":"ok"}
+        assert [r[0] for r in requests] == [inventory,chat,inventory]*3
+        inspection, = result["inspections"]
+        assert inspection["action"] == "list_drives"
+        assert json.loads(requests[-2][1]["observations"][1]["result"]) == inspection["result"]
+        drive, = inspection["result"]["drives"]
+        assert set(drive) == {"scope","free_bytes"} and drive["scope"] == "selected"
+        assert type(drive["free_bytes"]) is int and drive["free_bytes"] >= 0
         mode="inventory"
         result=run("--allow-inventory")
         assert result["inspections"][0]["action"]=="list_models" and result["disclosed"]

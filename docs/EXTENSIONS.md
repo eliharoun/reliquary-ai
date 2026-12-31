@@ -586,6 +586,15 @@ unrelated phrases. It never grants access. The two explicit single-listing
 scopes remain available. A turn with no tools permits only a question or
 answer. External approval must show the current turn’s available actions.
 
+For drive-only questions in that pair, withhold the model list. Keep both
+choices for mixed requests about drives and saved models.
+When a broad request loses both listings, give fixed examples of asking
+for missing details and declining unrelated tasks. Preserve the normal
+question-only instructions and give retry guidance precedence. The choice
+comes from the host's eligibility check. No caller-supplied field selects
+the instructions. For Ollama, distinguish the two listings and explain
+the optional original variant when the only grant is a cached save preview.
+
 An invented budget, malformed ID or unseen live target withdraws all inspections for the
 one permitted retry. The host checks this restriction even if the provider
 ignores the response schema.
