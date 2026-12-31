@@ -227,6 +227,12 @@ blobs and original. If the app closes during import, the worker stops when
 it detects the disconnect. Ollama may already have saved data. Check the
 tag in Ollama before making a fresh plan. Your vault copy stays available. Offline mode disables importing into Ollama. No inference runs.
 
+### Check an interrupted import
+
+If **Check this tag locally** appears, choose it within five minutes and select the same Ollama models folder. The app checks the tag shown on the interrupted import against the verified vault model. It reads local files only. It does not retry the import or contact Ollama.
+
+A match means the tag’s weights match your saved copy. To use it, [compare the existing copy](#chat-with-an-already-loaded-ollama-import) and review any load or chat request separately. An inconclusive check can still mean files are present. Inspect the tag in Ollama before approving another import. Avoid deleting shared files from the models folder.
+
 ## Load or unload an Ollama import
 
 On Apple silicon, start the trusted Ollama 0.35.1 service separately with cloud forwarding disabled. Check that it uses your private models folder and listens at `127.0.0.1:11434`. Keep the vault connected. This action contacts the service, so offline mode must be off.

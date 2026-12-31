@@ -69,7 +69,7 @@ def compile_host(root, env):
             for request, result in json.load(transcript):
                 if json.loads(input()) != request:
                     sys.exit(11)
-                print(json.dumps(dict(result=result)), flush=True)
+                print(json.dumps(result), flush=True)
         if sys.stdin.read():
             sys.exit(12)
         """, CommandLine.arguments[6]]

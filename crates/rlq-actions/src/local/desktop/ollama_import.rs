@@ -216,3 +216,133 @@ impl Plan {
             && self.web_retry_bytes.is_none()
     }
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+pub use recovery::OllamaAttempt;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+mod recovery {
+    use super::*;
+    use rlq_engine::supervision::GalleryOwner;
+    use rlq_vault::fsx::Stamp;
+
+    /// One offline comparison, with no authority to retry the import or contact a provider.
+    pub struct OllamaAttempt {
+        drive: String,
+        model: String,
+        attempt: String,
+        context: u64,
+        candidate: LocalCandidate,
+        weight: Selection,
+        binding: String,
+        owner: GalleryOwner,
+    }
+
+    impl DesktopReview {
+        pub fn ollama_attempt(&self, hash: &str, typed: Option<&str>) -> Option<OllamaAttempt> {
+            let p = self.plan();
+            let Input::ImportOllama {
+                model,
+                context: Some(context),
+                ..
+            } = &p.input
+            else {
+                return None;
+            };
+            if p.plan_hash != hash || Approval::desktop_ollama(p, typed).is_err() {
+                return None;
+            }
+            let drive = p.vault_id.as_ref()?;
+            let candidate = self.ollama_followup()?;
+            Some(OllamaAttempt {
+                drive: drive.clone(),
+                model: model.clone(),
+                attempt: p.plan_id.clone(),
+                context: *context,
+                binding: binding(&self.context, drive, model, &candidate).ok()?,
+                candidate,
+                weight: p.files.first()?.clone(),
+                owner: GalleryOwner::capture().ok()?,
+            })
+        }
+    }
+
+    fn binding(
+        cx: &Context,
+        drive: &str,
+        model: &str,
+        candidate: &LocalCandidate,
+    ) -> Result<String> {
+        let vault = cx.open()?;
+        if vault.id.to_string() != drive {
+            return Err(Fault::Changed);
+        }
+        let root = vault.root.identity();
+        let store = candidate.checked_folder()?.ollama_store()?;
+        let local = cx.local(false)?.ok_or(Fault::Changed)?;
+        let pin = Stamp::read(&local.read(&format!("{drive}-{model}.pin"))?)?;
+        digest(&(
+            Profile::capture(cx)?.binding(cx)?,
+            vault.descriptor_digest(),
+            root.device,
+            root.inode,
+            store.device,
+            store.inode,
+            pin,
+        ))
+    }
+
+    impl OllamaAttempt {
+        pub fn live(&self) -> bool {
+            self.owner.live()
+        }
+
+        pub fn compare(
+            self,
+            cx: &Context,
+            drive: &str,
+            model: &str,
+            attempt: &str,
+            folder: &str,
+        ) -> Result<bool> {
+            let check = || -> Result<()> {
+                if !self.live()
+                    || !cx.offline_desktop()
+                    || drive != self.drive
+                    || model != self.model
+                    || attempt != self.attempt
+                    || folder != self.candidate.folder
+                    || binding(cx, drive, model, &self.candidate)? != self.binding
+                {
+                    return Err(Fault::Changed);
+                }
+                let (vault, dir, saved) = cx.resolve(model)?;
+                let (record, _) = disk::metadata(&vault, &dir)?;
+                let (_, bytes, sha256) = fit::provider_weight(&record.manifest().data)?;
+                if saved.id != model
+                    || !saved.confirmed
+                    || record.pin().model.to_string() != model
+                    || record.pin().content != saved.content_id
+                    || self.weight.size != bytes
+                    || self.weight.sha256 != sha256
+                {
+                    return Err(Fault::Changed);
+                }
+                Ok(())
+            };
+            check()?;
+            let report = cx.desktop_provider_check(
+                model,
+                Some(self.context),
+                "ollama",
+                false,
+                Some(&self.candidate),
+            )?;
+            check()?;
+            report
+                .provider
+                .and_then(|p| p.weight_match)
+                .ok_or(Fault::Changed)
+        }
+    }
+}

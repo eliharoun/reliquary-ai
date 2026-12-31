@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.7 • Check the exact local tag once after an interrupted Ollama import · 31 December 2026
+
+D905 Three disconnect and fourteen interrupted import cases passed, including replay and changed identities. Native Mac checks passed for picker cancellation and both comparison outcomes. Isolated Ollama 0.35.1 passed the synthetic GGUF import, independent copy, match and tamper tests.
+
 ## 1.12 • Select recovery donors by vault and model identity · 31 December 2026
 
 D904 Portable verification passed with four replicas, replacement and overlap checks, and mixed signer refusal. Windows cross-Clippy passed without default features. The full cross-build was blocked by native aws-lc-sys compilation. Native Windows qualification remains pending.

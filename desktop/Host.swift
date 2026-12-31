@@ -1764,6 +1764,16 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
       }
       request["confirmation"] = confirmation
     }
+    let recoveryPicker = op == "ollamarecover"
+    if recoveryPicker {
+      guard Set(request.keys) == ["op", "drive", "model", "attempt"],
+        valid("drive", id), valid("model", id), valid("attempt", id),
+        Set([request["drive"], request["model"], request["attempt"]]).count == 3
+      else {
+        replyHandler(["error": "INVALID_INPUT"], nil)
+        return
+      }
+    }
     let lmPicker = op == "lmstudiofolder"
     if lmPicker {
       var fields: Set<String> = ["op", "drive", "model", "mode"]
@@ -2283,12 +2293,12 @@ final class Host: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegat
     }
     // Use the chosen folder only for this check. Never retain it as a
     // generic selection or send its path back to the renderer.
-    if lmPicker || shrinkPicker || sizingRequest != nil {
+    if recoveryPicker || lmPicker || shrinkPicker || sizingRequest != nil {
       folder = nil
       busy = true
       let path = pick()
       busy = false
-      guard let path, path.hasPrefix("/"), (!lmPicker && sizingRequest == nil) || sizingGeneration == generation else {
+      guard let path, path.hasPrefix("/"), (!recoveryPicker && !lmPicker && sizingRequest == nil) || sizingGeneration == generation else {
         replyHandler(["result": false], nil)
         return
       }

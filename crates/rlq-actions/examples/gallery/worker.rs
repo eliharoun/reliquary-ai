@@ -125,6 +125,13 @@ enum Request {
         #[serde(default, deserialize_with = "selected_value")]
         index: Option<String>,
     },
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    Ollamarecover {
+        drive: String,
+        model: String,
+        attempt: String,
+        folder: String,
+    },
     #[cfg(feature = "https")]
     Ollamaimport {
         drive: String,
@@ -794,6 +801,8 @@ struct Session {
     candidates: Vec<LocalCandidate>,
     #[cfg(feature = "https")]
     inquiry: Option<DesktopLoaded>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+    interrupted_import: Option<(std::time::Instant, OllamaAttempt)>,
     #[cfg(feature = "https")]
     imported: Option<(String, String, LocalCandidate)>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
@@ -1081,6 +1090,8 @@ impl Session {
             !token.load_only()
                 || matches!(&req, Request::Ollamamemory { action, .. } if action == "load")
         });
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        let interrupted_import = self.interrupted_import.take();
         #[cfg(feature = "https")]
         let imported = self.imported.take();
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
@@ -1356,6 +1367,24 @@ impl Session {
                     &mode,
                     context,
                     ProviderSelection::LmFolder(folder),
+                );
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Request::Ollamarecover {
+                drive,
+                model,
+                attempt,
+                folder,
+            } => {
+                let (created, previous) = interrupted_import.ok_or(Fault::Changed)?;
+                if created.elapsed() >= std::time::Duration::from_secs(300) {
+                    return Err(Fault::Expired);
+                }
+                let cx = self.active_model_context(&drive, &model)?;
+                let matched = previous.compare(&cx, &drive, &model, &attempt, &folder)?;
+                self.active_model_context(&drive, &model)?;
+                return Ok(
+                    json!({"drive":drive,"model":model,"attempt":attempt,"matched":matched}),
                 );
             }
             #[cfg(feature = "https")]
@@ -2751,6 +2780,8 @@ impl Session {
                         }
                     ))
                 .then(|| review.plan().clone());
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+                let attempted = review.ollama_attempt(&hash, confirmation.as_deref());
                 let output = review.approve_typed(&hash, confirmation.as_deref(), |e| {
                     if e.phase == "entry-sealed"
                         && let Some(url) = urls.get(self.sealed.len())
@@ -2763,6 +2794,12 @@ impl Session {
                 #[cfg(feature = "https")]
                 if matches!(&output, Err(Fault::Cancelled | Fault::Paused)) {
                     self.interrupted_hub = hub;
+                }
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+                if output.is_err()
+                    && let Some(attempt) = attempted.filter(OllamaAttempt::live)
+                {
+                    self.interrupted_import = Some((std::time::Instant::now(), attempt));
                 }
                 let output = output?;
                 #[cfg(feature = "https")]
@@ -3107,6 +3144,8 @@ pub fn run() -> io::Result<()> {
         candidates: Vec::new(),
         #[cfg(feature = "https")]
         inquiry: None,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+        interrupted_import: None,
         #[cfg(feature = "https")]
         imported: None,
         #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
@@ -3144,6 +3183,10 @@ pub fn run() -> io::Result<()> {
                 session.export = None;
                 session.sizing = None;
                 session.conversion = None;
+                #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+                {
+                    session.interrupted_import = None;
+                }
                 session.candidates.clear();
                 #[cfg(feature = "https")]
                 {
@@ -3168,6 +3211,10 @@ pub fn run() -> io::Result<()> {
         };
         emit(&match response {
             Ok(v) => json!({"result":v}),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+            Err(e) if session.interrupted_import.is_some() => {
+                json!({"error":e.status().1,"recoverable":true})
+            }
             Err(e) if !session.sealed.is_empty() => json!({
                 "error": e.status().1, "sealed": session.sealed,
             }),

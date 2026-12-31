@@ -271,12 +271,26 @@ tasks:
                     (dict(op="cancel"), True),
                 ])
                 transcript = root / "receipt.json"
-                transcript.write_text(json.dumps(replay))
+                transcript.write_text(json.dumps([(op, dict(result=result)) for op, result in replay]))
                 subprocess.run(
                     [str(root / "preview"), str(output), "--ollama-receipt", str(store),
                      manifest["id"], sys.executable, str(transcript)],
                     env=review_env, timeout=90, check=True,
                 )
+                for outcome in ("match", "unknown"):
+                    fields = dict(**binding, attempt=plan["plan_id"])
+                    responses = [(op, dict(result=result)) for op, result in replay[:4]]
+                    responses.extend([
+                        (replay[4][0], dict(error="CANCELLED", recoverable=True)),
+                        (dict(op="ollamarecover", folder=str(store), **fields),
+                         dict(result=dict(matched=True, **fields)) if outcome == "match" else dict(error="PLAN_CHANGED")),
+                    ])
+                    transcript.write_text(json.dumps(responses))
+                    subprocess.run(
+                        [str(root / "preview"), str(output), "--ollama-receipt", str(store),
+                         manifest["id"], sys.executable, str(transcript)],
+                        env=dict(review_env, RLQ_RECOVERY_TRIAL=outcome), timeout=90, check=True,
+                    )
                 assert not select.select([guard], [], [], 0)[0], "Unexpected Ollama connection"
             assert provider_snapshot() == before_review
             assert not any((store / "blobs").iterdir())

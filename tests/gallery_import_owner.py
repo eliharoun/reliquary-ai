@@ -1,20 +1,99 @@
-"""Close the desktop pipe during Ollama preflight. Never acknowledge the full probe."""
+"""Interrupt Ollama preflight and check the attempted tag locally. Never complete the probe."""
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import shutil
+import signal
 import subprocess
 import tempfile
 import threading
 
 from gallery_helper_live import offline
+from gallery_loaded import write_loaded_ollama
 from local_chat import weights
 
 ADDRESS = "127.0.0.1:11434"
 
 
-def exercise(root, stop):
+def snapshot(folder):
+    return {
+        path.relative_to(folder): (path.stat().st_ino, path.stat().st_mtime_ns,
+                                   path.read_bytes() if path.is_file() else None)
+        for path in folder.rglob("*")
+    }
+
+
+def check_recovery(worker, send, plan, store, data, case):
+    def response():
+        while True:
+            reply = json.loads(worker.stdout.readline())
+            if "event" not in reply:
+                return reply
+
+    assert response() == {"error": "CANCELLED", "recoverable": True}
+    drive, model, attempt = plan["vault_id"], plan["input"]["model"], plan["plan_id"]
+    request = dict(drive=drive, model=model, attempt=attempt, folder=str(store))
+    # Emulate leftovers after an uncertain import. A different matching tag
+    # must never substitute for the attempted tag, even when it is unique.
+    write_loaded_ollama(store, model, data)
+    if case != "missing":
+        payload = data if case != "different" else data[:-1] + bytes([data[-1] ^ 1])
+        write_loaded_ollama(store, attempt, payload)
+    if case == "corrupt":
+        blob = store / "blobs" / ("sha256-" + sha256(data).hexdigest())
+        blob.write_bytes(b"x" * len(data))
+    elif case == "malformed":
+        (store / "manifests/registry.ollama.ai/reliquary" / attempt / "latest").write_bytes(b"{")
+    submitted = request.copy()
+    if case == "wrong-folder":
+        submitted["folder"] = str(shutil.copytree(store, store.with_name("other")))
+    elif case == "wrong-drive":
+        submitted["drive"] = attempt
+    elif case == "wrong-model":
+        submitted["model"] = attempt
+    elif case == "pin":
+        pin, = (store.parent / "state").glob("*-" + model + ".pin")
+        held = pin.rename(pin.with_suffix(".held"))
+        shutil.copy2(held, pin)
+    elif case == "vault":
+        vault = store.parent / "vault"
+        held = vault.rename(store.parent / "held-vault")
+        shutil.copytree(held, vault)
+    elif case == "wrong-attempt":
+        submitted["attempt"] = model
+    elif case == "replaced":
+        moved = store.rename(store.with_name("moved"))
+        shutil.copytree(moved, store)
+    elif case == "cancel":
+        send("cancel")
+        assert response() == {"result": None}
+
+    before = snapshot(store.parent)
+    send("ollamarecover", **submitted)
+    reply = response()
+    expected = dict(drive=drive, model=model, attempt=attempt, matched=case in ("match", "replay"))
+    if case in ("match", "replay"):
+        assert reply == {"result": expected}, reply.get("error")
+    elif case in ("missing", "corrupt", "malformed", "different"):
+        assert reply == {"result": expected} or set(reply) == {"error"}
+    else:
+        assert set(reply) == {"error"}
+
+    # A local check cannot continue into a provider review or replay approval.
+    if case == "match":
+        send("providercheck", drive=drive, model=model, engine="ollama", mode="copy",
+             context=512, index="0")
+        assert set(response()) == {"error"}
+    send("ollamarecover", **request)
+    assert set(response()) == {"error"}
+    send("approve", hash=plan["plan_hash"], confirmation=ADDRESS)
+    assert set(response()) == {"error"}
+    assert snapshot(store.parent) == before
+
+
+def exercise(root, stop, recovery=None):
     vault, state, store = root / "vault", root / "state", root / "models"
     env = dict(HOME=str(root), RELIQUARY_HOME=str(state))
     drive = offline(vault, env, "vault", "create", "--yes")["vault_id"]
@@ -31,6 +110,12 @@ def exercise(root, stop):
 
     class Listener(ThreadingHTTPServer):
         allow_reuse_port = False
+        connections = 0
+
+        def get_request(self):
+            connection = super().get_request()
+            self.connections += 1
+            return connection
 
         def handle_error(self, request, client_address):
             seen.append("invalid")
@@ -94,11 +179,20 @@ def exercise(root, stop):
                     assert plan["input"]["model"] == model and plan["vault_id"] == drive and not seen
                     send("approve", hash=plan["plan_hash"], confirmation=ADDRESS)
                     assert waiting.wait(timeout=15) and not closed.is_set()
-                    worker.stdin.close()
-                    assert closed.wait(timeout=2), "Import continued after gallery EOF"
+                    if recovery is None:
+                        worker.stdin.close()
+                    else:
+                        worker.send_signal(signal.SIGUSR1)
+                    assert closed.wait(timeout=2), "Import continued after interruption"
+                    if recovery is not None:
+                        check_recovery(worker, send, plan, store, data, recovery)
+                        worker.stdin.close()
                     assert worker.wait(timeout=10) == 0
                     replies = [json.loads(line) for line in worker.stdout]
-                    assert [r for r in replies if "event" not in r] == [{"error": "CANCELLED"}]
+                    if recovery is None:
+                        assert [r for r in replies if "event" not in r] == [{"error": "CANCELLED"}]
+                    else:
+                        assert not replies and server.connections == 1
                 finally:
                     if worker.poll() is None:
                         worker.kill()
@@ -107,7 +201,8 @@ def exercise(root, stop):
             server.shutdown()
             thread.join()
     assert seen == ["/api/version", "/api/tags", "absent", "present", "absent", "/api/version"][:stop]
-    assert list(store.rglob("*")) == [blobs]
+    if recovery is None:
+        assert list(store.rglob("*")) == [blobs]
     assert not list(state.glob("session-*"))
     assert offline(vault, env, "check", model, "--no-repair")["intact"]
 
@@ -119,3 +214,8 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as folder:
             exercise(Path(folder).resolve(), phase)
     print("Lost gallery owner cancelled import before copy, during nonce check and after staging")
+    for case in ("match", "replay", "missing", "different", "corrupt", "malformed", "wrong-folder", "wrong-attempt",
+                 "wrong-drive", "wrong-model", "pin", "vault", "replaced", "cancel"):
+        with tempfile.TemporaryDirectory() as folder:
+            exercise(Path(folder).resolve(), 1, case)
+    print("Interrupted import allowed only a one-use local comparison of the exact attempted tag")

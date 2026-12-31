@@ -3,6 +3,8 @@ mod drill_export;
 pub use drill_export::{DrillExport, DrillSnapshot};
 mod backup_check;
 mod conversion;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+pub use desktop::OllamaAttempt;
 mod desktop;
 #[cfg(all(feature = "https", any(target_os = "macos", target_os = "linux")))]
 mod diagnostic;

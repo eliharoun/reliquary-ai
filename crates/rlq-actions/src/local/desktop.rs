@@ -17,6 +17,8 @@ mod fetch;
 mod hub_shortcut;
 pub(super) use engines::ENGINE_LIMIT;
 mod kits;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "https"))]
+pub use ollama_import::OllamaAttempt;
 mod ollama_import;
 mod packs;
 pub use packs::DesktopPack;

@@ -1144,7 +1144,7 @@ impl Context {
     }
 }
 
-fn provider_weight(meta: &serde_json::Value) -> Result<(&str, u64, &str)> {
+pub(super) fn provider_weight(meta: &serde_json::Value) -> Result<(&str, u64, &str)> {
     let entry = meta
         .pointer("/variant/entry")
         .and_then(|v| v.as_str())

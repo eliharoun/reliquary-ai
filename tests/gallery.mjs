@@ -2252,6 +2252,7 @@ test('private cache review binds the original, target, signer, action and destin
 
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, ollamaImportFailureKey, providerObservedContext, providerLoadOffer, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
+import {ollamaRecoveryFields, ollamaRecoveryMatches} from '../desktop/provider-check.mjs'
 import {askEstimatePageMatches, askPreviewMatches, canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
   ollamaSessionMatches, ollamaStream, chatHistoryLimit, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireProviderSession,
   lmstudioRecheckFields, ollamaRecheckContext, providerInterruptConfirmed, providerActionRecovery} from '../desktop/ollama-chat.mjs'
@@ -2438,6 +2439,29 @@ test('interrupted imports never inherit download resume advice', () => {
   assert.equal(ollamaImportFailureKey('WORKER_STOPPED'),'WORKER_STOPPED')
   for (const error of ['CHECK_INCOMPLETE','PLAN_CHANGED',undefined,null,'user content'])
     assert.equal(ollamaImportFailureKey(error),'ollamaImportUncertain')
+})
+
+test('interrupted imports offer only an explicit local check of the same attempt', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234', model = '0193a000-1111-7000-8000-2222ccdd1234'
+  const attempt = '0193a000-1111-7000-8000-3333ccdd1234'
+  const fields = {drive, model, attempt}
+  const plan = {vault_id:drive, plan_id:attempt, input:{action:'import_ollama', model, context:512},
+    destination:'127.0.0.1:11434/reliquary/'+attempt, plan_hash:'a'.repeat(64)}
+  const failure = {error:'CANCELLED', recoverable:true}
+  const request = (reply, reviewed=plan) => ollamaRecoveryFields(reply,reviewed,{drive,model,context:'512'})
+  assert.deepEqual(request(failure), fields)
+  for (const bad of [undefined, null, {}, {error:'CANCELLED'}, {recoverable:true}, {error:'CHECK_INCOMPLETE'},
+    ...[{error:'WORKER_STOPPED'}, {error:1}, {error:' '}, {result:null}, {inquiry:{}}, {recoverable:'true'},
+      {recoverable:false}, {continuation:true}].map(change => ({...failure,...change}))])
+    assert.equal(request(bad), null)
+  for (const change of [{vault_id:model},{plan_id:'x'},{input:{...plan.input,model:drive}},
+    {input:{...plan.input,action:'save'}},{destination:'another tag'}])
+    assert.equal(request(failure,{...plan,...change}),null)
+  const result = {...fields,matched:true}
+  assert.ok(ollamaRecoveryMatches(result,fields))
+  for (const bad of [undefined,null,false,true,{}, ...[{drive:model},{model:drive},{attempt:drive},
+    {matched:false},{matched:1},{inquiry:{}},{error:'CANCELLED'},{continuation:true}]
+    .map(change=>({...result,...change}))]) assert.ok(!ollamaRecoveryMatches(bad,fields))
 })
 
 test('only a confirmed Ollama stop can prefill a fresh local comparison for the same model', () => {

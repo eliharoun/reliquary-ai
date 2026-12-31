@@ -60,6 +60,23 @@ export function ollamaImportFailureKey(code) {
   return 'ollamaImportUncertain'
 }
 
+// An import receipt or an uncertain transport failure cannot grant this check.
+// The host asks for the folder again. No path, approval or service ticket is reused.
+export function ollamaRecoveryFields(reply, plan, {drive, model}) {
+  const attempt = plan?.plan_id
+  if (reply?.recoverable !== true || Object.keys(reply).length !== 2 ||
+      typeof reply.error !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(reply.error) ||
+      reply.error === 'WORKER_STOPPED' || ![drive,model,attempt].every(inventoryUUID) ||
+      plan.vault_id !== drive || plan.input?.action !== 'import_ollama' || plan.input.model !== model ||
+      plan.destination !== ollamaAddress + '/reliquary/' + attempt) return null
+  return {drive,model,attempt}
+}
+
+export function ollamaRecoveryMatches(result, {drive, model, attempt}) {
+  return result?.matched === true && Object.keys(result).length === 4 &&
+    result.drive === drive && result.model === model && result.attempt === attempt
+}
+
 // The native picker supplies the only path. No library index or service authority
 // crosses the bridge with this request.
 export function lmstudioFolderFields({drive, model, engine, mode, context}) {
@@ -351,13 +368,33 @@ async function planOllama(model, {provider, inputs}, edit, refreshed = false) {
     approve.disabled = true
     sequence = -1
     operation = {id:plan.plan_id, online:true, ollama:true, summary:destination()}
-    const failure = ({error}, uncertain = false) => {
+    const failure = (reply, uncertain = false) => {
+      const {error} = reply
       const key = ollamaImportFailureKey(error)
       const known = typeof error === 'string' && /^[A-Z][A-Z0-9_]*$/.test(error) && Object.hasOwn(w,error)
+      const check = known && !uncertain && active === drive && ollamaRecoveryFields(reply, plan, fields)
+      reviewing = !!check
+      const recover = check ? button(w.ollamaRecover, async () => {
+        if (busy || !reviewing || !dialog.open || !recover.isConnected || recover.disabled ||
+            active !== drive || drive.id !== check.drive || model.id !== check.model) return
+        recover.disabled = true
+        reviewing = false
+        const result = await request('ollamarecover', check, w.ollamaRecoveryChecking)
+        if (!dialog.open) return
+        const current = active === drive && drive.id === check.drive && model.id === check.model
+        if (current && result === false) return failure(reply)
+        const matched = current && ollamaRecoveryMatches(result, check)
+        sheet(w.ollamaRecover, matched ? el('div', 'ollamaRecoveryMatch', success(w.ollamaRecoveryMatch)) :
+          el('p', 'error ollamaRecoveryUnknown', w.ollamaRecoveryUnknown),
+          result === undefined ? el('p', 'error workerStopped', w.WORKER_STOPPED) : null,
+          destination(), fact(w.ollamaWeightHash, plan.files[0].sha256),
+          el('p', 'muted', w.ollamaRecoveryScope), actions(close()))
+      }, 'ollamaRecover') : null
       sheet(w.failed, el('p', 'error ollamaImportError' + (key === 'WORKER_STOPPED' ? ' workerStopped' : ''), w[key]),
         warning(w.ollamaRemnants), destination(), uncertain ? warning(w.providerStopUncertain) : null,
         known && key === 'ollamaImportUncertain' && error !== 'CHECK_INCOMPLETE' ? el('p', '', w[error]) : null,
-        known ? el('p', 'muted', error) : null, actions(close()))
+        known ? el('p', 'muted', error) : null, check ? el('p', '', w.ollamaRecoveryHint) : null,
+        actions(close(), recover))
     }
     const confirmation = typed.value
     typed.value = ''
