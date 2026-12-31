@@ -180,6 +180,7 @@ function helperEvidence(d, preview) {
       fields.key = kitPublicKey(key.value)
       fields.version = version.value.trim()
       if (!fields.key) return invalid(key,w.helperKeyInvalid)
+      if (fields.key === fields.observer) return invalid(key,w.helperKeyReuse)
       if (!stableRuntime(fields.version)) return invalid(version,w.helperVersionInvalid)
     }
     error.textContent = ''

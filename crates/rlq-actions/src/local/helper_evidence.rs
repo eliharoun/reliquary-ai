@@ -324,6 +324,38 @@ fn rank(evidence: Evidence, pin: &str) -> Result<Value> {
     )
 }
 
+fn independent_runtime(observer: &str, signer: &str, version: &str) -> Result<()> {
+    Context::validate_runtime_key(signer, Some(version))?;
+    let decode = |key: &str| records::public(key).map_err(|_| Fault::UnknownIdentity);
+    if decode(observer)? == decode(signer)? {
+        return Err(Fault::UnknownIdentity);
+    }
+    Ok(())
+}
+
+#[test]
+fn helper_runtime_requires_distinct_decoded_signer_before_selection() -> Result<()> {
+    let observer = "ed25519:vbi4iUO5V+fSHt2Hsd7/EZadO39vzf0ixj+cxgdbpVg=";
+    let signer = "ed25519:rpiELS7o7vDCYbcic0caIWZD51vd/p6rpl64r3lPjjc=";
+    independent_runtime(observer, signer, "v1.2.3")?;
+    for (a, b) in [
+        (observer, observer),
+        (signer, signer),
+        ("bad", signer),
+        (observer, "bad"),
+    ] {
+        assert_eq!(
+            independent_runtime(a, b, "v1.2.3"),
+            Err(Fault::UnknownIdentity)
+        );
+    }
+    assert_eq!(
+        independent_runtime(observer, observer, "v1.2.3-rc1"),
+        Err(Fault::Invalid)
+    );
+    Ok(())
+}
+
 impl Context {
     pub fn reviewed_helper(
         &self,
@@ -366,7 +398,8 @@ impl Context {
         verify()?;
         let (files, mut evidence) = Self::helper_evidence(&path, observer, pin)?;
         if let Some((signer, version)) = runtime {
-            Self::validate_runtime_key(signer, Some(version))?;
+            // Never accept self-attestation, even when no candidate ranks.
+            independent_runtime(observer, signer, version)?;
         }
         let (mut helper, actual) = self.helper_review(&vault, || match runtime {
             Some((signer, version)) => self.native_candidate(&vault, signer, Some(version)),

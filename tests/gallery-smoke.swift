@@ -4679,6 +4679,13 @@ func smoke(_ host: Host) {
     }
     setHelper('.helperObserver',observerKey)
     setHelper('.helperDigest',historyDigest)
+    setHelper('.helperKey',observerKey)
+    setHelper('.helperVersion','v1.2.3')
+    click('.chooseHelperEvidence')
+    await wait(()=>one('.helperKey')?.getAttribute('aria-invalid')==='true')
+    if(!one('.helperError').textContent.includes('different'))throw Error('missing signer warning')
+    setHelper('.helperKey','')
+    setHelper('.helperVersion','')
     const firstForm=one('.helperObserver').parentElement
     click('.chooseHelperEvidence')
     await wait(()=>!firstForm.isConnected&&one('.chooseHelperEvidence'))

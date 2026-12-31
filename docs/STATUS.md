@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.8 • Require separate helper observer and runtime publisher keys · 30 December 2026
+
+D819 Focused Rust tests, frozen and disposable signed histories across both CLI names and gallery, native Mac warning and cancellation, and Clippy passed. Inert runtime fixtures covered matching and differing manifests without execution. Independent real evaluation remains pending.
+
 ## 4.1 • Review pending archive costs offline in the gallery and CLI · 30 December 2026
 
 D818 Native Mac gallery, CLI parity, disconnected and settled refusal, gallery jobs, 121 gallery tests and 778 workspace tests passed with 74 ignored. Format, policy, language, schema, Clippy, Windows CLI cross-check and dependency checks passed. Hardware and gates remain pending.

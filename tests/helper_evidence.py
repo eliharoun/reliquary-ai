@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -19,11 +20,15 @@ domain = b"Reliquary-ai helper evaluation v1\n"
 smoke = sys.argv[1:] == ["--smoke"]
 gallery = sys.platform == "darwin" or os.environ.get("RLQ_GALLERY_INVENTORY") == "1"
 if smoke:
+    from runtime_inventory import KEY as publisher
     public = PUBLIC
 else:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     key = Ed25519PrivateKey.generate()
     public = "ed25519:" + b64encode(key.public_key().public_bytes_raw()).decode()
+    runtime_key = Ed25519PrivateKey.generate()
+    publisher = "ed25519:" + b64encode(runtime_key.public_key().public_bytes_raw()).decode()
+assert public != publisher
 
 
 def exercise(root):
@@ -39,7 +44,7 @@ def exercise(root):
     drive = json.loads(created.stdout)["data"]["vault_id"]
     args = ["ask", "prompt-sentinel", "--evaluation-from", folder, "--verify-key", public]
     original = observations()
-    secrets = (str(root), "private-fixture", "secret-effect", "secret-intent", public,
+    secrets = (str(root), "private-fixture", "secret-effect", "secret-intent", public, publisher,
                "prompt-sentinel", cases[0]["request"])
 
     def stamps():
@@ -54,6 +59,9 @@ def exercise(root):
             p.chmod(0o600)
         return sha256(raw).hexdigest()
 
+    def runtime_args(signer=publisher, version="v1.2.3"):
+        return ["--runtime-key",signer,"--engine-version",version]
+
     def check(pin, status=0, extra=(), binary="rlq", dry=True, human=False, full=False):
         before = stamps()
         p = subprocess.run([Path("target/debug")/binary, *(base[:-1] if human else base), *args,
@@ -63,6 +71,8 @@ def exercise(root):
         assert stamps() == before
         for secret in secrets:
             assert secret.encode() not in p.stdout+p.stderr
+        if status == 4:
+            assert json.loads(p.stdout)["error"]["code"] == "IDENTITY_UNCONFIRMED"
         if human:
             assert b"CPU" in p.stdout and b"execution" in p.stdout
             assert b"Run  1" in p.stdout and b"100/100" in p.stdout
@@ -83,6 +93,54 @@ def exercise(root):
             assert entry["qualified"] is False
         return data
 
+    def signed_cases():
+        # Compile and install inert data only on hosts with native inventory support.
+        if smoke:
+            return []
+        cases_to_check = []
+        lost = deepcopy(original)
+        for candidate in lost["candidates"]:
+            candidate["history"][-1]["trace"][0]["effects"] = ["mutation"]
+        cases_to_check.append((lost, "v1.2.3", None))
+        machine = platform.machine()
+        linux = (sys.platform == "linux" and machine in ("x86_64", "aarch64")
+                 and platform.freedesktop_os_release()["ID"] == "ubuntu")
+        if linux or (sys.platform == "darwin" and machine == "arm64"):
+            from runtime_selection import signed_tools
+            def add(*params):
+                subprocess.run(["target/debug/rlq", *base, *params],env=env,
+                               check=True,capture_output=True,timeout=45)
+            install, target, _ = signed_tools(root, add, publisher, runtime_key.sign,
+                                              linux_machine=machine if linux else None)
+            version = "v1.9.0"
+            install(version, "22.04" if linux else "13.3")
+            manifest = root/"drive"/"engines"/"llama.cpp"/version/target/"engine.json"
+            digest = sha256(manifest.read_bytes()).hexdigest()
+            matching = deepcopy(original)
+            for candidate in matching["candidates"]:
+                for attempt in candidate["history"]:
+                    attempt["environment"]["runtime_digest"] = digest
+            cases_to_check.extend([(original, version, "manifest_mismatch"),
+                                   (matching, version, "manifest_match")])
+        return cases_to_check
+
+    def runtime_cases(send=None):
+        for doc, version, expected in runtime_examples:
+            digest = seal(doc)
+            check(digest,4,extra=runtime_args(public,version))
+            helper = check(digest,extra=runtime_args(publisher,version),full=True)
+            report = helper["evaluation"]
+            if expected is None:
+                assert report["ranked_first"] is None and "local" not in report
+            else:
+                assert report["local"] == dict(runtime=expected, execution=False,
+                                                weight_verified_locally=False, pinned_entry_verified=False)
+            if send:
+                fields = dict(drive=drive,folder=str(folder),observer=public,digest=digest,version=version)
+                send("helperevidence","IDENTITY_UNCONFIRMED",**fields,key=public)
+                assert stable(send("helperevidence",**fields,key=publisher)) == stable(helper)
+        assert seal(original) == pin
+
     def desktop(pin):
         other = subprocess.run(["target/debug/rlq", "--json", "--vault", root/"other", "vault", "create", "--yes"],
                                env=env, check=True, capture_output=True, timeout=15)
@@ -91,7 +149,7 @@ def exercise(root):
                                  env=env, capture_output=True, check=True, timeout=20)
         baseline = json.loads(preview.stdout)["data"]["helper"]
         signed = check(pin, full=True)
-        runtime = check(pin, extra=["--runtime-key",public,"--engine-version","v1.2.3"], full=True)
+        runtime = check(pin, extra=runtime_args(), full=True)
         fields = dict(drive=drive, folder=str(folder), observer=public, digest=pin)
         with subprocess.Popen(["target/debug/examples/gallery"], env=env, text=True,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
@@ -125,12 +183,14 @@ def exercise(root):
             send("helpers", "INVALID_INPUT")
             send("helpers", "INVALID_INPUT", drive=drive, prompt="prompt-sentinel")
             assert stable(send("helperevidence", **fields)) == stable(signed)
-            assert stable(send("helperevidence", **fields, key=public, version="v1.2.3")) == stable(runtime)
+            send("helperevidence", "IDENTITY_UNCONFIRMED", **fields, key=public, version="v1.2.3")
+            assert stable(send("helperevidence", **fields, key=publisher, version="v1.2.3")) == stable(runtime)
+            runtime_cases(send)
             for name in fields:
                 send("helperevidence", "INVALID_INPUT", **{k:v for k,v in fields.items() if k != name})
             for invalid in (dict(folder="relative"), dict(folder=str(root/"drive")), dict(folder=str(root/"home")),
-                            dict(observer=False), dict(digest=None), dict(key=public), dict(version="v1.2.3"),
-                            dict(key=None, version=None), dict(key=public, version="v1.2.3-rc1"),
+                            dict(observer=False), dict(digest=None), dict(key=publisher), dict(version="v1.2.3"),
+                            dict(key=None, version=None), dict(key=publisher, version="v1.2.3-rc1"),
                             dict(prompt="prompt-sentinel"), dict(execution=True), dict(drive="drive")):
                 send("helperevidence", "INVALID_INPUT", **dict(fields, **invalid))
             send("helperevidence", "IDENTITY_UNCONFIRMED", **dict(fields, digest="0"*64))
@@ -167,8 +227,11 @@ def exercise(root):
         assert observer == public
     else:
         pin = seal(original)
+    runtime_examples = signed_cases()
     if gallery:
         desktop(pin)
+    else:
+        runtime_cases()
     for alias in ("rlq", "reliquary"):
         report = check(pin, binary=alias)
         assert report["ranked_first"] == select(original["candidates"]) == catalogue[0]["sha256"]
@@ -178,10 +241,11 @@ def exercise(root):
         assert report["local"]["pinned_entry_verified"] is False
         assert report["local"]["runtime"]=="not_checked"
         assert report["ranked_runtime_sha256"]=="d"*64
-        with_runtime=check(pin,extra=["--runtime-key",public,"--engine-version","v1.2.3"],binary=alias)
+        check(pin,4,extra=runtime_args(public),binary=alias)
+        with_runtime=check(pin,extra=runtime_args(),binary=alias)
         assert with_runtime["local"]["runtime"]=="missing"
         check(pin,4,extra=["--runtime-key","bad","--engine-version","v1.2.3"])
-        check(pin,2,extra=["--runtime-key",public,"--engine-version","v1.2.3-rc1"])
+        check(pin,2,extra=runtime_args(version="v1.2.3-rc1"))
         assert all(item["consecutive_passes"]==3 for item in report["results"])
         check(pin, binary=alias, human=True)
     check(pin,2,dry=False)

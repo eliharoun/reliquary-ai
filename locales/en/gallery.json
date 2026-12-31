@@ -1144,6 +1144,7 @@
   "helperVersion": "Runtime version",
   "helperFiles": "Choose a private folder outside the vault containing evaluation.json and evaluation.json.sig. Both files stay on this computer.",
   "chooseHelperEvidence": "Choose evaluation folder",
+  "helperKeyReuse": "Use a runtime publisher key different from the evaluation observer’s key.",
   "helperKeyInvalid": "Enter a valid Ed25519 public key with the “ed25519:” prefix.",
   "helperDigestInvalid": "Enter the 64 hexadecimal characters of the expected SHA-256.",
   "helperVersionInvalid": "Enter a stable runtime version such as v1.2.3.",
