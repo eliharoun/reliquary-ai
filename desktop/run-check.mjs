@@ -370,7 +370,72 @@ export function archiveChatCopies(data, fields, model, library) {
   return ids.has(model.id) ? choices : []
 }
 
-function runCheckForm(model, initialContext) {
+// A private cache is a copy of one signed target, not permission to start
+// it. Pin an automatically selected version for the review and recheck.
+export function runCacheSelection(result, fields, selected) {
+  if (selected?.confirmed !== true || selected.id !== fields?.model ||
+      !isInquiryId(fields.drive) || !isInquiryId(fields.model) || fields.drive === fields.model ||
+      !validRunKey(fields.key) || !runMatches(result, fields) || 'provider' in result.report) return null
+  const {runtime:r,inputs} = result.report
+  if (!r || r.cache_verified || !r.cache_space_sufficient || r.qualification === 'mismatch' ||
+      inputs.context > 4294967295) return null
+  return {drive:fields.drive, model:fields.model, key:fields.key, version:r.version,
+    target:r.target, signer:r.signer, manifest:r.manifest_sha256, server:r.server_sha256,
+    source:r.source_manifest_sha256, commit:r.commit, copy:r.cache_copy_bytes,
+    peak:r.cache_peak_bytes, context:inputs.context, inputs:inputs.inputs_sha256,
+    template:inputs.template_sha256, qualification:r.qualification}
+}
+
+export function runCacheRefreshMatches(result, bound, cached) {
+  if (!bound || result?.signer !== bound.signer || !runMatches(result.check,bound)) return false
+  const {runtime:r,inputs} = result.check.report
+  return !!r && !('provider' in result.check.report) && r.pinned && r.target === bound.target &&
+    r.manifest_sha256 === bound.manifest && r.server_sha256 === bound.server &&
+    r.source_manifest_sha256 === bound.source && r.commit === bound.commit &&
+    r.qualification === bound.qualification && inputs.inputs_sha256 === bound.inputs &&
+    inputs.template_sha256 === bound.template && r.cache_verified === cached &&
+    (cached || (r.cache_space_sufficient && r.cache_copy_bytes === bound.copy && r.cache_peak_bytes === bound.peak))
+}
+
+function runCacheButton(drive, model, data, fields, edit) {
+  const bound = runCacheSelection(data, fields, model)
+  if (!bound) return null
+  const current = () => active === drive && drive.id === bound.drive &&
+    model.id === bound.model && model.confirmed === true
+  const {drive:id, model:modelID, key, version, target, context} = bound
+  const pinned = {drive:id, model:modelID, key, version, context:String(context)}
+  async function refresh(cached) {
+    if (!current()) return problem('PLAN_CHANGED')
+    const result = await request('runcheck', pinned, w.drillWorking)
+    if (!result) return
+    if (!current() || !runCacheRefreshMatches(result,bound,cached)) return problem('PLAN_CHANGED')
+    return result.check
+  }
+  async function recheck() {
+    if (busy || reviewing || !dialog.open || !dialog.querySelector('.runCacheRecheck')) return
+    const checked = await refresh(true)
+    if (checked) showRunCheck(drive,model,checked,{...pinned,context,signer:bound.signer},
+      () => runCheckForm(model, context, {key,version}))
+  }
+  const review = button(w.cachePreviewCopy, async () => {
+    if (busy || reviewing || !dialog.open || !review.isConnected) return
+    const checked = await refresh(false)
+    if (!checked) return
+    const result = await request('cacheengine', {drive:id,version,target,key,mode:'copy'}, w.cacheChecking)
+    if (!result) return
+    if (!current() || !runCachePlanMatches(result,bound)) {
+      await request('cancel',{},null)
+      return problem('PLAN_CHANGED')
+    }
+    engineCacheReview(drive,result.plan,key,() => {
+      if (!current()) return problem('PLAN_CHANGED')
+      showRunCheck(drive,model,data,fields,edit)
+    },{current,recheck})
+  }, 'runCacheCopy')
+  return el('div','',el('p','muted',w.runCacheScope),actions(review))
+}
+
+function runCheckForm(model, initialContext, runtime) {
   const drive = active
   const tokens = el('input', 'rename runTokens')
   tokens.type = 'number'
@@ -380,6 +445,10 @@ function runCheckForm(model, initialContext) {
   if (initialContext !== undefined) tokens.value = String(initialContext)
   const key = el('input', 'rename runKey')
   const version = el('input', 'rename runVersion')
+  if (runtime) {
+    key.value = runtime.key
+    version.value = runtime.version
+  }
   const error = el('p', 'error runError')
   error.role = 'alert'
   for (const field of [key, version, tokens]) {
@@ -393,6 +462,7 @@ function runCheckForm(model, initialContext) {
   const options = el('details', 'runtimeOptions runRuntimeOptions', el('summary', '', w.drillOptional),
     el('p', 'muted', w.drillTrust), el('label', '', w.runtimeKey, key),
     el('label', '', w.runtimeVersion, version))
+  if (runtime) options.open = true
   const submit = primary(w.runSubmit, check)
   submit.classList.add('runSubmit')
   const show = () => sheet(w.runCheck, modelInfo(model), el('p', '', w.runScope),
@@ -490,7 +560,8 @@ function showRunCheck(drive, model, data, fields, edit) {
       fact(w.runCode, bytes(r.code_bytes)),
       r.cache_verified ? fact(w.runtimeCache, w.verified) : fact(w.runtimeCacheCost, bytes(r.cache_peak_bytes)),
       fact(w.runSession, bytes(r.session_peak_bytes)),
-      !r.local_space_sufficient && r.qualification !== 'matched' ? warning(w.runSpace) : null))
+      !r.local_space_sufficient && r.qualification !== 'matched' ? warning(w.runSpace) : null,
+      runCacheButton(drive,model,data,fields,edit)))
     const previous = r.previous_generation
     if (previous) section.append(el('section', 'workItem',
       el('h3', '', w.runPrevious), el('p', 'muted', w.runHistorical),

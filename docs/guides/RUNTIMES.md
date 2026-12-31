@@ -127,6 +127,8 @@ In the Mac app, open **My models**, select a model with confirmed identity and c
 2. To check a stored runtime, expand **Check a stored runtime too**. Enter the publisher’s Ed25519 public key from an independent source. Leave the version blank for automatic selection or enter an exact version such as `v1.2.3`. Never enter a private key.
 3. Choose **Check this model** and keep the drive connected. A full read can take a while. Use **Change selection** to try another context length or version.
 
+If the check offers **Review private copy**, you can prepare the runtime without leaving this model. Check the exact version and disk space, then choose **Create private copy** or cancel. The model stays on the drive. Choose **Recheck this model** to check the same runtime and context again. The app pins the selected version for this check, even if you started with automatic selection. Copying files does not approve a runtime for chat or run a test.
+
 “Saved for preservation only” means the copy is an archive. A runtime cannot supply missing chat inputs. If the memory estimate is too high, try a shorter context or a smaller model. Without a key the app skips runtime verification. A match confirms the stored files only. The check runs offline, saves no trust or chat history and never starts the model. Any previous generation figures describe an earlier run.
 
 ### What does the offline test do?

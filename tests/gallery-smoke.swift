@@ -3007,7 +3007,14 @@ func smoke(_ host: Host) {
     }
     return
   }
-  if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--signed-run" {
+  if CommandLine.arguments.count == 5, ["--signed-run", "--signed-run-cache"].contains(CommandLine.arguments[2]) {
+    let copying = CommandLine.arguments[2] == "--signed-run-cache"
+    if copying {
+      let env = ProcessInfo.processInfo.environment
+      guard dir.lastPathComponent.hasPrefix("run-cache-test-"), env["HOME"] == dir.path,
+        env["RELIQUARY_HOME"] == dir.appendingPathComponent("state").path,
+        env["RELIQUARY_OFFLINE"] == "1" else { exit(11) }
+    }
     check("""
       await wait(()=>document.querySelectorAll('.tile').length===2)
       const tiles=Array.from(document.querySelectorAll('.tile'))
@@ -3051,6 +3058,38 @@ func smoke(_ host: Host) {
              !report.includes(tag?'Checked the exact version':'Selected automatically'))
             throw Error('incorrect runtime selection')
           if(!one('.runProvider'))throw Error('unqualified runtime hid local app checks')
+          if(!!one('.runCacheCopy')!==(tag==='v1.9.0'))throw Error('wrong copy offer')
+          if(tag==='v1.9.0'){
+            for(const approve of (copying?[false,true]:[false])){
+              click('.runCacheCopy')
+              await wait(()=>one('.approveEngineCache'))
+              const review=one('dialog').textContent
+              if(!review.includes(tag)||!review.includes('macos-arm64-metal')||review.includes(publicKey)||
+                one('.cacheConfirmation,.previewCacheClear,.previewCacheFinish,.reviewDiagnostic,.runCacheRecheck'))
+                throw Error('unexpected private copy review')
+              if(!approve){
+                click('.cancelEngineCache')
+                await wait(()=>one('.runCacheCopy'))
+                if(one('.engineCacheDone')||one('.runResults').textContent!==report)
+                  throw Error('lost readiness after cancel')
+                continue
+              }
+              click('.approveEngineCache')
+              await wait(()=>one('.engineCacheDone')&&one('.runCacheRecheck'))
+              if(one('.runResults')||one('.reviewDiagnostic'))throw Error('implicit recheck')
+              click('.runCacheRecheck')
+              await wait(()=>one('.runResults'))
+              const fresh=one('.runResults').textContent
+              if(!fresh.includes(modelID)||!fresh.includes(tag)||!fresh.includes('512')||
+                !fresh.includes('Private cache')||!fresh.includes('The runtime can’t start.')||
+                one('.runCacheCopy,.reviewDiagnostic,.reviewVaultChat,.reviewServing')||fresh.includes(publicKey))
+                throw Error('cache approval changed execution privileges')
+              click('.runAdjust')
+              if(one('.runVersion').value!==tag||one('.runTokens').value!=='512'||
+                one('.runKey').value!==publicKey)throw Error('lost pinned review')
+              return
+            }
+          }
           click('.runAdjust')
           await wait(()=>one('.runTokens'))
         }else if(one('.runtimeQualification')||!report.includes('No eligible runtime matched v0.0.1')||report.includes('macos-arm64-metal'))
@@ -3107,11 +3146,20 @@ func smoke(_ host: Host) {
         if(prompt.value || one('.servingAnswer') || one('dialog').textContent.includes('untrusted fixture'))
           throw Error('retained prompt or unsolicited answer')
       }
-      """, arguments: ["modelID": CommandLine.arguments[3], "publicKey": CommandLine.arguments[4]]) {
+      """, arguments: ["modelID": CommandLine.arguments[3], "publicKey": CommandLine.arguments[4],
+                       "copying": copying]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
+        let reviewed = ["list", "runcheck", "runcheck", "runcheck", "cacheengine", "cancel"]
+        if copying {
+          guard host.process.terminationStatus == 0, picks == 0,
+            observedOperations == reviewed + ["runcheck", "cacheengine", "approve", "runcheck"]
+          else { print(observedOperations); exit(10) }
+          print("Explicit runtime cache review and model recheck passed")
+          exit(0)
+        }
         guard host.process.terminationStatus == 0, picks == 0,
-          observedOperations == ["list", "runcheck", "runcheck", "runcheck", "runcheck", "providercheck", "runcheck", "vaultchat", "cancel",
+          observedOperations == reviewed + ["runcheck", "runcheck", "providercheck", "runcheck", "vaultchat", "cancel",
                                  "runcheck", "servetext", "runcheck", "servetext",
                                  "runcheck", "servetext", "runcheck", "servetext"]
         else { print(observedOperations); exit(10) }

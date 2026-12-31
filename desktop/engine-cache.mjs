@@ -36,6 +36,20 @@ export function engineCacheMatches(p, {drive, version, signer, target, mode}) {
   return !clear && p.copy_bytes === size && p.peak_bytes >= size
 }
 
+// A shortcut from model readiness must never turn into reuse, replacement
+// or deletion. A changed estimate needs a fresh readiness check.
+export function runCachePlanMatches(result, bound, now = Math.floor(Date.now()/1000)) {
+  const p = result?.plan
+  return !!bound && result?.signer === bound.signer &&
+    engineCacheMatches(p, {...bound,mode:'copy'}) &&
+    Number.isSafeInteger(p.created_at) && p.created_at <= now && now < p.expires_at &&
+    p.expires_at - p.created_at === 1800 &&
+    p.copy_bytes > 0 && p.copy_bytes === bound.copy && p.peak_bytes === bound.peak &&
+    p.free_bytes - p.peak_bytes >= 2 ** 31 &&
+    p.files.some(file => file.path === 'engine.json' && file.sha256 === bound.manifest) &&
+    p.files.some(file => file.path.startsWith('payload/') && file.sha256 === bound.server)
+}
+
 function engineCacheForm(d, row, initialKey) {
   const version = row.version
   const target = el('select', 'rename installSelection engineCacheTarget')
@@ -95,7 +109,7 @@ function engineCacheForm(d, row, initialKey) {
   show()
 }
 
-function engineCacheReview(d, p, key, edit) {
+function engineCacheReview(d, p, key, edit, follow) {
   reviewing = true
   const i = p.input
   const reuse = !i.clear && !p.copy_bytes
@@ -111,6 +125,11 @@ function engineCacheReview(d, p, key, edit) {
   const expired = () => Date.now() >= p.expires_at * 1000
   const approve = button(title, async () => {
     if (busy || !approve.isConnected || expired() || (i.clear && typed.value !== p.plan_id)) return
+    if (follow && (!follow.current() || i.clear || reuse)) {
+      reviewing = false
+      await request('cancel',{},null)
+      return problem('PLAN_CHANGED')
+    }
     reviewing = false
     approve.disabled = true
     sequence = -1
@@ -119,17 +138,20 @@ function engineCacheReview(d, p, key, edit) {
       i.clear ? w.cacheRemoving : w.cachePreparing)
     operation = null
     if (!out) return
-    if (out.operation_id !== p.plan_id || out.vault_id !== d.id) return problem('CHECK_INCOMPLETE')
+    if (out.operation_id !== p.plan_id || out.vault_id !== d.id ||
+        (follow && (!follow.current() || out.model_id !== null))) return problem('CHECK_INCOMPLETE')
     const message = i.finish_removal ? w.cacheFinished : i.clear ? w.cacheCleared : w.cacheReady
     sheet(w.manageEngineCache, el('div', 'engineCacheDone', success(message)),
       fact(w.drive, driveInfo(d)), fact(w.runtimeChecked, i.version), fact(w.cachePlatform, i.target),
       fact(w.receipt, out.operation_id), el('p', 'muted', w.installVerifyHint),
-      actions(close(), button(w.verifyInstalled, () => runtimeInventory(d, key), 'verifyCached')))
+      actions(close(), follow ? button(w.runCacheRecheck, follow.recheck, 'runCacheRecheck') : null,
+        button(w.verifyInstalled, () => runtimeInventory(d, key), 'verifyCached')))
   }, (i.clear ? 'danger confirmAction' : 'primary') + ' approveEngineCache')
   approve.disabled = i.clear
   typed.oninput = () => { approve.disabled = typed.value !== p.plan_id || expired() }
   const total = p.files.reduce((sum, file) => sum + file.size, 0)
   sheet(title, fact(w.drive, driveInfo(d)), fact(w.runtimeChecked, i.version), fact(w.cachePlatform, i.target),
+    follow ? el('p','muted',w.runCacheScope) : null,
     fact(w.installSigner, i.signer), fact(w.destination, p.destination),
     i.clear ? warning(i.finish_removal ? w.cacheFinishWarning : w.cacheClearWarning) :
       el('p', '', reuse ? w.cacheReuseHint : w.cacheScope),

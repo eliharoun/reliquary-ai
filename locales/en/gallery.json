@@ -1399,6 +1399,8 @@
   "cachePresent": "The last check found a matching private copy. Review it again or remove it below.",
   "cacheAbsent": "The last check found no active copy for this platform.",
   "cachePreviewCopy": "Review private copy",
+  "runCacheScope": "Copy this exact runtime to this computer. The model stays on the drive. A private copy does not authorize the runtime to start.",
+  "runCacheRecheck": "Recheck this model",
   "cacheClearHint": "To free space, keep the original drive connected. If a previous removal stopped, check for remaining files separately.",
   "cachePreviewClear": "Review cache removal",
   "cachePreviewFinish": "Check interrupted removal",

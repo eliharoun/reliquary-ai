@@ -2017,7 +2017,61 @@ test('runtime removal requires a bound permanent review and fresh, explicit rete
   assert.equal(engineRemovalMatches({...staged,destination:staged.destination+'/extra'},pending),false)
 })
 
-import {engineCacheMatches} from '../desktop/engine-cache.mjs'
+import {engineCacheMatches,runCachePlanMatches} from '../desktop/engine-cache.mjs'
+import {runCacheSelection,runCacheRefreshMatches} from '../desktop/run-check.mjs'
+
+test('readiness reviews one missing private copy and rechecks the same pinned model without authorizing it', () => {
+  const model = '0193a000-1111-7000-8000-2222ccdd1234', drive = '0193a000-1111-7000-8000-1111ccdd1234'
+  const version = 'v1.9.0', target = 'macos-arm64-metal', signer = 'a'.repeat(64), key = 'ed25519:'+'A'.repeat(43)+'='
+  const manifest = 'b'.repeat(64), server = 'c'.repeat(64), changed = 'd'.repeat(64)
+  const fields = {model,drive,version,signer,key,context:512}, selected = {id:model,confirmed:true}
+  const inputs = {context:512,weight_files:2,weight_bytes:490,inputs_sha256:'e'.repeat(64),template_sha256:signer}
+  const runtime = {version,target,signer,pinned:true,commit:'e'.repeat(40),manifest_sha256:manifest,
+    source_manifest_sha256:signer,server_sha256:server,cache_verified:false,cache_copy_bytes:30,
+    cache_peak_bytes:4096,cache_space_sufficient:true,session_peak_bytes:1024,local_space_sufficient:true,
+    code_bytes:10,library_count:1,required_library_count:1,generated_text:false,launch_authorized:false,
+    loader_verified:false,qualification:'unqualified',capabilities:{chat:false,comparison:false,codex:false,claude_code:false}}
+  const report = {model_id:model,status:'runtime_checks_pending',execution:false,history:false,inputs,runtime}
+  const result = {vault_id:drive,report}
+  const select = (change={},f=fields,m=selected) => runCacheSelection({...result,report:{...report,
+    runtime:{...runtime,...change}}},f,m)
+  const bound = select()
+  assert.equal(bound.manifest,manifest)
+  assert.deepEqual(select({pinned:false},{...fields,version:undefined}),bound)
+  for(const target of ['linux-x64-cpu','linux-arm64-cpu']) assert.equal(select({target}).target,target)
+  for(const change of [{qualification:'mismatch'},{target:'macos-x64-metal'},{cache_space_sufficient:false},
+    {cache_verified:true,cache_copy_bytes:0,cache_peak_bytes:0},{version:'v1.10.0'},{server_sha256:'bad'}])
+    assert.equal(select(change),null)
+  assert.equal(select({},fields,{...selected,confirmed:false}),null)
+  assert.equal(select({},{...fields,key:'other'}),null)
+  const now = 1700000000
+  const plan = {caller:'desktop',vault_id:drive,input:{action:'cache_engine',signer,version,target,clear:false,initialize:false},
+    execution:false,network:false,offline:true,trust_change:false,disclosure:false,permanent:false,effect:'costly',
+    destination:'RELIQUARY_HOME/engine-cache-'+changed,copy_bytes:30,download_bytes:0,peak_bytes:4096,
+    free_bytes:2**31+4096,plan_id:'0193a000-1111-7000-8000-3333ccdd1234',plan_hash:changed,
+    created_at:now,expires_at:now+1800,files:['engine.json','engine.json.sig','payload/bin/llama-server']
+      .map((path,i)=>({path,sha256:[manifest,changed,server][i],size:10}))}
+  const match = (extra={},sign=signer,time=now)=>runCachePlanMatches({plan:{...plan,...extra},signer:sign},bound,time)
+  assert.ok(match())
+  assert.ok(!match({},changed) && !match({},signer,now+1800))
+  for(const change of [{vault_id:model},{input:{...plan.input,clear:true}},{input:{...plan.input,version:'v1.10.0'}},
+    {peak_bytes:4097},{copy_bytes:0,peak_bytes:0},{free_bytes:2**31+4095},{created_at:now+1},
+    ...[0,2].map(index=>({files:plan.files.map((f,i)=>index===i?{...f,sha256:changed}:f)}))])
+    assert.equal(match(change),false)
+  const copied = {...runtime,cache_verified:true,cache_copy_bytes:0,cache_peak_bytes:0}
+  const fresh = (changes={},extra={}) => ({signer,check:{vault_id:drive,report:{...report,runtime:{...copied,...changes},...extra}}})
+  assert.ok(runCacheRefreshMatches({signer,check:result},bound,false))
+  assert.ok(!runCacheRefreshMatches({signer,check:result},bound,true))
+  assert.ok(!runCacheRefreshMatches(fresh(),bound,false))
+  assert.ok(runCacheRefreshMatches(fresh(),bound,true))
+  for(const change of [{manifest_sha256:changed},{server_sha256:changed},{source_manifest_sha256:changed},
+    {qualification:'matched'},{pinned:false},{signer:changed},{version:'v1.10.0'},{target:'linux-x64-cpu'}])
+    assert.equal(runCacheRefreshMatches(fresh(change),bound,true),false)
+  for(const change of [{model_id:drive},{inputs:{...inputs,context:256}},{inputs:{...inputs,inputs_sha256:changed}}])
+    assert.equal(runCacheRefreshMatches(fresh({},change),bound,true),false)
+  assert.equal(diagnosticFields(fresh().check,fields),null)
+  assert.equal(vaultChatFields(fresh().check,fields,true),null)
+})
 
 test('private cache review binds the original, target, signer, action and destination', () => {
   const signer = 'a'.repeat(64), version = 'v1.2.3', drive = 'vault', target = 'macos-arm64-metal'

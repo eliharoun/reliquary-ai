@@ -2,6 +2,7 @@
 import argparse
 from base64 import b64decode
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -247,6 +248,28 @@ def exercise(root, runtime=False):
             assert current["version"] == "v1.10.0" and not current["pinned"] and current["cache_verified"]
             assert current["qualification"] == "unqualified"
             assert not current["launch_authorized"] and not current["loader_verified"]
+            # A private copy must be a fresh, separately approved review of
+            # the exact target, without changing the original preflight.
+            cache = dict(drive=drive, version=pin["version"], key=key, target=pin["target"], mode="copy")
+            pending = send("cacheengine", **cache)
+            send("cancel")
+            send("approve", hash=pending["plan_hash"], confirmation=pin["signer"], error="PLAN_USED")
+            assert review(context=512, key=key, version=pin["version"]) == short
+            subprocess.run(["node", "--input-type=module", "-e", """
+                import {runCacheSelection,runCacheRefreshMatches} from './desktop/run-check.mjs'
+                import {runCachePlanMatches} from './desktop/engine-cache.mjs'
+                import {readFileSync} from 'node:fs'
+                import assert from 'node:assert/strict'
+                const [check,fields,plan] = JSON.parse(readFileSync(0))
+                const {model,signer} = fields
+                const bound = runCacheSelection(check,fields,{id:model,confirmed:true})
+                assert.ok(bound)
+                assert.ok(runCacheRefreshMatches({check,signer},bound,false))
+                assert.ok(runCachePlanMatches({plan,signer},bound))
+                assert.ok(!runCachePlanMatches({plan:{...plan,copy_bytes:0,peak_bytes:0},signer},bound))
+            """], input=json.dumps([dict(vault_id=drive, report=short),
+                                    dict(fields, key=key, signer=pin["signer"], context=512,
+                                         version=pin["version"]), pending]), text=True, check=True, timeout=10)
             diagnostic.update(inputs=short["inputs"]["inputs_sha256"], manifest=current["manifest_sha256"])
             prior = send("rememberfit")
             if chat_supported:
@@ -343,10 +366,48 @@ def exercise(root, runtime=False):
         assert worker.wait(timeout=10) == 0
 
 
+def native_cache(root):
+    from gallery_host import compile_host
+    from provider_review import trial
+
+    model, key = trial(root, pair=True)
+    env = dict(os.environ, HOME=str(root), RELIQUARY_HOME=str(root / "state"), RELIQUARY_OFFLINE="1")
+    compile_host(root, {})
+    vault = root / "vault"
+    profile = root / "state"
+
+    def snapshot(folder):
+        return {p: (p.lstat().st_ino, p.lstat().st_mtime_ns) for p in folder.rglob("*")}
+
+    originals = snapshot(vault)
+    cached, = profile.glob("engine-cache-*")
+    existing = snapshot(cached)
+    subprocess.run([root / "preview", root, "--signed-run-cache", model, key],
+                   env=env, timeout=100, check=True)
+    assert snapshot(vault) == originals and snapshot(cached) == existing
+    new, = set(profile.glob("engine-cache-*")) - {cached}
+    original = vault / "engines/llama.cpp/v1.9.0/macos-arm64-metal"
+    assert (new / "engine.json").read_bytes() == (original / "engine.json").read_bytes()
+    assert all(not p.stat().st_mode & 0o111 for p in new.rglob("*") if p.is_file())
+    result = subprocess.run(["target/debug/rlq", "--json", "--vault", vault, "run", model, "--dry-run",
+                             "--context", "512", "--verify-key", key, "--engine-version", "v1.9.0"],
+                            env=env, capture_output=True, timeout=45, check=True)
+    candidate = json.loads(result.stdout)["data"]["runtime"]
+    assert candidate["cache_verified"] and not candidate["cache_copy_bytes"]
+    assert candidate["qualification"] == "unqualified" and not candidate["launch_authorized"]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--runtime", action="store_true", help="also use the TLS loopback Hub and signed Mach-O fixtures")
+    parser.add_argument("--native-cache", action="store_true", help="exercise explicit private copy and recheck in WebKit")
     args = parser.parse_args()
+    if args.native_cache:
+        if sys.platform != "darwin" or platform.machine() != "arm64" or args.runtime:
+            parser.error("Use --native-cache alone on Apple silicon")
+        with tempfile.TemporaryDirectory(prefix="run-cache-test-") as tmp:
+            native_cache(Path(tmp).resolve())
+        sys.exit(0)
     if sys.platform == "darwin":
         sizing_worker()
     with tempfile.TemporaryDirectory() as tmp:
