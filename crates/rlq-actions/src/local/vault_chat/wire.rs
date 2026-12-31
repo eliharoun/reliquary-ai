@@ -53,10 +53,11 @@ pub(super) struct Wire {
 
 impl Drop for Wire {
     fn drop(&mut self) {
-        // Only the owner enters Streaming. The worker shares its transport
-        // with the watcher and must never shut it down here.
-        if matches!(self.state.get(), State::Streaming(..)) {
-            self.abort_turn();
+        // Idle also covers buffered replies the consumer may abandon.
+        // The worker stays in Starting and shares its socket with the
+        // watcher. A successful close must leave the peer free to verify it.
+        if matches!(self.state.get(), State::Idle(_) | State::Streaming(..)) {
+            self.abort_owner();
         }
     }
 }
@@ -156,6 +157,11 @@ impl Wire {
     }
 
     pub(super) fn ready(&self, proof: &str, live: &mut dyn FnMut() -> bool) -> Result<()> {
+        self.receive_proof(proof, live)
+            .inspect_err(|_| self.abort_owner())
+    }
+
+    fn receive_proof(&self, proof: &str, live: &mut dyn FnMut() -> bool) -> Result<()> {
         if !matches!(self.state.replace(State::Closed), State::Starting) || !valid_proof(proof) {
             return Err(Fault::Restricted);
         }
@@ -185,6 +191,11 @@ impl Wire {
         body: &Value,
         live: &mut dyn FnMut() -> bool,
     ) -> Result<()> {
+        self.send_prompt(index, body, live)
+            .inspect_err(|_| self.abort_owner())
+    }
+
+    fn send_prompt(&self, index: u64, body: &Value, live: &mut dyn FnMut() -> bool) -> Result<()> {
         if !matches!(self.state.replace(State::Closed), State::Idle(i) if i == index)
             || !self.quiet()
         {
@@ -222,7 +233,7 @@ impl Wire {
         Ok(bytes)
     }
 
-    fn abort_turn(&self) {
+    fn abort_owner(&self) {
         // Closing a descriptor alone may leave a duplicate alive. Shut down
         // the connection itself so the worker observes the abandoned turn.
         self.state.set(State::Closed);
@@ -235,7 +246,7 @@ impl Wire {
         live: &mut dyn FnMut() -> bool,
     ) -> Result<Option<String>> {
         self.read_delta(index, live)
-            .inspect_err(|_| self.abort_turn())
+            .inspect_err(|_| self.abort_owner())
     }
 
     fn read_delta(&self, index: u64, live: &mut dyn FnMut() -> bool) -> Result<Option<String>> {
@@ -265,6 +276,10 @@ impl Wire {
     }
 
     pub(super) fn close(&self, index: u64) -> Result<()> {
+        self.send_close(index).inspect_err(|_| self.abort_owner())
+    }
+
+    fn send_close(&self, index: u64) -> Result<()> {
         if !matches!(self.state.replace(State::Closed), State::Idle(i) if i == index)
             || !self.quiet()
         {
@@ -470,6 +485,59 @@ mod tests {
             .map_err(|_| Fault::Storage)?;
         assert!(owner.next(0, &mut || true)?.is_some());
         assert_eq!(owner.next(0, &mut || true), Err(Fault::Restricted));
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_owner_handshake_or_begin_shuts_down_transport() -> Result<()> {
+        for ready in [false, true] {
+            let (owner, worker) = if ready { connected()? } else { pair()? };
+            let retained = owner.socket.try_clone().map_err(|_| Fault::Storage)?;
+            let result = if ready {
+                owner.begin(0, &json!({}), &mut || false)
+            } else {
+                owner.ready(&"a".repeat(64), &mut || false)
+            };
+            assert_eq!(result, Err(Fault::Cancelled));
+            assert!(matches!((&worker.socket).read(&mut [0]), Ok(0)));
+            assert!(owner.begin(0, &json!({}), &mut || true).is_err());
+            drop(retained);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn abandoning_a_buffered_turn_signals_eof_but_graceful_close_stays_quiet() -> Result<()> {
+        for graceful in [false, true] {
+            let (owner, worker) = connected()?;
+            start(&owner, &worker, 0)?;
+            let retained = owner.socket.try_clone().map_err(|_| Fault::Storage)?;
+            let mut reply = Reply::default();
+            reply.emit(&worker, 0, "ok")?;
+            reply.finish(&worker, 0, &mut || true)?;
+            assert_eq!(owner.next(0, &mut || true)?.as_deref(), Some("ok"));
+            assert_eq!(owner.next(0, &mut || true)?, None);
+            if graceful {
+                owner.close(1)?;
+                assert!(
+                    worker
+                        .frame(
+                            1,
+                            REQUEST,
+                            Instant::now() + Duration::from_secs(1),
+                            &mut || true
+                        )?
+                        .is_empty()
+                );
+            }
+            drop(owner);
+            if graceful {
+                assert!(worker.quiet());
+            } else {
+                assert!(matches!((&worker.socket).read(&mut [0]), Ok(0)));
+            }
+            drop(retained);
+        }
         Ok(())
     }
 

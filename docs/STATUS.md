@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Retire abandoned owner sockets during startup and buffered reply delivery · 31 December 2026
+
+D882 Both retained-descriptor regressions failed before the fix. All ten private vault chat tests and three diagnostic relay tests passed with HTTPS enabled. Combined checks under D881. Native Linux runs still pending.
+
 ## 1.12 • Share authenticated recovery metadata across restore and Windows staging · 31 December 2026
 
 D881 Exact recovery metadata, refused foreign pins, altered signatures, stopped writes, Unix copy and recovery tests, Windows cross-Clippy and 15 evidence tests passed. The release-only vector_two_disk_rescue test passed separately on disposable storage. Combined workspace 825 passed and 75 ignored. Formatting, policy, language, schemas, Clippy and deny passed. Windows production writes remain disabled pending native durability evidence.
