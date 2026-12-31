@@ -144,3 +144,4 @@ fn windows_profile_rejects_detached_ancestor() -> Result<()> {
 
 mod journal;
 mod metadata;
+mod restore;

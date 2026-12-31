@@ -23,11 +23,13 @@ cargo test --offline --locked -p rlq-vault --lib windows_acl
 python -B tests/windows_writer_evidence.py --require-flush
 ```
 
-Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and fifteen named native tests, all passing with exit 0. The Python check requires each native test to report success exactly once. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
+Record the Windows build, filesystem, account type, exit codes and test counts. Expect one descriptor policy test and twenty named native tests, all passing with exit 0. The Python check requires each native test to report success exactly once. A filter matching zero tests provides no evidence. Keep account identifiers and paths out of the report.
 
 - Check that the exclusive empty file inherits the single user grant before writing the disposable byte. Check both the original and reopened handles after syncing.
 - Changing the parent to disable inheritance, add a second grant or accept inheritance from above must stop creation with no new file.
 - Changing the empty file’s permissions must invalidate both handle checks even when the identity and length stay unchanged.
+
+- Recover the missing byte from the signed fixture into a private staging file. Verify the reconstructed bytes after syncing. Exercise invalid ranges, interruption, substitution and permission changes. No case may publish a restored file or enable vault writes.
 
 - Create a new profile relative to a held directory with the owner and protected access list specified in the [creation request](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile). Require the same [protected permissions](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-control) on the creation handle and an independent reopen with permission to read the access list. Verify the inherited permissions before writing inert bytes and after syncing.
 - Insert a competing profile after the absence check. Exclusive creation must fail with the original directory, file identity and contents unchanged. A case alias must also fail.

@@ -21,6 +21,11 @@ CASES = tuple("fsx::windows_read::writer_tests::" + name for name in (
     "profile::metadata::windows_metadata_private_staging",
     "profile::metadata::windows_metadata_changed_bytes",
     "profile::metadata::windows_metadata_substituted_name",
+    "profile::restore::windows_stage_reconstructed_payload",
+    "profile::restore::windows_stage_bad_ranges",
+    "profile::restore::windows_stage_interrupted",
+    "profile::restore::windows_stage_wrong_identity",
+    "profile::restore::windows_stage_changed_permissions",
 ))
 
 JOURNAL_PROBE = "fsx::windows_read::writer_tests::profile::journal::windows_locked_append"

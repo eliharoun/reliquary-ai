@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.4 • Exercise private Windows recovery staging before publication · 30 December 2026
+
+D847 All 15 evidence tests and Windows x86_64 MSVC cross Clippy on vault and CLI targets passed. The five new native cases include simulated sync failure and same-length mutation. CI now requires twenty native cases including the existing journal probe. Native Windows execution and durability remain pending. Combined checks are recorded under D846.
+
 ## 2.3 • Bind Linux readiness to the captured startup libraries · 30 December 2026
 
 D846 Linux policy, mapping and stored archive subsets passed 30 tests with two ignored on macOS. All 31 gateway socket tests passed. Engine Clippy passed for Linux x86_64 and aarch64 with and without gateway-http. Native Linux startup remains pending. Combined locked macOS workspace exited 0 with 816 passed and 74 ignored. Format, workspace and HTTPS gallery Clippy, policy, language, schema, diff and cargo deny exited 0.

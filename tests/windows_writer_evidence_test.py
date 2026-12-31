@@ -187,9 +187,15 @@ class WindowsEvidence(unittest.TestCase):
                 lines = results(CASES) + ["successes:", "", JOURNAL, marker, "private fixture details"]
                 log = self.parse(lines, cases=CASES)
                 self.assertIn(marker + " " + outcome, log)
-                self.assertEqual(log.count("PASS "), 14)
+                self.assertEqual(log.count("PASS "), 19)
                 self.assertNotIn("PASS " + JOURNAL_PROBE, log)
                 self.assertNotIn("private fixture details", log)
+
+    def test_workspace_requires_unpublished_restore_checks(self):
+        prefix = "fsx::windows_read::writer_tests::profile::restore::windows_stage_"
+        for name in ("reconstructed_payload", "bad_ranges", "interrupted",
+                     "wrong_identity", "changed_permissions"):
+            self.assertIn(prefix + name, CASES)
 
     def test_workspace_requires_all_metadata_tests(self):
         prefix = "fsx::windows_read::writer_tests::profile::metadata::"
