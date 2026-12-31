@@ -122,6 +122,18 @@ mod owner_release;
 #[cfg(feature = "gateway-http")]
 pub(crate) use owner_release::capabilities;
 pub(crate) use owner_release::{qualification, strict_target};
+
+#[cfg(target_os = "linux")]
+pub(crate) fn system_compatible(target: &str, names: &std::collections::BTreeSet<String>) -> bool {
+    linux_files::System::preflight(
+        (std::env::consts::OS, std::env::consts::ARCH),
+        target,
+        names,
+        linux_files::System::capture,
+    )
+    .is_ok()
+}
+
 #[cfg(feature = "gateway-http")]
 mod prepare;
 #[cfg(target_os = "linux")]

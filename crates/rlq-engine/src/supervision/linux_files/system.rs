@@ -74,6 +74,25 @@ impl System {
         Ok(required)
     }
 
+    // A signed import name only identifies a permitted system dependency.
+    // Require an unambiguous current host resolution for native selection.
+    // Never use the inspecting machine to qualify a foreign archive.
+    pub(in crate::supervision) fn preflight(
+        host: (&str, &str),
+        target: &str,
+        names: &BTreeSet<String>,
+        capture: impl Fn() -> io::Result<Self>,
+    ) -> io::Result<()> {
+        if host.0 != "linux"
+            || crate::supervision::strict_target(host).is_none_or(|(native, _)| native != target)
+        {
+            return Ok(());
+        }
+        let system = capture()?;
+        system.required(names)?;
+        system.check_against(capture()?)
+    }
+
     #[cfg(target_os = "linux")]
     pub(in crate::supervision) fn capture() -> io::Result<Self> {
         let (interpreter, multiarch) = match std::env::consts::ARCH {
@@ -91,7 +110,11 @@ impl System {
 
     #[cfg(target_os = "linux")]
     pub(in crate::supervision) fn check(&self) -> io::Result<()> {
-        if &Self::capture()? != self {
+        self.check_against(Self::capture()?)
+    }
+
+    fn check_against(&self, current: Self) -> io::Result<()> {
+        if &current != self {
             return Err(DENY.into());
         }
         Ok(())
@@ -121,6 +144,21 @@ fn system_grants_bind_early_resolution() -> Result<(), Box<dyn std::error::Error
         )
     };
     let held = scan()?;
+    let host = ("linux", "x86_64");
+    let target = "linux-x64-cpu";
+    let needed = BTreeSet::from(["lib.so".to_owned()]);
+    System::preflight(host, target, &needed, scan)?;
+    System::preflight(("linux", "aarch64"), "linux-arm64-cpu", &needed, scan)?;
+    assert!(System::preflight(host, target, &BTreeSet::from(["missing".into()]), scan).is_err());
+    for other in [
+        "linux-arm64-cpu",
+        "linux-x64-vulkan",
+        "macos-arm64-metal",
+        "windows-x64-cpu",
+    ] {
+        System::preflight(host, other, &needed, || Err(DENY.into()))?;
+    }
+    assert!(System::preflight(host, target, &needed, || Err(DENY.into())).is_err());
     assert!(held == scan()?);
     assert!(held.required(&BTreeSet::from(["missing".into()])).is_err());
     assert_eq!(
@@ -135,14 +173,31 @@ fn system_grants_bind_early_resolution() -> Result<(), Box<dyn std::error::Error
     replace("two")?;
     let changed = scan()?;
     assert!(held.policy == changed.policy && held != changed);
+    let first = std::cell::Cell::new(true);
+    assert!(
+        System::preflight(host, target, &needed, || {
+            let observation = scan()?;
+            if first.replace(false) {
+                fs::remove_file(&link)?;
+                replace("one")?;
+            }
+            Ok(observation)
+        })
+        .is_err()
+    );
+    fs::remove_file(&link)?;
+    replace("two")?;
     let other = root.join("alt");
     fs::create_dir(&other)?;
     symlink(root.join("one"), other.join("lib.so"))?;
-    let ambiguous = System::resolve(&root.join("ld"), &[&root, &other], &["lib.so"], |path| {
-        path.canonicalize().ok()
-    })?;
+    let ambiguous = || {
+        System::resolve(&root.join("ld"), &[&root, &other], &["lib.so"], |path| {
+            path.canonicalize().ok()
+        })
+    };
+    assert!(System::preflight(host, target, &needed, ambiguous).is_err());
     assert!(
-        ambiguous
+        ambiguous()?
             .required(&BTreeSet::from(["lib.so".into()]))
             .is_err()
     );

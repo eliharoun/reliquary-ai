@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Check native Linux loader dependencies during stored runtime selection · 31 December 2026
+
+D858 The focused system grant test and 16 stored archive tests passed with one ignored. Linux Clippy exited 0 for x86_64 and aarch64 with and without gateway-http. Native Linux launch qualification remains pending.
+
 ## 2.6 • Select completed saved chats in Finder after native confirmation · 31 December 2026
 
 D857 All 132 gallery and chat Node tests and the native saved chat fixture passed, including cancellation, replacement during review and after worker verification, metadata mismatches, deletion and sibling preservation. The first direct reports.py invocation lacked its fixture arguments. The signed reports_interfaces harness passed with native selection. Selection was intercepted for tests.

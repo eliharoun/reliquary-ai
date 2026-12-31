@@ -159,6 +159,14 @@ pub(crate) fn select_files(
         result = Some((candidate, code));
         break;
     }
+    // Host dependency failure means the selected build cannot run here.
+    // Do not label the signed archive damaged or try an older release.
+    #[cfg(target_os = "linux")]
+    if let Some((_, code)) = &result
+        && !crate::supervision::system_compatible(target, code.required_system())
+    {
+        result = None;
+    }
     if entries != versions.entries()? {
         return Err(Payload);
     }
