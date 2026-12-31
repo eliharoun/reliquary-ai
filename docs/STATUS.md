@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.6 • Stop desktop memory operations on disconnect without replay · 31 December 2026
+
+D895 Four focused Rust tests and the disposable gallery memory suite passed, including a stalled inspection and disconnects following load and unload dispatch.
+
 ## 1.12 • Check sealed Windows restore files across worker restarts · 31 December 2026
 
 D894 Windows cross-Clippy, seven portable tests, fifteen evidence tests and formatting passed. Native Windows and physical interruption remain pending. Production writes remain disabled.

@@ -177,6 +177,59 @@ fn acknowledged(doc: &Value, tag: &str, action: &str) -> bool {
         })
 }
 
+// Once the request may have reached Ollama, a lost owner cannot establish
+// the resulting residency. Never return a success ticket or retry the POST.
+fn owned_memory<T>(
+    live: impl Fn() -> bool + 'static,
+    work: impl FnOnce(&dyn Fn() -> Result<()>) -> Result<T>,
+) -> Result<T> {
+    let attempted = std::cell::Cell::new(false);
+    let before_post = || {
+        local_chat::poll().map_err(|_| Fault::Cancelled)?;
+        if attempted.replace(true) {
+            return Err(Fault::Restricted);
+        }
+        Ok(())
+    };
+    local_chat::while_owned(live, || work(&before_post)).map_err(|error| match error {
+        rlq_source::Error::Cancelled if attempted.get() => Fault::Storage,
+        rlq_source::Error::Cancelled => Fault::Cancelled,
+        _ => Fault::Restricted,
+    })?
+}
+
+#[test]
+fn owner_loss_before_or_after_a_memory_request() {
+    use std::{cell::Cell, rc::Rc};
+    for dispatched in [false, true] {
+        let live = Rc::new(Cell::new(true));
+        let owner = live.clone();
+        let mut requests = 0;
+        let result = owned_memory(
+            move || owner.get(),
+            |before_post| {
+                if dispatched {
+                    before_post()?;
+                    requests += 1;
+                    assert_eq!(before_post(), Err(Fault::Restricted));
+                }
+                live.set(false);
+                assert_eq!(before_post(), Err(Fault::Cancelled));
+                Ok("late receipt")
+            },
+        );
+        assert_eq!(requests, i32::from(dispatched));
+        assert_eq!(
+            result,
+            Err(if dispatched {
+                Fault::Storage
+            } else {
+                Fault::Cancelled
+            })
+        );
+    }
+}
+
 impl DesktopLoaded {
     pub fn memory(
         mut self,
@@ -202,6 +255,20 @@ impl DesktopLoaded {
         if self.load_only() {
             self.origin = ReviewOrigin::Gallery;
         }
+        let owner =
+            rlq_engine::supervision::GalleryOwner::capture().map_err(|_| Fault::Cancelled)?;
+        owned_memory(
+            move || owner.live(),
+            |before_post| self.reviewed_memory(cx, load, before_post),
+        )
+    }
+
+    fn reviewed_memory(
+        mut self,
+        cx: &Context,
+        load: bool,
+        before_post: &dyn Fn() -> Result<()>,
+    ) -> Result<(Self, Value)> {
         let Target::Ollama { tag, manifest } = &self.target else {
             return Err(Fault::Restricted);
         };
@@ -214,13 +281,14 @@ impl DesktopLoaded {
             self.verify(cx)?;
             self.root.require_local_write()?;
             self.verify_installation()?;
-            rlq_source::hub::poll().map_err(|_| Fault::Cancelled)
+            local_chat::poll().map_err(|_| Fault::Cancelled)
         };
-        let changed = transition(key, tag, manifest, self.context, load, local)?;
+        let changed =
+            transition_checked(key, tag, manifest, self.context, load, local, before_post)?;
         self.verify_installation()?;
-        self.id = Uuid::now_v7().to_string();
+        let id = std::mem::replace(&mut self.id, Uuid::now_v7().to_string());
         self.created = Instant::now();
-        let report = json!({"id":id,"vault_id":drive,"model_id":model,"context":self.context,
+        let report = json!({"id":id,"vault_id":self.drive,"model_id":self.model,"context":self.context,
             "loaded":load,"changed":changed,"history":false,"inquiry":{"id":self.id,"address":self.address()}});
         Ok((self, report))
     }
@@ -241,6 +309,18 @@ fn transition(
     context: u32,
     load: bool,
     local: impl Fn() -> Result<()>,
+) -> Result<bool> {
+    transition_checked(key, tag, manifest, context, load, local, || Ok(()))
+}
+
+fn transition_checked(
+    key: Uuid,
+    tag: &str,
+    manifest: &str,
+    context: u32,
+    load: bool,
+    local: impl Fn() -> Result<()>,
+    before_post: impl FnOnce() -> Result<()>,
 ) -> Result<bool> {
     let action = if load { "load" } else { "unload" };
     let status = || -> Result<bool> {
@@ -264,6 +344,7 @@ fn transition(
         } else {
             None
         };
+        before_post()?;
         let bytes = local_chat::ollama_memory(key, context).map_err(|_| Fault::Offline)?;
         let doc = records::parse(&bytes).map_err(|_| Fault::Invalid)?;
         if !acknowledged(&doc, tag, action) {

@@ -50,19 +50,19 @@ def memory_server(row, loaded=False, *, chat=False):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            if self.path == "/api/chat" and self.server.mode == "ask-owner-loss":
-                # Leave the provider's proposed inspection one byte short.
+            if self.path == self.server.stall_path:
+                # Leave the provider's response one byte short.
                 # Only a disconnect from the worker can complete this check.
                 self.wfile.write(data[:-1])
                 self.wfile.flush()
                 self.connection.settimeout(12)
-                self.server.ask_waiting.set()
+                self.server.waiting.set()
                 try:
                     if self.connection.recv(1):
-                        raise AssertionError("Unexpected data after the Ask request")
+                        raise AssertionError("Unexpected data after the request")
                 except ConnectionResetError:
                     pass
-                self.server.ask_disconnected.set()
+                self.server.disconnected.set()
                 return
             self.wfile.write(data)
 
@@ -177,7 +177,8 @@ def memory_server(row, loaded=False, *, chat=False):
         server.lingering = 0
         server.mode, server.during = "valid", None
         server.received, server.resume = threading.Event(), threading.Event()
-        server.ask_waiting, server.ask_disconnected = threading.Event(), threading.Event()
+        server.stall_path = None
+        server.waiting, server.disconnected = threading.Event(), threading.Event()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -230,7 +231,7 @@ def exercise(root):
         return dict(**binding, id=identifier, action=action, confirmation=action.upper() + " " + ADDRESS)
 
     with memory_server(row, chat=True) as server:
-        def run(offline):
+        def run(offline, loss=None):
             child_env = dict(env, RELIQUARY_OFFLINE="1") if offline else env
             with subprocess.Popen(
                 ["target/debug/examples/gallery"], env=child_env,
@@ -331,6 +332,43 @@ def exercise(root):
                                           context=context, inquiry=dict(id=offer, address=ADDRESS))
                     assert server.loaded
                     return offer
+
+                def lose_owner(command, endpoint, expected):
+                    before = snapshot()
+                    server.stall_path = endpoint
+                    server.waiting.clear()
+                    server.disconnected.clear()
+                    worker.stdin.write((json.dumps(command) + "\n").encode())
+                    try:
+                        assert server.waiting.wait(timeout=10)
+                        assert not server.disconnected.is_set()
+                        calls = server.calls.copy()
+                        assert calls[-1] == endpoint
+                        deadline = time.monotonic() + 4
+                        worker.stdin.close()
+                        assert server.disconnected.wait(timeout=4), "Stalled request retained its socket"
+                        assert worker.wait(timeout=max(0, deadline - time.monotonic())) == 0
+                        assert json.loads(worker.stdout.read()) == {"error": expected}
+                        assert server.calls == calls and snapshot() == before
+                    finally:
+                        server.stall_path = None
+                        if worker.poll() is None:
+                            worker.kill()
+                            worker.wait(timeout=5)
+
+                if loss:
+                    # A fresh worker per EOF. A POST may already have changed
+                    # memory. Never retry it or reverse the provider change.
+                    server.loaded = loss == "unload"
+                    command = dict(op="ollamamemory", **request(inquiry(), "load" if loss == "before" else loss))
+                    count = len(server.posts)
+                    if loss == "before":
+                        lose_owner(command, "/api/ps", "CANCELLED")
+                        assert len(server.posts) == count and not server.loaded
+                    else:
+                        lose_owner(command, "/api/generate", "CHECK_INCOMPLETE")
+                        assert len(server.posts) == count + 1 and server.loaded == (loss == "load")
+                    return
 
                 if offline:
                     inquiry()
@@ -517,7 +555,7 @@ def exercise(root):
                 worker.send_signal(signal.SIGUSR1)
                 try:
                     assert select.select([worker.stdout], [], [], 4)[0]
-                    assert "error" in json.loads(worker.stdout.readline())
+                    assert json.loads(worker.stdout.readline()) == {"error": "CHECK_INCOMPLETE"}
                 finally:
                     server.resume.set()
                 assert server.loaded and len(server.posts) == count + 1
@@ -529,30 +567,16 @@ def exercise(root):
                 # disclosing an observation, retrying, or renewing consent.
                 question = dict(op="ollamaask", **binding, id=inquiry(), scope="models",
                                 prompt="List my models", confirmation="MODELS " + ADDRESS)
-                before, asks = snapshot(), len(server.asks)
-                server.mode = "ask-owner-loss"
+                asks = len(server.asks)
                 server.answers = [dict(action="list_models", input={})]
-                worker.stdin.write((json.dumps(question) + "\n").encode())
-                try:
-                    assert server.ask_waiting.wait(timeout=10)
-                    assert not server.ask_disconnected.is_set()
-                    calls = server.calls.copy()
-                    assert calls[-1] == "/api/chat" and len(server.asks) == asks + 1
-                    deadline = time.monotonic() + 4
-                    worker.stdin.close()
-                    assert server.ask_disconnected.wait(timeout=4), "Stalled Ask retained its socket"
-                    assert worker.wait(timeout=max(0, deadline - time.monotonic())) == 0
-                    assert json.loads(worker.stdout.read()) == {"error": "CANCELLED"}
-                    assert server.calls == calls and len(server.asks) == asks + 1
-                    assert snapshot() == before
-                finally:
-                    if worker.poll() is None:
-                        worker.kill()
-                        worker.wait(timeout=5)
+                lose_owner(question, "/api/chat", "CANCELLED")
+                assert len(server.asks) == asks + 1
 
         run(True)
         assert not server.calls
         run(False)
+        for loss in ("before", "load", "unload"):
+            run(False, loss)
         assert not (state / "chat-history").exists()
 
 
