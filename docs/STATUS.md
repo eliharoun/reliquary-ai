@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Require all native Linux isolation trials in qualification mode · 31 December 2026
+
+D877 14 portable namespace checks and four Landlock harness tests passed. Combined flags rejected. The documented required run still needs compatible non-root x64 and arm64 hosts and separate DNS evidence.
+
 ## 1.12 • Recheck Windows recovery member identities after the final scan · 31 December 2026
 
 D876 Windows cross-Clippy and 15 evidence tests passed. Combined offline workspace checks passed 821 tests with 75 ignored. Formatting, policy, schema, lint and dependency checks passed. Native NTFS execution and durability remain pending and production writes stay disabled.

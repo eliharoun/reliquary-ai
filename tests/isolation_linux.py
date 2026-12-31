@@ -232,21 +232,33 @@ def confirm_mapping_denial(program, control, cwd, listeners, ports):
         raise RuntimeError("Private worker did not confirm the namespace mapping denial")
 
 
-def ci_namespace_ready(confirm, restricted=None):
-    from linux_landlock import kernel_abi, run_cases
+def ci_namespace_ready(confirm, restricted=None, *, required=False):
+    from linux_landlock import CASES, kernel_abi, run_cases
     abi = kernel_abi()
+    # The required trial exercises pathname socket restrictions as well
+    # as namespace isolation. A successful limited trial cannot substitute.
+    if required and abi < 9:
+        raise RuntimeError("Landlock ABI 9 or newer required for pathname socket restrictions")
     blocker = namespace_blocker(abi, restricted)
     if blocker == MAPPING_DENIED:
         confirm()
     if blocker:
+        if required:
+            raise RuntimeError(f"Required Linux namespace trial blocked. {blocker}.")
         print(f"::warning::SKIPPED Linux namespace worker and watcher. {blocker}. "
               "Qualification remains blocked.", flush=True)
         return False
-    run_cases(abi, (("supervision::tests::linux_namespace_launch", 3),))
+    cases = (("supervision::tests::linux_namespace_launch", 3),)
+    if required:
+        print(f"Landlock ABI {abi}. Namespace and direct fixtures required.", flush=True)
+        cases = CASES + cases
+        if any(abi < minimum for _, minimum in cases):
+            raise RuntimeError("Required Linux trial cannot skip any Landlock fixture")
+    run_cases(abi, cases)
     return True
 
 
-def main(*, ci=False):
+def main(*, ci=False, required=False):
     if (not __debug__ or sys.platform != "linux" or not os.geteuid() or not os.getegid()
             or os.getuid() != os.geteuid() or os.getgid() != os.getegid()):
         raise RuntimeError("Requires normal Python assertions and a non-root Linux account")
@@ -284,9 +296,10 @@ def main(*, ci=False):
             restricted_controller(program, control, cwd, listeners)
             print("File-restricted foreign controller refused. Controls quiet.", flush=True)
 
-        if ci:
+        if ci or required:
             if not ci_namespace_ready(
-                    lambda: confirm_mapping_denial(program, control, cwd, listeners, ports), restricted):
+                    lambda: confirm_mapping_denial(program, control, cwd, listeners, ports),
+                    restricted, required=required):
                 return
         else:
             restricted()
@@ -352,6 +365,6 @@ def main(*, ci=False):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in ([], ["--ci"]):
-        raise SystemExit("Expected no arguments or --ci")
-    main(ci=bool(sys.argv[1:]))
+    if sys.argv[1:] not in ([], ["--ci"], ["--require-namespace"]):
+        raise SystemExit("Expected no arguments, --ci or --require-namespace")
+    main(ci=sys.argv[1:] == ["--ci"], required=sys.argv[1:] == ["--require-namespace"])

@@ -73,6 +73,43 @@ class NamespaceTests(unittest.TestCase):
                 checks.ci_namespace_ready(confirm)
             confirm.assert_not_called()
 
+    def test_required_namespace_refuses_older_abis_and_policy_blocks(self):
+        with (patch("linux_landlock.kernel_abi") as kernel,
+              patch("linux_landlock.run_cases") as run,
+              patch.object(checks, "namespace_blocker") as probe,
+              redirect_stdout(io.StringIO()) as output):
+            confirm = Mock()
+            for abi in (0, 2, 3, 8):
+                kernel.return_value = abi
+                with self.subTest(abi=abi), self.assertRaisesRegex(RuntimeError, "ABI 9"):
+                    checks.ci_namespace_ready(confirm, required=True)
+            probe.assert_not_called()
+            kernel.return_value = 9
+            for reason in ("setpriv lacks Landlock options", "user and network namespace creation denied",
+                           checks.MAPPING_DENIED):
+                probe.return_value = reason
+                with self.subTest(reason=reason), self.assertRaisesRegex(RuntimeError, reason):
+                    checks.ci_namespace_ready(confirm, required=True)
+            confirm.assert_called_once_with()
+            run.assert_not_called()
+            self.assertNotIn("SKIPPED", output.getvalue())
+
+    def test_required_namespace_runs_all_fixtures_and_propagates_failure(self):
+        cases = (("supervision::landlock::namespace_layers_refuse_replacement_after_first_grant", 3),
+                 ("supervision::tests::linux_landlock_launch", 4),
+                 ("supervision::tests::linux_namespace_launch", 3))
+        with (patch("linux_landlock.kernel_abi", return_value=9),
+              patch("linux_landlock.run_cases") as run,
+              patch.object(checks, "namespace_blocker", return_value=None) as probe,
+              redirect_stdout(io.StringIO())):
+            restricted = Mock()
+            self.assertTrue(checks.ci_namespace_ready(Mock(), restricted, required=True))
+            probe.assert_called_once_with(9, restricted)
+            run.assert_called_once_with(9, cases)
+            run.side_effect = SystemExit("missing exact evidence")
+            with self.assertRaisesRegex(SystemExit, "missing exact evidence"):
+                checks.ci_namespace_ready(Mock(), restricted, required=True)
+
     def test_controller_requires_silent_refusal(self):
         with tempfile.TemporaryDirectory() as cwd:
             def check(code):

@@ -1692,7 +1692,23 @@ The private watcher uses a fixed, root-owned /usr/bin/unshare with [current-user
 
 Retain the watcher's [user and network namespace handles](https://man7.org/linux/man-pages/man7/namespaces.7.html) before launch. Allow up to two seconds for distinct child namespaces under procfs while checking cancellation and early exit. Hold those handles for the job and compare both pairs during supervision and before gateway handoff. Reject a missing or changed identity for the rest of the session. This observation covers the leader at sampling time. It cannot establish network, DNS, inherited descriptor or filesystem IPC coverage.
 
-On a non-root Linux qualification host run `cargo test --locked -p rlq-engine --features gateway-http linux_namespace_launch -- --ignored` with the disposable child. The ordinary process-tree fixture separately exercises the test executable on hosts without namespace privileges. After a locked workspace build, also run `python3 -B tests/isolation_linux.py` to check the actual private CLI worker, including positive controls around malformed input and inherited descriptor trials. Native x64 and arm64 trials remain open. See the separate Landlock selection below.
+For a required native trial, use a disposable x64 or arm64 Linux host
+with a non-root account, Landlock ABI 9 or newer, both system `setpriv`
+Landlock options and permission to create the user and network namespaces
+with the current UID mapped. From a reviewed checkout run
+
+```sh
+cargo fetch --locked
+cargo build --offline --locked -p rlq-cli --bin rlq
+python3 -B tests/isolation_linux.py --require-namespace
+```
+
+The required run fails on a missing capability. It includes both direct
+Landlock fixtures, the supervised `linux_namespace_launch` test and the
+private CLI worker checks. Retain the results for both architectures.
+Running without arguments exercises the worker alone. A successful CI run
+that skipped namespace creation cannot replace the required trial.
+DNS qualification requires separate evidence.
 
 On Ubuntu 24.04 and 26.04, the independent Landlock job on x64 and arm64 builds the ordinary CLI and runs `python3 -B tests/isolation_linux.py --ci`. First check positive loopback controls, unrestricted pipe refusal and silent refusal of both a foreign task ID handshake and an unsolicited socket request. The worker must exit with code 1 without acknowledging or sending traffic. These early refusals alone cannot establish which internal check stopped a request.
 
