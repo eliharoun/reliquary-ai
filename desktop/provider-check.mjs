@@ -58,7 +58,7 @@ export function lmstudioFolderFields({drive, model, engine, mode, context}) {
   return context === undefined ? {drive, model, mode} : {drive, model, mode, context}
 }
 
-function providerForm(model, bound = null) {
+function providerForm(model, bound = null, initialContext = bound?.context) {
   const drive = active
   const option = (value, text) => {
     const item = el('option', '', text)
@@ -79,7 +79,7 @@ function providerForm(model, bound = null) {
   tokens.max = '4294967295'
   tokens.step = '1'
   tokens.placeholder = w.autoContext
-  if (bound) tokens.value = String(bound.context)
+  if (initialContext !== undefined) tokens.value = String(initialContext)
   const quick = button(w.providerQuickVerify, () => {
     if (quick.isConnected && dialog.open && !busy && !reviewing && engine.value === 'ollama')
       return start('verify')

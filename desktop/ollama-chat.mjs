@@ -66,6 +66,33 @@ export async function retireOllamaChat(post) {
   }
 }
 
+// Stopping a reply discards the worker's library selection and all consent.
+// Only a token count can cross into the new local comparison form.
+export function ollamaRecheckContext(original, {drive, model, cleared, stopped, offline}) {
+  const n = original.context
+  return cleared === true && stopped === true && offline === false &&
+    chatTicket(drive) && chatTicket(model) && drive !== model &&
+    drive === original.drive && model === original.model &&
+    Number.isSafeInteger(n) && n > 0 && n <= 4294967295 ? n : null
+}
+
+function stoppedOllamaReview(drive, model, original, notice) {
+  const current = () => {
+    const copy = savedModel(rows, original.model)
+    return !offline && active === drive && collection?.id === original.drive &&
+      drive.id === original.drive && model.id === original.model &&
+      fitCopyMatches(drive,model,active,copy) ? copy : null
+  }
+  const recheck = button(w.ollamaRecheck, () => {
+    if (busy || reviewing || currentChat || !dialog.open || !recheck.isConnected) return
+    const copy = current()
+    if (!copy) return problem('PLAN_CHANGED')
+    providerForm(copy, null, original.context)
+  }, 'ollamaRecheck')
+  sheet(w.ollamaChatTitle, notice, el('p','muted',w.ollamaRecheckHint),
+    actions(button(w.close, dismiss, 'ollamaClose'), current() ? recheck : null))
+}
+
 // An interrupted turn can race a ticket rotation. Retire the session without
 // replaying that ticket, and only claim success on a positive vaultend receipt.
 export async function retireVaultChat(post, {drive, model}, id) {
@@ -637,7 +664,12 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
   const error = el('div', 'error ollamaChatError')
   error.id = 'ollamaPromptError'
   error.role = 'alert'
-  const stop = button(w.ollamaStop, () => end(w.ollamaStopped), 'danger ollamaStop')
+  let stoppedByUser = false
+  const stop = button(w.ollamaStop, () => {
+    if (!pending || ending || !stop.isConnected || stop.hidden) return
+    stoppedByUser = true
+    end(w.ollamaStopped)
+  }, 'danger ollamaStop')
   const forget = button(vault ? w.vaultChatEnd : w.ollamaClose, () => end(w.ollamaStopped, true),
     vault ? 'vaultChatEnd' : 'ollamaClose')
   const manage = button(w.ollamaEndMemory, () => endForReview(manage, ollamaMemoryReview, w.ollamaEndFailed), 'ollamaEndMemory')
@@ -808,6 +840,9 @@ function openChat(drive, model, context, {vault, launch, back, inquiry, candidat
     }
     const notice = cleared ? el('p', 'ollamaChatEnded', ending) :
       el('p', 'error ollamaChatUncertain', w.ollamaChatUncertain)
+    const tokens = ollamaRecheckContext({...fields, context},
+      {drive:active?.id, model:model.id, cleared, stopped:stoppedByUser, offline})
+    if (tokens !== null) return stoppedOllamaReview(drive,model,{...fields,context:tokens},notice)
     sheet(w.ollamaChatTitle, notice, actions(button(w.close, dismiss, 'ollamaClose')))
   }
 }

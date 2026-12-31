@@ -2127,7 +2127,8 @@ test('private cache review binds the original, target, signer, action and destin
 import {ollamaContinuationMatches, providerLoadedMatches, providerMatches, runMatches} from '../desktop/run-check.mjs'
 import {canImportOllama, lmstudioFolderFields, ollamaCopyLookup, ollamaImportMatches, providerObservedContext, providerLoadOffer, ollamaReceiptMatches} from '../desktop/provider-check.mjs'
 import {askEstimatePageMatches, askPreviewMatches, canChatOllama, lmstudioAskMatches, ollamaAskMatches, ollamaAskPhrase, ollamaAskValid, ollamaEndMatches, ollamaMemoryMatches, ollamaMemoryPhrase, ollamaPromptValid,
-  ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireOllamaChat} from '../desktop/ollama-chat.mjs'
+  ollamaSessionMatches, ollamaStream, vaultPromptValid, vaultSessionMatches, retireVaultChat, retireOllamaChat,
+  ollamaRecheckContext} from '../desktop/ollama-chat.mjs'
 
 test('cached Ask pages bind one inquiry, provider and offset to unexpired signed estimates', () => {
   const drive = evidenceVault, model = drive.replace('1234','aaaa'), id = drive.replace('1234','bbbb')
@@ -2273,6 +2274,19 @@ test('Ollama shutdown sends one cancel and requires an exact null acknowledgemen
     await check(async () => bad, false)
   await check(() => { throw Error('bridge unavailable') }, false)
   await check(async () => { throw Error('worker disconnected') }, false)
+})
+
+test('only a confirmed Ollama stop can prefill a fresh local comparison for the same model', () => {
+  const drive = '0193a000-1111-7000-8000-1111ccdd1234', model = '0193a000-1111-7000-8000-2222ccdd1234'
+  const original = {drive,model,context:512,confirmation:'never',index:'4',prompt:'private'}
+  const stopped = {drive,model,cleared:true,stopped:true,offline:false}
+  assert.equal(ollamaRecheckContext(original,stopped),512)
+  for (const change of [{cleared:false},{cleared:null},{stopped:false},{offline:true},
+    {drive:model},{model:drive},{model:undefined}])
+    assert.equal(ollamaRecheckContext(original,{...stopped,...change}),null)
+  for (const context of [0,'512',4294967296,1.25,null])
+    assert.equal(ollamaRecheckContext({...original,context},stopped),null)
+  assert.equal(ollamaRecheckContext({...original,model:drive},{...stopped,model:drive}),null)
 })
 
 test('Ask requires scope-specific approval and a bounded single-line question', () => {

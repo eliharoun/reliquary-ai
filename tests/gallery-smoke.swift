@@ -2340,7 +2340,7 @@ func smoke(_ host: Host) {
       const draftLog=one('.ollamaTranscript')
       click('.ollamaClose')
       await wait(()=>one('dialog[open] .ollamaChatUncertain')&&one('.ollamaClose'))
-      if(draft.value||draftLog.textContent||one('.ollamaPrompt,.ollamaTranscript,.ollamaChatEnded')||
+      if(draft.value||draftLog.textContent||one('.ollamaPrompt,.ollamaTranscript,.ollamaChatEnded,.ollamaRecheck')||
          one('dialog').textContent.includes('draft never submitted')||
          !one('.ollamaChatUncertain').getClientRects().length)
         throw Error('unconfirmed cancellation hid the warning or retained chat text')
@@ -2379,17 +2379,32 @@ func smoke(_ host: Host) {
       await wait(()=>one('.ollamaChatEnded'),100)
       if(one('.ollamaChatUncertain'))throw Error('confirmed stop was reported as uncertain')
       if(transcript.textContent||one('.ollamaPrompt'))throw Error('stopped conversation retained turns')
-      await closeChat()
+      click('.ollamaRecheck')
+      await wait(()=>one('.providerSubmit'))
+      if(one('.providerEngine').value!=='ollama'||one('.providerMode').value!=='copy'||
+         one('.providerTokens').value!=='512'||!one('dialog').textContent.includes(modelID)||
+         one('dialog').textContent.includes(storePath)||one('dialog').textContent.includes(question)||
+         one('dialog').textContent.includes(response)||one('dialog').textContent.includes('second test')||
+         one('.providerResults,.providerCandidate,.providerConfirmation,.ollamaMemoryManage,.ollamaChat,.ollamaPrompt'))
+        throw Error('stopped chat retained data or skipped a fresh comparison')
+      await compareCopy()
+      click('.ollamaMemoryManage')
+      await wait(()=>one('.ollamaMemoryReview'))
+      if(one('.ollamaMemoryConfirmation').value||one('.ollamaUnload').checked||one('.ollamaLoad').checked||
+         !one('.ollamaMemoryApply').disabled||document.activeElement!==one('.ollamaMemoryCancel'))
+        throw Error('retired chat carried consent into memory review')
+      click('.ollamaMemoryCancel')
+      await wait(()=>one('.providerSubmit'))
       """, arguments: ["storePath": CommandLine.arguments[3], "modelID": CommandLine.arguments[4]]) {
         try? host.input.fileHandleForWriting.close()
         host.process.waitUntilExit()
-        guard host.process.terminationStatus == 0, picks == 5, lostChatAcknowledgement,
+        guard host.process.terminationStatus == 0, picks == 6, lostChatAcknowledgement,
           observedOperations == ["list", "discoverfolder", "providercheck", "providerloaded",
             "discoverfolder", "providercheck", "providerloaded", "cancel",
             "discoverfolder", "providercheck", "providerloaded", "ollamachat", "cancel",
             "discoverfolder", "providercheck", "ollamachat", "ollamaend", "cancel",
             "discoverfolder", "providercheck", "ollamachat", "ollamaturn", "ollamaturn",
-            "interrupt", "cancel"]
+            "interrupt", "cancel", "discoverfolder", "providercheck", "cancel"]
         else { print(observedOperations); exit(10) }
         print("Ollama review, draft discard, private streaming and Stop passed")
         exit(0)
@@ -5599,7 +5614,7 @@ host.pick = {
     return CommandLine.arguments[3]
   }
   if CommandLine.arguments.count == 5, ["--ollama-chat", "--ollama-memory", "--ollama-live", "--ollama-qwen", "--ollama-inventory", "--ollama-public"].contains(CommandLine.arguments[2]) {
-    let maxPicks = ["--ollama-chat": 5, "--ollama-memory": 3][CommandLine.arguments[2]] ?? 2
+    let maxPicks = ["--ollama-chat": 6, "--ollama-memory": 3][CommandLine.arguments[2]] ?? 2
     guard picks <= maxPicks else { return nil }
     return CommandLine.arguments[3]
   }
