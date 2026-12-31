@@ -12,6 +12,16 @@ export function engineRemovalMatches(p, {drive, version, signer, release, pendin
     p.copy_bytes !== 0 || p.download_bytes !== 0 || !id(p.plan_id) || !digest(p.plan_hash) ||
     !Number.isSafeInteger(p.expires_at) || !Array.isArray(p.files) || typeof p.destination !== 'string' ||
     ['deletions','remote','batch','kit','inverse','pack_items','engine_damage'].some(k => k in p)) return false
+  if ('dependent_kits' in p) {
+    const kits = p.dependent_kits
+    if (!Array.isArray(kits) || !kits.length || kits.length > 5) return false
+    let previous = ''
+    for (const target of kits) {
+      if (typeof target !== 'string' || target <= previous ||
+        !/^(?:(?:aarch64|x86_64)-(?:apple-darwin|unknown-linux-musl)|x86_64-pc-windows-msvc)$/.test(target)) return false
+      previous = target
+    }
+  }
   if (pending) {
     const prefix = 'VAULT/.reliquary/staging/remove-engine-'
     if (!p.destination.startsWith(prefix) || !id(p.destination.slice(prefix.length))) return false
@@ -65,7 +75,7 @@ function engineRemovalForm(d, version, initialKey, pending, hasKit) {
       await request('cancel', {}, null)
       return problem('PLAN_CHANGED')
     }
-    engineRemovalReview(d, result.plan, pending, hasKit, show)
+    engineRemovalReview(d, result.plan, pending, show)
   }
   const review = primary(w.reviewEngineRemoval, () => {
     const key = kitPublicKey(field.value)
@@ -78,7 +88,7 @@ function engineRemovalForm(d, version, initialKey, pending, hasKit) {
   show()
 }
 
-function engineRemovalReview(d, p, pending, hasKit, edit) {
+function engineRemovalReview(d, p, pending, edit) {
   reviewing = true
   const i = p.input
   const typed = el('input', 'rename confirmation engineRemovalConfirm')
@@ -114,7 +124,8 @@ function engineRemovalReview(d, p, pending, hasKit, edit) {
       fact(w.runtimeChecked, i.version), fact(w.installSigner, i.signer),
       warning(pending ? w.enginePendingHint : w.engineRemoveHint),
       i.release_retention ? warning(w.engineProtection) : null,
-      hasKit ? warning(w.engineKitRisk) : null,
+      ...(p.dependent_kits || []).map(target => el('section', 'workItem dependentKit',
+        fact(w.runtimeConversion, target), warning(w.engineKitRisk))),
       files.length ? fact(w.fileCount, format('savedRange', {start:start+1, end, total:p.files.length})) :
         warning(w.engineEmptyPending),
       fact(w.engineRemoveBytes, bytes(size)),

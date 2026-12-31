@@ -118,6 +118,7 @@ impl RuntimeRemoval {
         key: &records::Identity,
     ) -> Result<String> {
         ensure(self.reviewed)?;
+        self.state.verify_dependencies(v)?;
         Ticket::capture(
             &self.root,
             &self.files,
@@ -238,6 +239,10 @@ impl RuntimeCleanup {
     pub fn retained(&self) -> bool {
         self.state.retained
     }
+    pub fn dependent_kits(&self, v: &Vault) -> Result<Vec<String>> {
+        self.state.verify_dependencies(v)?;
+        Ok(self.state.dependent_kits())
+    }
     pub fn anchor(&self, v: &Vault) -> Result<Directory> {
         self.root.as_ref().unwrap_or(&v.staging).copy_handle()
     }
@@ -312,9 +317,11 @@ impl RuntimeCleanup {
         check_tree()?;
         if let Some(root) = self.root {
             root.unlink_reviewed(&self.remaining.stamps, &self.remaining.dirs, |_| {
-                tx.verify()
+                tx.verify()?;
+                self.state.verify_dependencies(v)
             })?;
         }
+        self.state.verify_dependencies(v)?;
         tx.record(operation, Phase::Completed, "engines_cleanup")
     }
 }

@@ -1598,6 +1598,13 @@ Use `--recovery-file FILE --recovery-sha256 DIGEST` together on the repair comma
 
 ### Permanent runtime removal
 
+Include the sorted target names of matching conversion kits in the removal
+and cleanup review. Check identities for the engine and kit parents, release
+directory and target directories. Bind their presence and membership to the
+approval, recheck before moving the runtime and during cleanup, and refuse
+changed dependencies. This inventory does not assert kit integrity. Never
+select kit payloads for runtime deletion.
+
 The Mac gallery starts with retention enforced. A protected version needs a separate decision to request a new preview with retention released for that operation. The native host checks the supplied public key independently of the worker. The renderer binds the drive, signer, retention choice and version, differentiates installed and staged destinations and requires exact typed version confirmation. For both CLI and desktop, a zero-file plan is valid only for the operation-specific staging destination. Apply must authenticate the signed removal record even when no staged directory remains.
 
 Only the installation profile can retire a version. Detached receipts grant repair authority alone. Removal requires a healthy set, exact inventory membership and a fresh permanent approval. A recorded generation protects its engine version even if the arithmetic check failed. The installation profile stores a private SHA-256 digest of the complete history for each newly recorded model, keyed by vault and model UUID. It advances only from matching prior bytes. A new destination can inherit this protection when the approved signed rows exactly reproduce the witnessed source history. A signature by itself cannot detect omission of a newer row.

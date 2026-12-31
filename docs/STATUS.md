@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.6 • Bind runtime removal to affected conversion kits · 30 December 2026
+
+D835 The initial CLI warning test failed before implementation. Workspace tests passed (807 passed, 74 ignored). After tightening the final preview and ticket checks, all 11 removal and two desktop tests passed, as did the interrupted engine matrix and conversion kit checks covering added, removed and replaced targets. Node, format, Clippy, policy, language, schema and dependency checks exited 0. Gates pending.
+
 ## 4.4 • Limit gallery Ask to one pending archive estimate · 30 December 2026
 
 D834 The final native Mac test passed with an isolated signed request, explicit selection, edited prompt, fresh consent, no inventory, a single cached inspection and no source connection. Both Ollama and LM Studio worker fixtures passed replay, changed files, unapproved tools and pinned estimates. These were synthetic providers. All eight focused tests and 127 Node tests passed. Host workspace passed 806 with 74 ignored. Format, Clippy, schema, policy, language, deny, workflow parsing and diff passed. Hosted Mac and real LM Studio qualification remain pending.

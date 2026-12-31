@@ -155,6 +155,7 @@ fn snapshot(
         permanent: data.is_none(),
         download_bytes: 0,
         engine_damage: vec![],
+        dependent_kits: vec![],
         pack_items: vec![],
         remote: None,
         removal: None,

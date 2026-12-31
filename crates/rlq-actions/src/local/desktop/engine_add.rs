@@ -595,6 +595,22 @@ mod tests {
         assert_eq!(plan.input, input);
         assert_eq!(plan.confirmation()?, VERSION);
         assert!(matches!(Approval::desktop(&plan), Err(Fault::Restricted)));
+        assert!(plan.dependent_kits.is_empty());
+        for targets in [
+            vec!["not-a-target"],
+            vec!["x86_64-apple-darwin", "x86_64-apple-darwin"],
+            vec!["x86_64-apple-darwin", "aarch64-apple-darwin"],
+        ] {
+            let mut altered = plan.clone();
+            altered.dependent_kits = targets.into_iter().map(String::from).collect();
+            assert!(altered.confirmation().is_err());
+            assert!(altered.digest().is_err());
+        }
+        let mut altered = plan.clone();
+        altered.dependent_kits = vec!["aarch64-apple-darwin".into()];
+        assert_ne!(altered.digest()?, plan.plan_hash);
+        altered.input = Input::ClearHistory;
+        assert!(altered.digest().is_err());
         let mut forged = plan.clone();
         forged.files.clear();
         assert!(forged.confirmation().is_err());

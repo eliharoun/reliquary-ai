@@ -65,6 +65,19 @@ fn show_default(rows: &mut Vec<String>, value: &Option<String>) {
         rows.push(t("clear-default"))
     }
 }
+pub(super) fn engine_removal_warnings(p: &Plan, release: bool) -> Vec<String> {
+    let mut warnings = vec![t("engine-remove-risk")];
+    if !p.dependent_kits.is_empty() {
+        warnings.push(t("engine-kit-risk"));
+        for target in &p.dependent_kits {
+            field(&mut warnings, "engine-kit-dependent", target);
+        }
+    }
+    if release {
+        warnings.push(t("engine-release-risk"));
+    }
+    warnings
+}
 pub(super) fn kit_removal_warnings(p: &Plan) -> Vec<String> {
     let mut warnings = vec![t("kit-remove-risk")];
     if let Some(removal) = &p.kit_removal {
@@ -154,10 +167,7 @@ fn summary(p: &Plan) -> String {
             {
                 rows.push(t("engine-cleanup"));
             }
-            rows.push(t("engine-remove-risk"));
-            if *release_retention {
-                rows.push(t("engine-release-risk"));
-            }
+            rows.extend(engine_removal_warnings(p, *release_retention));
             field(&mut rows, "confirmation-id", version);
         }
         Input::ExportEngineRecovery {

@@ -2,8 +2,11 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+from contextlib import nullcontext
+from threading import Timer
 
 from profile_change import change_host
 
@@ -34,6 +37,86 @@ def fixture(source, kit):
     for name, data in members.items():
         (payload/name).write_bytes(data)
     return target, members
+
+
+def removal_dependencies(root, vault, vault_id, env, run, dest):
+    """Change only the conversion target after reviewing runtime removal."""
+    runtime = vault/"engines/llama.cpp"/VERSION
+    parked = root/"parked-kit"
+    args = ["engines", "remove", VERSION, "--verify-key", KEY]
+    saved = root/"stale-removal.json"
+
+    def contents(folder):
+        return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    files, kit = contents(runtime), contents(dest)
+    assert files and kit
+
+    def review(plan):
+        assert plan["permanent"] and not plan["network"] and not plan["execution"]
+        assert plan["vault_id"] == vault_id and plan["destination"] == f"VAULT/engines/llama.cpp/{VERSION}"
+        assert {f["path"] for f in plan["files"]} == set(files)
+        if dest.exists():
+            assert plan["dependent_kits"] == [TARGET]
+        else:
+            assert "dependent_kits" not in plan
+
+    plain = subprocess.check_output(["target/debug/rlq","--vault",vault,"--plain",*args,"--dry-run"],
+                                    env=env, timeout=60, stdin=subprocess.DEVNULL)
+    assert b"conversion kit" in plain.lower() and TARGET.encode() in plain
+    assert KEY.encode() not in plain
+
+    def send(op, error=None, **fields):
+        timer = Timer(60, worker.kill)
+        timer.start()
+        try:
+            print(json.dumps(dict(op=op, **fields)), file=worker.stdin, flush=True)
+            while True:
+                reply = json.loads(worker.stdout.readline())
+                if "event" not in reply:
+                    assert reply.get("error") == error, (op, reply.get("error"))
+                    return reply.get("result")
+        finally:
+            timer.cancel()
+            timer.join()
+
+    gallery = os.environ.get("RLQ_GALLERY_INVENTORY") == "1"
+    with (subprocess.Popen(["target/debug/examples/gallery"], env=env, text=True,
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) if gallery else nullcontext()) as worker:
+        if worker:
+            send("list", drive=vault_id)
+        for change in ("add", "remove", "replace"):
+            if change == "add":
+                dest.rename(parked)
+            plan = run(*args, "--dry-run")
+            review(plan)
+            saved.write_text(json.dumps(plan))
+            if worker:
+                desktop = send("removeengine", drive=vault_id, version=VERSION, key=KEY, retention="keep")
+                review(desktop)
+            if change == "add":
+                parked.rename(dest)
+            else:
+                dest.rename(parked)
+                if change == "replace":
+                    shutil.copytree(parked, dest)
+                    assert contents(dest) == kit and not dest.samefile(parked)
+            if worker:
+                approval = dict(hash=desktop["plan_hash"], confirmation=VERSION)
+                send("approve", error="PLAN_CHANGED", **approval)
+                send("approve", error="PLAN_USED", **approval)
+            error = run("--apply-plan", saved, "--yes", "--permanently", *args, ok=False)
+            assert error["code"] == "PLAN_CHANGED", error["code"]
+            assert contents(runtime) == files
+            assert dest.exists() == (change != "remove")
+            if dest.exists():
+                assert contents(dest) == kit
+            if change != "add":
+                assert contents(parked) == kit
+                if change == "replace":
+                    dest.rename(root/"copy-kit")
+                parked.rename(dest)
+            assert not run("engines", "list")["pending_removals"]
 
 
 def exercise(root):
@@ -121,6 +204,10 @@ def exercise(root):
     row, = run("engines", "list")["conversion_kits"]
     assert row["evidence"] is None and not row["execution"]
     installed()
+    assert before == snapshot()
+    removal_dependencies(root, vault, vault_id, env, run, dest)
+    installed()
+    before = snapshot()
     if os.environ.get("RLQ_GALLERY_INVENTORY") == "1":
         # The gallery must agree with the CLI about signed source, target and kit.
         # Only the CLI receives the private cache lookup key.

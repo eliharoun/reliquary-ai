@@ -2954,13 +2954,7 @@ pub(super) fn dispatch(mut o: Options, action: &mut &'static str) -> Result<(u8,
         Input::RemoveKit { .. } => presentation::kit_removal_warnings(&p),
         Input::RemoveEngine {
             release_retention, ..
-        } => {
-            let mut warnings = vec![t("engine-remove-risk")];
-            if *release_retention {
-                warnings.push(t("engine-release-risk"));
-            }
-            warnings
-        }
+        } => presentation::engine_removal_warnings(&p, *release_retention),
         Input::ExportEngineRecovery { .. } => vec![t("engine-export-risk")],
         Input::RepairEngine {
             recovery_sha256: Some(_),

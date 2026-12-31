@@ -7952,6 +7952,12 @@
         },
         "type": "array"
       },
+      "dependent_kits": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
       "destination": {
         "type": "string"
       },

@@ -1161,6 +1161,8 @@ engine-external-risk = Use only the SHA-256 saved independently at export. This 
 
 plan-engines-remove = Permanently remove one stored runtime version
 engine-remove-size = Selected file size
+engine-kit-risk = Removing this source leaves the listed conversion kits on the drive. You will need the matching signed source to verify them again.
+engine-kit-dependent = Affected conversion kit
 engine-remove-risk = This permanently removes the selected version, its source, all target files, repair data and local recovery receipts. This may be your last offline copy. There is no undo.
 engine-retained = Saved model state may depend on this version. Removing it can prevent a previous offline run from working again. Review the consequences before using --release-retention.
 engine-release-risk = This releases retention for this version. Models may lose their only working offline runtime. Previous run records stay in the vault.

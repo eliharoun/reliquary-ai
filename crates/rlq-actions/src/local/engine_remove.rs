@@ -8,6 +8,7 @@ pub(super) struct Review {
     pub files: Vec<Selection>,
     pub vault: Uuid,
     pub baseline: String,
+    pub dependent_kits: Vec<String>,
 }
 enum Target {
     Installed(disk::RuntimeRemoval),
@@ -151,6 +152,10 @@ impl Context {
                 proof,
             )
         };
+        let dependent_kits = match &target {
+            Target::Installed(runtime) => runtime.dependent_kits(&v)?,
+            Target::Staged(cleanup) => cleanup.dependent_kits(&v)?,
+        };
         let files = selected
             .into_iter()
             .map(|(path, (size, sha256))| Selection { path, size, sha256 })
@@ -175,6 +180,7 @@ impl Context {
                 || p.effect != Effect::Permanent
                 || p.confirmation()? != version
                 || p.files != files
+                || p.dependent_kits != dependent_kits
                 || p.vault_id.as_ref() != Some(&vault)
                 || p.baseline != digest(&(&baseline, &*catalogue))?
                 || p.device != root.identity().device
@@ -228,6 +234,7 @@ impl Context {
             vault: v.id,
             files,
             baseline,
+            dependent_kits,
         })
     }
 }

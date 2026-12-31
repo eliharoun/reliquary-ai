@@ -1915,6 +1915,17 @@ test('runtime removal requires a bound permanent review and fresh, explicit rete
     vault_id:drive, destination:'VAULT/engines/llama.cpp/'+version, input, files, expires_at:1900000000,
     plan_hash:'c'.repeat(64),plan_id:'00000000-0000-7000-a000-000000000001'}
   assert.ok(engineRemovalMatches(plan,selected))
+  const kits = ['aarch64-apple-darwin','aarch64-unknown-linux-musl','x86_64-apple-darwin',
+    'x86_64-pc-windows-msvc','x86_64-unknown-linux-musl']
+  const bound = {...plan,dependent_kits:kits}
+  assert.ok(engineRemovalMatches(bound,{...selected,hasKit:false}))
+  for (const target of kits)
+    assert.ok(engineRemovalMatches({...plan,dependent_kits:[target]},selected))
+  for (const dependent_kits of [null,undefined,[],false,kits[0],{},[null],[[kits[0]]],
+    [kits[1],kits[0]],[kits[0],kits[0]],kits.concat(kits[4]),['linux-x64-cpu'],
+    ['aarch64-pc-windows-msvc'],['x86_64-unknown-linux-gnu'],[kits[0]+'/..'],[kits[1]+'\n']])
+    assert.equal(engineRemovalMatches({...plan,dependent_kits},selected),false)
+  assert.equal(engineRemovalMatches({...bound,files:[...files,file('../conversion')]},selected),false)
   for (const change of [{caller:'cli'},{offline:false},{network:true},{execution:true},{trust_change:true},
     {permanent:false},{disclosure:true},{effect:'costly'},{vault_id:'other'},{destination:'elsewhere'},
     {download_bytes:1},{files:[]},{files:files.slice(1)},{files:[...files,files[0]]},{deletions:[{}]},
@@ -1931,6 +1942,7 @@ test('runtime removal requires a bound permanent review and fresh, explicit rete
   assert.equal(engineRemovalMatches(plan,pending),false)
   assert.ok(engineRemovalMatches({...staged,files:[files[0]]},pending))
   assert.ok(engineRemovalMatches({...staged,files:[]},pending))
+  assert.ok(engineRemovalMatches({...staged,files:[],dependent_kits:kits},pending))
   assert.equal(engineRemovalMatches({...staged,destination:staged.destination+'/extra'},pending),false)
 })
 

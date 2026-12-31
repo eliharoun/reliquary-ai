@@ -39,6 +39,10 @@ impl RuntimeRemoval {
     pub fn retained(&self) -> bool {
         self.state.retained
     }
+    pub fn dependent_kits(&self, v: &Vault) -> Result<Vec<String>> {
+        self.state.verify_dependencies(v)?;
+        Ok(self.state.dependent_kits())
+    }
     pub fn binding(&self) -> Result<String> {
         Ok(records::digest(
             &serde_json::to_vec(&(&self.files, &self.state)).map_err(|_| BAD)?,
@@ -80,9 +84,17 @@ impl RuntimeRemoval {
         self.root.checked_tree(&self.files)?;
         self.state.verify(v)?;
         tx.record(operation, Phase::Intent, "engines_remove")?;
-        tx.verify()?;
-        self.parent
-            .promote(&self.version, self.root.identity(), &v.staging, &staged)?;
+        let verify = || {
+            tx.verify()?;
+            self.state.verify_dependencies(v)
+        };
+        self.parent.promote_guarded(
+            &self.version,
+            self.root.identity(),
+            &v.staging,
+            &staged,
+            verify,
+        )?;
         let moved = v.staging.child(&staged)?;
         ensure(moved.identity() == self.root.identity())?;
         moved.checked_tree(&self.files)?;
@@ -92,7 +104,8 @@ impl RuntimeRemoval {
         retire()?;
         self.state.verify(v)?;
         ensure(maybe(self.parent.child(&self.version))?.is_none())?;
-        moved.unlink_checked(&self.files, || tx.verify())?;
+        moved.unlink_checked(&self.files, verify)?;
+        verify()?;
         tx.record(operation, Phase::Completed, "engines_remove")
     }
 }
@@ -190,6 +203,101 @@ fn removal_requires_review_and_durable_retirement_before_unlink() -> Result<()> 
     assert!(inspect()?.absent());
     inspect()?.apply(&v, &tx, Uuid::now_v7(), true, || Ok(()))?;
     assert_eq!(v.state.entries()?.len(), 1);
+    drop(tx);
+    std::fs::remove_dir_all(tmp.join(fixture))?;
+    Ok(())
+}
+
+#[test]
+fn conversion_dependencies_bound_before_move_and_during_staged_cleanup() -> Result<()> {
+    let tmp = std::env::temp_dir().canonicalize()?;
+    let fixture = Uuid::now_v7().to_string();
+    let base = Directory::absolute(&tmp)?.mkdir(&fixture)?;
+    let local = base.mkdir("host")?;
+    let key = local.identity_key(true)?;
+    let v = Vault::create(&base, "vault", "Test", &key, b"test")?;
+    let version = "v1.2.3";
+    let engines = v.root.mkdir("engines")?;
+    let dir = engines.mkdir("llama.cpp")?.mkdir(version)?;
+    dir.put_new("source.tar.gz", b"fixture")?;
+    let tx = v.writer(Uuid::now_v7())?;
+    let review = || -> Result<RuntimeRemoval> {
+        let mut removal = RuntimeRemoval::capture(&v, &local, version)?;
+        removal.selection(&dir, &BTreeSet::from(["source.tar.gz".into()]))?;
+        Ok(removal)
+    };
+    let absent = review()?;
+    assert!(absent.dependent_kits(&v)?.is_empty());
+    let kits = engines.mkdir("convert-kit")?;
+    kits.mkdir("v1.2.4")?.mkdir("x86_64-apple-darwin")?;
+    let unrelated = review()?;
+    assert!(unrelated.dependent_kits(&v)?.is_empty());
+    let release = kits.mkdir(version)?;
+    let mac = "x86_64-apple-darwin";
+    let linux = "aarch64-unknown-linux-musl";
+    release.mkdir(mac)?;
+    let prior = review()?;
+    assert_eq!(prior.dependent_kits(&v)?, [mac]);
+    assert!(!prior.retained());
+    let path = tmp
+        .join(&fixture)
+        .join("vault/engines/convert-kit")
+        .join(version);
+    std::fs::rename(path.join(mac), tmp.join(&fixture).join("replaced"))?;
+    let original = release.mkdir(mac)?;
+    let current = review()?;
+    for stale in [absent, unrelated, prior] {
+        assert_ne!(stale.binding()?, current.binding()?);
+        assert!(stale.dependent_kits(&v).is_err());
+        assert!(stale.ticket(&v, Uuid::now_v7(), "signer", &key).is_err());
+        assert!(
+            stale
+                .apply(&v, &tx, Uuid::now_v7(), true, || Ok(()))
+                .is_err()
+        );
+        dir.verify()?;
+    }
+    let op = Uuid::now_v7();
+    let ticket = current.ticket(&v, op, "signer", &key)?;
+    let inspect =
+        || RuntimeCleanup::review(&v, &local, version, "signer", &ticket, &key)?.ok_or(BAD);
+    // The retire callback runs after the move but before the first unlink.
+    assert!(
+        current
+            .apply(&v, &tx, op, false, || {
+                release.mkdir(linux)?;
+                Ok(())
+            })
+            .is_err()
+    );
+    let staged = v.staging.child(&format!("remove-engine-{op}"))?;
+    staged.read("source.tar.gz")?;
+    let previous = inspect()?;
+    assert_eq!(previous.dependent_kits(&v)?, [linux, mac]);
+    std::fs::remove_dir(path.join(linux))?;
+    let current = inspect()?;
+    assert_ne!(current.binding()?, previous.binding()?);
+    assert!(previous.dependent_kits(&v).is_err());
+    assert!(
+        previous
+            .apply(&v, &tx, Uuid::now_v7(), true, || Ok(()))
+            .is_err()
+    );
+    assert!(
+        current
+            .apply(&v, &tx, Uuid::now_v7(), false, || {
+                release.mkdir(linux)?;
+                Ok(())
+            })
+            .is_err()
+    );
+    staged.read("source.tar.gz")?;
+    inspect()?.apply(&v, &tx, Uuid::now_v7(), false, || Ok(()))?;
+    assert!(inspect()?.absent());
+    original.verify()?;
+    release.child(linux)?;
+    release.mkdir("unknown")?;
+    assert!(inspect().is_err());
     drop(tx);
     std::fs::remove_dir_all(tmp.join(fixture))?;
     Ok(())

@@ -1168,6 +1168,7 @@ impl Context {
             result
         };
         let mut engine_damage = vec![];
+        let mut dependent_kits = vec![];
         let mut cache_destination = None;
         let mut client_destination = None;
         let mut cleanup_destination = None;
@@ -1382,6 +1383,7 @@ impl Context {
             }
             Input::RemoveEngine { .. } => {
                 let review = self.runtime_removal(&input, &mut catalogue, None)?;
+                dependent_kits = review.dependent_kits;
                 cleanup_destination = review.cleanup;
                 effect = Effect::Permanent;
                 files = review.files;
@@ -2134,6 +2136,7 @@ impl Context {
                 remote.as_ref().map_or(0, RemotePlan::download_bytes)
             },
             engine_damage,
+            dependent_kits,
             pack_items,
             remote,
             removal,
@@ -4556,6 +4559,7 @@ impl Emergency {
             permanent: false,
             download_bytes: 0,
             engine_damage: vec![],
+            dependent_kits: vec![],
             pack_items: vec![],
             remote: None,
             removal: None,

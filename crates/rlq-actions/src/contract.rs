@@ -651,6 +651,8 @@ pub struct Plan {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub engine_damage: Vec<EngineDamage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependent_kits: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pack_items: Vec<RemotePlan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kit: Option<KitPlan>,
@@ -1046,6 +1048,7 @@ impl Plan {
     }
 
     pub fn confirmation(&self) -> Result<&str> {
+        self.check_kit_dependencies()?;
         if let Input::RemoveChat { chat, partial } = &self.input {
             records::id(chat).map_err(|_| Fault::Invalid)?;
             let [file] = self.files.as_slice() else {
@@ -1246,7 +1249,21 @@ impl Plan {
             _ => self.vault_id.as_deref().ok_or(Fault::Invalid),
         }
     }
+    fn check_kit_dependencies(&self) -> Result<()> {
+        if !self.dependent_kits.is_empty()
+            && (!matches!(self.input, Input::RemoveEngine { .. })
+                || !self
+                    .dependent_kits
+                    .iter()
+                    .all(|t| rlq_vault::kit::TARGETS.contains(&t.as_str()))
+                || !self.dependent_kits.iter().is_sorted_by(|a, b| a < b))
+        {
+            return Err(Fault::Invalid);
+        }
+        Ok(())
+    }
     pub fn digest(&self) -> Result<String> {
+        self.check_kit_dependencies()?;
         let mut value = serde_json::to_value(self).map_err(|_| Fault::Invalid)?;
         let map = value.as_object_mut().ok_or(Fault::Invalid)?;
         map.remove("plan_hash");

@@ -628,6 +628,13 @@ version’s source, all its platform files and its recovery data. Saved
 models, history and computer cache copies remain. A conversion kit that
 depends on the source can no longer be verified without it.
 
+Check the affected conversion kit targets in the removal review. The CLI
+also lists them under `dependent_kits` in the JSON plan when present.
+The kit folders will stay on the drive. If you still need to verify a kit
+offline, keep the runtime until you have another copy of its signed source.
+If a kit is added, removed or replaced after review, check the drive and
+start a new review.
+
 ### Remove a version on a Mac
 
 1. Use the computer and profile that installed the runtime. Open **Drives →
