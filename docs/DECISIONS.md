@@ -911,3 +911,4 @@ Append one row per material implementation choice with date, task, decision, alt
 | D896 2026-12-31 | 4.4 | Share the desktop Ask owner guard across both providers and check ownership through response validation. |
 | D897 2026-12-31 | 2.7 | Bind desktop import checks, temporary staging and supervised execution to the approving gallery connection. Poll ownership even during a stalled blob visibility probe. Treat an interrupted provider write as potentially applied. |
 | D898 2026-12-31 | 4.3 | Distinguish uncertain provider actions from resumable downloads. Require exact receipts and confirmed cleanup before offering another local comparison. Never replay a question or memory change. |
+| D899 2026-12-31 | 1.12 | Bind the staging child to its private pending intent and exit immediately after syncing the intent or the payload. Require reopening to preserve evidence and reject replay in either state. Retain the production write restriction. |

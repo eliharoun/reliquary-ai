@@ -58,7 +58,7 @@ cargo +1.100.1 deny --manifest-path tests/windows-promotion/Cargo.toml --target 
 python -B tests/windows_writer_evidence.py --promotion --require-flush
 ```
 
-Record the OS and filesystem, exit codes, seven portable results and sixteen named native checks including three directory flush observations. The portable tests cover exact owner and permission descriptors, destination review on both sides of authorization, the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.
+Record the OS and filesystem, exit codes, seven portable results and seventeen named native checks including three directory flush observations. The portable tests cover exact owner and permission descriptors, destination review on both sides of authorization, the identity transition, the first error at every step from stage sync through final readback and the separate restart sequence. Keep paths and account details private. Require all of the following.
 
 For disposable metadata files, use the same isolated manifest and enforce a single cooperating writer. No personal or signing data is permitted.
 

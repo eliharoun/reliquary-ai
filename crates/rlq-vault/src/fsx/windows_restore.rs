@@ -17,6 +17,7 @@ mod members {
 
 const IDENTITY: &str = "67d483bcd5d8f3ae394454da141a1ff2cc35392b0f84f3ad097c00f834c3db39";
 const WORKER: &str = "windows::metadata::restore::publication_worker";
+const STAGING_WORKER: &str = "windows::metadata::restore::staging_worker";
 const INTENT: &str = ".rlq-restore-01a2bbb8-aed9-7654-a5f4-aae526fb928d.intent";
 const UNPUBLISHED: &str = "01a2bbb8-aed9-7654-a5f4-aae526fb928d";
 const SAVED: &str = "Recovered";
@@ -244,13 +245,34 @@ fn prepare(root: &File, parent: &File, seal: &Seal) -> Result<(Id, String)> {
     let guard = Guard::acquire(parent)?;
     let digest = plan(parent)?;
     let pending = stage(parent, TEMP, digest.as_bytes())?;
+    stage_restore(root, parent, seal, &guard, pending, |_| {})
+}
+
+#[derive(PartialEq, Eq)]
+enum Checkpoint {
+    Intent,
+    Payload,
+}
+
+fn stage_restore(
+    root: &File,
+    parent: &File,
+    seal: &Seal,
+    guard: &Guard,
+    pending: File,
+    checkpoint: impl Fn(Checkpoint),
+) -> Result<(Id, String)> {
     let ticket = identity(&pending)?;
     guard.verify(parent)?;
     private_parent(root, parent)?;
     exact_members(parent, &[TEMP, LOCK])?;
+    if inspect(parent, TEMP)? != Some((ticket, plan(parent)?.into_bytes())) {
+        return Err(BAD);
+    }
     arcforge_platform_fs::publish_open_file(&pending, parent, OsStr::new(INTENT))?;
     drop(pending);
     sync(root, "models", parent)?;
+    checkpoint(Checkpoint::Intent);
     let check = || {
         private_parent(root, parent)?;
         guard.verify(parent)?;
@@ -288,6 +310,9 @@ fn prepare(root: &File, parent: &File, seal: &Seal) -> Result<(Id, String)> {
             ids.push(members::identity(&members::stage(held, file, data)?)?);
         }
         sync(&dir, name, held)?;
+        if name == "files" {
+            checkpoint(Checkpoint::Payload);
+        }
     }
     for (file, data) in &seal.root {
         check()?;
@@ -307,31 +332,97 @@ fn prepare(root: &File, parent: &File, seal: &Seal) -> Result<(Id, String)> {
     Ok((guard.key()?, expected))
 }
 
-#[test]
-#[ignore = "only the sealed recovery controller supplies the expected identity"]
-fn publication_worker() -> Result {
+fn worker_root(suffix: &str) -> Result<Option<File>> {
     let Some(name) = std::env::var_os(ROOT_NAME) else {
-        return Ok(());
+        return Ok(None);
     };
     let name = name.to_str().ok_or(BAD)?;
     let token = name
         .strip_prefix("rlq-")
-        .and_then(|s| s.strip_suffix("-restore"))
+        .and_then(|s| s.strip_suffix(suffix))
         .ok_or(BAD)?;
     records::id(token).map_err(|_| BAD)?;
     let root = open_root(&std::env::temp_dir().join(name))?;
     exact_members(&root, &["models", "stage"])?;
+    Ok(Some(root))
+}
+
+fn before_cut(expected: &str) -> Result<bool> {
+    let mut command = String::new();
+    io::stdin().lock().take(80).read_to_string(&mut command)?;
+    match command.split_once(' ') {
+        Some(("before", digest)) if digest == expected => Ok(true),
+        Some(("after", digest)) if digest == expected => Ok(false),
+        _ => Err(BAD),
+    }
+}
+
+fn pending_binding(root: &File, parent: &File, key: Id, ticket: Id) -> Result<String> {
+    private_parent(root, parent)?;
+    exact_members(parent, &[TEMP, LOCK])?;
+    let digest = plan(parent)?;
+    if lock_id(parent)? != key
+        || inspect(parent, TEMP)? != Some((ticket, digest.as_bytes().to_vec()))
+        || inspect(parent, INTENT)?.is_some()
+        || observed(parent, UNPUBLISHED)?.is_some()
+        || observed(parent, SAVED)?.is_some()
+    {
+        return Err(BAD);
+    }
+    let fixture = fingerprint(root, parent, &directory(root, "stage", false)?)?;
+    Ok(records::digest(
+        format!("{fixture} {digest} {key:?} {ticket:?}").as_bytes(),
+    ))
+}
+
+#[test]
+#[ignore = "only the staging controller supplies the private pending intent"]
+fn staging_worker() -> Result {
+    let Some(root) = worker_root("-staging")? else {
+        return Ok(());
+    };
+    let parent = reopen(&root, "models", CREATE | READ_CONTROL)?;
+    let seal = reconstruct()?;
+    let key = lock_id(&parent)?;
+    let pending = fs_at::OpenOptions::default()
+        .desired_access(FILE_GENERIC_READ | DELETE)
+        .create_options(0x40 | 0x0020_0000)
+        .follow(false)
+        .open_at(&parent, TEMP)?;
+    let ticket = identity(&pending)?;
+    let expected = pending_binding(&root, &parent, key, ticket)?;
+    let cut = if before_cut(&expected)? {
+        Checkpoint::Intent
+    } else {
+        Checkpoint::Payload
+    };
+    let guard = Guard::reacquire(&parent, key)?;
+    if pending_binding(&root, &parent, key, ticket)? != expected {
+        return Err(BAD);
+    }
+    stage_restore(&root, &parent, &seal, &guard, pending, |step| {
+        if step == cut {
+            std::process::exit(if step == Checkpoint::Intent {
+                BEFORE
+            } else {
+                AFTER
+            });
+        }
+    })?;
+    Err(BAD)
+}
+
+#[test]
+#[ignore = "only the sealed recovery controller supplies the expected identity"]
+fn publication_worker() -> Result {
+    let Some(root) = worker_root("-restore")? else {
+        return Ok(());
+    };
     let parent = reopen(&root, "models", CREATE | READ_CONTROL)?;
     let seal = reconstruct()?;
     let key = lock_id(&parent)?;
     let expected = binding(&root, &parent, &seal, false)?;
-    let mut command = String::new();
-    io::stdin().lock().take(80).read_to_string(&mut command)?;
-    let before = match command.split_once(' ') {
-        Some(("before", digest)) if digest == expected => true,
-        Some(("after", digest)) if digest == expected => false,
-        _ => return Err(BAD),
-    };
+    let before = before_cut(&expected)?;
     let guard = Guard::reacquire(&parent, key)?;
     let staged = reopen(&parent, UNPUBLISHED, DIR | READ_CONTROL | DELETE)?;
     private_access(&staged, Scope::Parent)?;
@@ -438,9 +529,65 @@ fn changed_payload(
     Ok(())
 }
 
+fn interrupted_staging(seal: &Seal, partial: bool) -> Result {
+    owned_trial("staging", |path, t| {
+        let parent_id = id(&t.destination)?;
+        let guard = Guard::acquire(&t.destination)?;
+        let key = guard.key()?;
+        let pending = stage(&t.destination, TEMP, plan(&t.destination)?.as_bytes())?;
+        let ticket = identity(&pending)?;
+        let expected = pending_binding(&t.root, &t.destination, key, ticket)?;
+        drop((pending, guard, t.destination, t.stage));
+        exit_child(path, STAGING_WORKER, &expected, partial)?;
+        let root = open_root(path)?;
+        let parent = reopen(&root, "models", CREATE | READ_CONTROL)?;
+        let locked = inspect(&parent, LOCK)?.ok_or(BAD)?;
+        let snapshot = || -> Result<Vec<Id>> {
+            private_parent(&root, &parent)?;
+            assert_eq!(id(&root)?, id(&t.root)?);
+            assert_eq!(id(&parent)?, parent_id);
+            assert_eq!(lock_id(&parent)?, key);
+            assert_eq!(inspect(&parent, LOCK)?.as_ref(), Some(&locked));
+            assert_eq!(intent(&parent)?, ticket);
+            assert!(inspect(&parent, TEMP)?.is_none());
+            assert!(observed(&parent, SAVED)?.is_none());
+            if !partial {
+                exact_members(&parent, &[LOCK, INTENT])?;
+                assert!(observed(&parent, UNPUBLISHED)?.is_none());
+                return Ok(Vec::new());
+            }
+            exact_members(&parent, &[LOCK, INTENT, UNPUBLISHED])?;
+            let dir = child(&parent, UNPUBLISHED)?;
+            let files = child(&dir, "files")?;
+            let repair = child(&dir, "repair")?;
+            exact_members(&dir, &["files", "repair"])?;
+            exact_members(&repair, &[])?;
+            let mut ids = vec![id(&dir)?, id(&files)?, id(&repair)?];
+            check_entries(&files, &seal.files, &[], &mut ids)?;
+            Ok(ids)
+        };
+        let original = snapshot()?;
+        // Neither the intent alone nor a complete payload is a usable seal.
+        assert_eq!(binding(&root, &parent, seal, false), Err(BAD));
+        assert_eq!(
+            reacquire(&root, &parent, seal, false, &expected, key).err(),
+            Some(BAD)
+        );
+        assert!(matches!(
+            stage(&parent, INTENT, plan(&parent)?.as_bytes()),
+            Err(Failure(io::ErrorKind::AlreadyExists, ..))
+        ));
+        assert_eq!(snapshot()?, original);
+        Ok(())
+    })
+}
+
 #[test]
 fn restart_sealed_restore() -> Result {
     let seal = reconstruct()?;
+    for partial in [false, true] {
+        interrupted_staging(&seal, partial)?;
+    }
     for moved in [false, true] {
         for change in [Change::None, Change::Bytes, Change::Identity] {
             owned_trial("restore", |path, t| {

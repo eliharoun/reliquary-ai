@@ -1,5 +1,9 @@
 # Implementation status
 
+## 1.12 • Interrupt Windows restore before and during staging · 31 December 2026
+
+D899 Windows cross-Clippy, seven portable tests, fifteen evidence tests and formatting passed. Native execution awaits Windows CI. Updated the acceptance inventory to 17 named checks. The preceding D894 to D898 macOS workspace run exited 0 with 829 passes and 75 ignored. The fresh Qwen3.5 2B trial passed download, independent hash checks, receipt, isolated import, Ask, chat, unload and offline lookup with no saved history. This supersedes the pending local reruns under D897 and D898.
+
 ## 4.3 • Clarify recovery after provider imports and interrupted requests · 31 December 2026
 
 D898 All 142 combined Node tests passed. Native Mac chat, provider selection and Stop regressions passed. Formatting, policy, English checks, workspace and HTTPS gallery Clippy, schemas and cargo deny passed. Full workspace rerun and live Qwen retest pending.
