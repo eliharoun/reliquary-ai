@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.6 • Reject generic refusal guidance after reviewing paired Qwen replies · 31 December 2026
+
+D875 The 24-request isolated trial exited 0 with zero reported VRAM, verified unload and unchanged files. All 12 unrelated requests used answer but at least one asked for more details. All 12 vault requests also used answer, including actual questions. Zero pairs matched both fields. Restored the original locale exactly and passed language checks, 38 audit cases and two focused Rust tests. No qualification.
+
 ## 2.3 • Distinguish isolated Apple signature chain failures in inert controls · 31 December 2026
 
 D874 Three signature unit checks passed. Both opt-in live controls failed with overall exit 101. The Apple control reported an untrusted chain on all strict checks. Developer ID still reported invalid signature. Display reported unavailable authority for both. This does not establish a common cause. The ad hoc test was excluded from this run. Bundled launch stays disabled.
