@@ -297,6 +297,10 @@ impl SelectedCode {
         if peak.checked_add(2 << 30).is_none_or(|n| n > free) {
             return Err(StorageFull.into());
         }
+        // Selection may predate a remount. Check the held parent before
+        // creating the first session directory, not the vault or /tmp.
+        #[cfg(target_os = "linux")]
+        home.require_server_storage().map_err(|_| Denied)?;
         let mut stage = rlq_vault::fsx::SessionTree::new(&home).map_err(|e| e.0)?;
         let path = base.join(stage.name());
         for asset in std::iter::once(&self.server).chain(&self.libraries) {

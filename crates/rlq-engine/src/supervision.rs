@@ -129,11 +129,34 @@ pub(crate) use owner_release::{qualification, strict_target};
 
 #[cfg(target_os = "linux")]
 pub(crate) fn system_compatible(target: &str, names: &std::collections::BTreeSet<String>) -> bool {
+    // The archive reviewer has no profile or session storage.
+    check_system(target, names, || Ok(()))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn session_compatible(
+    home: &Directory,
+    target: &str,
+    names: &std::collections::BTreeSet<String>,
+) -> bool {
+    check_system(target, names, || {
+        home.require_server_storage()
+            .map_err(|e| io::Error::from(e.0))
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn check_system(
+    target: &str,
+    names: &std::collections::BTreeSet<String>,
+    check_storage: impl Fn() -> io::Result<()>,
+) -> bool {
     linux_files::System::preflight(
         (std::env::consts::OS, std::env::consts::ARCH),
         target,
         names,
         linux_files::System::capture,
+        check_storage,
     )
     .is_ok()
 }

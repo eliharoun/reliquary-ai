@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.3 • Reject unsuitable Linux profile mounts before staging the server · 31 December 2026
+
+D865 Three focused engine checks and six vault session tests passed on Mac. Linux Clippy passed on x64 and ARM64 including the new noexec test. The native CI test uses a disposable folder under /dev/shm only when execution is already disabled there. No remount or permission change. Actual Linux mount results pending. Combined D865–D867 formatting, policy, language, schema comparison, workspace and gallery Clippy, dependency review, workflow syntax, diff and locked offline workspace checks passed (820 passed and 74 ignored).
+
 ## 2.3 • Report Linux CPU system imports and host resolution before installation · 31 December 2026
 
 D864 The old reviewer failed the updated matrix assertion. The new signed 17-target test and replacement test passed on Apple silicon. Engine Clippy passed for both Linux architectures with and without gateway-http. The workflow parsed locally. The signed inert runtime and native loader step passed on [Ubuntu x64](https://github.com/eliharoun/reliquary-ai/actions/runs/52909943087/job/163804698302) and [Ubuntu arm64](https://github.com/eliharoun/reliquary-ai/actions/runs/52909943087/job/163804698501) at 94559fc5. This checks resolution without executing the archive. Full CI and live Linux model qualification remain pending.

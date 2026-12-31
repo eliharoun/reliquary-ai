@@ -4,6 +4,51 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::FileExt;
 
+#[cfg(target_os = "linux")]
+fn server_mount(flags: fs::StatVfsMountFlags) -> Result<()> {
+    use fs::StatVfsMountFlags as Flags;
+    ensure(!flags.intersects(Flags::NOEXEC | Flags::RDONLY))
+}
+
+#[cfg(target_os = "linux")]
+impl Directory {
+    /// Check the held profile directory where a private server would be
+    /// staged. Passive cache copies and vault storage do not need execution.
+    pub fn require_server_storage(&self) -> Result<()> {
+        self.require_local_write()?;
+        server_mount(fs::fstatvfs(&self.file)?.f_flag)?;
+        self.verify()
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_session_storage_rejects_either_mount_restriction() -> Result<()> {
+    use fs::StatVfsMountFlags as Flags;
+    for other in [Flags::empty(), Flags::NODEV | Flags::NOSUID] {
+        server_mount(other)?;
+        for denied in [Flags::NOEXEC, Flags::RDONLY, Flags::NOEXEC | Flags::RDONLY] {
+            assert!(server_mount(other | denied).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a private empty directory on a writable noexec mount"]
+fn noexec_profile_permits_storage_only() -> Result<()> {
+    let path = std::env::var_os("RLQ_TEST_NOEXEC").ok_or(INVALID)?;
+    let dir = Directory::absolute(std::path::Path::new(&path))?;
+    dir.require_local_write()?;
+    let flags = fs::fstatvfs(&dir.file)?.f_flag;
+    assert!(flags.contains(fs::StatVfsMountFlags::NOEXEC));
+    assert!(!flags.contains(fs::StatVfsMountFlags::RDONLY));
+    assert!(dir.require_server_storage().is_err());
+    assert!(dir.entries()?.is_empty());
+    dir.verify()
+}
+
 #[cfg(any(target_os = "linux", test))]
 fn elf_header(header: &[u8; 32], arch: &str) -> bool {
     let machine = match arch {
@@ -51,12 +96,10 @@ fn image(
     #[cfg(target_os = "macos")]
     ensure(header.starts_with(&[0xcf, 0xfa, 0xed, 0xfe, 12, 0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0]))?;
     #[cfg(target_os = "linux")]
-    ensure(
-        elf_header(&header, std::env::consts::ARCH)
-            && !fs::fstatvfs(file)?
-                .f_flag
-                .intersects(fs::StatVfsMountFlags::NOEXEC | fs::StatVfsMountFlags::RDONLY),
-    )?;
+    {
+        ensure(elf_header(&header, std::env::consts::ARCH))?;
+        server_mount(fs::fstatvfs(file)?.f_flag)?;
+    }
     let mut bytes = [0; 65536];
     let mut hash = Sha256::new();
     let mut offset = 0;
