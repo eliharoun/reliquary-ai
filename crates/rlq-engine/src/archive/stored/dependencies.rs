@@ -3,7 +3,7 @@ use super::*;
 
 type Edges<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 
-pub(super) struct Graph<'a> {
+pub(in crate::archive) struct Graph<'a> {
     manifest: &'a Manifest,
     parser: Option<imports::Review<'a>>,
     tool: Option<macho::Review<'a>>,
@@ -13,16 +13,17 @@ pub(super) struct Graph<'a> {
     tool_remaining: usize,
 }
 
-pub(super) struct Summary {
-    pub(super) static_dependencies: DependencyStatus,
-    pub(super) required: BTreeSet<String>,
-    pub(super) server_startup_bytes: Option<u64>,
-    pub(super) quantizer_imports: Option<BTreeSet<String>>,
-    pub(super) quantizer_startup_bytes: Option<u64>,
+#[cfg(unix)]
+pub(in crate::archive) struct Summary {
+    pub(in crate::archive) static_dependencies: DependencyStatus,
+    pub(in crate::archive) required: BTreeSet<String>,
+    pub(in crate::archive) server_startup_bytes: Option<u64>,
+    pub(in crate::archive) quantizer_imports: Option<BTreeSet<String>>,
+    pub(in crate::archive) quantizer_startup_bytes: Option<u64>,
 }
 
 impl<'a> Graph<'a> {
-    pub(super) fn new(manifest: &'a Manifest) -> Result<Self, Failure> {
+    pub(in crate::archive) fn new(manifest: &'a Manifest) -> Result<Self, Failure> {
         let parser = imports::Review::new(manifest);
         // Mach-O resolves @executable_path separately for each process.
         let tool = if matches!(parser, Some(imports::Review::Apple(_)))
@@ -46,7 +47,11 @@ impl<'a> Graph<'a> {
         })
     }
 
-    pub(super) fn inspect(&mut self, path: &'a str, file: &dyn imports::ReadAt) {
+    pub(in crate::archive) fn inspect(&mut self, path: &'a str, file: &std::fs::File) {
+        self.image(path, file);
+    }
+
+    fn image(&mut self, path: &'a str, file: &dyn imports::ReadAt) {
         if self.parser.is_none() {
             return;
         }
@@ -70,18 +75,39 @@ impl<'a> Graph<'a> {
         }
     }
 
-    pub(super) fn finish(self, inv: &Inventory) -> Result<Summary, Failure> {
+    pub(super) fn status(&self) -> Result<DependencyStatus, Failure> {
         let target = &self.manifest.target;
-        let static_dependencies = if self.parser.is_some() {
-            DependencyStatus::Matched
+        if self.parser.is_some() {
+            // All images, even libraries not reachable from the server,
+            // must have been inspected before claiming a complete match.
+            for graph in
+                std::iter::once(&self.edges).chain(self.tool.as_ref().map(|_| &self.tool_edges))
+            {
+                if self.manifest.files.iter().any(|f| {
+                    !matches!(f.role, Role::Notice) && !graph.contains_key(f.path.as_str())
+                }) || graph
+                    .values()
+                    .flatten()
+                    .any(|name| !graph.contains_key(name))
+                {
+                    return Err(Payload);
+                }
+            }
+            Ok(DependencyStatus::Matched)
         } else if target == "macos-arm64-metal"
             || target.starts_with("linux-")
             || target.starts_with("windows-")
         {
-            DependencyStatus::Unresolved
+            Ok(DependencyStatus::Unresolved)
         } else {
-            DependencyStatus::Unsupported
-        };
+            Ok(DependencyStatus::Unsupported)
+        }
+    }
+
+    #[cfg(unix)]
+    pub(in crate::archive) fn finish(self, inv: &Inventory) -> Result<Summary, Failure> {
+        let target = &self.manifest.target;
+        let static_dependencies = self.status()?;
         let bytes = |image: &File, names: &BTreeSet<String>| {
             names
                 .iter()
@@ -133,19 +159,56 @@ impl<'a> Graph<'a> {
     }
 }
 
+#[cfg(any(unix, test))]
+// Follow only eager imports reachable from one executable. Other
+// signed payloads are verified but cannot add requirements to this process.
+fn startup_imports(
+    executable: &str,
+    edges: &BTreeMap<&str, BTreeSet<&str>>,
+) -> Option<BTreeSet<String>> {
+    let mut pending = BTreeSet::from([executable]);
+    let mut seen = BTreeSet::new();
+    while let Some(image) = pending.pop_first() {
+        if seen.insert(image) {
+            pending.extend(edges.get(image)?.iter().copied());
+        }
+    }
+    seen.remove(executable);
+    Some(seen.into_iter().map(str::to_owned).collect())
+}
+#[test]
+fn startup_imports_are_transitive_and_cycle_safe() {
+    let mut edges = BTreeMap::from([
+        ("server", BTreeSet::from(["a", "b"])),
+        ("a", BTreeSet::from(["b"])),
+        ("b", BTreeSet::from(["a", "leaf"])),
+        ("cli", BTreeSet::from(["tool"])),
+        ("tool", BTreeSet::new()),
+    ]);
+    assert!(startup_imports("server", &edges).is_none());
+    edges.insert("leaf", BTreeSet::new());
+    assert_eq!(
+        startup_imports("server", &edges),
+        Some(BTreeSet::from(["a".into(), "b".into(), "leaf".into()]))
+    );
+}
+
 // The installer can read at arbitrary offsets from disk. In a compressed
 // stream, hold at most one image and defer larger images to installed review.
+#[cfg(unix)]
 const IMAGE_LIMIT: usize = 64 << 20;
 
-pub(super) struct Stream<'a> {
+#[cfg(unix)]
+pub(in crate::archive) struct Stream<'a> {
     graph: Graph<'a>,
     pending: BTreeMap<&'a str, &'a File>,
     current: Option<&'a File>,
     buffer: Vec<u8>,
 }
 
+#[cfg(unix)]
 impl<'a> Stream<'a> {
-    pub(super) fn new(manifest: &'a Manifest) -> Result<Self, Failure> {
+    pub(in crate::archive) fn new(manifest: &'a Manifest) -> Result<Self, Failure> {
         let mut graph = Graph::new(manifest)?;
         let pending: BTreeMap<_, _> = manifest
             .files
@@ -164,7 +227,7 @@ impl<'a> Stream<'a> {
         })
     }
 
-    pub(super) fn block(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
+    pub(in crate::archive) fn block(&mut self, path: &str, bytes: &[u8]) -> Result<(), Error> {
         // audit_asset still authenticates every member on an unresolved scan.
         if self.graph.parser.is_none() {
             return Ok(());
@@ -197,13 +260,13 @@ impl<'a> Stream<'a> {
             if records::digest(&self.buffer) != image.sha256 {
                 return Err(Error::Content);
             }
-            self.graph.inspect(&image.path, &self.buffer);
+            self.graph.image(&image.path, &self.buffer);
             self.current = None;
         }
         Ok(())
     }
 
-    pub(super) fn finish(self, inv: &Inventory) -> Result<Summary, Failure> {
+    pub(in crate::archive) fn finish(self, inv: &Inventory) -> Result<Summary, Failure> {
         if self.graph.parser.is_some() && (self.current.is_some() || !self.pending.is_empty()) {
             return Err(Payload);
         }
@@ -215,6 +278,22 @@ impl<'a> Stream<'a> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn incomplete_graph_cannot_report_a_match() -> Result<(), Failure> {
+        let m: Manifest =
+            serde_json::from_slice(include_bytes!("stage/zip.json")).map_err(|_| Payload)?;
+        let mut graph = Graph::new(&m)?;
+        assert_eq!(graph.status(), Err(Payload));
+        graph
+            .edges
+            .insert("bin/llama-server.exe", BTreeSet::from(["missing.dll"]));
+        assert_eq!(graph.status(), Err(Payload));
+        graph.image("bin/llama-server.exe", &Vec::new());
+        assert_eq!(graph.status(), Ok(DependencyStatus::Unresolved));
+        Ok(())
+    }
+
+    #[cfg(unix)]
     #[test]
     fn image_limit_defers_parsing_without_allocating_an_unbounded_member() -> Result<(), Failure> {
         let mut m: Manifest =
@@ -240,6 +319,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn partial_and_mixed_members_never_supply_imports() -> Result<(), Failure> {
         let m: Manifest =

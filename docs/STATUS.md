@@ -1,5 +1,9 @@
 # Implementation status
 
+## 2.1 • Inspect signed runtime dependencies offline on Windows · 30 December 2026
+
+D828 The initial CLI regression failed on missing dependency reporting. Narrowed the graph interface to held files after a visibility error. All five snapshot and ten portable action tests passed. Mac-hosted signed Mach-O, ELF and PE inventory and cache suites passed including 136 invalid ELF and PE layouts. Full locked workspace passed 798 with 74 ignored. Native and Windows cross-Clippy, policy, language, formatting, schema, deny and diff passed. Native Windows and recovery verification remain pending.
+
 ## 4.4 • Constrain LM Studio replies to each approved inspection turn · 30 December 2026
 
 D827 The prior fixture failed the new cached archive schema test. Rebuilt cached, gallery, explicit and terminal provider suites passed including withheld tools, retries and pinned repository inputs. Fourteen focused Rust tests passed. The combined host workspace passed 794 with 74 ignored at four test threads including the corrected portable renderer and unchanged orphan prevention timeout. Format, policy, language, schema, native and Windows cross-Clippy, deny and diff passed. Real LM Studio, native Windows and acceptance gates remain pending.

@@ -27,23 +27,14 @@ pub use set::{
     review_installed,
 };
 mod stage;
-pub use source::{SourceEvidence, SourcePlan, verify_source};
-pub use stage::{StagePlan, Staged};
-pub(crate) const ELF_SYSTEM: &[&str] = &[
-    "libc.so.6",
-    "libpthread.so.0",
-    "libm.so.6",
-    "libdl.so.2",
-    "librt.so.1",
-    "libgcc_s.so.1",
-    "libstdc++.so.6",
-];
-mod dependencies;
-mod imports;
-mod macho;
+#[cfg(target_os = "linux")]
+pub(crate) use super::inspection::ELF_SYSTEM;
+use super::inspection::dependencies;
 pub use cache::CachePlan;
 use rlq_vault::fsx::{Directory, Stamp};
 use serde::{Deserialize, Serialize};
+pub use source::{SourceEvidence, SourcePlan, verify_source};
+pub use stage::{StagePlan, Staged};
 use std::collections::BTreeSet;
 
 use super::portable::{File, Manifest, Role, authenticated, library};
@@ -76,14 +67,6 @@ pub struct Evidence {
     #[serde(skip)]
     quantizer_startup_bytes: Option<u64>,
 }
-#[derive(Serialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum DependencyStatus {
-    Matched,
-    Unresolved,
-    Unsupported,
-}
-
 #[derive(Debug)]
 pub enum Failure {
     Space,
@@ -230,39 +213,6 @@ pub fn verify(
 ) -> Result<Evidence, Failure> {
     Ok(checked(root, version, target, key)?.evidence)
 }
-// Follow only eager imports reachable from one executable. Other
-// signed payloads are verified but cannot add requirements to this process.
-fn startup_imports(
-    executable: &str,
-    edges: &BTreeMap<&str, BTreeSet<&str>>,
-) -> Option<BTreeSet<String>> {
-    let mut pending = BTreeSet::from([executable]);
-    let mut seen = BTreeSet::new();
-    while let Some(image) = pending.pop_first() {
-        if seen.insert(image) {
-            pending.extend(edges.get(image)?.iter().copied());
-        }
-    }
-    seen.remove(executable);
-    Some(seen.into_iter().map(str::to_owned).collect())
-}
-#[test]
-fn startup_imports_are_transitive_and_cycle_safe() {
-    let mut edges = BTreeMap::from([
-        ("server", BTreeSet::from(["a", "b"])),
-        ("a", BTreeSet::from(["b"])),
-        ("b", BTreeSet::from(["a", "leaf"])),
-        ("cli", BTreeSet::from(["tool"])),
-        ("tool", BTreeSet::new()),
-    ]);
-    assert!(startup_imports("server", &edges).is_none());
-    edges.insert("leaf", BTreeSet::new());
-    assert_eq!(
-        startup_imports("server", &edges),
-        Some(BTreeSet::from(["a".into(), "b".into(), "leaf".into()]))
-    );
-}
-
 struct Checked {
     quantizer_imports: Option<BTreeSet<String>>,
     required: BTreeSet<String>,

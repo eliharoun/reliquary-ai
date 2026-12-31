@@ -1,7 +1,9 @@
 //! Read-only runtime integrity checks. Matching a supplied inventory key
 //! confers no execution authority and does not validate recovery or linkage.
 use super::{Fault, Result, evidence_error, export_path};
-use rlq_engine::archive::{PortableError, verify_portable_engine, verify_portable_source};
+use rlq_engine::archive::{
+    PortableError, PortableInspectionError, inspect_portable_engine, verify_portable_source,
+};
 use rlq_engine::release::{EXTRA, STANDARD, stable_tag};
 use rlq_vault::{EngineSnapshot, fsx::Failure};
 use serde_json::{Value, json};
@@ -58,22 +60,23 @@ pub fn portable_verified_engines(path: &Path, key: &str) -> Result<Value> {
         }
         let mut inventories = Vec::new();
         for target in &directories {
-            let (raw, sig) = reader
-                .manifest(&version, Some(target))
-                .map_err(manifest_error)?;
-            let checked = verify_portable_engine(&version, target, key, &raw, &sig)
-                .map_err(inventory_error)?;
+            let (checked, dependencies) =
+                inspect_portable_engine(&version, target, key, &mut reader).map_err(
+                    |err| match err {
+                        PortableInspectionError::Inventory(error) => inventory_error(error),
+                        PortableInspectionError::Manifest(error) => manifest_error(error),
+                        PortableInspectionError::Storage(error) => package_error(error),
+                    },
+                )?;
             if commit
                 .as_ref()
                 .is_some_and(|expected| expected != &checked.commit)
             {
                 return Err(Fault::Damage);
             }
-            reader
-                .payload(&version, target, &checked.files)
-                .map_err(package_error)?;
             inventories.push(json!({
                 "target":target, "manifest_sha256":checked.manifest_sha256,
+                "static_dependencies":dependencies,
                 "commit":checked.commit, "files":checked.files.len(),
                 "publisher_digest":checked.publisher_digest, "execution":false,"recovery_verified":false
             }));

@@ -77,9 +77,11 @@ below. A key copied from the drive cannot establish who supplied the files.
 ```
 
 This checks the signed inventories, target files and any included source
-archive offline. A match does not confirm dependencies, recovery data or
-whether a runtime is safe to run. Windows runs no runtime files and does
-not support online update checks here.
+archive offline. It also compares the libraries each program declares with
+the signed files and recognised system libraries. If a reference cannot be
+resolved, keep the package offline and obtain a complete copy from the
+publisher. A match cannot tell you which libraries the system will load.
+This command does not check recovery data, run files or look for updates.
 
 In a bundle you have independently verified, **Start on Windows.cmd**
 runs the same inspection without `--dry-run`. It reports that chat is

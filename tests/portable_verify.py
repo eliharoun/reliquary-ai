@@ -108,7 +108,9 @@ def windows_engines(root, build, env, snapshot):
             if plain:
                 if signed:
                     assert b"Payload matches the inventory signed by the supplied key." in proc.stdout
-                    assert b"Recovery data and dependencies were not checked. No execution is authorized." in proc.stdout
+                    assert b"Recovery data was not checked. No execution is authorized." in proc.stdout
+                    assert (b"The program or its declared dependencies could not be verified for this target. "
+                            b"Do not run it.") in proc.stdout
                     assert b"Folder names only" not in proc.stdout
                 else:
                     assert b"These engine folders have not been verified for execution." in proc.stdout
@@ -170,7 +172,8 @@ def windows_engines(root, build, env, snapshot):
     signature.write_bytes(SIG)
     rows = [dict(version="v1.2.3", directories=[target.name], source_present=False, verified=False)]
     inventory = dict(target=target.name, manifest_sha256=sha256(raw).hexdigest(), commit="a"*40,
-                     files=len(files), publisher_digest=False, execution=False, recovery_verified=False)
+                     files=len(files), publisher_digest=False, execution=False, recovery_verified=False,
+                     static_dependencies="unresolved")
     verified_rows = [dict(rows[0], inventories=[inventory], source=None)]
     flags = ("--verify-key", KEY, "--offline")
     listing()
@@ -220,6 +223,7 @@ def windows_engines(root, build, env, snapshot):
     rows = [dict(version="v1.2.3", directories=[target.name], source_present=True, verified=False)]
     verified_rows = [dict(rows[0], inventories=[windows], source=source)]
     listing(*flags)
+    listing(*flags, plain=True)
     archive.write_bytes(bytes(source["asset_bytes"]))
     listing(*flags, code=6)
     listing()

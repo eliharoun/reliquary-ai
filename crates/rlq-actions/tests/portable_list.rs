@@ -428,6 +428,71 @@ mod transactions {
     }
 
     #[test]
+    fn portable_matched_static_imports_grant_no_execution() -> TestResult {
+        use rlq_vault::records::digest;
+        // Signed test-only PE32+ header. The section contains only zeros.
+        const KEY: &str = "ed25519:DgEeuFO444qd+si3xjFLener1rZlYN4Pdxz8Y59tZ1U=";
+        const SIG: &[u8] = b"CkKCwMLoeR4mrFTCeQDRqJXmTbKvHNT2YfxWJMsjmvgt+D53t3pg+qgBu3OIPSZK37I4vHmSwLsj6h4+0tcwAg==";
+        let mut image = vec![0; 1024];
+        for (offset, value) in [
+            (0, 0x5a4du32),
+            (60, 64),
+            (64, 0x4550),
+            (68, 0x18664),
+            (84, 0x200f0),
+            (88, 0x20b),
+            (104, 4096),
+            (120, 4096),
+            (124, 512),
+            (144, 8192),
+            (148, 512),
+            (158, 0x140),
+            (196, 16),
+            (336, 512),
+            (340, 4096),
+            (344, 512),
+            (348, 512),
+            (364, 0x60000020),
+        ] {
+            image
+                .get_mut(offset..offset + 4)
+                .ok_or("header")?
+                .copy_from_slice(&value.to_le_bytes());
+        }
+        let raw = include_str!("../../rlq-engine/src/archive/stored/stage/zip.json")
+            .replace("79800", "1024")
+            .replace(
+                &digest(&b"inert test payload ".repeat(4200)),
+                &digest(&image),
+            );
+        let (root, _) = fixture()?;
+        let target = root.join("engines/llama.cpp/v1.2.3/windows-x64-cpu");
+        fs::create_dir_all(target.join("payload/bin"))?;
+        fs::write(target.join("payload/bin/llama-server.exe"), image)?;
+        fs::write(target.join("payload/LICENSE"), b"fixture only")?;
+        fs::write(target.join("engine.json"), raw)?;
+        fs::write(target.join("engine.json.sig"), SIG)?;
+        let report =
+            rlq_actions::portable_verified_engines(&root, KEY).map_err(|_| "signed fixture")?;
+        let item = report
+            .pointer("/engine_versions/0/inventories/0")
+            .ok_or("target")?;
+        assert_eq!(
+            item.get("static_dependencies"),
+            Some(&serde_json::json!("matched"))
+        );
+        for field in ["execution", "recovery_verified"] {
+            assert_eq!(item.get(field), Some(&serde_json::json!(false)));
+        }
+        assert_eq!(
+            report.pointer("/engine_versions/0/verified"),
+            Some(&serde_json::json!(false))
+        );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn portable_engines_requires_one_signed_commit_for_source_and_target() -> TestResult {
         use rlq_actions::portable_verified_engines;
         use rlq_vault::records::digest;
@@ -481,6 +546,10 @@ mod transactions {
             result.pointer("/engine_versions/0/inventories/0/publisher_digest"),
             Some(&json!(true))
         );
+        assert_eq!(
+            result.pointer("/engine_versions/0/inventories/0/static_dependencies"),
+            Some(&json!("unresolved"))
+        );
         fs::write(version.join("source.tar.gz"), vec![0; archive.len()])?;
         assert_eq!(verify(), Err(Fault::Damage));
         assert!(!root.join(".reliquary/lock").exists());
@@ -527,7 +596,8 @@ mod transactions {
                 "inventories":[{
                     "target":"macos-arm64-metal", "commit":"a".repeat(40), "files":3,
                     "manifest_sha256":rlq_vault::records::digest(raw),
-                    "publisher_digest":false, "execution":false, "recovery_verified":false
+                    "publisher_digest":false, "execution":false, "recovery_verified":false,
+                    "static_dependencies":"unresolved"
                 }]
             }]
         });

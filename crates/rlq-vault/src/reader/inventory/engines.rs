@@ -66,6 +66,11 @@ struct Target {
     payload: Option<blake3::Hash>,
 }
 
+struct Inspection<'a> {
+    files: &'a Expected,
+    inspect: &'a mut dyn FnMut(&str, &File),
+}
+
 /// An offline observation, never a trust or execution grant. Read each
 /// manifest before its payload. Finish with verify() before reporting.
 pub struct EngineSnapshot {
@@ -194,6 +199,18 @@ impl EngineSnapshot {
 
     /// Paths are relative to payload/. No repair data is authenticated here.
     pub fn payload(&mut self, version: &str, target: &str, files: &Expected) -> Result<()> {
+        self.inspect_payload(version, target, files, &mut |_, _| {})
+    }
+
+    /// Inspect only a checked file, positioned at its start. Discard any
+    /// observations if this scan or the final snapshot verification fails.
+    pub fn inspect_payload(
+        &mut self,
+        version: &str,
+        target: &str,
+        files: &Expected,
+        inspect: &mut dyn FnMut(&str, &File),
+    ) -> Result<()> {
         ensure(!files.is_empty() && files.len() <= 4096)?;
         let mut total = 0u64;
         for (size, _) in files.values() {
@@ -207,7 +224,8 @@ impl EngineSnapshot {
             .get_mut(&(version.into(), target.into()))
             .ok_or(BAD)?;
         ensure(record.payload.is_none() && Layer::capture(&dir, 5)? == record.layer)?;
-        record.payload = Some(record.scan(&dir, Some(files), &mut self.remaining)?);
+        let inspection = Inspection { files, inspect };
+        record.payload = Some(record.scan(&dir, Some(inspection), &mut self.remaining)?);
         Ok(())
     }
 
@@ -247,13 +265,13 @@ impl Target {
     fn scan(
         &self,
         dir: &Directory,
-        expected: Option<&Expected>,
+        mut inspection: Option<Inspection<'_>>,
         remaining: &mut usize,
     ) -> Result<blake3::Hash> {
         let root = directory(dir, &self.layer.members, "payload")?;
         let mut hash = blake3::Hasher::new();
-        let count = walk_payload(&root, "", 12, remaining, expected, &mut hash)?;
-        ensure(expected.is_none_or(|files| count == files.len()))?;
+        let count = walk_payload(&root, "", 12, remaining, &mut inspection, &mut hash)?;
+        ensure(inspection.is_none_or(|check| count == check.files.len()))?;
         Ok(hash.finalize())
     }
 }
@@ -265,7 +283,7 @@ fn walk_payload(
     prefix: &str,
     depth: usize,
     remaining: &mut usize,
-    expected: Option<&Expected>,
+    inspection: &mut Option<Inspection<'_>>,
     hash: &mut blake3::Hasher,
 ) -> Result<usize> {
     let next = depth.checked_sub(1).ok_or(BAD)?;
@@ -279,13 +297,23 @@ fn walk_payload(
         ensure(path.len() <= 512)?;
         if *folder {
             let child = directory(dir, &members, name)?;
-            count += walk_payload(&child, &format!("{path}/"), next, remaining, expected, hash)?;
+            count += walk_payload(
+                &child,
+                &format!("{path}/"),
+                next,
+                remaining,
+                inspection,
+                hash,
+            )?;
         } else {
             let file = dir.read(name)?;
             let stamp = Stamp::read(&file)?;
-            if let Some(files) = expected {
-                let (size, digest) = files.get(&path).ok_or(BAD)?;
-                ensure(stamp.len == *size && checked_digest(file, stamp)? == *digest)?;
+            if let Some(check) = inspection {
+                let (size, digest) = check.files.get(&path).ok_or(BAD)?;
+                ensure(stamp.len == *size && checked_digest(file.try_clone()?, stamp)? == *digest)?;
+                (&file).rewind()?;
+                (check.inspect)(&path, &file);
+                ensure(Stamp::read(&file)? == stamp && Stamp::read(&dir.read(name)?)? == stamp)?;
             }
             serde_json::to_writer(&mut *hash, &stamp).map_err(|_| BAD)?;
             count += 1;
@@ -406,6 +434,52 @@ mod tests {
             assert!(inspect().is_err());
             symlink(&sig, &server)?;
             assert!(inspect().is_err());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn portable_engine_inspection_uses_the_hashed_handle_and_rechecks_it() -> Result<()> {
+        trial(|drive, root| {
+            let name = "windows-x64-cpu";
+            let package = root.join("v1.0.0").join(name);
+            let server = package.join("payload/bin/server.exe");
+            fs::create_dir_all(package.join("payload/bin"))?;
+            fs::write(&server, b"inert")?;
+            fs::write(package.join("engine.json"), b"raw")?;
+            fs::write(package.join("engine.json.sig"), b"sig")?;
+            let expected =
+                Expected::from([("bin/server.exe".into(), (5, records::digest(b"inert")))]);
+            let inspect = |callback: &mut dyn FnMut(&str, &File)| {
+                let mut view = EngineSnapshot::open(drive, version, target)?;
+                view.manifest("v1.0.0", Some(name))?;
+                view.inspect_payload("v1.0.0", name, &expected, callback)?;
+                Ok::<_, Failure>(view)
+            };
+            let mut calls = Vec::new();
+            let mut bytes = Vec::new();
+            let view = inspect(&mut |path, mut file| {
+                calls.push(path.to_owned());
+                assert!(file.read_to_end(&mut bytes).is_ok());
+            })?;
+            view.verify()?;
+            assert_eq!(calls, ["bin/server.exe"]);
+            assert_eq!(bytes, b"inert");
+            fs::write(&server, b"wrong")?;
+            assert!(inspect(&mut |_, _| calls.push("unexpected".into())).is_err());
+            assert_eq!(calls.len(), 1);
+            fs::write(&server, b"inert")?;
+            let displaced = drive.join("displaced");
+            let swapped = inspect(&mut |_, mut file| {
+                assert!(fs::rename(&server, &displaced).is_ok());
+                assert!(fs::write(&server, b"inert").is_ok());
+                assert!(file.read_to_end(&mut bytes).is_ok());
+            });
+            assert!(swapped.is_err());
+            assert_eq!(bytes, b"inertinert");
+            let changed = inspect(&mut |_, _| assert!(fs::write(&server, b"changed").is_ok()));
+            assert!(changed.is_err());
+            assert_eq!(fs::read(server)?, b"changed");
             Ok(())
         })
     }

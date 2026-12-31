@@ -2798,9 +2798,7 @@ fn text(data: &Value) -> String {
                                     safe(digest)
                                 ));
                             }
-                            continue;
-                        }
-                        if let Some(comparison) =
+                        } else if let Some(comparison) =
                             item.get("release_comparison").and_then(Value::as_str)
                         {
                             let label = match comparison {
@@ -2816,7 +2814,9 @@ fn text(data: &Value) -> String {
                             _ => "engine-imports-unsupported",
                         };
                         out.push_str(&format!("\n{}", t(status)));
-                        cache_summary(&mut out, item, "cache_present");
+                        if !signed_portable {
+                            cache_summary(&mut out, item, "cache_present");
+                        }
                         if item.get("publisher_digest") != Some(&Value::Bool(true)) {
                             out.push_str(&format!("\n{}", t("engines-no-digest")));
                         }
@@ -3181,7 +3181,8 @@ fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
     assert!(!plain.contains(&t("engines-payload")));
     let signed = json!({"metadata_only":false,"execution":false,"engine_versions":[{
         "version":"v1.2.3","source":{"execution":false},"inventories":[{
-            "target":"windows-x64-cpu","manifest_sha256":"a".repeat(64),"execution":false
+            "target":"windows-x64-cpu","manifest_sha256":"a".repeat(64),"execution":false,
+            "static_dependencies":"unresolved"
         }]
     }]});
     let checked = output(&success("engines.list", signed, &[]), false, false);
@@ -3190,6 +3191,7 @@ fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
         "engines-payload",
         "engine-offline-source",
         "engine-offline-manifest",
+        "engine-imports-unresolved",
     ] {
         assert!(checked.contains(&t(label)));
     }
@@ -3200,6 +3202,20 @@ fn portable_engine_listing_rejects_network_or_mutation() -> Result<()> {
         "engine-imports-unsupported",
     ] {
         assert!(!checked.contains(&t(label)));
+    }
+    for (status, label) in [
+        ("matched", "engine-imports-match"),
+        ("unsupported", "engine-imports-unsupported"),
+    ] {
+        let details = json!({"metadata_only":false,"execution":false,"engine_versions":[{
+            "version":"v1.2.3","inventories":[{
+                "target":"windows-x64-cpu","static_dependencies":status,"execution":false
+            }]
+        }]});
+        let result = output(&success("engines.list", details, &[]), false, false);
+        assert!(result.contains(&t(label)));
+        assert!(result.contains(&t("engine-offline-boundary")));
+        assert!(!result.contains(&t("engine-imports-unresolved")));
     }
     Ok(())
 }

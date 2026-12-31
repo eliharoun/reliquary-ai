@@ -40,16 +40,7 @@ pub fn verify_portable_engine(
 ) -> Result<PortableManifest, PortableError> {
     let manifest: Manifest = authenticated(key, raw, sig)?;
     manifest.inventory(version, target)?;
-    Ok(PortableManifest {
-        commit: manifest.commit,
-        manifest_sha256: records::digest(raw),
-        publisher_digest: manifest.publisher_sha256.is_some(),
-        files: manifest
-            .files
-            .into_iter()
-            .map(|entry| (entry.path, (entry.size, entry.sha256)))
-            .collect(),
-    })
+    Ok(manifest.portable(raw))
 }
 
 /// Authenticate the source inventory and stream the exact tar.gz through
@@ -104,6 +95,19 @@ pub(super) enum Role {
     Notice,
 }
 impl Manifest {
+    pub(super) fn portable(&self, raw: &[u8]) -> PortableManifest {
+        PortableManifest {
+            commit: self.commit.clone(),
+            manifest_sha256: records::digest(raw),
+            publisher_digest: self.publisher_sha256.is_some(),
+            files: self
+                .files
+                .iter()
+                .map(|entry| (entry.path.clone(), (entry.size, entry.sha256.clone())))
+                .collect(),
+        }
+    }
+
     pub(super) fn inventory(
         &self,
         version: &str,

@@ -213,6 +213,12 @@ mod tests {
 #[cfg(test)]
 mod bundle_tests;
 
+#[cfg(any(unix, windows))]
+#[path = "archive/stored/inspection.rs"]
+mod inspection;
+#[cfg(any(unix, windows))]
+pub use inspection::{DependencyStatus, PortableInspectionError, inspect_portable_engine};
+
 mod portable;
 pub use portable::{
     PortableError, PortableManifest, verify_portable_engine, verify_portable_source,

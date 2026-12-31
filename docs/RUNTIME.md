@@ -839,7 +839,12 @@ inventory and check target file membership, sizes and hashes. Validate
 the compressed source and its signed members when present. Require
 commit agreement within each version and recheck the snapshot before
 reporting any results. Keep full verification and execution false.
-These checks do not inspect native linkage, recovery data or cache trust.
+After hashing each target file, inspect declared dependencies on the same
+held file and recheck its identity. Use the same PE, ELF and Mach-O parsers
+as the installed inventory. Report `static_dependencies` separately for each
+target. A match covers declared references only. Unresolved or unsupported
+imports cannot establish readiness. Neither recovery data nor cache trust
+is checked here.
 The reader caps a single verification at 65,536 payload entries across
 all versions, counting both files and directories. Above this limit it
 stops without returning partial results.

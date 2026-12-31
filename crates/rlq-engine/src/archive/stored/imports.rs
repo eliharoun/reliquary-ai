@@ -1,10 +1,13 @@
 //! Static dependency names and image layouts. Never ask a host loader to inspect a bundle.
 mod layout;
 use super::{Manifest, Role, macho};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    os::unix::fs::FileExt,
 };
 
 /// Random access to either one verified installed image or one bounded
@@ -23,7 +26,26 @@ impl ReadAt for File {
         if buf.len() > 4 << 20 || offset.checked_add(buf.len() as u64)? > self.byte_len()? {
             return None;
         }
-        self.read_exact_at(buf, offset).ok()
+        #[cfg(unix)]
+        {
+            self.read_exact_at(buf, offset).ok()
+        }
+        #[cfg(windows)]
+        {
+            // seek_read can return a short read and moves the file cursor.
+            // Each request supplies its own offset, even after a partial read.
+            let mut remaining = buf;
+            let mut position = offset;
+            while !remaining.is_empty() {
+                let count = self.seek_read(remaining, position).ok()?;
+                if count == 0 {
+                    return None;
+                }
+                remaining = remaining.get_mut(count..)?;
+                position = position.checked_add(u64::try_from(count).ok()?)?;
+            }
+            Some(())
+        }
     }
 }
 
@@ -453,10 +475,29 @@ impl<'a> Imports<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_exact_disjoint_ranges_from_inert_archive() -> std::io::Result<()> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/archive/stored/stage/zip.bin");
+        let file = File::open(path)?;
+        let bytes = include_bytes!("stage/zip.bin");
+        let end = bytes.len() as u64;
+        for start in [bytes.len() - 4, 0, 7, 1] {
+            let mut block = [0; 4];
+            assert_eq!(file.read_into(start as u64, &mut block), Some(()));
+            assert_eq!(bytes.get(start..start + 4), Some(block.as_slice()));
+        }
+        assert_eq!(file.read_into(end, &mut []), Some(()));
+        assert_eq!(file.read_into(end + 1, &mut []), None);
+        assert_eq!(file.read_into(end - 1, &mut [0; 2]), None);
+        assert_eq!(file.read_into(u64::MAX, &mut [0; 1]), None);
+        Ok(())
+    }
+
     #[test]
     fn file_and_buffer_reads_share_ranges_and_image_checks() -> Result<(), super::super::Failure> {
         use super::super::Failure::Payload;
-        use rlq_vault::{fsx::Directory, records};
 
         // Inert PE32+ headers with one zero-filled section and no imports.
         let mut image = vec![0u8; 1024];
@@ -487,20 +528,25 @@ mod tests {
                 .ok_or(Payload)?
                 .copy_from_slice(&value.to_le_bytes());
         }
-        let tmp = std::env::temp_dir().canonicalize().map_err(|_| Payload)?;
-        let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|_| Payload)?;
-        let leaf = records::digest(&nonce);
-        let dir = Directory::absolute(&tmp)?.mkdir(&leaf)?;
+        #[cfg(unix)]
+        let (dir, cleanup) = {
+            use rlq_vault::{fsx::Directory, records};
+            let tmp = std::env::temp_dir().canonicalize().map_err(|_| Payload)?;
+            let mut nonce = [0; 16];
+            getrandom::fill(&mut nonce).map_err(|_| Payload)?;
+            let leaf = records::digest(&nonce);
+            let dir = Directory::absolute(&tmp)
+                .and_then(|base| base.mkdir(&leaf))
+                .map_err(|_| Payload)?;
+            (dir, tmp.join(leaf))
+        };
         let mut manifest: Manifest =
             serde_json::from_slice(include_bytes!("stage/zip.json")).map_err(|_| Payload)?;
-        for (name, matched) in [("whole", true), ("truncated", false)] {
+        for matched in [true, false] {
             if !matched {
                 image.pop();
             }
-            dir.put_new(name, &image)?;
-            let file = dir.read(name)?;
-            for input in [&file as &dyn ReadAt, &image] {
+            let mut inspect = |input: &dyn ReadAt| -> Result<(), super::super::Failure> {
                 let size = input.byte_len().ok_or(Payload)?;
                 assert_eq!(size, image.len() as u64);
                 let mut magic = [0; 4];
@@ -524,9 +570,19 @@ mod tests {
                         (matched && target == "windows-x64-cpu").then(BTreeSet::new)
                     );
                 }
+                Ok(())
+            };
+            inspect(&image)?;
+            #[cfg(unix)]
+            {
+                let name = if matched { "whole" } else { "truncated" };
+                dir.put_new(name, &image).map_err(|_| Payload)?;
+                inspect(&dir.read(name).map_err(|_| Payload)?)?;
             }
         }
-        std::fs::remove_dir_all(tmp.join(leaf)).map_err(|_| Payload)
+        #[cfg(unix)]
+        std::fs::remove_dir_all(cleanup).map_err(|_| Payload)?;
+        Ok(())
     }
 
     #[test]
