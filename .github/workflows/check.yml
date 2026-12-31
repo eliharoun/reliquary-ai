@@ -36,7 +36,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Prepare the system Python for disposable helper signatures
-        if: matrix.os == 'ubuntu-24.04'
+        if: runner.os == 'Linux'
         run: |
           if ! /usr/bin/python3 -I -c 'from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as Key; Key.generate().private_bytes_raw()'; then
             sudo apt-get update
@@ -61,6 +61,11 @@ jobs:
         run: |
           cargo build --offline --locked -p rlq-actions --example review_adapter
           python3 -B tests/review_adapter.py
+      - name: Review signed inert runtime sets and native Linux CPU loader resolution
+        if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' && runner.os == 'Linux' }}
+        run: |
+          cargo build --offline --locked -p rlq-engine --example review_runtime_set
+          /usr/bin/python3 -B tests/review_runtime_set.py
       - name: Verify terminal LM Studio consent with a disposable loopback service
         if: ${{ !cancelled() && steps.workspace_build.outcome == 'success' && (runner.os == 'Linux' || (runner.os == 'macOS' && runner.arch == 'ARM64')) }}
         run: python3 -B tests/cli_lmstudio_ask.py

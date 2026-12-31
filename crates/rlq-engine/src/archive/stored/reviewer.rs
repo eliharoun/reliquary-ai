@@ -92,7 +92,23 @@ fn review(
         dir.verify()?;
         let server = m.files.iter().find(|f| matches!(f.role, Role::Server));
         let quantizer = m.files.iter().find(|f| matches!(f.role, Role::Quantizer));
+        // Only the CPU targets have a matching host resolution policy.
+        // A foreign archive can describe its imports but cannot test them here.
+        let linux_server_imports = (summary.server_startup_bytes.is_some()
+            && matches!(target.as_str(), "linux-x64-cpu" | "linux-arm64-cpu"))
+        .then_some(&summary.required_system);
+        #[cfg(target_os = "linux")]
+        let native_loader_resolved = linux_server_imports
+            .filter(|_| {
+                crate::supervision::strict_target(("linux", std::env::consts::ARCH))
+                    .is_some_and(|(native, _)| native == target)
+            })
+            .map(|names| crate::supervision::system_compatible(target, names));
+        #[cfg(not(target_os = "linux"))]
+        let native_loader_resolved: Option<bool> = None;
         targets.push(json!({
+            "linux_server_imports": linux_server_imports,
+            "native_loader_resolved": native_loader_resolved,
             "target": target, "minimum_os": m.minimum_os,
             "manifest_sha256": records::digest(raw),
             "asset_sha256": m.asset_sha256, "asset_bytes": m.asset_bytes,

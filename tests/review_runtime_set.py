@@ -1,6 +1,7 @@
 """Review signed inert release sets. No installation, extraction or execution."""
 from io import BytesIO
 import json
+import platform
 from pathlib import Path
 import subprocess
 import sys
@@ -27,7 +28,12 @@ def evidence(path, startup=None):
     if "target" in record:
         files = record["files"]
         programs = {item["role"]: item["sha256"] for item in files}
-        proof.update(target=record["target"], minimum_os=record["minimum_os"],
+        cpu = startup and record["target"] in ("linux-x64-cpu", "linux-arm64-cpu")
+        native = {"x86_64": "linux-x64-cpu", "aarch64": "linux-arm64-cpu"}.get(platform.machine())
+        checked = cpu and sys.platform == "linux" and record["target"] == native
+        proof.update(linux_server_imports=["libc.so.6"] if cpu else None,
+                     native_loader_resolved=True if checked else None,
+                     target=record["target"], minimum_os=record["minimum_os"],
                      server_sha256=programs.get("server"), quantizer_sha256=programs.get("quantizer"),
                      library_count=sum(item["role"] == "library" for item in files),
                      static_dependencies="matched" if startup else "unresolved",

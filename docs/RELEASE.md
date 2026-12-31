@@ -223,6 +223,16 @@ system libraries, runtime allocations, deferred loads and model weights.
 A missing executable, incomplete dependency review or separate CUDA runtime
 companion leaves the corresponding size null.
 
+For matched Linux CPU servers, `linux_server_imports` lists the allowed
+system library names required by the server and its bundled startup
+dependencies. An empty list means none were found. A null value means
+the review could not provide this check for the selected target.
+On a matching Linux architecture, `native_loader_resolved` checks the
+local interpreter and stable, unambiguous resolution of those names.
+False blocks use on that host. Null means no host check ran. True does
+not establish symbol compatibility or grant execution. Repeat the review
+on the destination machine.
+
 The reviewer reads the archives without extracting, installing or launching
 them. The report always says `execution: false`. It cannot prove build
 provenance, loader compatibility or isolation. Keep execution approval and
