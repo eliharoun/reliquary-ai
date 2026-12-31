@@ -1027,6 +1027,8 @@
   "compareNamed": "Shown",
   "compareReadiness": "Some models did not pass the preliminary checks. Check offline readiness for details.",
   "runCheck": "Check offline chat readiness",
+  "runChatCopies": "Check another copy for chat",
+  "runChatCopyHint": "These copies on this drive have the same recorded content and were saved for chat checks. Choose one to review its settings. Nothing runs and the archive stays unchanged.",
   "runProviderTitle": "Use a local app",
   "runProviderHint": "Check the space needed to import this model into Ollama or compare it with a copy you already have. This step stays on your Mac and starts no apps.",
   "runProviderOffline": "You can estimate space or compare a local copy while offline. Importing, loading and chatting with Ollama require a connection to its local service.",

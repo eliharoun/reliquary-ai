@@ -1,5 +1,9 @@
 # Implementation status
 
+## 3.8 • Offer a fresh chat check for matching copies of an archive · 30 December 2026
+
+D852 Native offline WebKit passed the archive to chat copy choice, exact second ID and operations, blank runtime fields, context retention, duplicate filters and damage checks without changing the original. The expanded JavaScript suite passed.
+
 ## 2.5 • Confine abstract Unix sockets in both Linux launch paths · 30 December 2026
 
 D851 Engine Clippy passed on x86_64 and aarch64 Linux with and without gateway-http. The preceding D850 hosted runs on Ubuntu 24.04 and 26.04 on both architectures passed direct launch and layered file tests on ABI 8. Namespace trials were skipped for missing setpriv options or denied current-user mapping. The new abstract socket checks and ABI 9 pathname coverage await native execution. The combined macOS workspace passed 816 tests with 74 ignored, including the D854 experimental guidance. Format, native workspace and HTTPS gallery Clippy, policy, language, schema, dependency and diff checks exited 0.

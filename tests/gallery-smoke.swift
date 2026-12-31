@@ -278,6 +278,60 @@ func smoke(_ host: Host) {
     }
     return
   }
+  if CommandLine.arguments.count == 6, CommandLine.arguments[2] == "--archive-copy" {
+    let env = ProcessInfo.processInfo.environment
+    guard dir.lastPathComponent.hasPrefix("duplicate-copy-test-"), env["HOME"] == dir.path,
+      env["RELIQUARY_HOME"] == dir.appendingPathComponent("local").path,
+      env["RELIQUARY_OFFLINE"] == "1"
+    else { exit(21) }
+    check("""
+      await wait(()=>one('.tile'))
+      const search=one('input[type=search]')
+      search.value=archive
+      search.dispatchEvent(new Event('input'))
+      if(one('.tile')?.dataset.id!==archive)throw Error('wrong original')
+      click('.tile .cover')
+      click('.runCheck')
+      one('.runTokens').value='512'
+      one('.runRuntimeOptions').open=true
+      one('.runKey').value=publicKey
+      one('.runVersion').value='v1.2.3'
+      click('.runSubmit')
+      await wait(()=>one('.runResults'))
+      const choice=one('.runChatCopy')
+      if(one('.runStatus').textContent!=='Saved for preservation only.'||one('.runProvider')||
+        !one('.runResults').textContent.includes(archive)||document.querySelectorAll('.runChatCopy').length!==1||
+        !choice.textContent.includes(ready)||choice.textContent.includes(archive))
+        throw Error('archive did not offer the exact chat copy')
+      choice.click()
+      await wait(()=>one('.runSubmit'))
+      if(!one('dialog').textContent.includes(ready)||one('dialog').textContent.includes(archive)||
+        one('.runTokens').value!=='512'||one('.runKey').value||one('.runVersion').value||
+        one('.runRuntimeOptions').open||one('.runResults,.providerSubmit,.reviewVaultChat'))
+        throw Error('expected fresh readiness form with context only')
+      const form=one('.runSubmit')
+      choice.click()
+      if(!form.isConnected)throw Error('detached copy action remained usable')
+      click('.runSubmit')
+      await wait(()=>one('.runResults'))
+      if(!one('.runResults').textContent.includes(ready)||one('.runResults').textContent.includes(archive)||
+        one('.runChatCopy,.reviewVaultChat')||!one('.runProvider'))
+        throw Error('wrong chat readiness result')
+      click('dialog > .actions button:first-child')
+      if(one('dialog[open]')||one('.tile')?.dataset.id!==archive||search.value!==archive)
+        throw Error('archive selection lost')
+      """, arguments: ["archive": CommandLine.arguments[3], "ready": CommandLine.arguments[4],
+        "publicKey": CommandLine.arguments[5]]) {
+        try? host.input.fileHandleForWriting.close()
+        host.process.waitUntilExit()
+        guard host.process.terminationStatus == 0, picks == 0,
+          observedOperations == ["list", "runcheck", "runcheck"]
+        else { print(observedOperations); exit(10) }
+        print("Native archive to independent chat copy check passed")
+        exit(0)
+    }
+    return
+  }
   if CommandLine.arguments.count == 5, CommandLine.arguments[2] == "--duplicate-copy" {
     let env = ProcessInfo.processInfo.environment
     guard dir.lastPathComponent.hasPrefix("duplicate-copy-test-"), env["HOME"] == dir.path,
@@ -3023,7 +3077,7 @@ func smoke(_ host: Host) {
       const review=async()=>{
         click('.runSubmit')
         await wait(()=>one('.runResults'))
-        if(one('.runProvider') || one('.runStatus').textContent!=='Saved for preservation only.' ||
+        if(one('.runProvider,.runChatCopy') || one('.runStatus').textContent!=='Saved for preservation only.' ||
            !one('.runResults').textContent.includes(modelID) || one('dialog').textContent.includes(publicKey))
           throw Error('incorrect archive run report')
       }

@@ -343,13 +343,41 @@ export function sameProviderInputs(bound, fields, inputs) {
     ['weight_files','weight_bytes','inputs_sha256','template_sha256'].every(k => inputs[k] === bound[k])
 }
 
-function runCheckForm(model) {
+// Purpose is a hint for another independent check. Never upgrade an archive
+// or infer that a sibling's bytes, fit, or runtime have already been checked.
+export function archiveChatCopies(data, fields, model, library) {
+  if (model?.confirmed !== true || !isInquiryId(model.id) || fields?.model !== model.id ||
+    !isInquiryId(fields.drive) || library?.id !== fields.drive || !Array.isArray(library.models) ||
+    typeof model.content_id !== 'string' || !/^[a-f0-9]{64}$/.test(model.content_id) ||
+    library.evidence?.[model.id]?.purpose !== 'archive' || data?.report?.status !== 'archive_only' ||
+    'provider' in data.report || fields.context > 4294967295 || !runMatches(data, fields)) return []
+  const ids = new Set([fields.drive]), locations = new Set(), choices = []
+  for (const copy of library.models) {
+    if (!isInquiryId(copy?.id) || ids.has(copy.id) || typeof copy.location !== 'string' ||
+        !copy.location || locations.has(copy.location)) return []
+    ids.add(copy.id)
+    locations.add(copy.location)
+    if (copy.id === model.id) {
+      if (copy.confirmed !== true || copy.content_id !== model.content_id ||
+          copy.location !== model.location || copy.name !== model.name) return []
+      continue
+    }
+    const facts = library.evidence[copy.id]
+    if (copy.confirmed === true && copy.content_id === model.content_id &&
+        typeof copy.name === 'string' && copy.name && facts?.purpose === 'ready' &&
+        facts.incomplete_chat === false) choices.push(copy)
+  }
+  return ids.has(model.id) ? choices : []
+}
+
+function runCheckForm(model, initialContext) {
   const drive = active
   const tokens = el('input', 'rename runTokens')
   tokens.type = 'number'
   tokens.min = '1'
   tokens.step = '1'
   tokens.placeholder = w.autoContext
+  if (initialContext !== undefined) tokens.value = String(initialContext)
   const key = el('input', 'rename runKey')
   const version = el('input', 'rename runVersion')
   const error = el('p', 'error runError')
@@ -415,6 +443,26 @@ function showRunCheck(drive, model, data, fields, edit) {
   const section = el('div', 'runResults',
     el('strong', 'runStatus', w['drill_' + status]), modelInfo(model),
     warning(w.runLimits))
+  if (status === 'archive_only') {
+    const choices = archiveChatCopies(data, fields, model, collection)
+    if (choices.length) {
+      const alternatives = el('section', 'workItem runChatCopies',
+        el('h3', '', w.runChatCopies), el('p', 'muted', w.runChatCopyHint))
+      for (const {id, name, location} of choices) {
+        const open = button(safe(name) + ' · ' + id, () => {
+          if (busy || reviewing || currentChat || !dialog.open || !open.isConnected) return
+          const current = archiveChatCopies(data, fields, model, collection)
+            .find(copy => copy.id === id && copy.name === name && copy.location === location)
+          const copy = savedModel(rows, id)
+          if (active !== drive || !current || copy?.confirmed !== true || copy.name !== name ||
+            copy.content_id !== model.content_id || copy.location !== location) return problem('PLAN_CHANGED')
+          runCheckForm(copy, fields.context)
+        }, 'link runChatCopy', 'arrow')
+        alternatives.append(open)
+      }
+      section.append(alternatives)
+    }
+  }
   if (inputs) section.append(el('section', 'workItem',
     fact(w.fitContext, inputs.context), fact(w.runWeights, inputs.weight_files),
     fact(w.modelFilesSize, bytes(inputs.weight_bytes)), fact(w.runSelection, inputs.inputs_sha256),

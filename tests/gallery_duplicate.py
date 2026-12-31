@@ -1,4 +1,4 @@
-"""Two real copies with one damaged payload, in an isolated offline Mac gallery."""
+"""Readiness and damage checks for two copies in an isolated offline Mac gallery."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -6,6 +6,7 @@ import tempfile
 from gallery_finish import cli, environment
 from gallery_host import compile_host
 from local_chat import weights
+from runtime_inventory import KEY
 
 
 def exercise(root):
@@ -23,17 +24,23 @@ def exercise(root):
     files = {m["id"]: root / "vault/models" / m["location"] / "files/weights.gguf"
              for m in originals}
     assert not files[changed].samefile(files[recent])
-    files[changed].write_bytes(data[:-1])
-    assert files[recent].read_bytes() == data
-    group, = cli(root, "list")["protection"]
-    assert [(m["model_id"], m["status"]) for m in group["current_models"]] == [
-        (changed, "changed"), (recent, "recent")]
 
     def snapshot():
         return {p: (p.lstat().st_ino, p.lstat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
                 for folder in ("vault", "local", "sample") for p in (root / folder).rglob("*")}
 
     compile_host(root, {})
+    # Both are intact when the preservation-only copy requests a chat check.
+    before = snapshot()
+    subprocess.run([root / "preview", root, "--archive-copy", changed, recent, KEY],
+                   env=environment(root), stdin=subprocess.DEVNULL, check=True, timeout=90)
+    assert snapshot() == before
+
+    files[changed].write_bytes(data[:-1])
+    assert files[recent].read_bytes() == data
+    group, = cli(root, "list")["protection"]
+    assert [(m["model_id"], m["status"]) for m in group["current_models"]] == [
+        (changed, "changed"), (recent, "recent")]
     before = snapshot()
     subprocess.run([root / "preview", root, "--duplicate-copy", changed, recent],
                    env=environment(root), stdin=subprocess.DEVNULL, check=True, timeout=90)

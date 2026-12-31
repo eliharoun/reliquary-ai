@@ -69,7 +69,7 @@ version. A successful file check alone does not establish compatibility.
 
 ## Compare a provider weight without importing it
 
-Use a confirmed model with one GGUF weight file that fits this computer. If you have the original GGUF but saved it for preservation only, [import the folder for chat checks](SOURCES.md#import-a-local-gguf-for-chat-checks). The original archive stays unchanged.
+Use a confirmed model with one GGUF weight file that fits this computer. If you have the original GGUF but saved it for preservation only, [import the folder for chat checks](SOURCES.md#import-a-local-gguf-for-chat-checks). The original archive stays unchanged. If the readiness report says the selected copy is for preservation only, look for **Check another copy for chat**. Select the matching copy by ID to check it separately. Only the context length carries over. Selecting a copy does not start a model.
 
 ### In the Mac app
 

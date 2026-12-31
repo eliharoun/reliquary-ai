@@ -3468,7 +3468,37 @@ test('drill follow-ups keep copies separate and reject stale or ambiguous identi
   assert.equal(links([{...other,status:'failed_verification'}],[b]).get(b.id)?.action,'openSaved')
 })
 
-import {providerFromReadiness, sameProviderInputs} from '../desktop/run-check.mjs'
+import {archiveChatCopies, providerFromReadiness, sameProviderInputs} from '../desktop/run-check.mjs'
+
+test('archive readiness only offers distinct confirmed chat copies from this exact group and vault', () => {
+  const drive = evidenceVault, model = evidencePin.model
+  const original = {id:model, content_id:evidenceDigest, name:'sample', location:'sample/archive', confirmed:true}
+  const other = {...original,id:model.replace('5678','5679'),location:'sample/chat'}
+  const third = {...original,id:model.replace('5678','567a'),location:'sample/another'}
+  const result = {vault_id:drive,report:{model_id:model,status:'archive_only',execution:false,history:false}}
+  const fields = {drive,model,context:512}
+  const ready = {purpose:'ready',incomplete_chat:false}
+  const evidence = {[model]:{purpose:'archive'},[other.id]:ready,[third.id]:ready}
+  const library = {id:drive,models:[original,other,third],evidence}
+  const choices = (patch={},data=result,selection=fields,source=original) =>
+    archiveChatCopies(data,selection,source,{...library,...patch}).map(row => row.id)
+  assert.deepEqual(choices(),[other.id,third.id])
+  assert.deepEqual(choices({models:[original]}),[])
+  assert.deepEqual(choices({models:[other]}),[])
+  assert.deepEqual(choices({models:[original,other,{...third,id:other.id}]}),[])
+  assert.deepEqual(choices({models:[original,other,{...third,location:other.location}]}),[])
+  for (const change of [{confirmed:false},{content_id:'f'.repeat(64)},{id:'wrong'}])
+    assert.deepEqual(choices({models:[original,{...other,...change}]}),[])
+  for (const row of [null,{purpose:'archive'},{purpose:'ready'},{...ready,incomplete_chat:true}])
+    assert.deepEqual(choices({evidence:{...evidence,[other.id]:row}}),[third.id])
+  assert.deepEqual(choices({id:other.id}),[])
+  assert.deepEqual(choices({evidence:{}}),[])
+  assert.deepEqual(choices({},result,{...fields,context:2**32}),[])
+  for (const change of [{confirmed:false},{location:'elsewhere'},{content_id:'a'.repeat(63)}])
+    assert.deepEqual(choices({},result,fields,{...original,...change}),[])
+  for (const change of [{model_id:other.id},{status:'too_large'},{execution:true},{history:true},{provider:null}])
+    assert.deepEqual(choices({},{...result,report:{...result.report,...change}}),[])
+})
 
 test('verified inventory without private chat approval offers a separate local provider check', () => {
   const drive='0193a000-1111-7000-8000-1111ccdd1234', model='0193a000-1111-7000-8000-1111ccdd5678'
