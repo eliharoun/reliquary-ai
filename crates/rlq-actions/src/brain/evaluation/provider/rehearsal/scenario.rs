@@ -155,9 +155,11 @@ fn signed_previews() -> Result<()> {
                 json!({"answer":"ok"})
             };
             let message = json!({"role":"assistant","content":content.to_string()});
-            Ok(json!({"model":"demo","done":true,"message":message})
-                .to_string()
-                .into_bytes())
+            Ok(
+                json!({"model":"demo","done":true,"done_reason":"stop","message":message})
+                    .to_string()
+                    .into_bytes(),
+            )
         };
         let attempt = case.run(
             &fixture.scope,

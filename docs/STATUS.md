@@ -1,5 +1,9 @@
 # Implementation status
 
+## 4.4 • Require explicit provider completion before accepting Ask replies · 31 December 2026
+
+D914 The original CLI accepted the missing stop reason. Both synthetic CLI providers, cached estimates, signed CPU campaign with 1800 exchanges, 100 retry audits and independent scores passed. The first real trial found the port occupied before download. A fresh native Qwen3.5 2B trial then passed Browse, independent digest, offline checks, import, Ask, chat, unload and no saved history. Combined D912 through D914 locked workspace passed 832 with 75 ignored and zero failures. Formatting, language, policy, Clippy, schemas, diff and dependency checks passed. Live LM Studio and automatic helper qualification remain pending.
+
 ## 2.7 • Hold chat text until the completed turn and fresh ticket are verified · 31 December 2026
 
 D913 Three focused parser tests and 147 combined Node tests passed. Disposable terminal, browser and gallery chat, native vault replay, consent and Stop tests passed. The live Qwen3.5 2B Mac window trial also passed after the test port became free. Hosted Mac runs remain pending.

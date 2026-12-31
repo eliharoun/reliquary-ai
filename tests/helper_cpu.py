@@ -171,7 +171,7 @@ def exercise(root, signed):
                     observation, = data["observations"]
                     assert observation["action"] == "list_models"
                     content = json.dumps({"answer": "Synthetic reply"})
-            self.send(dict(model="demo", done=True, message=dict(role="assistant", content=content)))
+            self.send(dict(model="demo", done=True, done_reason="stop", message=dict(role="assistant", content=content)))
 
     env = dict(HOME=str(root), RELIQUARY_HOME=str(root / "home"), RELIQUARY_OFFLINE="1")
     command = ["target/debug/rlq", "--json", "--vault", root / "drive"]

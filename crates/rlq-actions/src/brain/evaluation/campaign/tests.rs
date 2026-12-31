@@ -156,7 +156,7 @@ fn exercise_mode(
             if mode == Some("cancel") {
                 return Err(Fault::Cancelled);
             }
-            let reply = json!({"model":"demo","done":true,
+            let reply = json!({"model":"demo","done":true,"done_reason":"stop",
                 "message":{"role":"assistant","content":r#"{"question":"Which?"}"#}});
             Ok(reply.to_string().into_bytes())
         })

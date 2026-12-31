@@ -378,6 +378,8 @@ If the model supplies a size missing from your question, Ask rejects the
 estimate before it reads the vault for that calculation. Check the size
 and goals in the result before relying on it.
 
+Ask requires a complete text reply. Ollama must report `done: true` and `done_reason: "stop"`. LM Studio must return one choice with `finish_reason: "stop"`. If the provider omits the stop reason, reports a length limit or sends conflicting completion details, Reliquary AI discards the response and stops without retrying it. The provider may already have received the question. Check the loaded model and context before trying again.
+
 ### Ask one question in the Mac gallery
 
 Choose the least access that answers your question. These options work with both local providers. Each applies to one question, including any follow-up checks within that exchange. Changing the question or access option clears the confirmation and any earlier preview.

@@ -291,7 +291,7 @@ mod tests {
     use crate::{Approval, Context, Input};
     fn respond(reply: Value) -> Result<Vec<u8>> {
         Ok(
-            json!({"model":"demo","done":true,"message":{"role":"assistant","content":reply.to_string()}})
+            json!({"model":"demo","done":true,"done_reason":"stop","message":{"role":"assistant","content":reply.to_string()}})
                 .to_string()
                 .into_bytes(),
         )

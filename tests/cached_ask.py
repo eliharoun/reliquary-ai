@@ -91,7 +91,7 @@ def trial(root,origin):
                 reply=dict(action="plan_save",input=args)
             message=dict(role="assistant",content=json.dumps(reply))
             if provider=="ollama":
-                self.respond(dict(model="demo",done=True,message=message))
+                self.respond(dict(model="demo",done=True,done_reason="stop",message=message))
             else:
                 self.respond(dict(model="demo",choices=[dict(finish_reason="stop",message=message)]))
         def respond(self,obj):

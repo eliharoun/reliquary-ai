@@ -370,7 +370,7 @@ mod tests {
             Ok(b"{".to_vec()),
             Ok(raw(&json!({"model":"other"}))),
             Ok(raw(
-                &json!({"model":MODEL,"done":true,"message":{"role":"assistant","content":"ok","remote":true}}),
+                &json!({"model":MODEL,"done":true,"done_reason":"stop","message":{"role":"assistant","content":"ok","remote":true}}),
             )),
         ] {
             let mut calls = Vec::new();

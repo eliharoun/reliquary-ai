@@ -182,13 +182,24 @@ fn turn_instruction(context: &Value, schema: &mut Value, withheld: bool) -> Resu
 impl Provider {
     #[cfg(any(test, unix))]
     fn content<'a>(&self, doc: &'a Value) -> Result<&'a str> {
-        if doc.get("error").is_some() {
+        // A stop applies only at the provider's documented envelope level.
+        // Conflicting terminal signals are transport errors, never a reason
+        // to retry the prompt or to dispatch a proposed inspection.
+        let incompatible = |row: &Value| {
+            row.get("error").is_some()
+                || row.get("stop_reason").is_some()
+                || row.get("delta").is_some()
+                || ["tool_calls", "function_call", "refusal", "images"]
+                    .iter()
+                    .any(|k| row.get(*k).is_some_and(|v| !v.is_null()))
+        };
+        if incompatible(doc) || doc.get("finish_reason").is_some() {
             return Err(Fault::Invalid);
         }
         let message = match self {
             Provider::Ollama => {
                 if doc.get("done") != Some(&Value::Bool(true))
-                    || doc.get("done_reason").is_some_and(|v| v != "stop")
+                    || doc.get("done_reason").and_then(Value::as_str) != Some("stop")
                 {
                     return Err(Fault::Invalid);
                 }
@@ -203,7 +214,12 @@ impl Provider {
                 else {
                     return Err(Fault::Invalid);
                 };
-                if one.get("finish_reason").and_then(Value::as_str) != Some("stop") {
+                if one.get("finish_reason").and_then(Value::as_str) != Some("stop")
+                    || incompatible(one)
+                    || [doc, one]
+                        .iter()
+                        .any(|row| row.get("done").is_some() || row.get("done_reason").is_some())
+                {
                     return Err(Fault::Invalid);
                 }
                 one.get("message")
@@ -211,9 +227,10 @@ impl Provider {
         }
         .ok_or(Fault::Invalid)?;
         if message.get("role").and_then(Value::as_str) != Some("assistant")
-            || ["tool_calls", "function_call", "refusal"]
+            || incompatible(message)
+            || ["done", "done_reason", "finish_reason"]
                 .iter()
-                .any(|k| message.get(*k).is_some_and(|v| !v.is_null()))
+                .any(|k| message.get(*k).is_some())
         {
             return Err(Fault::Restricted);
         }
@@ -674,12 +691,38 @@ fn reject_incomplete_or_ambiguous_envelopes() {
             .content(&json!({"done":false,"message":message}))
             .is_err()
     );
+    assert!(
+        Provider::Ollama
+            .content(&json!({"done":true,"message":message}))
+            .is_err()
+    );
+    assert!(
+        Provider::Ollama
+            .content(&json!({"done":true,"done_reason":"stop","message":message}))
+            .is_ok()
+    );
+    for extra in [
+        json!({"delta":{}}),
+        json!({"stop_reason":"length"}),
+        json!({"error":"partial"}),
+        json!({"done_reason":"length"}),
+    ] {
+        let mut mixed = choice.clone();
+        if let (Some(row), Some(extra)) = (mixed.as_object_mut(), extra.as_object()) {
+            row.extend(extra.clone());
+        }
+        assert!(
+            Provider::LmStudio
+                .content(&json!({"choices":[mixed]}))
+                .is_err()
+        );
+    }
     if let Some(obj) = message.as_object_mut() {
         obj.insert("tool_calls".into(), json!([{}]));
     }
     assert!(
         Provider::Ollama
-            .content(&json!({"done":true,"message":message}))
+            .content(&json!({"done":true,"done_reason":"stop","message":message}))
             .is_err()
     );
 }

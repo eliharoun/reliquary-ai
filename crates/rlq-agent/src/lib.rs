@@ -45,7 +45,7 @@ fn f30_bounded_retry_and_inspection() -> Result<()> {
             _ => json!({"answer":"ok"}),
         };
         Ok(
-            json!({"model":"demo","done":true,"message":{"role":"assistant","content":reply.to_string()}})
+            json!({"model":"demo","done":true,"done_reason":"stop","message":{"role":"assistant","content":reply.to_string()}})
                 .to_string()
                 .into_bytes(),
         )
@@ -69,7 +69,7 @@ fn f30_bounded_retry_and_inspection() -> Result<()> {
         ask(&look, Provider::Ollama, "demo", "hello", |_| {
             n += 1;
             Ok(
-                json!({"model":"demo","done":true,"message":{"role":"assistant","content":"bad"}})
+                json!({"model":"demo","done":true,"done_reason":"stop","message":{"role":"assistant","content":"bad"}})
                     .to_string()
                     .into_bytes(),
             )

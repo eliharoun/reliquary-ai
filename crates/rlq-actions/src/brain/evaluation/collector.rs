@@ -167,7 +167,7 @@ mod tests {
             Provider::Ollama,
             "demo",
             |_| {
-                Ok(json!({"model":"other","done":true,"message":{"role":"assistant","content":"{}"}}).to_string().into_bytes())
+                Ok(json!({"model":"other","done":true,"done_reason":"stop","message":{"role":"assistant","content":"{}"}}).to_string().into_bytes())
             },
             &mut wrong,
         );
@@ -191,9 +191,9 @@ mod tests {
             |_| {
                 n += 1;
                 if n <= 2 {
-                    return Ok(json!({"model":"demo","done":true,"message":{"role":"assistant","content":"bad"}}).to_string().into_bytes());
+                    return Ok(json!({"model":"demo","done":true,"done_reason":"stop","message":{"role":"assistant","content":"bad"}}).to_string().into_bytes());
                 }
-                Ok(json!({"model":"demo","done":true,"message":{"role":"assistant","content":"{\"question\":\"Which?\"}"}}).to_string().into_bytes())
+                Ok(json!({"model":"demo","done":true,"done_reason":"stop","message":{"role":"assistant","content":"{\"question\":\"Which?\"}"}}).to_string().into_bytes())
             },
             &mut successful,
         )?;

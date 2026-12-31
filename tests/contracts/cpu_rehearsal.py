@@ -272,11 +272,13 @@ def _response(envelope, tag):
     _local(envelope)
     _require(envelope["model"] == tag and envelope["done"] is True)
     _require("error" not in envelope and "choices" not in envelope)
-    reason = envelope.get("done_reason", "stop")
-    _require(reason == "stop")
+    _require(envelope.get("done_reason") == "stop" and "finish_reason" not in envelope)
     message = envelope["message"]
     _require(message["role"] == "assistant" and type(message["content"]) is str)
-    _require(all(message.get(k) is None for k in ("tool_calls", "function_call", "refusal")))
+    _require(not {"error", "done", "done_reason", "finish_reason"}.intersection(message))
+    for row in (envelope, message):
+        _require(not {"stop_reason", "delta"}.intersection(row))
+        _require(all(row.get(k) is None for k in ("tool_calls", "function_call", "refusal", "images")))
     return message["content"]
 
 
@@ -1526,11 +1528,19 @@ class ReceiptTests(unittest.TestCase):
             self.denied()
 
     def test_hostile_envelope(self):
-        name = "v1-001-1.response.bin"
-        self.write("v1-002-1.response.bin", dict(self.envelope, done_reason="length"))
+        name = "v1-001-6.response.bin"
+        rejected = "v1-002-1.response.bin"
+        original = json.loads((self.folder / rejected).read_bytes())
+        self.write(rejected, dict(original, done_reason="length"))
         self.denied()
-        self.write("v1-002-1.response.bin", self.envelope)
+        self.write(rejected, original)
+        self.assertEqual(audit(self.folder, self.tag), 105)
+        self.write(name, {k: v for k, v in self.envelope.items() if k != "done_reason"})
+        self.denied()
         for changes in (dict(model="other"), dict(done=1), dict(done_reason="length"),
+                        dict(finish_reason="length"), dict(tool_calls=[{}]), dict(delta={}), dict(stop_reason="length"),
+                        dict(message=dict(self.envelope["message"], error="partial")),
+                        dict(message=dict(self.envelope["message"], images=["unrequested"])),
                         dict(message=dict(role="assistant", content="", tool_calls=[])),
                         dict(details=[{"remoteHost": "private"}])):
             self.write(name, dict(self.envelope, **changes))

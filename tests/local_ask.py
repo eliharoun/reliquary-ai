@@ -235,8 +235,21 @@ def trial(root,provider,port,inventory,chat):
                 msg["content"]=json.dumps({"answer":"remote_host cloud"})
             if mode in ("malformed-reply", "context-retry", "context-retry-change") and len(requests)==2:
                 msg["content"]="{"
-            envelope={"model":model,"done":True,"message":msg} if provider=="ollama" else {
+            envelope={"model":model,"done":True,"done_reason":"stop","message":msg} if provider=="ollama" else {
                 "model":model,"choices":[{"finish_reason":"stop","message":msg}]}
+            if mode=="missing-stop":
+                if provider=="ollama":
+                    del envelope["done_reason"]
+                else:
+                    del envelope["choices"][0]["finish_reason"]
+            if mode=="conflicting-stop":
+                envelope["finish_reason" if provider=="ollama" else "done_reason"]="length"
+            if mode=="error-in-message":
+                msg["error"]="partial"
+            if mode=="outer-tool":
+                envelope["tool_calls"]=[{}]
+            if mode=="image-in-message":
+                msg["images"]=["unrequested"]
             if mode=="incomplete":
                 if provider=="ollama":
                     envelope["done"]=False
@@ -407,7 +420,8 @@ def trial(root,provider,port,inventory,chat):
         for mode in ("unknown","remote","remote-inventory","nested-inventory","inventory-error"):
             run(code=10)
             assert requests==[(inventory,None)]
-        for mode in ("nested-reply","ambiguous","nested-changed","late-error","provider-error","mixed-envelope","incomplete","tool-envelope"):
+        for mode in ("nested-reply","ambiguous","nested-changed","late-error","provider-error","mixed-envelope","incomplete","tool-envelope",
+                     "missing-stop","conflicting-stop","error-in-message","outer-tool","image-in-message"):
             run("--allow-inventory",code=10)
             assert [r[0] for r in requests]==[inventory,chat,inventory]
         mode="ordinary-text"
