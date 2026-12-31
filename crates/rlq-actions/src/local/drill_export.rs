@@ -6,6 +6,7 @@ use rlq_vault::{
     layout::Generation,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 pub struct DrillSnapshot {
@@ -30,6 +31,72 @@ pub struct DrillExport {
     data: [(&'static str, Vec<u8>); 2],
     hash: String,
     preview: Value,
+}
+
+// Only static observations belong here. A current measurement replaces the
+// pending status and historical measurements never establish readiness.
+fn runtime_notes(row: &RunCheck) -> Result<Vec<&'static str>> {
+    use rlq_engine::release::Qualification;
+    if !matches!(row.status, RunStatus::RuntimeChecksPending) {
+        return Ok(vec![]);
+    }
+    let runtime = row.runtime.as_ref().ok_or(Fault::Damage)?;
+    let mut notes = vec![match runtime.qualification {
+        Qualification::Unqualified => "run-release-unqualified",
+        Qualification::Mismatch => "run-release-mismatch",
+        Qualification::Matched if runtime.target == "macos-arm64-metal" => "drill-runtime-mac",
+        Qualification::Matched => "run-release-matched",
+    }];
+    if runtime.qualification == Qualification::Matched && !runtime.pinned {
+        notes.push("drill-runtime-pin");
+    }
+    if !runtime.cache_verified {
+        notes.push("run-release-no-cache");
+    }
+    if !runtime.cache_space_sufficient {
+        notes.push("drill-runtime-cache-space");
+    } else if !runtime.local_space_sufficient {
+        notes.push("drill-runtime-session-space");
+    }
+    Ok(notes)
+}
+
+fn append_outcomes(text: &mut String, rows: &[RunCheck]) -> Result<()> {
+    // Resolve each fixed label once even on large collections.
+    let mut labels = BTreeMap::new();
+    for row in rows {
+        if !row.model_id.is_empty() {
+            records::id(&row.model_id).map_err(|_| Fault::Damage)?;
+        }
+        let (tokens, speed) = match &row.measurement {
+            Some(hit) => {
+                let rate = hit.measured_millitokens_per_second;
+                (
+                    hit.visible_tokens.to_string(),
+                    format!("{}.{:03}", rate / 1000, rate % 1000),
+                )
+            }
+            None => ("-".to_owned(), "-".to_owned()),
+        };
+        text.push_str(&format!(
+            "{:38} {:29} {tokens:>6} {speed:>11}\n",
+            if row.model_id.is_empty() {
+                "—"
+            } else {
+                &row.model_id
+            },
+            json!(row.status).as_str().ok_or(Fault::Invalid)?
+        ));
+        for key in runtime_notes(row)? {
+            let note = labels
+                .entry(key)
+                .or_insert_with(|| crate::locale::fixed_english(key));
+            text.push_str("  - ");
+            text.push_str(note.as_deref().ok_or(Fault::Invalid)?);
+            text.push('\n');
+        }
+    }
+    Ok(())
 }
 
 impl Context {
@@ -191,30 +258,7 @@ impl DrillSnapshot {
             .replace("{protection}", &label(json!(report.protection))?)
             .replace("{passes}", &report.capability_passes.to_string())
             .replace("{verified}", &report.isolation_verified.to_string());
-        for row in &report.outcomes {
-            if !row.model_id.is_empty() {
-                records::id(&row.model_id).map_err(|_| Fault::Damage)?;
-            }
-            let (tokens, speed) = match &row.measurement {
-                Some(hit) => {
-                    let rate = hit.measured_millitokens_per_second;
-                    (
-                        hit.visible_tokens.to_string(),
-                        format!("{}.{:03}", rate / 1000, rate % 1000),
-                    )
-                }
-                None => ("-".to_owned(), "-".to_owned()),
-            };
-            text.push_str(&format!(
-                "{:38} {:29} {tokens:>6} {speed:>11}\n",
-                if row.model_id.is_empty() {
-                    "—"
-                } else {
-                    &row.model_id
-                },
-                label(json!(row.status))?
-            ));
-        }
+        append_outcomes(&mut text, &report.outcomes)?;
         if !steps.is_empty() {
             text.push('\n');
             text.push_str(&steps);
@@ -446,5 +490,111 @@ fn drill_export_aborts_before_promotion_on_expiry_shortfall_and_interruption() -
         target.entries()?,
         [(format!(".{}.partial", stopped.name), true)]
     );
+    Ok(())
+}
+
+#[test]
+fn drill_export_runtime_notes_follow_each_pending_model() -> Result<()> {
+    use rlq_engine::release::{Candidate, Qualification};
+
+    let candidate = Candidate {
+        qualification: Qualification::Unqualified,
+        capabilities: Default::default(),
+        server_sha256: "a".repeat(64),
+        library_count: 1,
+        required_library_count: 1,
+        code_bytes: 2048,
+        session_peak_bytes: 4096,
+        local_space_sufficient: true,
+        version: "v1.2.3".into(),
+        commit: "b".repeat(40),
+        target: "macos-arm64-metal".into(),
+        minimum_os: "13.3".into(),
+        signer: "c".repeat(64),
+        manifest_sha256: "d".repeat(64),
+        source_manifest_sha256: "e".repeat(64),
+        pinned: true,
+        generated_text: false,
+        previous_generation: None,
+        cache_verified: true,
+        cache_copy_bytes: 0,
+        cache_peak_bytes: 0,
+        cache_space_sufficient: true,
+        loader_verified: false,
+        launch_authorized: false,
+    };
+    let pending = |runtime| RunCheck {
+        model_id: Uuid::now_v7().to_string(),
+        status: RunStatus::RuntimeChecksPending,
+        runtime,
+        execution: false,
+        history: false,
+        measurement: None,
+        inputs: None,
+        drive_read: None,
+    };
+    assert_eq!(runtime_notes(&pending(None)), Err(Fault::Damage));
+    let mut row = pending(Some(candidate.clone()));
+    assert_eq!(runtime_notes(&row)?, ["run-release-unqualified"]);
+    row.status = RunStatus::ChatPassed;
+    assert!(runtime_notes(&row)?.is_empty());
+    row.status = RunStatus::ChatFailed;
+    assert!(runtime_notes(&row)?.is_empty());
+
+    let mismatch = pending(Some(Candidate {
+        qualification: Qualification::Mismatch,
+        target: "/private/ignored\n".into(),
+        ..candidate.clone()
+    }));
+    assert_eq!(runtime_notes(&mismatch)?, ["run-release-mismatch"]);
+    let mac = pending(Some(Candidate {
+        qualification: Qualification::Matched,
+        pinned: false,
+        cache_verified: false,
+        cache_copy_bytes: 2048,
+        cache_peak_bytes: 4096,
+        cache_space_sufficient: false,
+        local_space_sufficient: false,
+        ..candidate.clone()
+    }));
+    assert_eq!(
+        runtime_notes(&mac)?,
+        [
+            "drill-runtime-mac",
+            "drill-runtime-pin",
+            "run-release-no-cache",
+            "drill-runtime-cache-space"
+        ]
+    );
+    let linux = pending(Some(Candidate {
+        qualification: Qualification::Matched,
+        target: "linux-x64-cpu".into(),
+        local_space_sufficient: false,
+        ..candidate
+    }));
+    assert_eq!(
+        runtime_notes(&linux)?,
+        ["run-release-matched", "drill-runtime-session-space"]
+    );
+    let rows = [mismatch, mac, linux];
+    let mut text = String::new();
+    append_outcomes(&mut text, &rows)?;
+    assert!(!text.contains("/private/"));
+    let mut lines = text.lines();
+    for row in &rows {
+        assert!(
+            lines
+                .next()
+                .is_some_and(|line| line.starts_with(&row.model_id))
+        );
+        for key in runtime_notes(row)? {
+            let note = crate::locale::fixed_english(key).ok_or(Fault::Invalid)?;
+            assert_eq!(
+                lines.next().and_then(|line| line.strip_prefix("  - ")),
+                Some(note.as_str())
+            );
+        }
+    }
+    assert!(lines.next().is_none());
     Ok(())
 }

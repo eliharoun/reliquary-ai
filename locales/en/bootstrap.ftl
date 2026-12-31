@@ -1539,3 +1539,7 @@ seal-file-altered = Altered record or signature
 seal-file-failed = Failed verification
 seal-file-unverified = Could not verify
 space-required = Required free space including the 2 GiB reserve
+drill-runtime-mac = This release matches independent approval. A live test still needs to verify the Developer ID signature, loading and isolation.
+drill-runtime-pin = This drill selected the version automatically. Review the exact version before approving a live test.
+drill-runtime-cache-space = There is too little local space for the private runtime cache and safety reserve.
+drill-runtime-session-space = There is too little local space for the runtime session and safety reserve.

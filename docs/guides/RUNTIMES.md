@@ -221,7 +221,7 @@ To include stored runtimes, expand **Check a stored runtime too** and enter an i
 | Runtime verification failed | The **Local runtimes** inventory |
 | Other outcomes | Model details |
 
-In Terminal, the human-readable results and saved `report.txt` include suggested next steps. The JSON output and `report.json` keep their existing format.
+In Terminal, the human-readable results and saved `report.txt` include suggested next steps. For a pending runtime check, look below the model ID in `report.txt` for missing release approval, a mismatched release, a missing cache or a local space shortage. A matching Mac release still needs live signature, loader and isolation checks. The JSON output and `report.json` keep their existing format.
 
 ```sh
 rlq check --drill --verify-key KEY
